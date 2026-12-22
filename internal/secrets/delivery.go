@@ -81,6 +81,15 @@ func ValidateDelivery(d Delivery) error {
 	return nil
 }
 
+// Widens reports whether changing a delivery from one to another could send
+// the value somewhere it didn't go before: to a new host, in a new header, or
+// into the machines' environment. A prefix alone doesn't: the same value
+// still goes to the same place.
+func Widens(from, to Delivery) bool {
+	mapped := to.Host != "" && (to.Host != from.Host || !strings.EqualFold(to.Header, from.Header))
+	return mapped || (to.Env && !from.Env)
+}
+
 // checkHeaderValue refuses a value that can't go in a header, for a secret
 // that is sent in one. It names the secret, never the value.
 func checkHeaderValue(secretName, value string, d Delivery) error {

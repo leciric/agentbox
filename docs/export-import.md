@@ -20,7 +20,7 @@ Each project's data comes in kinds, each of which you can leave out:
 | `memory` | Memories, events, agents' reports and token usage |
 | `chats` | The lead's chat and every past agent's (often the largest part) |
 | `connectors` | Its connectors and AgentBox-wide ones, as a list: each is signed in to again |
-| `secrets` | Its secrets, only when asked for |
+| `secrets` | Its secrets, only when asked for; never those another project shares with it |
 
 Logins are only exported when asked for, each on its own: GitHub accounts, and the Claude Code,
 Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI accounts AgentBox keeps.

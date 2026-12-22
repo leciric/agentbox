@@ -647,10 +647,10 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 		Name: "list_resources",
 		Description: "What this project's agents may use, never a value or token. accounts: the Claude Code accounts it may use, " +
 			"how many agents hold each and its latest 5-hour and weekly usage, then the Codex, OpenCode and Cursor ones; spread agents " +
-			"across them with create_agent's accounts. secrets: the names of the keys agents have as environment variables, to brief " +
-			"one precisely (\"the Stripe key is in $STRIPE_SECRET_KEY\"), and which you manage. connectors: remote MCP servers like Notion, each one's " +
-			"status and agents; the connected ones are your tools too (mcp__<name>__*). A missing secret or connector is the user's " +
-			"to add, in the project's Settings: never ask for a value in this chat. issues: open GitHub issues and which agent has each. " +
+			"across them with create_agent's accounts. secrets: the names of the keys agents have, to brief " +
+			"one precisely (\"the Stripe key is in $STRIPE_SECRET_KEY\"), how each is delivered and which you manage. connectors: remote MCP servers like Notion, each one's " +
+			"status and agents; the connected ones are your tools too (mcp__<name>__*). A missing connector is the user's to add, in " +
+			"the project's Settings; so is a secret, unless another project has it (secrets ask): never ask for a value in this chat. issues: open GitHub issues and which agent has each. " +
 			"machines: your hub account's other machines, and the computers of paired AgentBoxes this project is shared with, and whether each is reachable and has this project. " +
 			"pools: the pools this project's agents may run on, by hub, each with its arch, isolation (Kata or runc), Spot, node size and load. " +
 			"features: what AgentBox does, where it is and its tool or command, matching query; offer, before suggesting one, says if it was already.",

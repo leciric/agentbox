@@ -666,10 +666,10 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"characters. Pass one every time; a taken one gets -2 appended"),
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
 					"agent's branch); the project's branch by default"),
-				"research": map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
+				"research":       map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
 				"ignore_overlap": map[string]any{"type": "boolean", "description": "start even if a running agent is changing files its task names; else it queues behind that agent"},
-				"release": str("instead: a queued agent's name, to let it start despite overlapping files"),
-				"placement": placementDoc,
+				"release":        str("instead: a queued agent's name, to let it start despite overlapping files"),
+				"placement":      placementDoc,
 				"notify": choiceOf("\"off\" only records its finish instead of waking you (\"chat\", the default), for a job you needn't "+
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),
 				"connectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
@@ -1116,6 +1116,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 	tools = append(tools, memoryTools(ctx, c)...)
 	return append(tools,
 		skillsTool(ctx, c),
+		secretsTool(ctx, c),
 		messageProjectTool(ctx, c),
 		questionsTool(ctx, c),
 		resourcesTool(ctx, c),
@@ -1419,29 +1420,43 @@ func describeSecrets(secrets []api.Secret) string {
 	if len(secrets) == 0 {
 		return "The agents of this project have no secrets. If one needs an API key, ask the user to add it " +
 			"under Settings → Secrets on the project's page (or with agentbox secrets set), or for every project under " +
-			"Secrets in AgentBox's Settings (agentbox secrets set --global), and it becomes an environment variable in the agents."
+			"Secrets in AgentBox's Settings (agentbox secrets set --global). If another project has it, ask for it (secrets ask)."
 	}
 	var b strings.Builder
-	b.WriteString("Environment variables the agents have. You can name them, not read them.\n")
+	b.WriteString("Each is $NAME in the agents that get it, sent to a host for them or in their environment. You can name them, not read them.\n")
 	for _, s := range secrets {
-		where := "every agent of this project"
-		switch s.Scope {
-		case "agent":
-			where = s.Agent + " only"
-		case "global":
-			where = "global: every agent of every project, set in AgentBox's Settings"
-			if s.Overridden {
-				where += "; overridden: this project has its own $" + s.Name + ", which is what its agents get"
-			} else if len(s.OverriddenBy) > 0 {
-				where += "; overridden for " + strings.Join(s.OverriddenBy, ", ") + " by their own"
-			}
-		}
-		if s.LeadManaged {
-			where += "; managed by you: you keep it fresh, and may fulfil agents' requests for it (questions fulfil)"
-		}
-		fmt.Fprintf(&b, "- $%s — %s\n", s.Name, where)
+		b.WriteString(describeSecret(s))
 	}
 	return b.String()
+}
+
+// describeSecret is one secret in a line, for the lead: who gets it and how.
+func describeSecret(s api.Secret) string {
+	where := "every agent of this project"
+	switch s.Scope {
+	case "agent":
+		where = s.Agent + " only"
+	case "shared":
+		where += ", shared by project " + s.SharedFrom + ", where alone it can be changed"
+		if s.Overridden {
+			where += "; overridden: this project has its own $" + s.Name + ", which is what its agents get"
+		}
+	case "global":
+		where = "global: every agent of every project, set in AgentBox's Settings"
+		if s.Overridden {
+			where += "; overridden: this project has its own $" + s.Name + ", which is what its agents get"
+		} else if len(s.OverriddenBy) > 0 {
+			where += "; overridden for " + strings.Join(s.OverriddenBy, ", ") + " by their own"
+		}
+	}
+	where += "; delivered " + deliveryText(s.Delivery)
+	if len(s.SharedWith) > 0 {
+		where += "; shared with " + strings.Join(s.SharedWith, ", ")
+	}
+	if s.LeadManaged {
+		where += "; managed by you: you keep it fresh, and may fulfil agents' requests for it (questions fulfil)"
+	}
+	return fmt.Sprintf("- $%s — %s\n", s.Name, where)
 }
 
 // leadManagedSecrets are the names of the project's secrets its lead keeps

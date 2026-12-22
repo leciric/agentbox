@@ -74,6 +74,7 @@ import { PermissionActions } from './PermissionActions';
 import { FileChip } from './Files';
 import { ImageThumb } from './Images';
 import { PickChip } from './PickChip';
+import { SecretApproval } from './SecretApproval';
 import { NextTool, RunnerItems, useRunner, type Runner } from './RunnerPicker';
 import { openSettingsSection } from '../SettingsPage';
 
@@ -1081,12 +1082,13 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
         <div className="flex items-center gap-2 text-caption">
           <ShieldAlert className="size-3.5 shrink-0 text-amber-300" />
           <span className="font-medium text-amber-100">
-            {approval ? t(permission.approval === 'project' ? 'chat.permission.projectApproval' : permission.approval === 'home' ? 'chat.permission.homeApproval' : permission.approval === 'agent' ? 'chat.permission.agentApproval' : 'chat.permission.approval') : t('chat.permission.asks', { tool: aiLabel(agent.ai), action: tool?.kind ?? '' })}
+            {approval ? t(permission.approval === 'project' ? 'chat.permission.projectApproval' : permission.approval === 'home' ? 'chat.permission.homeApproval' : permission.approval === 'agent' ? 'chat.permission.agentApproval' : permission.approval === 'secret' ? 'chat.permission.secretApproval' : 'chat.permission.approval') : t('chat.permission.asks', { tool: aiLabel(agent.ai), action: tool?.kind ?? '' })}
           </span>
           {count > 1 && <span className="ml-auto text-caption tabular-nums text-amber-200/60">{t('chat.permission.oneOf', { count })}</span>}
         </div>
         <p className="mt-1 break-words text-ui text-primary">{permission.title}</p>
-        {detail && approval && <p className="mt-0.5 break-words text-caption text-muted">{detail}</p>}
+        {permission.secret && <SecretApproval secret={permission.secret} />}
+        {detail && approval && !permission.secret && <p className="mt-0.5 break-words text-caption text-muted">{detail}</p>}
         {detail && !approval && !permission.title.includes(detail) && (
           <code className="mt-1 block max-h-20 overflow-auto whitespace-pre-wrap break-all font-mono text-caption text-muted">{detail}</code>
         )}

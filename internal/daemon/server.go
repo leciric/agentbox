@@ -1590,6 +1590,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/projects/{project}/secrets/{name}/delivery", s.setProjectSecretDelivery)
 	h("PATCH /v1/projects/{project}/secrets/{name}", s.patchProjectSecret)
 	h("DELETE /v1/projects/{project}/secrets/{name}", s.removeProjectSecret)
+	h("PUT /v1/projects/{project}/secrets/{name}/shares/{peer}", s.shareProjectSecret)
+	h("DELETE /v1/projects/{project}/secrets/{name}/shares/{peer}", s.unshareProjectSecret)
 	h("GET /v1/projects/{project}/browser-cookies", s.getBrowserCookies)
 	h("GET /v1/projects/{project}/browser-cookies/profiles", s.browserCookieProfiles)
 	h("POST /v1/projects/{project}/browser-cookies/from-browser", s.importFromBrowser)

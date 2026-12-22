@@ -23,6 +23,7 @@ import (
 	"agentbox/internal/pool"
 	"agentbox/internal/runner"
 	"agentbox/internal/runnerapi"
+	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
 )
@@ -128,6 +129,7 @@ func TestPoolAgent(t *testing.T) {
 	if err != nil || stored.PoolPlacement != a.PoolPlacement || stored.Placement != "pool:team" {
 		t.Fatalf("stored %+v, %v", stored, err)
 	}
+	poolGetsSharedSecrets(ctx, t, f, filepath.Join(dir, "home", ".config", "agentbox", "secrets.env"))
 	// The starting commit went to the agent's temporary ref.
 	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)"); !strings.Contains(out, runnerapi.TempRefPrefix+a.Instance) {
 		t.Fatalf("refs on the remote: %s", out)
@@ -515,4 +517,42 @@ func TestPoolAgentReplaced(t *testing.T) {
 	if ok, err := f.m.ReplaceLost(ctx, current(a), pool.Lost{Placement: held, Why: hubapi.PoolLeftDraining}); err != nil || ok {
 		t.Fatalf("replacing a stopped agent = %v, %v", ok, err)
 	}
+}
+
+// poolGetsSharedSecrets: a pool agent has the secrets shared with its project
+// in its secrets file, as they change, and loses one that isn't anymore.
+func poolGetsSharedSecrets(ctx context.Context, t *testing.T, f fixture, file string) {
+	t.Helper()
+	if err := f.st.AddProject(ctx, state.Project{Name: "web", Root: t.TempDir(), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	holds := func(want string) {
+		t.Helper()
+		if err := f.m.RewriteSecrets(ctx, "hello-stack"); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(content); (want == "" && strings.Contains(got, "MAPS_KEY")) || !strings.Contains(got, want) {
+			t.Errorf("the pool agent's secrets are %q; want %q", got, want)
+		}
+	}
+	for _, value := range []string{"one", "two"} {
+		if _, err := f.m.Secrets.Set(ctx, "web", "", "MAPS_KEY", value); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.m.Secrets.SetDelivery(ctx, "web", "", "MAPS_KEY", secrets.Delivery{Env: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.ShareSecret(ctx, "web", "MAPS_KEY", "hello-stack", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		holds("MAPS_KEY='" + value + "'")
+	}
+	if err := f.st.UnshareSecret(ctx, "web", "MAPS_KEY", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	holds("")
 }

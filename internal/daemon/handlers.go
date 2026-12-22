@@ -889,8 +889,16 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("project")
 	// Synced with other computers, it isn't taken on again here.
 	s.syncDecline(r.Context(), name)
+	// The projects it shares secrets with lose them with it.
+	peers, err := s.sharedWith(r.Context(), name, "")
+	if err != nil {
+		return err
+	}
 	if err := s.store.RemoveProject(r.Context(), name); err != nil {
 		return err
+	}
+	if err := s.deliverTo(r.Context(), peers); err != nil {
+		s.logf("taking the secrets %s shared from the agents that had them: %v", name, err)
 	}
 	s.events.publish(api.EventProject, api.ProjectChange{Name: name, Removed: true})
 	w.WriteHeader(http.StatusNoContent)

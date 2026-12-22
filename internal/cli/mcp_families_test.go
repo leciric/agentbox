@@ -128,6 +128,10 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 		{"check_todo", "todos", `{"action":"check","id":"x"}`, "PATCH /v1/project/todos/x"},
 		{"start_todo", "todos", `{"action":"start","id":"x"}`, "POST /v1/project/todos/x/start"},
 		{"delete_todo", "todos", `{"action":"delete","id":"x"}`, "DELETE /v1/project/todos/x"},
+		{"share_secret", "secrets", `{"action":"share","name":"K","project":"web"}`, "POST /v1/project/secrets/K/share"},
+		{"ask_secret", "secrets", `{"action":"ask","name":"K","project":"web"}`, "POST /v1/project/secrets/K/ask"},
+		{"unshare_secret", "secrets", `{"action":"unshare","name":"K","project":"web"}`, "POST /v1/project/secrets/K/unshare"},
+		{"change_secret", "secrets", `{"action":"change","name":"K","env":false}`, "PATCH /v1/project/secrets/K"},
 	} {
 		tool, ok := tools[tc.tool]
 		if !ok {
@@ -139,8 +143,8 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 			t.Errorf("%s, now %s(%s), called %v, want %s", tc.old, tc.tool, tc.args, got, tc.route)
 		}
 	}
-	if len(tools) != 25 {
-		t.Errorf("the lead has %d tools, want 25", len(tools))
+	if len(tools) != 26 {
+		t.Errorf("the lead has %d tools, want 26", len(tools))
 	}
 }
 
@@ -177,8 +181,9 @@ func TestLeadToolsBudget(t *testing.T) {
 	// more for hooks, the agent lifecycle hooks, whose schema carries the
 	// placeholders a hook's arguments may use. Half a KiB more for hook_vars
 	// on create_agent and fan_out, and a hook's when. Half a KiB more for the
-	// agent queue: create_agent's ignore_overlap and release.
-	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10 + 1<<9 + 1<<9
+	// agent queue: create_agent's ignore_overlap and release. 1 KiB more for
+	// secrets, which shares them between projects and changes their delivery.
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10 + 1<<9 + 1<<9 + 1<<10
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}

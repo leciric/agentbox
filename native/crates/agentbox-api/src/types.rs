@@ -3707,6 +3707,14 @@ pub struct Secret {
         skip_serializing_if = "is_empty"
     )]
     pub overridden_by: Vec<String>,
+    #[serde(
+        rename = "sharedWith",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub shared_with: Vec<String>,
+    #[serde(rename = "sharedFrom", skip_serializing_if = "is_empty")]
+    pub shared_from: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3731,6 +3739,25 @@ pub struct SetSecretRequest {
 pub struct SecretSettingsRequest {
     #[serde(rename = "leadManaged")]
     pub lead_managed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatSecretApproval {
+    pub name: String,
+    pub from: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<SecretDelivery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<SecretDelivery>,
+    #[serde(rename = "leadManagedBefore", skip_serializing_if = "is_empty")]
+    pub lead_managed_before: bool,
+    #[serde(rename = "leadManaged", skip_serializing_if = "is_empty")]
+    pub lead_managed: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7220,6 +7247,8 @@ pub struct ChatPermission {
     pub detail: String,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub diffs: Vec<ChatDiff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<ChatSecretApproval>,
     #[serde(rename = "planApprove", skip_serializing_if = "is_empty")]
     pub plan_approve: String,
 }

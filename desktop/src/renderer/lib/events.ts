@@ -318,6 +318,9 @@ export function connectEvents(queryClient: QueryClient): void {
         if (change?.name && !change.removed) void queryClient.invalidateQueries({ queryKey: ['leadSessions', change.name] });
         // The project's notes change with it: the lead writes them too.
         void queryClient.invalidateQueries({ queryKey: ['notes'] });
+        // So do its secrets: its lead shares and changes them, with the
+        // user's approval (internal/daemon/secretshares.go).
+        void queryClient.invalidateQueries({ queryKey: ['secrets'] });
         // A change with no project named is the list itself: a section made,
         // renamed or deleted, or the projects reordered (D79).
         void queryClient.invalidateQueries({ queryKey: ['sections'] });

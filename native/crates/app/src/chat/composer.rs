@@ -1823,6 +1823,7 @@ impl ChatView {
                 t(match p.approval.as_str() {
                     "project" => "chat.permission.projectApproval",
                     "agent" => "chat.permission.agentApproval",
+                    "secret" => "chat.permission.secretApproval",
                     _ => "chat.permission.approval",
                 })
             } else {
