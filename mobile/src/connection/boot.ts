@@ -15,6 +15,7 @@ import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import * as Updates from 'expo-updates';
 import { AppState, Platform } from 'react-native';
+import { stopGuarding } from '../features/updates/guard.ts';
 import { canRestart, leaveUpdate, reloadScreen, runningUpdate } from '../features/updates/leave.ts';
 import { begin, healthyAfterMs, parseBoot, type BootMode, type BootRecord } from './bootRules.ts';
 
@@ -111,6 +112,7 @@ export function recordCrash(error: unknown): void {
 }
 
 function watch(): void {
+  stopGuarding();
   setTimeout(finishBoot, healthyAfterMs);
   // Put away rather than crashed: the user left it.
   const sub = AppState.addEventListener('change', (state) => {
