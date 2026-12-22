@@ -108,6 +108,13 @@ export function setDraft(ref: string, text: string): void {
   if (!text) delete drafts[ref];
   save();
 }
+// moveDraft gives a chat what was typed in another, unless it has its own.
+export function moveDraft(from: string, to: string): void {
+  const text = draftOf(from);
+  if (!text || draftOf(to)) return;
+  setDraft(to, text);
+  setDraft(from, '');
+}
 export const flushOutbox = (): void => {
   if (saving) save(true);
 };

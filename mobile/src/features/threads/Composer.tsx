@@ -13,11 +13,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { ChevronDown } from '../../ui/lucide.tsx';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
-import { api } from '../../connection/api.ts';
+import { api, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Sheet, SheetHeading, SheetRow } from '../../ui/Sheet.tsx';
@@ -27,7 +27,7 @@ import { clipboardHasImage, Denied, fromCamera, fromClipboard, fromLibrary } fro
 import { aiLabel, choiceName, isRecommended, pickers, runnerChoices, setupText, valueName, type RunnerChoice } from './setup.ts';
 import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
-import { draftOf, send as sendMessage, setDraft } from './outbox.ts';
+import { draftOf, moveDraft, send as sendMessage, setDraft } from './outbox.ts';
 import { useDictation } from './useDictation.ts';
 
 // The target each session's composer sends to, by its chat's ref.
@@ -88,8 +88,18 @@ export function Composer({
     },
     [chatRef],
   );
-  // Another session of the project's chat has a draft of its own.
-  useEffect(() => setTyped(draftOf(chatRef)), [chatRef]);
+  // Another session of the project's chat has a draft of its own. One that
+  // took this chat's place by itself, its session gone from the list just
+  // read, takes over what was being typed.
+  const typedIn = useRef(chatRef);
+  const open = lead?.sessions;
+  useEffect(() => {
+    const before = typedIn.current;
+    typedIn.current = chatRef;
+    if (before !== chatRef && open && !open.some((s) => sessionRef(s.project, s.id) === before)) moveDraft(before, chatRef);
+    setTyped(draftOf(chatRef));
+    // oxlint-disable-next-line react/exhaustive-deps -- as the list was when the chat changed
+  }, [chatRef]);
   // Ask / Tell / Auto for a message sent while the agent works (the side
   // responder): Ask is answered by AgentBox without interrupting it.
   const [intent, setIntent] = useState<Intent>('auto');

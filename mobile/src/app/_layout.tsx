@@ -33,7 +33,7 @@ import { decodeLastChat, reopens, shownChat } from '../features/threads/lastChat
 import { prefetch } from '../features/threads/prefetch.ts';
 import { openedByNotification, usePushRegistration } from '../features/notifications/push.ts';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
-import { ConnectionBar } from '../ui/ConnectionBar.tsx';
+import { ConnectionWatch } from '../ui/ConnectionNotice.tsx';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { Button, Note } from '../ui/parts.tsx';
 import { colors, mono } from '../ui/theme.ts';
@@ -62,7 +62,7 @@ function Paired({ queryClient }: { queryClient: QueryClient }) {
   }, [language]);
   usePushRegistration();
   useLastChat();
-  return <ConnectionBar />;
+  return <ConnectionWatch />;
 }
 
 // useLastChat keeps which chat is on screen, and opens it again when Android
@@ -139,7 +139,6 @@ export default function RootLayout() {
               </Stack.Protected>
               <Stack.Screen name="connect" />
             </Stack>
-            {/* After the screens: what it says floats over them, and moves nothing. */}
             {session && <Paired key={session.key} queryClient={queryClient} />}
           </KeyboardAvoidingView>
         </ErrorBoundary>

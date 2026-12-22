@@ -15,9 +15,11 @@ import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Tex
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as T from '../../shared/api.ts';
 import { api, background } from '../../connection/api.ts';
+import { reconnectNow } from '../../connection/events.ts';
 import { useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { bootState } from '../../connection/boot.ts';
+import { NoticeLine, useNotice } from '../../ui/ConnectionNotice.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentMonitor, LeadAvatar, PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Note, StatusLine, useTopInset } from '../../ui/parts.tsx';
@@ -49,6 +51,7 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const top = useTopInset();
   const session = useSession();
+  const notice = useNotice();
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
@@ -107,7 +110,17 @@ export function HomeScreen() {
   return (
     <View style={styles.root}>
       <View style={[styles.top, { paddingTop: top + 10 }]}>
-        <Text style={styles.heading}>{t('mobile.home.title')}</Text>
+        {/* The connection's notice in the title's place, which keeps its size. */}
+        <Pressable onPress={reconnectNow} disabled={notice !== 'lost'} accessible={notice === 'lost'} accessibilityRole={notice === 'lost' ? 'button' : undefined} accessibilityLabel={notice === 'lost' ? `${t('web.phone.reconnecting')} ${t('web.phone.retryNow')}` : undefined} style={styles.headingBox}>
+          <Text style={[styles.heading, notice !== 'none' && { opacity: 0 }]} numberOfLines={1}>
+            {t('mobile.home.title')}
+          </Text>
+          {notice !== 'none' && (
+            <View style={styles.notice}>
+              <NoticeLine size={14} />
+            </View>
+          )}
+        </Pressable>
         <Pressable onPress={() => router.push('/settings')} hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={[`${t('mobile.settings.title')}: ${session?.phone.name ?? ''}`, ...(session?.route ? [t(`computers.route.${session.route.kind}`)] : [])].join(', ')} style={styles.phoneChip}>
           <Smartphone size={13} color={colors.muted} />
           <Text numberOfLines={1} style={styles.phoneChipText}>
@@ -432,7 +445,9 @@ function Row({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  heading: { flex: 1, color: colors.title, fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
+  headingBox: { flex: 1, minWidth: 0 },
+  notice: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, justifyContent: 'center' },
+  heading: { color: colors.title, fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
   search: { flex: 1, minWidth: 0, height: 38, borderRadius: 12, paddingHorizontal: 12, backgroundColor: colors.raised, color: colors.primary, fontSize: 15 },
   orderChip: { maxWidth: 170, height: 38, justifyContent: 'center', borderRadius: 12, paddingHorizontal: 12, backgroundColor: colors.raised },

@@ -1,5 +1,5 @@
 // When the phone says its connection dropped, apart from the component that
-// shows it (ui/ConnectionBar.tsx). A drop that heals within the grace period
+// shows it (ui/ConnectionNotice.tsx). A drop that heals within the grace period
 // is never shown: over a phone's networks they are constant, and everything
 // on screen stays as it was meanwhile. Nor is getting back, unless the drop was.
 export type Notice = 'none' | 'lost' | 'back';
