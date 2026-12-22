@@ -7,12 +7,18 @@
 # Signing: $AGENTBOX_MOBILE_KEYSTORE, default ~/.config/agentbox-mobile/mobile-release.jks (password in mobile-release.pass beside it),
 # generated on first run and kept outside git.
 # Keep it: only an APK signed with the same key installs over an earlier one.
+#
+# Updates over the air (RELEASING.md): the APK takes them from the production channel,
+# signed with the key of updates.crt. For a test build, $AGENTBOX_MOBILE_CHANNEL=preview and
+# $AGENTBOX_MOBILE_UPDATES_CERT=<a throwaway certificate> (app.config.js reads both).
+# $AGENTBOX_MOBILE_ABIS limits the processors built for (x86_64 is enough for an emulator).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
 KEYSTORE="${AGENTBOX_MOBILE_KEYSTORE:-$HOME/.config/agentbox-mobile/mobile-release.jks}"
 PASSFILE="${KEYSTORE%.jks}.pass"
+ABIS="${AGENTBOX_MOBILE_ABIS:-arm64-v8a,x86_64}"
 
 if [ ! -d "$ANDROID_HOME/licenses" ]; then
   sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -57,8 +63,11 @@ allprojects {
   }
 }
 GRADLE
-(cd android && ./gradlew --init-script "$init" assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64)
+(cd android && ./gradlew --init-script "$init" assembleRelease "-PreactNativeArchitectures=$ABIS")
 
 apk="$PWD/android/app/build/outputs/apk/release/app-release.apk"
+# What makes the APK take updates, read back from the APK itself: an APK without it, or with a
+# runtime version that publishing wouldn't compute, could never be updated over the air.
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-apk.mjs "$apk"
 ls -l "$apk"
 echo "$apk"

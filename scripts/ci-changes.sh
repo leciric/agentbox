@@ -20,7 +20,7 @@ out() { echo "$1=$2"; }
 
 # A change to how CI decides, or to how it caches Go, runs everything.
 if has '^(\.github/workflows/ci\.yml|scripts/ci-(changes|go-cache)\.sh)$'; then
-  for k in go desktop mobile connect hub helm vuln windows; do out "$k" true; done
+  for k in go desktop mobile connect updates hub helm vuln windows; do out "$k" true; done
   exit 0
 fi
 
@@ -29,7 +29,7 @@ fi
 # package's own directory is Go whatever it holds (go:embed takes .md, .sh,
 # .tmpl and .txt files, and tests read testdata/). desktop/src/shared/api.ts
 # is Go's too: TestTypeScriptTypesAreUpToDate reads it, as
-not_go='^(desktop/|mobile/|native/|connect/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$|hub/(npm/|scripts/|[^/]+\.md$))'
+not_go='^(desktop/|mobile/|mobile-updates/|native/|connect/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$|hub/(npm/|scripts/|[^/]+\.md$))'
 go_too='^(desktop/src/shared/api\.ts)$'
 go=false
 if grep -qvE "$not_go" "$files" || has "$go_too"; then go=true; fi
@@ -40,14 +40,18 @@ desktop=false
 if grep -vE '(^|/)(AGENTS|CLAUDE)\.md$' "$files" | grep -qE '^(desktop/|internal/machinesweb/static/vnc\.js$|internal/features/features\.json$|mise\.toml$)'; then desktop=true; fi
 
 # The phone app, and what it imports of the desktop's: the API's types and
-# the text's catalogs.
+# the text's catalogs. The tests of its publish script run the update server.
 mobile=false
-if has '^(mobile/|desktop/src/shared/(api\.ts|i18n/)|mise\.toml$)'; then mobile=true; fi
+if has '^(mobile/|mobile-updates/src/|desktop/src/shared/(api\.ts|i18n/)|mise\.toml$)'; then mobile=true; fi
 
 # AgentBox Connect's Worker, and the messages the daemon made that its tests
 # check (internal/connect/testdata).
 connect=false
 if has '^(connect/|internal/connect/testdata/|mise\.toml$)'; then connect=true; fi
+
+# The phone app's update server.
+updates=false
+if has '^(mobile-updates/|mise\.toml$)'; then updates=true; fi
 
 # The hub's npm packages (npx agentbox-hub): its Go, the protocol it imports,
 # its launcher and build script, and the toolchain that builds them. Its Go
@@ -117,6 +121,7 @@ out go "$go"
 out desktop "$desktop"
 out mobile "$mobile"
 out connect "$connect"
+out updates "$updates"
 out hub "$hub"
 out helm "$helm"
 out vuln "$vuln"

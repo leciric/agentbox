@@ -6,12 +6,15 @@
 // says so on the home screen; after two in a row it waits on a screen that
 // shows the error and offers to try again or unpair (app/_layout.tsx). The
 // pairing itself stays: it is how the phone reaches the computer at all.
+// When what crashed is an update over the air, the third launch goes back to
+// the APK's own version instead of waiting (features/updates/leave.ts).
 //
 // The error itself is kept when the app sees it: a fatal JavaScript error
 // (React Native's global handler) or one the root error boundary caught.
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
+import { leaveUpdate, runningUpdate } from '../features/updates/leave.ts';
 import { begin, healthyAfterMs, parseBoot, type BootMode, type BootRecord } from './bootRules.ts';
 
 const key = 'agentbox.boot';
@@ -51,11 +54,19 @@ export const bootState = (): Boot => boot;
 export async function startBoot(): Promise<Boot> {
   try {
     const prev = parseBoot(await store.get(key).catch(() => null));
-    const next = begin(prev);
+    const next = begin(prev, runningUpdate());
     record = next.record;
     boot = { mode: next.mode, crashes: next.crashes, error: next.error };
     await save();
     if (next.mode !== 'normal') await clearSyncCache();
+    if (next.mode === 'leave') {
+      // The version it restarts into is not the one that crashed.
+      record = { starts: 0 };
+      await save();
+      await leaveUpdate();
+      // Still here: it couldn't. The screen that waits for the user, then.
+      boot = { ...boot, mode: 'safe' };
+    }
     watch();
   } catch {
     // keep going
@@ -77,6 +88,14 @@ export function finishBoot(): void {
   finished = true;
   record = { starts: 0 };
   void save();
+}
+
+// finishForRestart is for a restart the app makes itself, into an update: it
+// isn't a crash, however soon after the start it comes.
+export async function finishForRestart(): Promise<void> {
+  finished = true;
+  record = { starts: 0 };
+  await save();
 }
 
 // recordCrash keeps the error that is ending this start, for the next one.

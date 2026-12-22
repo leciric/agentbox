@@ -1,0 +1,14 @@
+// The phone app's update server: mobile-updates.useagentbox.dev.
+// Deploy steps are in mobile-updates/README.md. It has no secrets: it can't sign anything.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentbox-mobile-updates",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "account_id": "921780c2498e69b5713d09caf10566a3",
+  "routes": [{ "pattern": "mobile-updates.useagentbox.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "agentbox-mobile-updates" }]
+}

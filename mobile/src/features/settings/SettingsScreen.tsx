@@ -12,6 +12,7 @@ import { ConnectMachines } from '../pairing/ConnectMachines.tsx';
 import { useT } from '../../lib/i18n.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
+import { UpdateSettings } from '../updates/UpdateSettings.tsx';
 import { PushSettings } from './PushSettings.tsx';
 
 const scopes = ['read', 'chat', 'answer', 'todos', 'merge'] as const;
@@ -44,6 +45,8 @@ export function SettingsScreen() {
         <Text style={styles.small}>{t('mobile.settings.scopesHint')}</Text>
         <Text style={styles.label}>{t('mobile.settings.notifications')}</Text>
         <PushSettings />
+        <Text style={styles.label}>{t('mobile.updates.title')}</Text>
+        <UpdateSettings />
         {session.connect && (
           <Button kind="secondary" label={t('mobile.computers.pair')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void leave()} />
         )}

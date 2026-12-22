@@ -28,6 +28,8 @@ import { aiLabel, choiceName, isRecommended, pickers, runnerChoices, setupText, 
 import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
 import { useDictation } from './useDictation.ts';
+import { useDraft } from '../updates/drafts.ts';
+import { useHold } from '../updates/hold.ts';
 
 // The target each session's composer sends to, by its chat's ref.
 const targets = new Map<string, string>();
@@ -77,7 +79,7 @@ export function Composer({
   const insets = useSafeAreaInsets();
   const session = useSession();
   const queryClient = useQueryClient();
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(chatRef);
   // Ask / Tell / Auto for a message sent while the agent works (the side
   // responder): Ask is answered by AgentBox without interrupting it.
   const [intent, setIntent] = useState<Intent>('auto');
@@ -110,6 +112,8 @@ export function Composer({
     },
   });
   const dictation = useDictation(text, setText);
+  // An update never restarts the app over these; the text itself is kept.
+  useHold(dictation.listening || attaching || images.length > 0);
   const submit = () => {
     if (!sendTo) return send.mutate({ text: text.trim(), images, intent: running ? intent : 'auto' });
     const body = at ? at.text : text.trim();
