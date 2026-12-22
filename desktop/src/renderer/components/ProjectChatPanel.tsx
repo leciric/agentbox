@@ -7,14 +7,14 @@ import { api, sessionOfRef } from '../lib/api';
 import { chatReadyRetry, forgetThread, loadErrorMessage } from '../lib/chat';
 import { t, useT } from '../lib/i18n';
 import { inSession, pendingReveal, requestReveal, useChatOpenAt, useReveal, type Reveal } from '../lib/reveal';
-import { afterClose, awake, chooseSession, markSessionSeen, neighbour, pickSession, sessionColor, showingSession, snoozedOf, sortTabs, useChosenSession, withSession } from '../lib/sessions';
+import { afterClose, awake, chooseSession, keepSession, keptSession, markSessionSeen, neighbour, pickSession, sessionColor, showingSession, snoozedOf, sortTabs, useChosenSession, useKeptSession, withSession } from '../lib/sessions';
 import { jumpTo, moveBefore, rowSessions, tabRow, withGroup } from '../lib/tabGroups';
 import { requestSessionFocus } from '../lib/newTask';
 import { keysHint, sessionJump, sessionKeys, sessionShortcut } from '../lib/shortcuts';
 import { cn, errorMessage } from '../lib/utils';
 import { ChatTab } from './chat/ChatTab';
 import { SessionHeader } from './chat/SessionHeader';
-import { SessionHistory, useClosedSessions } from './chat/SessionHistory';
+import { closedSessionsKey, SessionHistory, useClosedSessions } from './chat/SessionHistory';
 import { SessionTabs } from './chat/SessionTabs';
 import { Button } from './ui/button';
 import { EmptyState } from './ui/card';
@@ -61,7 +61,9 @@ export function useLeadSessions(project: string) {
 export function useCurrentSession(project: string | undefined): T.LeadSession | undefined {
   const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project!), enabled: !!project });
   const chosen = useChosenSession(project ?? '');
-  return project ? pickSession(awake(sessions.data ?? []), chosen) : undefined;
+  const kept = useKeptSession(project ?? '');
+  const open = awake(sessions.data ?? []);
+  return project ? pickSession(kept && !open.some((s) => s.id === kept.id) ? [...open, kept] : open, chosen) : undefined;
 }
 
 // showSession shows a session of a chat, opened or moved to, to write in: its
@@ -69,6 +71,33 @@ export function useCurrentSession(project: string | undefined): T.LeadSession | 
 function showSession(project: string, s: T.LeadSession) {
   chooseSession(project, s.id);
   requestSessionFocus(s.ref);
+}
+
+// useKeptOnScreen keeps another computer's session on screen when its
+// computer goes off (lib/sessions.ts keptSession), until another is chosen or
+// the chat is left. all is the open sessions, history the chat's; forget
+// lets go of it, for a session closed here.
+function useKeptOnScreen(project: string, all: readonly T.LeadSession[], chosen: string | undefined, history: readonly T.LeadSession[] | undefined) {
+  const queryClient = useQueryClient();
+  const last = useRef<T.LeadSession | undefined>(undefined);
+  const open = all.find((s) => s.id === chosen);
+  if (open) last.current = open.computer ? open : undefined;
+  const gone = !open && last.current && last.current.id === chosen ? last.current.id : undefined;
+  // The id whose history has been read again since it left the tabs.
+  const [read, setRead] = useState<string>();
+  useEffect(() => {
+    if (!gone) return setRead(undefined);
+    void queryClient.invalidateQueries({ queryKey: closedSessionsKey(project) }).then(() => setRead(gone));
+  }, [gone, project, queryClient]);
+  const kept = keptSession(last.current, chosen, all, gone && read === gone ? history : undefined);
+  const latest = useRef(kept);
+  latest.current = kept;
+  const key = kept && `${kept.id} ${kept.computer?.online}`;
+  useEffect(() => {
+    keepSession(project, latest.current);
+    return () => keepSession(project, undefined);
+  }, [project, key]);
+  return { kept, forget: (id: string) => void (last.current?.id === id && (last.current = undefined)) };
 }
 
 // The project's chat, driven by its leads: one per session, the one shown
@@ -127,7 +156,9 @@ export function SessionChatPanel({ project, card, children }: { project: string;
   // The chat's tab groups (lib/tabGroups.ts), read again with the sessions.
   const groupsQuery = useQuery({ queryKey: ['leadSessions', project, 'groups'], queryFn: () => api.leadSessionGroups(project), ...chatReadyRetry });
   const groups = groupsQuery.data ?? [];
-  const row = tabRow(awake(all), groups);
+  const closed = useClosedSessions(project);
+  const { kept, forget } = useKeptOnScreen(project, all, chosen, closed.data);
+  const row = tabRow(awake(kept ? [...all, kept] : all), groups);
   // The tabs in the row's order, those folded into a group's menu too.
   const list = rowSessions(row);
   const sleeping = snoozedOf(all);
@@ -138,7 +169,6 @@ export function SessionChatPanel({ project, card, children }: { project: string;
       {content}
     </div>
   );
-  const closed = useClosedSessions(project);
   const [history, setHistory] = useState(false);
   // The closed session the history opens on: one a search found.
   const [historyAt, setHistoryAt] = useState<string>();
@@ -178,24 +208,35 @@ export function SessionChatPanel({ project, card, children }: { project: string;
     mutationFn: (id: string) => api.reopenLeadSession(project, id),
     onSuccess: (s) => {
       refresh();
-      showSession(project, s);
+      shown(s);
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
+  // shown shows a session just reopened, among the tabs at once.
+  const shown = (s: T.LeadSession) => {
+    queryClient.setQueryData<T.LeadSession[]>(['leadSessions', project], (list) => withSession(list ?? [], s));
+    showSession(project, s);
+  };
   // Closing keeps the session, in the history: the tab goes at once, and the
-  // toast offers it back.
+  // toast offers it back. Another computer's is closed on this one only.
   const close = useMutation({
     mutationFn: (id: string) => api.closeLeadSession(project, id),
     onMutate: (id) => {
       const next = afterClose(list, id);
       if (next && id === current?.id) chooseSession(project, next.id);
+      forget(id);
       queryClient.setQueryData<T.LeadSession[]>(['leadSessions', project], (had) => had?.filter((s) => s.id !== id));
+      return { only: list.length === 1 && list[0].id === id };
     },
-    onSuccess: (s) => {
+    onSuccess: (s, _id, context) => {
       // Its chat stopped: read again from the store when it is next shown.
       forgetThread(queryClient, s.ref);
       refresh();
-      toast(t('sessions.closed', { topic: s.topic }), { action: { label: t('sessions.reopen'), onClick: () => reopen.mutate(s.id) } });
+      // One of a computer that is off stays in the history until it is back.
+      const reopenable = !s.computer || s.computer.online;
+      toast(t(s.computer ? 'sessions.closedHere' : 'sessions.closed', { topic: s.topic }), reopenable ? { action: { label: t('sessions.reopen'), onClick: () => reopen.mutate(s.id) } } : undefined);
+      // The only tab was another computer's: carry on with one of this one's.
+      if (s.computer && context?.only) add.mutate(undefined);
     },
     onError: (err) => {
       refresh();
@@ -313,6 +354,14 @@ export function SessionChatPanel({ project, card, children }: { project: string;
     }
   }, [reveal, project, sessions.data]);
 
+  // Another computer's session on screen is the one chosen, so that it is
+  // kept there if its computer goes off; and one chosen that has left the tabs
+  // gives way to the one shown for good, so that it coming back moves nobody.
+  const otherComputer = !!current?.computer || !!chosen?.includes('@');
+  useEffect(() => {
+    if (current && otherComputer && current.id !== chosen) chooseSession(project, current.id);
+  }, [project, current, chosen, otherComputer]);
+
   // What is on screen is seen: now, and whenever it says more.
   const shownId = current?.id;
   const shownLast = current?.last?.at;
@@ -358,7 +407,7 @@ export function SessionChatPanel({ project, card, children }: { project: string;
           open(current?.id);
           return;
         case 'close':
-          if (current && !current.computer) close(current.id);
+          if (current) close(current.id);
           return;
         case 'next':
         case 'previous': {
@@ -387,7 +436,7 @@ export function SessionChatPanel({ project, card, children }: { project: string;
         }}
         onReopened={(s) => {
           setHistory(false);
-          showSession(project, s);
+          shown(s);
         }}
         onContinued={opened}
       />,

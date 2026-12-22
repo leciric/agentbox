@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +24,9 @@ import (
 // TestDemoSyncedLeadChat runs two synced computers, Desk and Laptop, until
 // $AGENTBOX_DEMO/stop exists, with their sockets at $AGENTBOX_DEMO/desk.sock
 // and laptop.sock: the desktop app is started on each (AGENTBOX_SOCKET) to
-// show one's lead chat on the other. Skipped unless AGENTBOX_DEMO is set.
+// show one's lead chat on the other. While $AGENTBOX_DEMO/off exists, Desk
+// can't reach Laptop, and takes it for off after a few seconds. Skipped unless
+// AGENTBOX_DEMO is set.
 func TestDemoSyncedLeadChat(t *testing.T) {
 	dir := os.Getenv("AGENTBOX_DEMO")
 	if dir == "" {
@@ -54,7 +59,11 @@ func TestDemoSyncedLeadChat(t *testing.T) {
 				kind = "assistant"
 			}
 			id := lead.Name + "-" + string(rune('a'+i))
-			data, _ := json.Marshal(api.ChatItem{ID: id, Turn: lead.Name + "-a", Kind: kind, Text: text})
+			item := api.ChatItem{ID: id, Turn: lead.Name + "-a", Kind: kind, Text: text}
+			if kind == "user" { // its turn over, or the chat shows it at work
+				item.Result = &api.ChatTurnResult{State: "completed", EndedAt: time.Now()}
+			}
+			data, _ := json.Marshal(item)
 			rows = append(rows, state.ChatItem{ID: id, Position: int64(i + 1), Data: data})
 		}
 		if err := d.srv.store.SaveChatItems(ctx, "hello-stack", lead.Name, rows); err != nil {
@@ -79,9 +88,33 @@ func TestDemoSyncedLeadChat(t *testing.T) {
 		}
 	}
 	t.Logf("desk at %s, laptop at %s", filepath.Join(dir, "desk.sock"), filepath.Join(dir, "laptop.sock"))
+	a.srv.reach.mu.Lock()
+	a.srv.reach.grace = 3 * time.Second
+	a.srv.reach.mu.Unlock()
+	var online *http.Client // Desk's way to Laptop, while it is cut
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
 			return
+		}
+		_, err := os.Stat(filepath.Join(dir, "off"))
+		if off := err == nil; off != (online != nil) {
+			a.srv.connect.mu.Lock()
+			if off {
+				online, a.srv.connect.http = a.srv.connect.http, &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("connection refused")
+				}}}
+			} else {
+				a.srv.connect.http, online = online, nil
+			}
+			a.srv.connect.mu.Unlock()
+			if off {
+				a.srv.stopMountRelays()
+				a.srv.mountReached(laptopID, false)
+				a.srv.publishMountChange("hello-stack", laptopID)
+			} else {
+				a.srv.mountReached(laptopID, true)
+				a.srv.publishMountChange("hello-stack", laptopID)
+			}
 		}
 		c.round()
 		time.Sleep(2 * time.Second)

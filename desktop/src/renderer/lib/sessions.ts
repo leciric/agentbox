@@ -136,6 +136,40 @@ export function afterClose(sessions: readonly T.LeadSession[], id: string): T.Le
   return rest[Math.min(Math.max(i, 0), rest.length - 1)];
 }
 
+// keptSession is the session to keep on screen though the open ones no longer
+// have it: last, the one shown, when it is another computer's (its tabs have
+// none while that computer is off) and still the one chosen. history is the
+// chat's, read since it left the tabs, and says why it did: kept when it is
+// there as that of a computer that is off, not when it was closed, here or
+// there. While history isn't read yet (undefined), it is kept as it was.
+export function keptSession(
+  last: T.LeadSession | undefined,
+  chosen: string | undefined,
+  open: readonly T.LeadSession[],
+  history: readonly T.LeadSession[] | undefined,
+): T.LeadSession | undefined {
+  if (!last?.computer || last.id !== chosen || open.some((s) => s.id === last.id)) return undefined;
+  if (!history) return last;
+  const past = history.find((s) => s.id === last.id);
+  if (!past?.computer || past.closedAt || past.computer.online) return undefined;
+  return { ...last, computer: past.computer, chat: past.chat, status: past.status, needsYou: 0, unread: false };
+}
+
+// The session keptSession keeps, by project, for what else follows the one on
+// screen (ProjectChatPanel useCurrentSession). The tabs' chat sets it, and
+// takes it away once left.
+let kept: Record<string, T.LeadSession | undefined> = {};
+
+export function keepSession(project: string, s: T.LeadSession | undefined): void {
+  if (kept[project] === s) return;
+  kept = { ...kept, [project]: s };
+  notify();
+}
+
+export function useKeptSession(project: string): T.LeadSession | undefined {
+  return useSyncExternalStore(subscribe, () => kept[project]);
+}
+
 // SESSION_COLORS are the colours a session can have (state.SessionColors),
 // each with a [data-session-color] rule in styles.css.
 export const SESSION_COLORS = ['rose', 'sky', 'mint', 'lilac', 'peach'] as const;
@@ -277,6 +311,7 @@ export const isSessionShown = (project: string, session: string): boolean => sho
 export function resetSessionsForTest(s: Store): void {
   current = readMap(currentKey, s);
   seenHere = {};
+  kept = {};
   notify();
 }
 

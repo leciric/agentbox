@@ -184,9 +184,10 @@ export function SessionTabs({
     const color = sessionColor(sessions, s);
     const iconOnly = tight >= 1 && !!s.pinned;
     // A session mounted from another Connect computer (T.LeadSession.computer)
-    // is that computer's to close, rename, pin and group: here it is only
-    // read and written in.
+    // is that computer's to rename, pin and group: here it is only read,
+    // written in and closed, which hides it on this computer alone.
     const mounted = !!s.computer;
+    const closeLabel = mounted ? t('sessions.closeHere') : t('sessions.close');
     if (renaming === s.id && !mounted) {
       return (
         <TopicInput
@@ -237,21 +238,20 @@ export function SessionTabs({
                 if (e.button === 1) e.preventDefault();
               }}
               onAuxClick={(e) => {
-                if (e.button !== 1 || mounted) return;
+                if (e.button !== 1) return;
                 e.preventDefault();
                 onClose(s.id);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') onChoose(s.id);
-                if (mounted) return;
-                if (e.key === 'F2') setRenaming(s.id);
+                if (e.key === 'F2' && !mounted) setRenaming(s.id);
                 if (e.key === 'Delete') onClose(s.id);
               }}
               className={cn(
                 'flex h-7 max-w-56 shrink-0 cursor-pointer select-none items-center gap-1.5 text-ui transition-colors',
                 !opts.joined && 'mb-1.5',
                 opts.joined ? 'rounded-r-md border-l border-line-faint' : 'rounded-md',
-                iconOnly ? 'w-8 justify-center px-0' : mounted ? 'px-2.5' : 'pl-2.5 pr-7',
+                iconOnly ? 'w-8 justify-center px-0' : 'pl-2.5 pr-7',
                 color && (on ? 'session-line' : 'session-line-quiet'),
                 on ? 'bg-surface-strong text-primary' : 'text-muted hover:bg-surface hover:text-secondary',
                 dragging?.kind === 'tab' && dragging.id === s.id && 'cursor-grabbing opacity-50',
@@ -268,8 +268,8 @@ export function SessionTabs({
               {!iconOnly && s.computer && <OnComputerBadge computer={s.computer} className="max-w-24" />}
             </div>
           </ContextMenuTrigger>
-          {!iconOnly && !mounted && (
-            <Tip label={on ? `${t('sessions.close')} · ${keysHint(sessionKeys.close)}` : t('sessions.close')}>
+          {!iconOnly && (
+            <Tip label={on ? `${closeLabel} · ${keysHint(sessionKeys.close)}` : closeLabel}>
               <button
                 type="button"
                 aria-label={t('sessions.closeNamed', { topic: s.topic })}
@@ -297,46 +297,48 @@ export function SessionTabs({
             </Tip>
           )}
         </div>
-        {!mounted && (
         <ContextMenuContent>
-          <ContextMenuItem icon={s.pinned ? PinOff : Pin} onSelect={() => onPin(s.id, !s.pinned)} data-session-pin={s.id}>
-            {s.pinned ? t('sessions.unpin') : t('sessions.pin')}
-          </ContextMenuItem>
-          <ContextMenuItem icon={Pencil} onSelect={() => setRenaming(s.id)} hint="F2">
-            {t('sessions.rename')}
-          </ContextMenuItem>
-          {!s.pinned && onGroup && (
+          {!mounted && (
             <>
-              <ContextMenuSeparator />
-              <ContextMenuMore label={t('sessions.group.moveTo')} icon={Layers}>
-                {groups
-                  .filter((g) => g.id !== s.group)
-                  .map((g) => (
-                    <ContextMenuItem key={g.id} onSelect={() => onGroup(s.id, g.id)} data-session-move-to={g.id}>
-                      <span className="flex items-center gap-2.5">
-                        <GroupDot color={g.color} />
-                        <span className="truncate">{g.name || t('sessions.group.unnamed')}</span>
-                      </span>
-                    </ContextMenuItem>
-                  ))}
-                {groups.some((g) => g.id !== s.group) && <ContextMenuSeparator />}
-                <ContextMenuItem icon={FolderPlus} onSelect={() => void onNewGroup?.([s.id]).then((g) => g && setMenu({ group: g.id, editing: true }))} data-session-new-group={s.id}>
-                  {t('sessions.group.new')}
-                </ContextMenuItem>
-              </ContextMenuMore>
-              {s.group && (
-                <ContextMenuItem icon={LogOut} onSelect={() => onGroup(s.id, '')} data-session-ungroup={s.id}>
-                  {t('sessions.group.remove')}
-                </ContextMenuItem>
-              )}
+            <ContextMenuItem icon={s.pinned ? PinOff : Pin} onSelect={() => onPin(s.id, !s.pinned)} data-session-pin={s.id}>
+              {s.pinned ? t('sessions.unpin') : t('sessions.pin')}
+            </ContextMenuItem>
+            <ContextMenuItem icon={Pencil} onSelect={() => setRenaming(s.id)} hint="F2">
+              {t('sessions.rename')}
+            </ContextMenuItem>
+            {!s.pinned && onGroup && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuMore label={t('sessions.group.moveTo')} icon={Layers}>
+                  {groups
+                    .filter((g) => g.id !== s.group)
+                    .map((g) => (
+                      <ContextMenuItem key={g.id} onSelect={() => onGroup(s.id, g.id)} data-session-move-to={g.id}>
+                        <span className="flex items-center gap-2.5">
+                          <GroupDot color={g.color} />
+                          <span className="truncate">{g.name || t('sessions.group.unnamed')}</span>
+                        </span>
+                      </ContextMenuItem>
+                    ))}
+                  {groups.some((g) => g.id !== s.group) && <ContextMenuSeparator />}
+                  <ContextMenuItem icon={FolderPlus} onSelect={() => void onNewGroup?.([s.id]).then((g) => g && setMenu({ group: g.id, editing: true }))} data-session-new-group={s.id}>
+                    {t('sessions.group.new')}
+                  </ContextMenuItem>
+                </ContextMenuMore>
+                {s.group && (
+                  <ContextMenuItem icon={LogOut} onSelect={() => onGroup(s.id, '')} data-session-ungroup={s.id}>
+                    {t('sessions.group.remove')}
+                  </ContextMenuItem>
+                )}
+              </>
+            )}
+            <ContextMenuSeparator />
             </>
           )}
-          <ContextMenuSeparator />
           <ContextMenuItem icon={X} onSelect={() => onClose(s.id)}>
-            {t('sessions.close')}
+            {closeLabel}
           </ContextMenuItem>
         </ContextMenuContent>
-        )}
       </ContextMenu>
     );
   };

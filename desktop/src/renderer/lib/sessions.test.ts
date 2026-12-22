@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { afterClose, awake, byActivity, isSnoozed, snoozeChoices, snoozedOf, isUnread, isWorking, moveTab, needsYouCount, neighbour, openSession, pickSession, SESSION_COLORS, sessionAlerts, sessionColor, sessionStatus, sortTabs, topicFrom, withSession } from './sessions.ts';
+import { afterClose, awake, byActivity, isSnoozed, keptSession, snoozeChoices, snoozedOf, isUnread, isWorking, moveTab, needsYouCount, neighbour, openSession, pickSession, SESSION_COLORS, sessionAlerts, sessionColor, sessionStatus, sortTabs, topicFrom, withSession } from './sessions.ts';
 
 const session = (id: string, activeAt: string, over: Partial<T.LeadSession> = {}): T.LeadSession => ({
   project: 'web',
@@ -207,4 +207,26 @@ test('a dragged tab drops in the gap it is over, on its side of the pinned ones'
   assert.deepEqual(ids(moveTab([pa, b, c], 'a', 3)), ['a', 'b', 'c'], 'a pinned tab stays before the others');
   assert.deepEqual(ids(moveTab([pa, b, c], 'c', 0)), ['a', 'c', 'b'], 'nor does another go before it');
   assert.deepEqual(ids(sortTabs([a, { ...b, pinned: true }, c, { ...d, pinned: true }])), ['b', 'd', 'a', 'c']);
+});
+
+test('keptSession keeps the session on screen while its computer is off', () => {
+  const on = { id: 'k3j2', name: 'desk', online: true };
+  const off = { ...on, online: false };
+  const theirs = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: on, unread: true });
+  const past = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: off });
+  const open = [main];
+  const kept = keptSession(theirs, theirs.id, open, [past]);
+  assert.equal(kept?.id, theirs.id);
+  assert.equal(kept?.computer?.online, false);
+  assert.equal(kept?.unread, false);
+  // Until the history says why it left the tabs, it stays as it was.
+  assert.equal(keptSession(theirs, theirs.id, open, undefined), theirs);
+  // Closed here, or closed on its own computer: it goes.
+  assert.equal(keptSession(theirs, theirs.id, open, [{ ...past, closedAt: '2026-10-28T11:00:00Z' }]), undefined);
+  assert.equal(keptSession(theirs, theirs.id, open, []), undefined);
+  // Back online, the open list has it again; left for another, it is let go.
+  assert.equal(keptSession(theirs, theirs.id, [main, theirs], [past]), undefined);
+  assert.equal(keptSession(theirs, main.id, open, [past]), undefined);
+  // A session of this computer is never kept.
+  assert.equal(keptSession(main, main.id, [], [{ ...main, closedAt: '2026-10-28T11:00:00Z' }]), undefined);
 });
