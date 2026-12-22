@@ -180,6 +180,22 @@ func TestRoomFor(t *testing.T) {
 	}
 }
 
+// Cloud Hypervisor refuses a disk with more queues than the VM boots with
+// vCPUs, and a queue size that isn't a power of two.
+func TestPoolQueues(t *testing.T) {
+	for cpus, want := range map[int]string{
+		0: "num_queues=1,queue_size=128", 1: "num_queues=1,queue_size=128",
+		2: "num_queues=2,queue_size=64", 3: "num_queues=2,queue_size=64",
+		4: "num_queues=4,queue_size=32", 10: "num_queues=4,queue_size=32",
+	} {
+		c := Config{Name: "agentbox", CPUs: cpus, MemoryMin: 4 * GiB, MemoryCap: 8 * GiB}
+		args := strings.Join(chArgs(c, testLayout(t), roomFor(c, 16, 32*GiB), false), " ")
+		if s := "serial=agentbox-pool," + want + " "; !strings.Contains(args, s) {
+			t.Errorf("%d CPUs: no %q in\n%s", cpus, s, args)
+		}
+	}
+}
+
 func TestCHArgs(t *testing.T) {
 	l := testLayout(t)
 	c := Config{Name: "agentbox", CPUs: 4, MemoryMin: 4 * GiB, MemoryCap: 12*GiB + 100, Home: "/home/lint"}
@@ -190,7 +206,7 @@ func TestCHArgs(t *testing.T) {
 		"--cpus boot=4,max=16",
 		"--memory size=4294967296,shared=on,thp=on,hotplug_method=virtio-mem,hotplug_size=30064771072",
 		"--balloon size=0,free_page_reporting=on",
-		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool ",
+		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool,num_queues=4,queue_size=32 ",
 		"vhost_mode=client,mac=" + macAddress("agentbox"),
 		"--fs tag=home,socket=" + l.FSSocket(),
 		"--vsock cid=3,socket=" + l.VsockSocket(),
@@ -209,7 +225,7 @@ func TestCHArgs(t *testing.T) {
 	for _, want := range []string{
 		"--rate-limit-group id=disks,bw_size=67108864,bw_refill_time=1000",
 		"path=" + l.RootDisk() + ",image_type=raw,rate_limit_group=disks",
-		"serial=agentbox-pool,rate_limit_group=disks",
+		"serial=agentbox-pool,num_queues=4,queue_size=32,rate_limit_group=disks",
 		"path=" + l.Seed() + ",image_type=raw,readonly=on",
 	} {
 		if !strings.Contains(args, want) {
