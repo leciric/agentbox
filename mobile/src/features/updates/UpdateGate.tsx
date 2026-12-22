@@ -35,8 +35,8 @@ export function UpdateGate() {
 
 const shownFor = 20_000;
 // Below a screen's header and the field some have right under it (the search
-// of projects, a new to-do).
-const belowFields = 122;
+// of projects, a new to-do), with room for a title on two lines.
+const belowFields = 150;
 
 function useKeyboard(): boolean {
   const [up, setUp] = useState(() => Keyboard.isVisible());
