@@ -57,7 +57,7 @@ func anthropic(input, output, cacheRead float64) Price {
 }
 
 // table is every model with a price, by the name its tool reports.
-// Checked 26 October 2026.
+// Checked 26 October 2026, and Anthropic's again 22 December 2026.
 var table = map[string]Price{
 	// Anthropic.
 	"claude-fable-5-1":  anthropic(10, 50, 0.25),
@@ -74,7 +74,8 @@ var table = map[string]Price{
 	"claude-opus-4-5":   anthropic(5, 25, 0.50),
 	"claude-opus-4-1":   anthropic(15, 75, 1.50),
 	"claude-opus-4":     anthropic(15, 75, 1.50),
-	"claude-sonnet-5-5": anthropic(2, 10, 0.20),
+	"claude-sonnet-5-6": anthropic(2, 10, 0.10),
+	"claude-sonnet-5-5": anthropic(2, 10, 0.10),
 	"claude-sonnet-5":   anthropic(2, 10, 0.20),
 	"claude-sonnet-4-6": anthropic(3, 15, 0.30),
 	"claude-sonnet-4-5": anthropic(3, 15, 0.30),
