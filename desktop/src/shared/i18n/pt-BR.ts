@@ -5954,7 +5954,7 @@ export const ptBR: Messages = {
   'mobile.updates.openStore': 'Abrir a App Store',
   'mobile.updates.step.download': '1. Baixe a atualização no navegador. Se ele avisar sobre o arquivo, toque em “Fazer download mesmo assim”.',
   'mobile.updates.step.allow': '2. Se o Android disser que não pode instalar apps desconhecidos pelo navegador, toque em Configurações, ative “Permitir desta fonte” e volte.',
-  'mobile.updates.step.install': '3. Abra o arquivo baixado e toque em Atualizar.',
+  'mobile.updates.step.install': '3. Abra o agentbox.apk nos Downloads do navegador e toque em Atualizar.',
   'mobile.updates.keeps': 'O pareamento continua: a nova versão abre de onde esta parou.',
   'mobile.updates.problem.policy': 'Não deu para ler o que esta versão precisa. O AgentBox funciona como antes.',
   'mobile.updates.problem.check': 'Não deu para procurar atualizações.',
