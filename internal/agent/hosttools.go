@@ -213,7 +213,22 @@ func claudeVersionOf(ctx context.Context, path string) string {
 // pass tools.txt's check, `claude --version` naming that version, or claude
 // goes back to the release it linked to before and the new one is deleted:
 // the chats keep the one that works.
+//
+// One install at a time per tools directory, so chats starting together can't
+// run two: the installer downloads to a path named after the version and runs
+// it from there, and a second one would write over that running binary.
 func (m *Manager) installClaude(ctx context.Context, version string) (string, error) {
+	unlock, err := lockLead(ctx, m.claudePath())
+	if err != nil {
+		return "", fmt.Errorf("waiting for another install of Claude Code: %w", err)
+	}
+	defer unlock()
+	// Whoever held the lock may have installed this version meanwhile.
+	if real, _ := m.ownClaude(); real != "" {
+		if path := filepath.Join(filepath.Dir(real), version); usable(path) && binaryProblem(path) == nil {
+			return path, nil
+		}
+	}
 	if err := os.MkdirAll(m.toolsHome(), 0o700); err != nil {
 		return "", err
 	}
