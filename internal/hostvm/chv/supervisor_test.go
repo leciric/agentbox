@@ -21,7 +21,7 @@ import (
 )
 
 func testSupervisor(t *testing.T, ch *fakeCH) *supervisor {
-	l := testLayout(t)
+	l := NewLayout(shortPaths(t), "agentbox")
 	if err := os.MkdirAll(l.Dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -451,21 +451,30 @@ func TestStatusFromASupervisorBeforeDiskResize(t *testing.T) {
 	}
 }
 
-// shortPaths is testPaths in a directory the VM's socket fits under: a unix
-// socket's path can't be longer than 104 bytes on macOS, whose TMPDIR
-// (/var/folders/…) with a test's name and data/run/vm.sock is longer than
-// that. A short directory in /tmp stands in when t.TempDir is too long.
+// shortPaths is testPaths in a directory the VM's sockets fit under: its own,
+// and the longer one of its vsock.
 func shortPaths(t *testing.T) paths.Paths {
 	t.Helper()
-	dir := t.TempDir()
-	if len(dir)+len("/data/run/vm.sock") >= 100 {
-		var err error
-		if dir, err = os.MkdirTemp("/tmp", "ab"); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	}
+	dir := shortDir(t, "data/vm/agentbox/run/vsock.sock")
 	return paths.Paths{Config: filepath.Join(dir, "config"), Data: filepath.Join(dir, "data")}
+}
+
+// shortDir is t.TempDir, or a short directory in /tmp when socket, a path
+// under it, would be too long: a unix socket's can't be longer than 104 bytes
+// on macOS, whose TMPDIR (/var/folders/…) with a test's name can take most of
+// them.
+func shortDir(t *testing.T, socket string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if len(filepath.Join(dir, socket)) < 100 {
+		return dir
+	}
+	dir, err := os.MkdirTemp("/tmp", "ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 // An agent is idle with its chat ready, waiting, off or failed, or its

@@ -26,7 +26,7 @@ type fakeCH struct {
 
 func (f *fakeCH) serve(t *testing.T) string {
 	t.Helper()
-	socket := filepath.Join(t.TempDir(), "ch.sock")
+	socket := filepath.Join(shortDir(t, "ch.sock"), "ch.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
