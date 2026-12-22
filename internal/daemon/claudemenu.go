@@ -42,9 +42,20 @@ func (s *Server) watchClaudeMenu(ctx context.Context) {
 // it aren't the ones it was last read with. It costs a file read when they
 // are. A failure keeps the menu there was, and the next check, an hour later,
 // tries again.
+//
+// One read runs at a time. Asked for meanwhile, it returns at once, and the
+// read that runs looks again as it ends, since the versions may have moved.
 func (s *Server) refreshClaudeMenu(ctx context.Context) {
-	s.claudeMenuMu.Lock()
-	defer s.claudeMenuMu.Unlock()
+	if s.claudeMenuAsked.Add(1) > 1 {
+		return
+	}
+	for asked := int32(1); asked > 0; {
+		s.refreshClaudeMenuOnce(ctx)
+		asked = s.claudeMenuAsked.Add(-asked)
+	}
+}
+
+func (s *Server) refreshClaudeMenuOnce(ctx context.Context) {
 	version := s.claudeMenuVersion(ctx)
 	if version == "" {
 		return
@@ -53,32 +64,49 @@ func (s *Server) refreshClaudeMenu(ctx context.Context) {
 	if err != nil || was == version {
 		return
 	}
-	if err := s.readClaudeMenu(ctx, version); err != nil {
+	// No lock is held here: Claude Code may take minutes to answer, and the
+	// user answers notices meanwhile.
+	choices, err := s.claudeModels(ctx)
+	if err == nil {
+		err = s.storeClaudeMenu(ctx, version, choices)
+	}
+	if err != nil {
 		s.logf("reading the model menu of Claude Code %s: %v; the menus keep the models they have", version, err)
 	}
 }
 
-// readClaudeMenu is refreshClaudeMenu's work. Caller holds claudeMenuMu.
-func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
-	raw, err := s.store.Setting(ctx, state.SettingClaudeModelChoices)
-	if err != nil {
-		return err
-	}
-	menu, err := s.store.ClaudeMenu(ctx)
-	if err != nil {
-		return err
-	}
-	seen, err := s.seenClaudeModels(ctx)
-	if err != nil {
-		return err
-	}
-	choices, err := s.claudeModels(ctx)
-	if err != nil {
-		return err
-	}
+// storeClaudeMenu stores the menu read with version, and the notices of what
+// is new on it. Everything it goes by is read here, once Claude Code has
+// answered, so a notice dismissed while it did stays dismissed.
+func (s *Server) storeClaudeMenu(ctx context.Context, version string, choices []api.ChatOptionChoice) error {
 	encoded, err := json.Marshal(choices)
 	if err != nil {
 		return err
+	}
+	fresh, err := s.storeClaudeNotices(ctx, version, choices, string(encoded))
+	if err != nil {
+		return err
+	}
+	s.logf("read the model menu of Claude Code %s: %d models, %d new", version, len(choices), fresh)
+	// Told even when the stored menu was this one already: a chat may have
+	// stored it while Claude Code answered, and the other chats not know. It is
+	// once per version.
+	s.claudeMenuChanged(ctx, false)
+	return nil
+}
+
+// storeClaudeNotices is storeClaudeMenu's part under claudeNoticeMu. It says
+// how many of the menu's models are new.
+func (s *Server) storeClaudeNotices(ctx context.Context, version string, choices []api.ChatOptionChoice, encoded string) (news int, err error) {
+	s.claudeNoticeMu.Lock()
+	defer s.claudeNoticeMu.Unlock()
+	menu, err := s.store.ClaudeMenu(ctx)
+	if err != nil {
+		return 0, err
+	}
+	seen, err := s.seenClaudeModels(ctx)
+	if err != nil {
+		return 0, err
 	}
 	fresh := []state.AddedClaudeModel{}
 	if len(seen) > 0 {
@@ -87,14 +115,14 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 	}
 	// Stored together, so a model is never marked as seen without its notice.
 	store := map[string]string{
-		state.SettingClaudeModelChoices: string(encoded),
+		state.SettingClaudeModelChoices: encoded,
 		state.SettingClaudeModelsSeen:   state.EncodeClaudeModels(append(seen, state.NewClaudeModels(seen, choices)...)),
 		state.SettingClaudeMenuVersion:  version,
 	}
 	if len(fresh) > 0 {
 		pending, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsNew)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		// "opus" again, another model on: the notice about the last one is stale.
 		pending = slices.DeleteFunc(pending, func(p state.AddedClaudeModel) bool {
@@ -102,16 +130,7 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 		})
 		store[state.SettingClaudeModelsNew] = state.EncodeClaudeModels(append(pending, fresh...))
 	}
-	if err := s.store.SetSettings(ctx, store); err != nil {
-		return err
-	}
-	s.logf("read the model menu of Claude Code %s: %d models, %d new", version, len(choices), len(fresh))
-	if string(encoded) != raw {
-		s.claudeMenuChanged(ctx, false)
-	} else if len(fresh) > 0 {
-		s.events.publish(api.EventSettings, struct{}{})
-	}
-	return nil
+	return len(fresh), s.store.SetSettings(ctx, store)
 }
 
 // seenClaudeModels are the models the user's menus have had. Until the daemon
@@ -147,10 +166,7 @@ func (s *Server) claudeMenuChanged(ctx context.Context, edited bool) {
 // removed, hidden or shown, or a notice answered.
 func (s *Server) updateClaudeModels(ctx context.Context, req api.UpdateSettingsRequest) error {
 	if req.DismissNewClaudeModel != nil {
-		s.claudeMenuMu.Lock()
-		err := s.dismissNewClaudeModel(ctx, *req.DismissNewClaudeModel)
-		s.claudeMenuMu.Unlock()
-		if err != nil {
+		if err := s.dismissNewClaudeModel(ctx, *req.DismissNewClaudeModel); err != nil {
 			return err
 		}
 		s.events.publish(api.EventSettings, struct{}{})
@@ -158,8 +174,7 @@ func (s *Server) updateClaudeModels(ctx context.Context, req api.UpdateSettingsR
 	if req.AddClaudeModel == nil && req.RemoveClaudeModel == nil && req.HideClaudeModel == nil && req.ShowClaudeModel == nil {
 		return nil
 	}
-	// One change at a time, since each reads the list and writes it back. The
-	// lock isn't the refresh's: that one is held while Claude Code answers.
+	// One change at a time, since each reads the list and writes it back.
 	s.claudeEditMu.Lock()
 	defer s.claudeEditMu.Unlock()
 	menu, err := s.store.ClaudeMenu(ctx)
@@ -196,6 +211,8 @@ func (s *Server) updateClaudeModels(ctx context.Context, req api.UpdateSettingsR
 // not its value, since a newer model may have taken the alias over by the time
 // the answer to the last one's notice arrives.
 func (s *Server) dismissNewClaudeModel(ctx context.Context, name string) error {
+	s.claudeNoticeMu.Lock()
+	defer s.claudeNoticeMu.Unlock()
 	pending, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsNew)
 	if err != nil {
 		return err

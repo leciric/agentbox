@@ -225,12 +225,13 @@ type Server struct {
 	// need no Claude Code (claudemenu.go).
 	claudeModels      func(ctx context.Context) ([]api.ChatOptionChoice, error)
 	claudeMenuVersion func(ctx context.Context) string
-	claudeMenuMu      sync.Mutex // one read of the menu at a time, and its notices
-	claudeEditMu      sync.Mutex // one change to the added and hidden models at a time
-	stop        context.CancelFunc
-	incus       *incusWatch   // whether Incus answers, and what to do when it doesn't
-	disk        *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
-	icons       *projectIcons // projects' icons, looked for in their repositories (projecticons.go)
+	claudeMenuAsked   atomic.Int32 // refreshes asked for since the one running began, itself included
+	claudeNoticeMu    sync.Mutex   // the models seen and announced: held for the store alone, never while Claude Code answers
+	claudeEditMu      sync.Mutex   // one change to the added and hidden models at a time
+	stop              context.CancelFunc
+	incus             *incusWatch   // whether Incus answers, and what to do when it doesn't
+	disk              *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
+	icons             *projectIcons // projects' icons, looked for in their repositories (projecticons.go)
 
 	// customization is the user's changes to the app's look (customization.go).
 	customization *customize.Store

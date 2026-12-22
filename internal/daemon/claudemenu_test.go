@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/image"
@@ -25,6 +26,8 @@ type fakeClaudeMenu struct {
 	menu    []api.ChatOptionChoice
 	err     error
 	reads   int
+	// hold, when set, is given each read, which waits until it is closed.
+	hold chan chan struct{}
 }
 
 func (f *fakeClaudeMenu) set(version string, err error, menu ...api.ChatOptionChoice) {
@@ -47,9 +50,29 @@ func (f *fakeClaudeMenu) install(s *Server) {
 	}
 	s.claudeModels = func(context.Context) ([]api.ChatOptionChoice, error) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
 		f.reads++
-		return f.menu, f.err
+		menu, err, hold := f.menu, f.err, f.hold
+		f.hold = nil
+		f.mu.Unlock()
+		if hold != nil {
+			answer := make(chan struct{})
+			hold <- answer
+			<-answer
+		}
+		return menu, err
+	}
+}
+
+// refreshMenu is refreshClaudeMenu, done when it returns: the daemon's own
+// loop may be at it already, and then does this one too.
+func refreshMenu(t *testing.T, d testDaemon) {
+	t.Helper()
+	d.srv.refreshClaudeMenu(context.Background())
+	for deadline := time.Now().Add(10 * time.Second); d.srv.claudeMenuAsked.Load() > 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh never ended")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -88,7 +111,6 @@ func choiceNames(choices []api.ChatOptionChoice) (out []string) {
 // are new: by name, since "opus" keeps its value when it moves to a new Opus.
 func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	claude := &fakeClaudeMenu{}
 	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: claude.install})
 	rememberMenu(t, d, choice("default", "Default"), choice("opus", "Opus 5.5"), choice("haiku", "Haiku 5.5"))
@@ -97,7 +119,7 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 	// the daemon has read it: the first read below makes the record of what
 	// was there, so that costs no notice later.
 	claude.set("2.1.353 0.118.0", nil, choice("default", "Default"), choice("opus", "Opus 5.5"), choice("haiku", "Haiku 5.5"))
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	if out := mustPatch(t, d, `{}`); len(out.NewClaudeModels) != 0 {
 		t.Fatalf("the menu there already was announced: %+v", out.NewClaudeModels)
 	}
@@ -106,7 +128,7 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 	claude.set("2.1.354 0.119.0", nil, updated...)
 	events, stop := d.srv.events.subscribe()
 	defer stop()
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 
 	out := mustPatch(t, d, `{}`)
 	if got := choiceNames(out.ClaudeModelChoices); !slices.Contains(got, "Opus 5.6") || slices.Contains(got, "Opus 5.5") {
@@ -130,7 +152,7 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 
 	// The same versions are read once.
 	reads := claude.count()
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	if claude.count() != reads {
 		t.Error("the menu was read again though nothing moved")
 	}
@@ -153,9 +175,9 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 
 	// Each is announced once, even when it goes and comes back.
 	claude.set("2.1.355 0.119.0", nil, choice("default", "Default"), choice("opus", "Opus 5.5"))
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	claude.set("2.1.356 0.119.0", nil, updated...)
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	if out = mustPatch(t, d, `{}`); len(out.NewClaudeModels) != 0 {
 		t.Errorf("announced again: %+v", out.NewClaudeModels)
 	}
@@ -165,7 +187,6 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 // remembered; a new installation, which has none, is told of nothing.
 func TestTheFirstMenuRead(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	for _, c := range []struct {
 		name       string
 		remembered []api.ChatOptionChoice
@@ -182,7 +203,7 @@ func TestTheFirstMenuRead(t *testing.T) {
 				rememberMenu(t, d, c.remembered...)
 			}
 			claude.set("1", nil, choice("default", "Default"), choice("opus", "Opus 5.6"))
-			d.srv.refreshClaudeMenu(ctx)
+			refreshMenu(t, d)
 			if out := mustPatch(t, d, `{}`); len(out.NewClaudeModels) != c.want || !out.ClaudeMenuKnown {
 				t.Errorf("announced %+v, want %d", out.NewClaudeModels, c.want)
 			}
@@ -193,20 +214,117 @@ func TestTheFirstMenuRead(t *testing.T) {
 // A menu that can't be read leaves the one there was, and is tried again.
 func TestAFailedMenuReadKeepsTheMenu(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	claude := &fakeClaudeMenu{}
 	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: claude.install})
 	rememberMenu(t, d, choice("default", "Default"), choice("opus", "Opus 5.5"))
 	claude.set("2", errors.New("the adapter said no"))
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	out := mustPatch(t, d, `{}`)
 	if got := choiceNames(out.ClaudeModelChoices); !slices.Contains(got, "Opus 5.5") || len(out.NewClaudeModels) != 0 {
 		t.Errorf("after a failed read: %v, announced %+v", got, out.NewClaudeModels)
 	}
 	claude.set("2", nil, choice("default", "Default"), choice("opus", "Opus 5.6"))
-	d.srv.refreshClaudeMenu(ctx)
+	refreshMenu(t, d)
 	if out = mustPatch(t, d, `{}`); len(out.NewClaudeModels) != 1 {
 		t.Errorf("the next read announced %+v, want Opus 5.6", out.NewClaudeModels)
+	}
+}
+
+// While Claude Code takes its time to answer, notices are answered at once,
+// and one answered then doesn't come back when the read ends. A refresh asked
+// for meanwhile doesn't wait either, and isn't lost.
+func TestNoticesAreAnsweredWhileTheMenuIsRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	claude := &fakeClaudeMenu{}
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: claude.install})
+	rememberMenu(t, d, choice("opus", "Opus 5.5"), choice("sonnet", "Sonnet 5.5"))
+	claude.set("1", nil, choice("opus", "Opus 5.6"), choice("sonnet", "Sonnet 5.6"))
+	refreshMenu(t, d)
+	if out := mustPatch(t, d, `{}`); len(out.NewClaudeModels) != 2 {
+		t.Fatalf("announced %+v, want both", out.NewClaudeModels)
+	}
+
+	hold := make(chan chan struct{})
+	claude.mu.Lock()
+	claude.hold = hold
+	claude.mu.Unlock()
+	claude.set("2", nil, choice("opus", "Opus 5.6"), choice("sonnet", "Sonnet 5.6"), choice("lyric", "Lyric 1"))
+	done := make(chan struct{})
+	go func() { d.srv.refreshClaudeMenu(ctx); close(done) }()
+	answer := <-hold
+
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		for _, body := range []string{`{"dismissNewClaudeModel":"Opus 5.6"}`, `{"defaultClaudeModel":"sonnet","dismissNewClaudeModel":"Sonnet 5.6"}`} {
+			if _, err := patchSettings(t, d, body); err != nil {
+				t.Errorf("PATCH %s: %v", body, err)
+			}
+		}
+		// Claude Code moves on again meanwhile.
+		claude.set("3", nil, choice("opus", "Opus 5.7"), choice("sonnet", "Sonnet 5.6"), choice("lyric", "Lyric 1"))
+		d.srv.refreshClaudeMenu(ctx)
+	}()
+	select {
+	case <-answered:
+	case <-time.After(10 * time.Second):
+		t.Error("answering a notice waited for Claude Code")
+	}
+	select {
+	case <-done:
+		t.Error("the read ended before Claude Code answered")
+	default:
+	}
+	close(answer)
+	<-done
+	<-answered
+
+	out := mustPatch(t, d, `{}`)
+	want := []api.NewClaudeModel{{Value: "lyric", Name: "Lyric 1"}, {Value: "opus", Name: "Opus 5.7"}}
+	if !slices.Equal(out.NewClaudeModels, want) || out.DefaultClaudeModel != "sonnet" {
+		t.Errorf("after the reads: announced %+v, default %q; want %+v and sonnet", out.NewClaudeModels, out.DefaultClaudeModel, want)
+	}
+}
+
+// A chat that starts while the menu is read may store the very menu the read
+// then finds; the chats already open are shown it all the same.
+func TestOpenChatsGetAMenuAnotherChatStoredFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	claude := &fakeClaudeMenu{}
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: claude.install})
+	rememberMenu(t, d, choice("opus", "Opus 5.5"))
+	open := state.Agent{Project: "hello-stack", Name: "agent-01", AI: "claude"}
+	names := func() []string {
+		th, err := d.srv.chat.Thread(open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range th.Session.Options {
+			if o.ID == "model" {
+				return choiceNames(o.Choices)
+			}
+		}
+		return nil
+	}
+	if got := names(); !slices.Contains(got, "Opus 5.5") {
+		t.Fatalf("the open chat's menu is %v", got)
+	}
+
+	hold := make(chan chan struct{})
+	claude.mu.Lock()
+	claude.hold = hold
+	claude.mu.Unlock()
+	claude.set("2", nil, choice("opus", "Opus 5.6"))
+	done := make(chan struct{})
+	go func() { d.srv.refreshClaudeMenu(ctx); close(done) }()
+	answer := <-hold
+	rememberMenu(t, d, choice("opus", "Opus 5.6"))
+	close(answer)
+	<-done
+	if got := names(); !slices.Contains(got, "Opus 5.6") || slices.Contains(got, "Opus 5.5") {
+		t.Errorf("after the read the open chat's menu is %v", got)
 	}
 }
 
@@ -364,12 +482,15 @@ func TestAnHourlyCheckWithNothingNewIsCheap(t *testing.T) {
 	d := startTestDaemon(t, root, toolsIncus(image.Version, image.Components{}, image.ToolsVersion(pinned), toolSpecs(pinned), withNext, ""),
 		testConfig{npmRegistry: npm.serve(t), setup: claude.install})
 	waitToolUpdate(t, d)
-	d.srv.refreshClaudeMenu(ctx) // the one read of the menu, if the loop hasn't
+	// The daemon's own loop reads the menu, once.
+	for deadline := time.Now().Add(10 * time.Second); claude.count() == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	reads := claude.count()
 	jobs := jobCount(t, d)
 	for range 3 {
 		d.srv.checkToolUpdate(ctx, claudeAutoUpdate)
-		d.srv.refreshClaudeMenu(ctx)
+		refreshMenu(t, d)
 	}
 	if u := waitToolUpdate(t, d); u.Error != "" {
 		t.Errorf("a check with nothing new: %+v", u)
