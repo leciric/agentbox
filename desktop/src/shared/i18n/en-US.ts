@@ -5953,7 +5953,7 @@ export const enUS = {
   'mobile.updates.download': 'Download the update',
   'mobile.updates.downloadVersion': 'Download {version} ({size} MB)',
   'mobile.updates.openStore': 'Open the App Store',
-  'mobile.updates.step.download': '1. Download the update. It opens in your browser.',
+  'mobile.updates.step.download': '1. Download the update in your browser. If it warns about the file, tap “Download anyway”.',
   'mobile.updates.step.allow': '2. If Android says it can\'t install unknown apps from the browser, tap Settings, turn on “Allow from this source”, and go back.',
   'mobile.updates.step.install': '3. Open the downloaded file and tap Update.',
   'mobile.updates.keeps': 'Your pairing stays: the new version opens where this one was.',

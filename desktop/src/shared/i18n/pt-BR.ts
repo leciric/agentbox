@@ -5952,7 +5952,7 @@ export const ptBR: Messages = {
   'mobile.updates.download': 'Baixar a atualização',
   'mobile.updates.downloadVersion': 'Baixar a {version} ({size} MB)',
   'mobile.updates.openStore': 'Abrir a App Store',
-  'mobile.updates.step.download': '1. Baixe a atualização. Ela abre no navegador.',
+  'mobile.updates.step.download': '1. Baixe a atualização no navegador. Se ele avisar sobre o arquivo, toque em “Fazer download mesmo assim”.',
   'mobile.updates.step.allow': '2. Se o Android disser que não pode instalar apps desconhecidos pelo navegador, toque em Configurações, ative “Permitir desta fonte” e volte.',
   'mobile.updates.step.install': '3. Abra o arquivo baixado e toque em Atualizar.',
   'mobile.updates.keeps': 'O pareamento continua: a nova versão abre de onde esta parou.',
