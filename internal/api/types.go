@@ -684,6 +684,36 @@ type HomeAddProjectRequest struct {
 	Init bool `json:"init,omitempty"`
 }
 
+// ClaudeModel is a model of the Claude model menu, as Settings → Models lists
+// it.
+type ClaudeModel struct {
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Added is a model the user added, which they can remove, rather than one
+	// Claude Code lists.
+	Added bool `json:"added,omitempty"`
+	// Hidden is a model the menus leave out.
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// NewClaudeModel is a model that wasn't on the menu before Claude Code was
+// updated.
+type NewClaudeModel struct {
+	Value string `json:"value"`
+	Name  string `json:"name"`
+	// Default is whether new agents already start on it, as they do on the
+	// alias "opus" when it moves on to a new Opus.
+	Default bool `json:"default,omitempty"`
+}
+
+// AddClaudeModel is a model to add to the menus. Name is what they call it,
+// its id when empty.
+type AddClaudeModel struct {
+	Value string `json:"value"`
+	Name  string `json:"name,omitempty"`
+}
+
 // Settings belong to this installation rather than to one project.
 type Settings struct {
 	// DefaultClaudeModel is the model new Claude Code agents start on. Empty
@@ -718,12 +748,18 @@ type Settings struct {
 	// ClaudeModeChoices, applied the way DefaultLeadModel is. Empty means
 	// Claude Code's own default, which asks before edits.
 	DefaultLeadMode string `json:"defaultLeadMode"`
-	// ClaudeModelChoices is the model menu the Claude Code adapter last
-	// advertised for this account, plus AgentBox's own small pinned list
-	// (D69, marked in each choice's Description). The adapter's part is
-	// empty until a Claude Code chat has started at least once; the pinned
-	// part is always there.
+	// ClaudeModelChoices is the Claude model menu to choose from: the one
+	// Claude Code last advertised for this account, plus the models added in
+	// Settings → Models (marked in each choice's Description), without the
+	// hidden ones. Claude Code's part is empty until a Claude Code chat has
+	// started at least once.
 	ClaudeModelChoices []ChatOptionChoice `json:"claudeModelChoices"`
+	// ClaudeModels is the same menu with the hidden models, which Settings →
+	// Models lists, and which name a model something is still on.
+	ClaudeModels []ClaudeModel `json:"claudeModels"`
+	// NewClaudeModels are models that came with a new Claude Code, for the app
+	// to announce until UpdateSettingsRequest.DismissNewClaudeModel.
+	NewClaudeModels []NewClaudeModel `json:"newClaudeModels"`
 	// ClaudeContextWindows are the context windows a new agent may choose
 	// for each model in ClaudeModelChoices, and for "default", in tokens and
 	// smallest first (D91). The first is the installation's compact window,
@@ -731,7 +767,7 @@ type Settings struct {
 	// has no choice to offer.
 	ClaudeContextWindows map[string][]int64 `json:"claudeContextWindows"`
 	// ClaudeMenuKnown is whether a Claude Code adapter has advertised a menu
-	// yet. Until it has, ClaudeModelChoices is only the pinned list and
+	// yet. Until it has, ClaudeModelChoices is only the added models and
 	// ClaudeEffortChoices is empty, and the app says where the rest comes from.
 	ClaudeMenuKnown bool `json:"claudeMenuKnown"`
 	// DefaultClaudeEffort is how hard new Claude Code agents think. Empty
@@ -1136,6 +1172,16 @@ type UpdateSettingsRequest struct {
 	// DismissBuiltWithBadgeOffer closes the offer without turning the
 	// footer on.
 	DismissBuiltWithBadgeOffer *bool `json:"dismissBuiltWithBadgeOffer,omitempty"`
+	// AddClaudeModel puts a model on the Claude model menus by its id, and
+	// RemoveClaudeModel takes an added one off.
+	AddClaudeModel    *AddClaudeModel `json:"addClaudeModel,omitempty"`
+	RemoveClaudeModel *string         `json:"removeClaudeModel,omitempty"`
+	// HideClaudeModel leaves a model, by its value, out of the menus, and
+	// ShowClaudeModel puts it back. What runs on it isn't touched.
+	HideClaudeModel *string `json:"hideClaudeModel,omitempty"`
+	ShowClaudeModel *string `json:"showClaudeModel,omitempty"`
+	// DismissNewClaudeModel closes the notice of a new model, by its value.
+	DismissNewClaudeModel *string `json:"dismissNewClaudeModel,omitempty"`
 	// SeeFeature adds a feature's id to SeenFeatures, clearing its dot.
 	SeeFeature *string `json:"seeFeature,omitempty"`
 	// ForgeGitLab turns GitLab on or off (Settings.ForgeGitLab).
@@ -4011,6 +4057,10 @@ const (
 	// after AgentBox stopped unexpectedly changed.
 	EventRestartHold = "restart-hold"
 )
+
+// EventSettings says the daemon changed something Settings holds, like the
+// Claude model menu after an update: a client reads GET /v1/settings again.
+const EventSettings = "settings"
 
 // RestartHold is what AgentBox didn't carry on by itself as it started
 // (GET /v1/restart-hold, and EventRestartHold): the agents On hold

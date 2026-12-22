@@ -1000,7 +1000,9 @@ func TestSettingsAreAppliedToEverySession(t *testing.T) {
 	ctx := context.Background()
 	a := testAgent
 	a.Autonomous = true
-	m, _ := newManager(t, store, newFakeTool(answerHello))
+	strict := newFakeTool(answerHello)
+	strict.strictModel = true
+	m, _ := newManager(t, store, strict)
 	if _, err := m.SetOption(ctx, a, "model", "haiku"); err == nil {
 		t.Error("a setting was accepted before the tool said what it offers")
 	}
@@ -1014,7 +1016,8 @@ func TestSettingsAreAppliedToEverySession(t *testing.T) {
 	// A model the live menu doesn't list is no longer refused: it's stored for
 	// the next session, because the tool resolves a model at launch against a
 	// wider catalogue than it validates against mid-session (D45). What has to
-	// hold is that it says when it takes effect rather than implying it's on.
+	// hold is that it says when it takes effect rather than implying it's on,
+	// and why the tool refused.
 	named, err := m.SetOption(ctx, a, "model", "claude-fable-5-2")
 	if err != nil {
 		t.Errorf("naming a model outside the menu = %v", err)
@@ -1027,6 +1030,9 @@ func TestSettingsAreAppliedToEverySession(t *testing.T) {
 	})
 	if !strings.Contains(find(th, "notice", 0).Text, "claude-fable-5-2") {
 		t.Errorf("the notice doesn't name the model: %q", find(th, "notice", 0).Text)
+	}
+	if !strings.Contains(find(th, "notice", 0).Text, "Invalid value for config option model") {
+		t.Errorf("the notice doesn't say why: %q", find(th, "notice", 0).Text)
 	}
 	// It still refuses a value for a setting that isn't the model.
 	if _, err := m.SetOption(ctx, a, "mode", "nonsense"); err == nil {
@@ -1173,8 +1179,8 @@ func TestSessionRemembersTheModelMenu(t *testing.T) {
 	}
 }
 
-// TestPinnedClaudeModelsAreOfferedButNeverRemembered checks AgentBox's small
-// pinned list (state.MergePinnedClaudeModels) shows up on a running session's
+// TestPinnedClaudeModelsAreOfferedButNeverRemembered checks the built-in added
+// model (state.ClaudeMenu) shows up on a running session's
 // live model menu even though the adapter never advertised it, that picking
 // one goes through the same "named outside the menu" notice as typing it
 // would (D46 — the running adapter was never told about it), and that it
@@ -1186,6 +1192,7 @@ func TestPinnedClaudeModelsAreOfferedButNeverRemembered(t *testing.T) {
 	ctx := context.Background()
 	a := testAgent
 	f := newFakeTool(answerHello)
+	f.strictModel = true
 	m, _ := newManager(t, store, f)
 	if _, err := m.Start(a); err != nil {
 		t.Fatal(err)

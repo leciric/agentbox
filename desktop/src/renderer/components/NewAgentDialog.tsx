@@ -8,7 +8,7 @@ import { branchSlug, branchSlugPattern, maxBranchSlugLen } from '../lib/branch';
 import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
-import { choiceName } from '../lib/modelChoices';
+import { choiceName, claudeChoices } from '../lib/modelChoices';
 import { placementValue, places, requestPlace } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
@@ -165,7 +165,7 @@ export function NewAgentDialog({
   const codexEffort = codexEfforts.includes(form.effort) ? form.effort : '';
   // Cursor has no command-line interface to work with: only its chat.
   const iface = form.ai === 'cursor' ? 'chat' : form.iface;
-  const fallbackModel = settingLabel(modelChoices, projectDefaults.model || settings.data?.defaultClaudeModel || '', 'opus');
+  const fallbackModel = settingLabel(claudeChoices(settings.data, projectDefaults.model, settings.data?.defaultClaudeModel ?? ''), projectDefaults.model || settings.data?.defaultClaudeModel || '', 'opus');
   // The windows the model it will run on has: the one picked, else the
   // project's, else the installation's default. "Default" is the window new
   // agents start with in Settings when that model has it, else the first, the

@@ -344,6 +344,8 @@ export interface Settings {
   defaultLeadEffort: string;
   defaultLeadMode: string;
   claudeModelChoices: ChatOptionChoice[];
+  claudeModels: ClaudeModel[];
+  newClaudeModels: NewClaudeModel[];
   claudeContextWindows: Record<string, number[]>;
   claudeMenuKnown: boolean;
   defaultClaudeEffort: string;
@@ -449,6 +451,25 @@ export interface ToolAutoUpdate {
   leadsError?: string;
 }
 
+export interface ClaudeModel {
+  value: string;
+  name: string;
+  description?: string;
+  added?: boolean;
+  hidden?: boolean;
+}
+
+export interface NewClaudeModel {
+  value: string;
+  name: string;
+  default?: boolean;
+}
+
+export interface AddClaudeModel {
+  value: string;
+  name?: string;
+}
+
 export interface UpdateSettingsRequest {
   defaultClaudeModel?: string;
   defaultAgentContextWindow?: string;
@@ -473,6 +494,11 @@ export interface UpdateSettingsRequest {
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
+  addClaudeModel?: AddClaudeModel;
+  removeClaudeModel?: string;
+  hideClaudeModel?: string;
+  showClaudeModel?: string;
+  dismissNewClaudeModel?: string;
   seeFeature?: string;
   forgeGitLab?: boolean;
   claudeCompactWindow?: number;
@@ -5820,6 +5846,7 @@ export const NotifyFailed = "failed";
 export const EventPulls = "pulls";
 export const EventRemoteAgents = "remote-agents";
 export const EventTheme = "theme";
+export const EventSettings = "settings";
 export const EventUpdate = "update";
 export const EventDisk = "disk";
 export const EventRestartHold = "restart-hold";

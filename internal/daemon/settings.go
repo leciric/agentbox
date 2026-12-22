@@ -21,8 +21,8 @@ import (
 // Claude Code adapter last advertised. That menu is remembered rather than
 // listed by AgentBox: which models an account may use arrives over ACP and
 // differs between accounts, so the only honest list is one an adapter really
-// sent (see rememberChoices in internal/chat) — with AgentBox's own small
-// pinned list folded on top (state.MergePinnedClaudeModels, D69).
+// sent (see rememberChoices in internal/chat, and claudemenu.go), as the user
+// changed it: with the models they added, without the ones they hid.
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	out, err := s.currentSettings(r)
 	if err != nil {
@@ -62,6 +62,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 		if err := s.store.SetSetting(r.Context(), state.SettingCloneFolder, dir); err != nil {
 			return err
 		}
+	}
+	if err := s.updateClaudeModels(r.Context(), req); err != nil {
+		return err
 	}
 	if req.EnforceAgentDefaults != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingEnforceAgentDefaults, *req.EnforceAgentDefaults); err != nil {
@@ -663,11 +666,11 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
-	// AgentBox's own small pinned list — Fable, chief among them — goes on
-	// top of whatever the adapter really advertised, so a menu shows it
-	// before the account has ever run a chat on it (D45's amendment).
 	menuKnown := len(models) > 0
-	models = state.MergePinnedClaudeModels(models)
+	models, claudeModels, newModels, err := s.claudeMenuSettings(r.Context(), models, model)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	efforts, err := s.rememberedMenu(r, state.SettingClaudeEffortChoices)
 	if err != nil {
 		return api.Settings{}, err
@@ -845,6 +848,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	for _, c := range models {
 		contextWindows[c.Value] = windows.ContextWindows(windows.NormalizeClaudeModel(c.Value), compactWindow)
 	}
+	// The hidden ones too: a project or a default may still be on one.
+	for _, c := range claudeModels {
+		contextWindows[c.Value] = windows.ContextWindows(windows.NormalizeClaudeModel(c.Value), compactWindow)
+	}
 	// And the models the two roles default to, which Settings looks up here
 	// even before any chat has remembered the adapter's menu: without them a
 	// fresh installation's opus fell back to the first window alone, and
@@ -942,6 +949,8 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		DefaultLeadEffort:         leadEffort,
 		DefaultLeadMode:           leadMode,
 		ClaudeModelChoices:        models,
+		ClaudeModels:              claudeModels,
+		NewClaudeModels:           newModels,
 		ClaudeContextWindows:      contextWindows,
 		ClaudeMenuKnown:           menuKnown,
 		DefaultClaudeEffort:       effort,

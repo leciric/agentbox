@@ -1277,10 +1277,11 @@ func (m *Manager) SetOption(ctx context.Context, a state.Agent, id, value string
 		return c.view(), nil
 	}
 	option := c.session.Options[i]
-	// A named model the live menu doesn't list can still be chosen: the tool
-	// resolves one at launch against a wider catalogue than set_config_option
-	// validates against (D46). It is stored now and starts the next session.
-	// Every other setting, and every model the menu does list, is unchanged.
+	// A named model the live menu doesn't list can still be chosen: current
+	// adapters ask the API about it and switch, and one that refuses may yet
+	// resolve it at launch, against a wider catalogue (D46), so it is stored
+	// and starts the next session (nameForNextSession). Every other setting,
+	// and every model the menu does list, is unchanged.
 	valid := validValue(option, value)
 	named := !valid && c.modelNamedOutsideMenu(id, value)
 	if !valid && !named {
@@ -1293,26 +1294,13 @@ func (m *Manager) SetOption(ctx context.Context, a state.Agent, id, value string
 		return api.ChatSession{}, err
 	}
 	ad := c.adapter
-	if named && ad != nil && ad.ready {
-		// set_config_option would refuse it, and an error here reads as "your
-		// choice didn't stick" when it did. Say when it takes effect instead.
-		c.session.Options[i].Value = value
-		c.session.ContextUsed, c.session.ContextSize = 0, 0
-		c.refreshWindowOption()
-		c.add("notice", c.lastTurn()).Text = fmt.Sprintf(
-			"%s can't switch to %q while this session is running — it isn't on the menu this account was offered. It's saved, and this chat starts on it next time (clear the chat to start one now).",
-			ToolNames[a.AI], value)
-		c.markSession()
-		c.flush(false)
-		defer c.mu.Unlock()
-		return c.view(), nil
-	}
 	if ad == nil || !ad.ready {
 		// Applied when the session starts.
 		if id == "model" && value != option.Value {
 			c.session.ContextUsed, c.session.ContextSize = 0, 0
 		}
 		c.session.Options[i].Value = value
+		c.refreshModelMenu()
 		c.refreshWindowOption()
 		c.markSession()
 		c.flush(false)
@@ -1326,6 +1314,15 @@ func (m *Manager) SetOption(ctx context.Context, a state.Agent, id, value string
 	err = ad.conn.Call(ctx, acp.MethodSetConfigOption, req, &out)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err != nil && named {
+		// An error here would read as "your choice didn't stick" when it did:
+		// it is stored. Say what the tool answered and when it takes effect
+		// instead.
+		if c.adapter == ad && c.stored.Options[id] == value {
+			c.nameForNextSession(value, err)
+		}
+		return c.view(), nil
+	}
 	if err != nil {
 		return c.view(), err
 	}
@@ -1353,16 +1350,37 @@ func (m *Manager) SetOption(ctx context.Context, a state.Agent, id, value string
 // next session starts (D46), and from then on the adapter really does advertise
 // it, so it becomes an ordinary entry that rememberChoices keeps.
 //
-// AgentBox still invents no model list of its own beyond the tiny pinned one
-// (D69). The menu is the adapter's, plus that; this is the user naming a
-// third, different model, which is a different thing from AgentBox guessing
-// what an account can run.
+// AgentBox still invents no model list of its own. The menu is the adapter's,
+// plus the models the user added in Settings (state.ClaudeMenu); this is the
+// user naming another one, which is a different thing from AgentBox guessing
+// what an account can run. A hidden model is named the same way.
 //
 // "default" is excluded because it is the menu's own sentinel rather than a
 // model id, and the one value that must never be written as one. Caller holds
 // c.mu.
 func (c *conversation) modelNamedOutsideMenu(id, value string) bool {
 	return id == "model" && c.agent.AI == "claude" && value != "" && value != "default"
+}
+
+// nameForNextSession shows a model the running session refused as the one the
+// chat starts on next, and says so. Caller holds c.mu.
+func (c *conversation) nameForNextSession(value string, refused error) {
+	i := slices.IndexFunc(c.session.Options, func(o api.ChatOption) bool { return o.ID == "model" })
+	if i < 0 {
+		return
+	}
+	tool := ToolNames[c.agent.AI]
+	running := c.runningModelName()
+	c.session.Options[i].Value = value
+	c.refreshModelMenu()
+	c.session.ContextUsed, c.session.ContextSize = 0, 0
+	c.refreshWindowOption()
+	c.add("notice", c.lastTurn()).Text = fmt.Sprintf(
+		"%s won't switch to %q while this session is running, which stays on %s: %s. The choice is saved, and this chat starts on it next time (clear the chat to start one now). "+
+			"The installed %s or this account may not offer that model: if it fails then too, pick another below.",
+		tool, value, running, strings.TrimSuffix(refusalReason(refused), "."), tool)
+	c.markSession()
+	c.flush(false)
 }
 
 // modelMenuSetting is where a tool's remembered model menu is stored, and
@@ -1388,10 +1406,10 @@ func modelMenuSetting(ai string) (string, bool) {
 
 // modelFromRememberedMenu builds the "model" option from the menu the agent's
 // own tool last advertised, for an agent whose session hasn't started yet,
-// plus AgentBox's own small pinned list for Claude (state.MergePinnedClaudeModels).
+// as the user changed it for Claude (state.ClaudeMenu).
 // It's only ever a menu that really arrived (rememberChoices, or `opencode
-// models` for OpenCode), with the pinned models the one addition; nothing
-// else here invents a model. Caller holds c.mu.
+// models` for OpenCode), with the models the user added the one addition;
+// nothing else here invents a model. Caller holds c.mu.
 func (c *conversation) modelFromRememberedMenu(id string) (api.ChatOption, bool) {
 	key, ok := modelMenuSetting(c.agent.AI)
 	if id != "model" || !ok {
@@ -1405,13 +1423,6 @@ func (c *conversation) modelFromRememberedMenu(id string) (api.ChatOption, bool)
 	if err := json.Unmarshal([]byte(raw), &choices); err != nil || len(choices) == 0 {
 		return api.ChatOption{}, false
 	}
-	if c.agent.AI == "claude" {
-		// AgentBox's own pinned models go on top of the remembered menu, so
-		// the composer offers them once any chat on this installation has
-		// started — same menu everywhere, not a separate list before a
-		// session starts. OpenCode keeps its own menu, untouched.
-		choices = state.MergePinnedClaudeModels(choices)
-	}
 	// A lead's chat, and an agent made before any default was chosen, store no
 	// preference at all — not even AgentBox's own "opus[1m]" alias. Showing
 	// that as an empty value would leave the composer's button blank; "default"
@@ -1420,6 +1431,13 @@ func (c *conversation) modelFromRememberedMenu(id string) (api.ChatOption, bool)
 	value := c.storedOption("model")
 	if value == "" && slices.ContainsFunc(choices, func(ch api.ChatOptionChoice) bool { return ch.Value == "default" }) {
 		value = "default"
+	}
+	if c.agent.AI == "claude" {
+		// The models added in Settings → Models go on top of the remembered
+		// menu and the hidden ones off it, same as once a session runs
+		// (setOptions). The other tools keep their own menus, untouched.
+		c.models = choices
+		choices = c.modelMenu(value)
 	}
 	return api.ChatOption{
 		ID: "model", Name: "Model", Description: "AI model to use",
@@ -1646,9 +1664,12 @@ type conversation struct {
 	byID     map[string]*api.ChatItem
 	session  api.ChatSession
 	stored   state.Chat
-	adapter  *adapter // nil while no adapter runs
-	turn     *turn    // the running turn
-	gone     bool     // the agent was destroyed: nothing more is stored
+	// models is Claude Code's model menu as its adapter last advertised it,
+	// before the user's changes to it (claudemenu.go).
+	models  []api.ChatOptionChoice
+	adapter *adapter // nil while no adapter runs
+	turn    *turn    // the running turn
+	gone    bool     // the agent was destroyed: nothing more is stored
 	// desktopAt is when the AI tool last used the agent's desktop (desktop.go).
 	desktopAt time.Time
 	// goal is the AI tool's own goal as this chat last knew it (goal.go),
@@ -2416,7 +2437,11 @@ func (c *conversation) connect(ad *adapter) error {
 		// Prompt suggestions off (nothing shows them), and Claude's thinking,
 		// shown as thought items, for a model that takes adaptive thinking:
 		// an older one would refuse every turn with it.
-		meta = acp.ClaudeSessionMeta(model)
+		// The models the user added are listed in the session's own menu.
+		c.mu.Lock()
+		custom := c.claudeMenu().Custom()
+		c.mu.Unlock()
+		meta = acp.ClaudeSessionMeta(model, claudeModels(custom)...)
 	}
 	var resp acp.SessionResponse
 	var resumeErr error
@@ -2961,7 +2986,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		}
 	case err != nil:
 		result.State = "failed"
-		c.add("error", t.id).Text = err.Error()
+		c.add("error", t.id).Text = c.turnErrorText(err)
 		if !c.m.closing.Load() {
 			c.errorNote = turnErrorNote(err)
 		}
@@ -3863,14 +3888,14 @@ func toOptions(options []acp.ConfigOption) []api.ChatOption {
 // a fresh one, rather than the old model's size passed off as the new one's.
 func (c *conversation) setOptions(opts []api.ChatOption) {
 	if c.agent.AI == "claude" {
-		// AgentBox's own pinned models go on top of the live menu the adapter
-		// just advertised, same as before a session starts (see
-		// modelFromRememberedMenu) — so the composer offers them whether or
-		// not a session is running. rememberChoices strips them back out
-		// before storing, so the remembered menu stays the adapter's alone.
+		// The live menu the adapter just advertised, as the user changed it.
+		// What it really sent is kept apart (c.models), which is what gets
+		// remembered, and what the menu is made from again when the user
+		// changes it while the session runs (ClaudeMenuChanged).
 		for i := range opts {
 			if opts[i].Category == "model" && opts[i].Type == "select" {
-				opts[i].Choices = state.MergePinnedClaudeModels(opts[i].Choices)
+				c.models = opts[i].Choices
+				opts[i].Choices = c.modelMenu(opts[i].Value)
 			}
 		}
 	}
@@ -3942,6 +3967,10 @@ func (c *conversation) rememberChoices() {
 		i := slices.IndexFunc(c.session.Options, func(o api.ChatOption) bool { return o.Category == category && o.Type == "select" })
 		if i >= 0 {
 			menus[key] = slices.Clone(c.session.Options[i].Choices)
+			if key == state.SettingClaudeModelChoices {
+				// The menu as the adapter sent it, not as the user changed it.
+				menus[key] = c.claudeMenu().Advertised(c.models)
+			}
 		}
 	}
 	c.mu.Unlock()
@@ -3950,12 +3979,6 @@ func (c *conversation) rememberChoices() {
 			// Plan is a toggle beside the mode, not a level to default to
 			// (plan.go), so the menu Settings offers is the levels alone.
 			choices = slices.DeleteFunc(choices, func(ch api.ChatOptionChoice) bool { return ch.Kind == "plan" })
-		}
-		if key == state.SettingClaudeModelChoices {
-			// setOptions folds AgentBox's own pinned models into the live
-			// menu; they don't belong in what's remembered as the adapter's,
-			// so they're taken back out here.
-			choices = slices.DeleteFunc(choices, state.IsPinnedClaudeChoice)
 		}
 		if len(choices) == 0 {
 			continue
@@ -3979,18 +4002,18 @@ func optionValueOf(options []api.ChatOption, id string) string {
 }
 
 // validValue reports whether value is a genuine choice of o — one the tool
-// itself offers, not one of AgentBox's own pinned entries folded into the
-// menu for display (setOptions, modelFromRememberedMenu). A pinned model is
-// never "valid" here even while it's on the menu: picking one always goes
-// through modelNamedOutsideMenu instead, the same launch-time channel as a
-// model typed by hand (D46), because the running adapter was never told
-// about it and a live set_config_option call for it would only fail.
+// itself offers, not one AgentBox put on the menu because the user added it
+// (state.ClaudeMenu.Merge). Such a model is never "valid" here even while it's
+// on the menu: picking one goes through modelNamedOutsideMenu instead, like a
+// model typed by hand (D46), because the running adapter doesn't list it and
+// may refuse it. One the adapter does list, as a session started since the
+// model was added does (acp.ClaudeSessionMeta), is a choice like any other.
 func validValue(o api.ChatOption, value string) bool {
 	if o.Type == "boolean" {
 		return value == "true" || value == "false"
 	}
 	return slices.ContainsFunc(o.Choices, func(ch api.ChatOptionChoice) bool {
-		return ch.Value == value && !state.IsPinnedClaudeChoice(ch)
+		return ch.Value == value && !state.IsAddedClaudeChoice(ch)
 	})
 }
 

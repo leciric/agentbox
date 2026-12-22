@@ -11,7 +11,7 @@ import { agentTools } from '../lib/projectTools';
 import { drop } from '../lib/sidebar';
 import { useSections } from '../lib/useSections';
 import { formatTokens } from '../lib/chat';
-import { choiceName, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
+import { choiceName, claudeChoices, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { ModelByName } from './ModelByName';
 import { ProjectHooks } from './ProjectHooks';
@@ -976,7 +976,7 @@ function AgentModelPicker({ project }: { project: T.Project }) {
           ? settings.data?.geminiModelChoices
           : tool === 'copilot'
             ? settings.data?.copilotModelChoices
-            : (settings.data?.claudeModelChoices ?? [])
+            : claudeChoices(settings.data, project.agentModel)
   )?.filter((c) => c.value !== 'default') ?? [];
   const value = project.agentModel;
   const picked = choices.find((c) => c.value === value);
@@ -1766,9 +1766,10 @@ function ReviewFinishesToggle({ project }: { project: T.Project }) {
 }
 
 // The finish review's reviewer (internal/daemon/finishreview.go): the
-// models a project may pick for it ("" is the review's own default, Sonnet
-// on Claude Code), and how many times it sends work back, 2 by default.
-const reviewModels = ['', 'sonnet', 'opus', 'haiku'];
+// models a project may pick for it are the Claude model menu ("" is the
+// review's own default, Sonnet on Claude Code), or these before Claude Code
+// has sent one; and how many times it sends work back, 2 by default.
+const reviewModels = ['sonnet', 'opus', 'haiku'];
 const defaultReviewRounds = 2;
 const reviewRoundChoices = [0, 1, 2, 3, 4, 5];
 
@@ -1790,7 +1791,14 @@ function useReviewerSave(project: T.Project) {
 function ReviewModelPicker({ project }: { project: T.Project }) {
   const t = useT();
   const save = useReviewerSave(project);
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
   const value = save.isPending && save.variables.reviewModel !== undefined ? save.variables.reviewModel : project.reviewModel;
+  const menu = claudeChoices(settings.data, value).filter((c) => c.value !== 'default');
+  const models = [...new Set(['', ...(settings.data?.claudeMenuKnown ? [] : reviewModels), ...menu.map((c) => c.value), value])];
+  const name = (model: string) => {
+    const choice = menu.find((c) => c.value === model);
+    return choice ? choiceName(choice) : model;
+  };
   return (
     <SettingRow
       label={t('defaults.project.reviewModelLabel')}
@@ -1798,9 +1806,9 @@ function ReviewModelPicker({ project }: { project: T.Project }) {
       details={t('defaults.project.reviewModelDetails')}
       control={
         <Select id="project-review-model" data-project-review-model aria-label={t('defaults.project.reviewModelLabel')} value={value} disabled={save.isPending || !project.reviewFinishes} onChange={(v) => save.mutate({ reviewModel: v })}>
-          {[...new Set([...reviewModels, value])].map((model) => (
+          {models.map((model) => (
             <SelectOption key={model} value={model}>
-              {model === '' ? t('defaults.project.reviewModelDefault') : model}
+              {model === '' ? t('defaults.project.reviewModelDefault') : name(model)}
             </SelectOption>
           ))}
         </Select>

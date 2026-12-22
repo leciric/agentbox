@@ -220,6 +220,13 @@ type Server struct {
 	themes      *omarchy.Watcher // the desktop theme this machine is running, if any
 	updates     updates          // what the hourly update check last found
 	toolUpdates *toolUpdates     // keeping Claude Code up to date (toolupdates.go)
+	// claudeModels reads Claude Code's model menu, and claudeMenuVersion says
+	// which versions it would be read with, "" for not at all: fields so tests
+	// need no Claude Code (claudemenu.go).
+	claudeModels      func(ctx context.Context) ([]api.ChatOptionChoice, error)
+	claudeMenuVersion func(ctx context.Context) string
+	claudeMenuMu      sync.Mutex // one read of the menu at a time, and its notices
+	claudeEditMu      sync.Mutex // one change to the added and hidden models at a time
 	stop        context.CancelFunc
 	incus       *incusWatch   // whether Incus answers, and what to do when it doesn't
 	disk        *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
@@ -854,6 +861,7 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
+	s.defaultClaudeMenu(func() *agent.Manager { return s.manager(s.cfg.Log) })
 	s.poolWIP = func(ctx context.Context, a state.Agent) (string, string, error) {
 		return s.manager(io.Discard).PoolWorkInProgress(ctx, a)
 	}

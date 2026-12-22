@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { choiceName, currentFirst, groupChoices, isRecommended, matchesQuery, unavailableValue } from './modelChoices.ts';
+import { choiceName, claudeChoices, currentFirst, groupChoices, isRecommended, losesFullWindow, matchesQuery, unavailableValue } from './modelChoices.ts';
 
 const choice = (value: string, name: string, group?: string, description?: string): T.ChatOptionChoice => ({ value, name, group, description });
 
@@ -58,4 +58,30 @@ test('currentFirst puts the chosen model at the top of the menu', () => {
     ['opus', 'default', 'sonnet'],
   );
   assert.equal(currentFirst(groupChoices([choice('a', 'A')]), 'missing').length, 1);
+});
+
+test('claudeChoices: a hidden model in use keeps its name, and no other comes back', () => {
+  const settings = {
+    claudeModelChoices: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus 5.6' }],
+    claudeModels: [
+      { value: 'default', name: 'Default' },
+      { value: 'opus', name: 'Opus 5.6' },
+      { value: 'haiku', name: 'Haiku 5.5', hidden: true },
+      { value: 'claude-next-9', name: 'Next 9', added: true, hidden: true },
+    ],
+  } as unknown as T.Settings;
+  const values = (...inUse: string[]) => claudeChoices(settings, ...inUse).map((c) => c.value);
+  assert.deepEqual(values(''), ['default', 'opus']);
+  assert.deepEqual(values('opus'), ['default', 'opus']);
+  assert.deepEqual(values('claude-next-9', ''), ['default', 'opus', 'claude-next-9']);
+  assert.equal(claudeChoices(settings, 'haiku').at(-1)?.name, 'Haiku 5.5');
+  assert.deepEqual(claudeChoices(undefined, 'opus'), []);
+});
+
+test('losesFullWindow: only a 1M default on a model without that window', () => {
+  const settings = { claudeContextWindows: { default: [200_000, 1_000_000], opus: [200_000, 1_000_000], haiku: [200_000] } } as unknown as T.Settings;
+  assert.equal(losesFullWindow(settings, '1000000', 'opus'), false);
+  assert.equal(losesFullWindow(settings, '1000000', 'haiku'), true);
+  assert.equal(losesFullWindow(settings, '1000000', 'claude-next-9'), true);
+  assert.equal(losesFullWindow(settings, '', 'haiku'), false);
 });

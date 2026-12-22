@@ -128,7 +128,8 @@ func (m *Manager) agentsCanRun(ctx context.Context, p state.Project, tool string
 var claudeAliases = []string{"opus", "sonnet", "haiku", "fable", "best", "opusplan"}
 
 // NamesClaudeModel reports whether model is one of Claude Code's own names:
-// an alias it resolves, or a model on the menu it last offered. "default"
+// an alias it resolves, a model on the menu it last offered, or one added in
+// Settings → Models, hidden or not. "default"
 // isn't one, since Cursor's Auto is called that too. A lead that names one
 // with no tool meant Claude Code, whatever it runs itself: its brief and
 // Settings → Models speak in these names.
@@ -144,7 +145,15 @@ func (m *Manager) NamesClaudeModel(ctx context.Context, model string) bool {
 	if err != nil {
 		return false
 	}
-	for _, offered := range state.ChoiceValues(raw) {
+	menu, err := m.Store.ClaudeMenu(ctx)
+	if err != nil {
+		return false
+	}
+	offers := state.ChoiceValues(raw)
+	for _, added := range menu.Added {
+		offers = append(offers, added.Value)
+	}
+	for _, offered := range offers {
 		if base, _ := state.SplitClaudeModel(strings.ToLower(offered)); base == name {
 			return true
 		}

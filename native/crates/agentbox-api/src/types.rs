@@ -608,6 +608,10 @@ pub struct Settings {
     pub default_lead_mode: String,
     #[serde(rename = "claudeModelChoices", deserialize_with = "nullable")]
     pub claude_model_choices: Vec<ChatOptionChoice>,
+    #[serde(rename = "claudeModels", deserialize_with = "nullable")]
+    pub claude_models: Vec<ClaudeModel>,
+    #[serde(rename = "newClaudeModels", deserialize_with = "nullable")]
+    pub new_claude_models: Vec<NewClaudeModel>,
     #[serde(rename = "claudeContextWindows", deserialize_with = "nullable")]
     pub claude_context_windows: BTreeMap<String, Vec<i64>>,
     #[serde(rename = "claudeMenuKnown")]
@@ -806,6 +810,36 @@ pub struct ToolAutoUpdate {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ClaudeModel {
+    pub value: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub added: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewClaudeModel {
+    pub value: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddClaudeModel {
+    pub value: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UpdateSettingsRequest {
     #[serde(rename = "defaultClaudeModel", skip_serializing_if = "Option::is_none")]
     pub default_claude_model: Option<String>,
@@ -880,6 +914,19 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub dismiss_built_with_badge_offer: Option<bool>,
+    #[serde(rename = "addClaudeModel", skip_serializing_if = "Option::is_none")]
+    pub add_claude_model: Option<AddClaudeModel>,
+    #[serde(rename = "removeClaudeModel", skip_serializing_if = "Option::is_none")]
+    pub remove_claude_model: Option<String>,
+    #[serde(rename = "hideClaudeModel", skip_serializing_if = "Option::is_none")]
+    pub hide_claude_model: Option<String>,
+    #[serde(rename = "showClaudeModel", skip_serializing_if = "Option::is_none")]
+    pub show_claude_model: Option<String>,
+    #[serde(
+        rename = "dismissNewClaudeModel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dismiss_new_claude_model: Option<String>,
     #[serde(rename = "seeFeature", skip_serializing_if = "Option::is_none")]
     pub see_feature: Option<String>,
     #[serde(rename = "forgeGitLab", skip_serializing_if = "Option::is_none")]
@@ -9621,6 +9668,7 @@ pub const NOTIFY_FAILED: &str = "failed";
 pub const EVENT_PULLS: &str = "pulls";
 pub const EVENT_REMOTE_AGENTS: &str = "remote-agents";
 pub const EVENT_THEME: &str = "theme";
+pub const EVENT_SETTINGS: &str = "settings";
 pub const EVENT_UPDATE: &str = "update";
 pub const EVENT_DISK: &str = "disk";
 pub const EVENT_RESTART_HOLD: &str = "restart-hold";

@@ -229,6 +229,11 @@ export function connectEvents(queryClient: QueryClient): void {
         }
         break;
       }
+      case T.EventSettings:
+        // The daemon changed what Settings holds: the Claude model menu after
+        // an update, or because another window added or hid a model.
+        void queryClient.invalidateQueries({ queryKey: ['settings'] });
+        break;
       case T.EventTheme:
         // The desktop this machine runs changed its theme, or the setting
         // that decides whether to follow it did. The query holds it; the
