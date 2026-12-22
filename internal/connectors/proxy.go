@@ -31,10 +31,15 @@ var (
 // arguments, not a file upload.
 const maxMessage = 16 << 20
 
-// Proxy relays one request from agent to its connector c.
-func (s *Service) Proxy(w http.ResponseWriter, r *http.Request, c state.Connector, agent string) {
+// Proxy relays one request from an agent of project, or with agent "" its
+// chat, to its connector c.
+func (s *Service) Proxy(w http.ResponseWriter, r *http.Request, c state.Connector, project, agent string) {
 	if !c.Enabled {
 		RelayError(w, http.StatusConflict, fmt.Sprintf("the connector %s is turned off", c.Name))
+		return
+	}
+	if c.Command != nil {
+		s.proxyCommand(w, r, c, project, agent)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxMessage+1))

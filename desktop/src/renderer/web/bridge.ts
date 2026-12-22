@@ -220,6 +220,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
     remakeWithKrunkit: unavailable('web.bridge.vmKrunkit'),
     onKrunkitOutput: () => () => {},
   },
+  hostConnector: { show: unavailable('web.bridge.hostConnector'), approve: unavailable('web.bridge.hostConnector') },
   hubs: {
     list: async () => {
       if (lan) return [];

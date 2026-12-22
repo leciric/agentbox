@@ -37,6 +37,27 @@ func (c *Client) Connectors(ctx context.Context, target string) ([]Connector, er
 	return out, c.connectorDo(ctx, http.MethodGet, target, "", nil, &out)
 }
 
+// CheckConnector starts the command an AgentBox-wide connector runs on the
+// user's computer, and answers with where it stands: an error in its Command
+// is why it doesn't work.
+func (c *Client) CheckConnector(ctx context.Context, name string) (Connector, error) {
+	var out Connector
+	return out, c.connectorDo(ctx, http.MethodPost, "", "/"+url.PathEscape(name)+"/check", nil, &out)
+}
+
+// HostConnector is what a connector's command would run on this computer, and
+// ApproveHostConnector lets it. The client is one of the socket that has
+// HostConnectorsPath.
+func (c *Client) HostConnector(ctx context.Context, id string) (HostConnector, error) {
+	var out HostConnector
+	return out, c.do(ctx, http.MethodGet, HostConnectorsPath+"/"+url.PathEscape(id), nil, &out)
+}
+
+func (c *Client) ApproveHostConnector(ctx context.Context, id string, req ApproveHostConnectorRequest) (HostConnector, error) {
+	var out HostConnector
+	return out, c.do(ctx, http.MethodPost, HostConnectorsPath+"/"+url.PathEscape(id)+"/approve", req, &out)
+}
+
 // Connector is one connector and where it stands.
 func (c *Client) Connector(ctx context.Context, target, name string) (Connector, error) {
 	var out Connector

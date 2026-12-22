@@ -2482,6 +2482,18 @@ var migrations = []string{
 		PRIMARY KEY (peer, name)
 	)`,
 	`CREATE INDEX secret_shares_by_source ON secret_shares (project, name)`,
+	// A connector that runs a command on the user's computer has it here
+	// instead of a url (ConnectorCommand, JSON), and its variables' values
+	// sealed beside it.
+	`ALTER TABLE connectors ADD COLUMN command TEXT`,
+	`ALTER TABLE connectors ADD COLUMN command_env BLOB`,
+	// What each such command's MCP server last listed: its tools, for a chat
+	// that starts while it can't run.
+	`CREATE TABLE connector_listings (
+		connector  TEXT PRIMARY KEY,
+		command_id TEXT NOT NULL,
+		listing    TEXT NOT NULL
+	)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

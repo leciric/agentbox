@@ -4273,8 +4273,58 @@ pub struct Connector {
     pub updated_at: String,
     #[serde(deserialize_with = "nullable")]
     pub agents: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<ConnectorCommand>,
     #[serde(skip_serializing_if = "is_empty")]
     pub removed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorCommand {
+    pub id: String,
+    pub command: String,
+    #[serde(deserialize_with = "nullable")]
+    pub args: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub env: Vec<String>,
+    pub state: String,
+    pub tools: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SetConnectorCommand {
+    pub command: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub args: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub env: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostConnector {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    #[serde(deserialize_with = "nullable")]
+    pub args: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub env: Vec<String>,
+    pub line: String,
+    pub path: String,
+    pub fingerprint: String,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApproveHostConnectorRequest {
+    pub fingerprint: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4291,6 +4341,8 @@ pub struct SetConnectorRequest {
     pub scheme: String,
     #[serde(rename = "secretValue", skip_serializing_if = "is_empty")]
     pub secret_value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<SetConnectorCommand>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 }
@@ -4318,6 +4370,8 @@ pub struct ConnectResult {
 pub struct SelfConnector {
     pub name: String,
     pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub local: bool,
     pub status: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
@@ -4375,6 +4429,16 @@ pub struct ConnectorCandidate {
     pub transport: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub command: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub args: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub line: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub variables: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub needs: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
     #[serde(deserialize_with = "nullable")]
     pub sources: Vec<ConnectorSource>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4417,6 +4481,10 @@ pub struct ImportConnectorsRequest {
 pub struct ImportConnector {
     pub url: String,
     #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub values: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub value: String,
@@ -4435,6 +4503,8 @@ pub struct ImportConnectorsResult {
 #[serde(default)]
 pub struct ImportConnectorFailure {
     pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
     pub error: String,
@@ -9780,6 +9850,7 @@ pub const RECLAIM_AGENTLESS: &str = "agentless";
 pub const RECLAIM_SNAPSHOT: &str = "snapshot";
 pub const RECLAIM_BUILD_OUTPUT: &str = "build-output";
 pub const SERVER_FEATURE_PACKAGE_CACHE: &str = "package-cache";
+pub const SERVER_FEATURE_HOST_COMMANDS: &str = "host-commands";
 pub const SERVER_FEATURE_VM_SHARE: &str = "vm-share";
 pub const SERVER_FEATURE_ADD_FOLDER: &str = "add-folder";
 pub const SERVER_FEATURE_CLONE_FOLDER: &str = "clone-folder";
@@ -9879,6 +9950,12 @@ pub const TRANSPORT_HTTP: &str = "http";
 pub const TRANSPORT_SSE: &str = "sse";
 pub const TRANSPORT_STDIO: &str = "stdio";
 pub const CONNECTOR_PROBLEM_STDIO: &str = "stdio";
+pub const CONNECTOR_PROBLEM_COMMAND: &str = "command";
+pub const CONNECTOR_APPROVAL: &str = "approval";
+pub const COMMAND_STOPPED: &str = "stopped";
+pub const COMMAND_STARTING: &str = "starting";
+pub const COMMAND_RUNNING: &str = "running";
+pub const HOST_CONNECTORS_PATH: &str = "/v1/host/connectors";
 pub const CONNECTOR_PROBLEM_SSE: &str = "sse";
 pub const CONNECTOR_PROBLEM_URL: &str = "url";
 pub const CONNECTOR_PROBLEM_VARIABLE: &str = "variable";

@@ -18,6 +18,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostcmd"
 	"agentbox/internal/secrets"
 )
 
@@ -25,7 +26,8 @@ import (
 // Claude Desktop, Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI
 // keep them in files in
 // the user's home, which the daemon reads where the VM shares it. Only what a
-// connector can be is imported — a remote server over streamable HTTP — and
+// connector can be is imported — a remote server over streamable HTTP, or a
+// command, which the user then approves on their computer (command.go) — and
 // nothing of the other tools' sign-ins: the user signs in again through
 // AgentBox. A header the config sends (an API key) is kept as a secret, and
 // never leaves the daemon: a scan says which header, not what is in it.
@@ -54,9 +56,11 @@ type Found struct {
 	// Transport is api.TransportHTTP, TransportSSE or TransportStdio.
 	Transport string
 	URL       string
-	// Command is a stdio server's program, without its arguments, which can
-	// hold a token.
+	// Command and Args are a stdio server's argv, and Env its variables, with
+	// their values: never shown or logged.
 	Command string
+	Args    []string
+	Env     map[string]string
 	// Header is the one header the configuration sends, Scheme what comes
 	// before the value in it (Bearer), Value the rest: never shown or logged.
 	// Variable is an environment variable Value refers to, which the tool
@@ -158,7 +162,11 @@ type jsonServer struct {
 	HTTPURL string `json:"httpUrl"`
 	// Command is a string, or OpenCode's argv.
 	Command json.RawMessage `json:"command"`
-	Headers map[string]any  `json:"headers"`
+	Args    []string        `json:"args"`
+	Env     map[string]any  `json:"env"`
+	// Environment is OpenCode's env.
+	Environment map[string]any `json:"environment"`
+	Headers     map[string]any `json:"headers"`
 }
 
 // parseClaudeCode reads ~/.claude.json: the servers of every project, under
@@ -277,7 +285,18 @@ func jsonServers(servers map[string]json.RawMessage, tool string) []Found {
 			// tries streamable HTTP first), or no type with a URL.
 			f.Transport, f.URL = api.TransportHTTP, s.URL
 		case len(s.Command) > 0:
-			f.Transport, f.Command = api.TransportStdio, program(s.Command)
+			f.Transport = api.TransportStdio
+			if f.Command, f.Args = argv(s.Command, s.Args); f.Command == "" {
+				continue
+			}
+			f.Env = map[string]string{}
+			for _, env := range []map[string]any{s.Env, s.Environment} {
+				for k, v := range env {
+					if v, ok := v.(string); ok {
+						f.Env[k] = v
+					}
+				}
+			}
 		default:
 			continue
 		}
@@ -290,22 +309,30 @@ func jsonServers(servers map[string]json.RawMessage, tool string) []Found {
 	return out
 }
 
-// program is a command's program, without its arguments: a string's first
-// word, or an argv's first element.
-func program(raw json.RawMessage) string {
+// splitCommand is a command given as a string, and its args. A string that is
+// a whole command line, with a program's bare name first and no args beside
+// it, is split at its spaces.
+func splitCommand(s string, args []string) (string, []string) {
+	s = strings.TrimSpace(s)
+	if first, _, ok := strings.Cut(s, " "); ok && len(args) == 0 && !strings.Contains(first, "/") {
+		fields := strings.Fields(s)
+		return fields[0], fields[1:]
+	}
+	return s, args
+}
+
+// argv is a command and its arguments: a string and args, or OpenCode's
+// array of both.
+func argv(raw json.RawMessage, args []string) (string, []string) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		fields := strings.Fields(s)
-		if len(fields) == 0 {
-			return ""
-		}
-		return filepath.Base(fields[0])
+		return splitCommand(s, args)
 	}
-	var argv []string
-	if json.Unmarshal(raw, &argv) == nil && len(argv) > 0 {
-		return filepath.Base(argv[0])
+	var all []string
+	if json.Unmarshal(raw, &all) == nil && len(all) > 0 {
+		return all[0], append(all[1:], args...)
 	}
-	return ""
+	return "", nil
 }
 
 // parseCodex reads ~/.codex/config.toml's [mcp_servers.<name>] tables.
@@ -315,6 +342,8 @@ func parseCodex(data []byte) ([]Found, error) {
 	var cfg struct {
 		MCPServers map[string]struct {
 			Command           string            `toml:"command"`
+			Args              []string          `toml:"args"`
+			Env               map[string]string `toml:"env"`
 			URL               string            `toml:"url"`
 			BearerTokenEnvVar string            `toml:"bearer_token_env_var"`
 			HTTPHeaders       map[string]string `toml:"http_headers"`
@@ -346,7 +375,8 @@ func parseCodex(data []byte) ([]Found, error) {
 			}
 			f.Header, f.Scheme, f.Value, f.Variable, f.Unresolved = pickHeader(headers)
 		case strings.TrimSpace(s.Command) != "":
-			f.Transport, f.Command = api.TransportStdio, filepath.Base(strings.Fields(s.Command)[0])
+			f.Transport, f.Env = api.TransportStdio, s.Env
+			f.Command, f.Args = splitCommand(s.Command, s.Args)
 		default:
 			continue
 		}
@@ -460,22 +490,29 @@ func StripJSONC(data []byte) []byte {
 }
 
 // Candidate is a server found, as it would be imported: an api.ConnectorCandidate,
-// and the value of the header it sends, which never leaves the daemon.
+// and the value of the header it sends, or those of its command's variables,
+// which never leave the daemon.
 type Candidate struct {
 	api.ConnectorCandidate
 	Value string
+	Env   map[string]string
 }
 
 // Candidates turns what the tools have into what can be imported into a
 // scope: one per server, the same URL in several tools being one, each given
 // a name no connector there has. have are the connectors the scope already
 // sees (a project's own and the AgentBox-wide ones), whose servers are
-// marked Existing; check refuses a URL a connector can't have.
-func Candidates(found []Found, have []api.Connector, check func(string) error) []Candidate {
+// marked Existing; check refuses a URL a connector can't have, and commands is
+// whether this AgentBox can run commands on the user's computer.
+func Candidates(found []Found, have []api.Connector, check func(string) error, commands bool) []Candidate {
 	existing := map[string]string{}
 	taken := map[string]bool{}
 	for _, c := range have {
-		existing[urlKey(c.URL)] = c.Name
+		if c.Command != nil {
+			existing[commandKey(c.Command.Command, c.Command.Args)] = c.Name
+		} else {
+			existing[urlKey(c.URL)] = c.Name
+		}
 		taken[c.Name] = true
 	}
 	var out []Candidate
@@ -484,7 +521,7 @@ func Candidates(found []Found, have []api.Connector, check func(string) error) [
 		src := api.ConnectorSource{Tool: f.Tool, Name: f.Name, Path: f.Path, Project: f.Project}
 		key := urlKey(f.URL)
 		if f.Transport == api.TransportStdio {
-			key = "stdio:" + f.Name + ":" + f.Command
+			key = commandKey(f.Command, f.Args)
 		}
 		if i, ok := index[key]; ok {
 			c := &out[i]
@@ -499,17 +536,39 @@ func Candidates(found []Found, have []api.Connector, check func(string) error) [
 		}}
 		setHeader(&c, f)
 		_, inURL := variableIn(f.URL)
+		if f.Transport == api.TransportStdio {
+			spec := hostcmd.Spec{Command: f.Command, Args: f.Args}
+			if !commands {
+				// Nothing will show it for approval: an argument can hold a token.
+				c.Command = filepath.Base(f.Command)
+				c.Line, f.Args, f.Env = c.Command, nil, nil
+			} else {
+				c.Key, c.Line, c.Args, c.Env = key, spec.Line(), append([]string{}, f.Args...), f.Env
+			}
+			c.Variables = slices.Sorted(maps.Keys(f.Env))
+			for _, name := range c.Variables {
+				if _, ok := variableIn(f.Env[name]); ok {
+					c.Needs = append(c.Needs, name)
+				}
+			}
+			spec.Env = c.Variables
+			_, inURL = variableIn(c.Line)
+			if spec.Validate() != nil {
+				c.Problem = api.ConnectorProblemCommand
+			}
+		}
 		switch {
-		case f.Transport == api.TransportStdio:
+		case f.Transport == api.TransportStdio && !commands:
 			c.Problem = api.ConnectorProblemStdio
+		case c.Problem != "":
 		case f.Transport == api.TransportSSE:
 			c.Problem = api.ConnectorProblemSSE
 		case inURL:
 			c.Problem = api.ConnectorProblemVariable
-		case check(f.URL) != nil:
+		case f.Transport != api.TransportStdio && check(f.URL) != nil:
 			c.Problem = api.ConnectorProblemURL
 		}
-		if name, ok := existing[key]; ok && f.Transport != api.TransportStdio {
+		if name, ok := existing[key]; ok {
 			c.Existing = name
 		}
 		c.Name = f.Name
@@ -576,6 +635,11 @@ func urlKey(raw string) string {
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawPath = ""
 	return u.String()
+}
+
+// commandKey is what tells one command from another: the whole argv.
+func commandKey(command string, args []string) string {
+	return "command:" + hostcmd.Spec{Command: command, Args: args}.Fingerprint()
 }
 
 var notName = regexp.MustCompile(`[^a-z0-9_-]+`)

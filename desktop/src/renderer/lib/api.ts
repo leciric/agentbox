@@ -661,6 +661,9 @@ export const api = {
   // A project's say on an AgentBox-wide connector: 'on', 'off', or '' to follow AgentBox's.
   setConnectorOverride: (projectName: string, name: string, override: '' | 'on' | 'off') =>
     call<T.Connector>('PUT', `${connectorPath(projectName, name)}/override`, { override } satisfies T.ConnectorOverrideRequest),
+  // Starts an AgentBox-wide connector's command on the user's computer: where it
+  // stands then says whether it works.
+  checkConnector: (name: string) => call<T.Connector>('POST', `${connectorPath('', name)}/check`),
   // The MCP servers the user's own AI tools have, as they would be imported
   // into a project ('' for AgentBox-wide); a header's value never comes back.
   scanConnectors: (project: string) => call<T.ConnectorScan>('POST', '/v1/connectors/scan', { project } satisfies T.ScanConnectorsRequest),

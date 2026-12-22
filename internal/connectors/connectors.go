@@ -13,6 +13,10 @@
 //	AI tool ─stdin/stdout─ agentbox connector mcp notion ─agent socket, no token─
 //	  daemon ─POST + Authorization: Bearer …─ https://mcp.notion.com/mcp
 //
+// A connector can instead run a command on the user's own computer, a stdio MCP
+// server like Roblox Studio's (command.go): the relay is the same, and the
+// daemon answers it as that server.
+//
 // The relay passes Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version
 // and Last-Event-ID through, and back Content-Type, Mcp-Session-Id and
 // Cache-Control; nothing else crosses either way, cookies included. A
@@ -34,8 +38,12 @@ package connectors
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -44,6 +52,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostcmd"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -93,12 +102,30 @@ type Service struct {
 	// a test says otherwise.
 	CallbackHost string
 
-	mu      sync.Mutex
-	pending map[key]*signIn
-	locks   map[key]*sync.Mutex
+	// Commands starts the commands of connectors that run one, on the user's
+	// computer (command.go). CommandsRefused says why this AgentBox can't
+	// have any, NoHost why the computer isn't there to run them now.
+	Commands        *hostcmd.Link
+	CommandsRefused func() error
+	NoHost          func() string
+	CommandTimes    CommandTimes
+	// Logf is the daemon's log. It is never told what a command wrote, nor
+	// its arguments.
+	Logf func(format string, args ...any)
+
+	mu       sync.Mutex
+	commands map[string]*command // by the command's ID
+	pending  map[key]*signIn
+	locks    map[key]*sync.Mutex
 
 	upstreamOnce sync.Once
 	relayClient  *http.Client
+}
+
+func (s *Service) logf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+	}
 }
 
 type key struct{ project, agent, name string }
@@ -110,6 +137,9 @@ func keyOf(c state.Connector) key { return key{c.Project, c.Agent, c.Name} }
 func (s *Service) Set(ctx context.Context, project, agent, name string, req api.SetConnectorRequest) (state.Connector, error) {
 	if err := ValidateName(name); err != nil {
 		return state.Connector{}, err
+	}
+	if req.Command != nil {
+		return s.setCommand(ctx, project, agent, name, req)
 	}
 	req.URL = strings.TrimSpace(req.URL)
 	if err := s.OAuth.CheckURL(req.URL); err != nil {
@@ -128,6 +158,8 @@ func (s *Service) Set(ctx context.Context, project, agent, name string, req api.
 	c := state.Connector{Project: project, Agent: agent, Name: name, Enabled: true}
 	existing, err := s.State.Connector(ctx, project, agent, name)
 	switch {
+	case err == nil && existing.Command != nil:
+		return state.Connector{}, fmt.Errorf("%s runs a command on your computer: remove it before adding a remote server by that name", name)
 	case err == nil:
 		c = existing
 	case !errors.Is(err, state.ErrNotFound):
@@ -172,6 +204,96 @@ func (s *Service) Set(ctx context.Context, project, agent, name string, req api.
 	return c, nil
 }
 
+// setCommand adds a connector that runs a command on the user's computer, or
+// changes what it runs. It is always AgentBox-wide and off: a project turns
+// it on for itself. The computer runs it once the user approved it there, and
+// again after each change (hostcmd).
+func (s *Service) setCommand(ctx context.Context, project, agent, name string, req api.SetConnectorRequest) (state.Connector, error) {
+	refuse := func(format string, args ...any) (state.Connector, error) {
+		return state.Connector{}, fmt.Errorf(format, args...)
+	}
+	switch {
+	case project != "" || agent != "":
+		return refuse("a connector that runs a command on your computer is added AgentBox-wide, and then turned on in the projects that need it")
+	case req.URL != "" || req.Auth != "" || req.Secret != "" || req.Header != "" || req.Scheme != "" || req.SecretValue != "":
+		return refuse("a connector has a URL or runs a command, not both")
+	case req.Enabled != nil && *req.Enabled:
+		return refuse("a connector that runs a command on your computer can't be on everywhere: turn it on in each project that needs it")
+	}
+	if s.CommandsRefused != nil {
+		if err := s.CommandsRefused(); err != nil {
+			return state.Connector{}, err
+		}
+	}
+	l := s.lock(key{project, agent, name})
+	l.Lock()
+	defer l.Unlock()
+	c := state.Connector{Name: name, Auth: api.ConnectorNone}
+	before := map[string]string{}
+	existing, err := s.State.Connector(ctx, "", "", name)
+	switch {
+	case err == nil && existing.Command == nil:
+		return refuse("%s is a remote server: remove it before adding a command by that name", name)
+	case err == nil:
+		c = existing
+		if before, err = s.values(c.Command.Values); err != nil {
+			return state.Connector{}, err
+		}
+	case !errors.Is(err, state.ErrNotFound):
+		return state.Connector{}, err
+	default:
+		c.Command = &state.ConnectorCommand{ID: "cmd-" + randomID()}
+	}
+	was := specOf(c)
+	values := map[string]string{}
+	for k, v := range req.Command.Env {
+		if v != nil {
+			values[k] = *v
+		} else if old, ok := before[k]; ok {
+			values[k] = old
+		} else {
+			return refuse("give %s's value", k)
+		}
+		if strings.ContainsRune(values[k], 0) {
+			return refuse("%s's value has a NUL in it", k)
+		}
+	}
+	next := *c.Command
+	next.Command, next.Args, next.Env = strings.TrimSpace(req.Command.Command), append([]string{}, req.Command.Args...), slices.Sorted(maps.Keys(values))
+	if !maps.Equal(values, before) {
+		b, err := json.Marshal(values)
+		if err != nil {
+			return state.Connector{}, err
+		}
+		if next.Values, err = s.Secrets.Seal(string(b)); err != nil {
+			return state.Connector{}, err
+		}
+		next.Revision = randomID()
+	}
+	c.Command, c.Enabled, c.UpdatedAt = &next, false, time.Now()
+	spec := specOf(c)
+	if err := spec.Validate(); err != nil {
+		return state.Connector{}, err
+	}
+	if spec.Fingerprint() != was.Fingerprint() {
+		if err := s.State.SetConnectorListing(ctx, name, "", ""); err != nil {
+			return state.Connector{}, err
+		}
+	}
+	if err := s.State.SetConnector(ctx, c); err != nil {
+		return state.Connector{}, err
+	}
+	s.CommandScopeChanged(ctx, name)
+	s.changed(c, false)
+	return c, nil
+}
+
+func randomID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 // validHeader refuses what isn't a header name, and the headers the relay
@@ -212,6 +334,10 @@ func (s *Service) Remove(ctx context.Context, project, agent, name string) error
 		if err := s.forgetWideSecret(ctx, c.Secret); err != nil {
 			return err
 		}
+	}
+	if c.Command != nil {
+		s.command(c) // known, so its approval is forgotten with it
+		s.CommandScopeChanged(ctx, name)
 	}
 	s.changed(c, true)
 	return nil
@@ -265,6 +391,9 @@ func (s *Service) changed(c state.Connector, removed bool) {
 // is the agent a project connector is being looked at for, whose own secret
 // would be sent; "" looks at the project's.
 func (s *Service) Status(ctx context.Context, c state.Connector, forAgent string) (status, why string) {
+	if c.Command != nil {
+		return s.commandStatus(c)
+	}
 	if c.Error != "" {
 		return api.ConnectorError, c.Error
 	}
@@ -306,6 +435,9 @@ func (s *Service) Info(ctx context.Context, c state.Connector, agents []string) 
 	}
 	if out.Agents == nil {
 		out.Agents = []string{}
+	}
+	if c.Command != nil {
+		out.Command = s.commandInfo(ctx, c)
 	}
 	if !c.ExpiresAt.IsZero() && len(c.AccessToken) > 0 {
 		t := c.ExpiresAt
@@ -557,8 +689,9 @@ func target(c state.Connector) string {
 	return c.Project + "/" + c.Agent
 }
 
-// Close ends every sign-in still waiting on a browser.
+// Close ends every sign-in still waiting on a browser, and every command.
 func (s *Service) Close() {
+	s.closeCommands()
 	s.mu.Lock()
 	var keys []key
 	for k := range s.pending {

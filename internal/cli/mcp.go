@@ -1555,7 +1555,11 @@ func describeConnectors(found []api.Connector) string {
 		if conn.Scope == api.ConnectorWide {
 			given += " (AgentBox-wide)"
 		}
-		fmt.Fprintf(&b, "- %s — %s, %s; given to %s\n", conn.Name, conn.URL, status, given)
+		where := conn.URL
+		if conn.Command != nil {
+			where = "a program on the user's computer, which only the user can add, change or turn on"
+		}
+		fmt.Fprintf(&b, "- %s — %s, %s; given to %s\n", conn.Name, where, status, given)
 	}
 	return b.String()
 }

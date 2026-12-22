@@ -2,28 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as T from '../../shared/api.ts';
-import {
-  connectorFormProblems,
-  connectorHeaderProblem,
-  connectorName,
-  connectorNameProblem,
-  connectorPresets,
-  connectorRequest,
-  connectorSecretProblem,
-  connectorStatus,
-  connectorTokenProblem,
-  connectorURL,
-  connectorURLProblem,
-  isWide,
-  overrideOf,
-  overrideRequest,
-  presetFor,
-  RequestConnector,
-  secretNameFor,
-  tokenLine,
-  validConnectorName,
-  validConnectorURL,
-} from './connectors.ts';
+import { connectorFormProblems, connectorHeaderProblem, connectorName, connectorNameProblem, connectorPresets, connectorRequest, connectorSecretProblem, connectorStatus, connectorTokenProblem, connectorURL, connectorURLProblem, isWide, overrideOf, overrideRequest, presetFor, RequestConnector, secretNameFor, tokenLine, validConnectorName, validConnectorURL, commandRequest, commandFormProblems } from './connectors.ts';
 
 const now = Date.parse('2026-09-29T12:00:00Z');
 
@@ -276,4 +255,33 @@ test('an address with no name to give asks for one', () => {
 
 test('a name already taken is said under the name', () => {
   assert.equal(form({ url: common[0], taken: ['notion'] }).name?.message, 'There is one of that name already.');
+});
+
+test('a command is sent as an argv, and keeps the values that were not typed again', () => {
+  assert.deepEqual(commandRequest(' npx ', '-y\nmy server\r\n\n', [{ name: 'KEY', value: '', kept: true }, { name: ' HOST ', value: 'x ' }]), {
+    command: 'npx',
+    args: ['-y', 'my server'],
+    env: { KEY: null, HOST: 'x ' },
+  });
+});
+
+test('the command form says what is wrong with each field', () => {
+  const ok = { name: 'roblox', command: '~/.local/bin/roblox-studio-mcp', env: [{ name: 'KEY', value: 'v' }], taken: [] };
+  assert.deepEqual(commandFormProblems(ok), {});
+  assert.deepEqual(commandFormProblems({ ...ok, command: '/opt/my app/run' }), {});
+  assert.equal(commandFormProblems({ ...ok, command: '' }).command?.empty, true);
+  // What the daemon would refuse, or run as one program's name.
+  for (const command of ['./run', 'bin/run', 'npx -y server']) assert.ok(commandFormProblems({ ...ok, command }).command?.message, command);
+  assert.ok(commandFormProblems({ ...ok, taken: ['roblox'] }).name);
+  for (const env of [[{ name: '1A', value: 'v' }], [{ name: 'A', value: 'v' }, { name: 'A', value: 'w' }]]) assert.equal(commandFormProblems({ ...ok, env }).env?.empty, undefined);
+  assert.equal(commandFormProblems({ ...ok, env: [{ name: 'A', value: '' }] }).env?.empty, true);
+  assert.deepEqual(commandFormProblems({ ...ok, env: [{ name: 'A', value: '', kept: true }] }), {});
+});
+
+test("a command's status says what is up with it, not with a sign-in", () => {
+  const c = (status: string, state: string) => ({ status, command: { state } }) as unknown as Parameters<typeof connectorStatus>[0];
+  assert.equal(connectorStatus(c('approval', 'stopped')).label, 'needs your approval');
+  assert.equal(connectorStatus(c('error', 'stopped')).label, 'not working');
+  assert.equal(connectorStatus(c('connected', 'stopped')).label, 'ready');
+  assert.equal(connectorStatus(c('connected', 'running')).label, 'running');
 });
