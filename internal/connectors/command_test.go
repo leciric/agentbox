@@ -599,7 +599,7 @@ func off(r *rig) {
 
 // dropHost loses every connection, as a VM that dies does.
 func dropHost(r *rig) {
-	r.web.Listener.Close()
+	_ = r.web.Listener.Close()
 	c, _ := r.s.State.Connector(context.Background(), "", "", "studio")
 	cmd := r.s.command(c)
 	cmd.mu.Lock()
