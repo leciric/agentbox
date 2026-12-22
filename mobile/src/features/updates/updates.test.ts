@@ -115,8 +115,9 @@ test('an offer signed for somebody else or older than one seen is not taken', ()
 });
 
 test('a rollback is taken only when the signed policy names it for this runtime version', () => {
-  const back = { kind: 'rollback' as const, commitTime: at(14) };
-  const named = { ...policy, rollbacks: { android: { [runtime]: '2026-12-14T10:00:00Z' } } };
+  // As expo-updates gives it: without the milliseconds it was signed with.
+  const back = { kind: 'rollback' as const, commitTime: '2026-12-14T10:00:00Z' };
+  const named = { ...policy, rollbacks: { android: { [runtime]: '2026-12-14T10:00:00.733Z' } } };
   assert.equal(judge(back, running, named), 'take');
   assert.equal(judge(back, running, policy), 'refused');
   assert.equal(judge(back, running, undefined), 'refused');

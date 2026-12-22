@@ -153,7 +153,9 @@ async function run(want: Config, byHand: boolean): Promise<void> {
   try {
     offer = await fetchOffer();
   } catch (err) {
-    problem('check', err);
+    // expo-updates throws "Failed to check for update" whatever happened, and
+    // keeps the reason, a wrong signature say, in its state.
+    problem('check', Updates.latestContext.checkError ?? err);
   }
   set({ lastChecked: Date.now() });
   const verdict = judge(offer, running, policy, kept().newest);
@@ -240,7 +242,7 @@ async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy 
     await free();
     if (waiting) await restart(next.id);
   } catch (err) {
-    problem('download', err);
+    problem('download', Updates.latestContext.downloadError ?? err);
     set({ phase: 'idle', required: undefined, unmet: needed });
   } finally {
     waiting = false;

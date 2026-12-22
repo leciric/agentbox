@@ -55,7 +55,9 @@ export function judge(offer: Offer, running: Running, policy: Policy | undefined
   if (offer.kind === 'none') return 'none';
   if (offer.kind === 'rollback') {
     const named = rollbackFor(policy, running.platform, running.runtime);
-    if (!named || !offer.commitTime || Date.parse(named) !== Date.parse(offer.commitTime)) return 'refused';
+    // To the second: expo-updates tells the app no more of a directive's time.
+    const second = (at: string) => Math.floor(Date.parse(at) / 1000);
+    if (!named || !offer.commitTime || second(named) !== second(offer.commitTime)) return 'refused';
     return 'take';
   }
   if (offer.id === running.updateId) return 'none';
