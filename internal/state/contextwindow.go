@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,7 +64,8 @@ func SplitClaudeModel(model string) (string, bool) {
 
 // claudeModelWindowGuess is the window of a model nobody has seen run yet,
 // from its name. It is deliberately short: the aliases Claude Code resolves to
-// a Claude 5 model, the Claude 5 ids, anything spelled with "[1m]", and Haiku.
+// a Claude 5 model, Opus and Sonnet ids from Claude 5 on, anything spelled
+// with "[1m]", and Haiku.
 // A name it doesn't know gets the short window, which only means the chat
 // offers no second choice until a turn on it has reported the real one.
 func claudeModelWindowGuess(model string) int64 {
@@ -76,11 +78,18 @@ func claudeModelWindowGuess(model string) int64 {
 		return ClaudeShortWindow
 	case m == "opus", m == "sonnet", m == "default", m == "best", m == "opusplan", strings.Contains(m, "fable"):
 		return ClaudeFullWindow
-	case strings.HasPrefix(m, "claude-opus-5"), strings.HasPrefix(m, "claude-sonnet-5"):
-		return ClaudeFullWindow
+	}
+	if id := claudeOpusOrSonnet.FindStringSubmatch(m); id != nil {
+		if major, err := strconv.Atoi(id[1]); err == nil && major >= 5 {
+			return ClaudeFullWindow
+		}
 	}
 	return ClaudeShortWindow
 }
+
+// claudeOpusOrSonnet finds the major version in an Opus or Sonnet id, like
+// "claude-opus-5-6", whichever provider's prefix it carries.
+var claudeOpusOrSonnet = regexp.MustCompile(`claude-(?:opus|sonnet)-(\d{1,2})(?:\D|$)`)
 
 // ClaudeWindows is what AgentBox knows about the windows of this account's
 // Claude models: what their sessions reported, and which names the adapter's

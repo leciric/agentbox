@@ -68,6 +68,7 @@ import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { AccountUsageRow } from "./AccountUsage";
+import { AddClaudeModel, ClaudeModelList } from "./ClaudeModels";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
 import { AccountProfiles, ProjectProfiles } from "./AccountProfiles";
 import { JustInstalled, ToolInstall } from "./ToolInstall";
@@ -1622,6 +1623,28 @@ function InstalledSettings({
               keywords: t("settings.entry.lead-mode.keywords"),
               modified: changed((s) => s.defaultLeadMode !== ""),
               render: () => <DefaultChoice setting="leadMode" />,
+            },
+          ],
+        },
+        {
+          id: "claude-models",
+          title: t("settings.group.claude-models.title"),
+          description: t("settings.group.claude-models.description"),
+          entries: [
+            {
+              id: "claude-model-list",
+              description: t("settings.claudeModels.description"),
+              label: t("settings.entry.claude-model-list.label"),
+              keywords: t("settings.entry.claude-model-list.keywords"),
+              modified: changed((s) => s.claudeModels?.some((m) => m.hidden) ?? false),
+              render: () => <ClaudeModelList />,
+            },
+            {
+              id: "add-claude-model",
+              description: t("settings.claudeModels.addDescription"),
+              label: t("settings.entry.add-claude-model.label"),
+              keywords: t("settings.entry.add-claude-model.keywords"),
+              render: () => <AddClaudeModel />,
             },
           ],
         },

@@ -55,6 +55,7 @@ import { settleDots } from "./components/FeatureDot";
 import { WSLSetup } from "./components/WSLSetup";
 import { Notice } from "./components/ui/card";
 import { BuiltWithBadgeOffer } from "./components/BuiltWithBadgeOffer";
+import { NewModelNotice } from "./components/NewModelNotice";
 import { StartingNotice } from "./components/StartingNotice";
 import { RestartHoldNotice } from "./components/RestartHoldNotice";
 import { StaleDaemonNotice, useStaleDaemon } from "./components/StaleDaemonNotice";
@@ -799,6 +800,7 @@ export function App({ initial }: { initial?: View } = {}) {
             )}
             {!fullPage && connection.state === "connected" && <RestartHoldNotice />}
             {!fullPage && connection.state !== "disconnected" && <BuiltWithBadgeOffer />}
+            {!fullPage && connection.state !== "disconnected" && <NewModelNotice />}
             {!fullPage && (
               <div key={viewKey} className="min-h-0 flex-1 animate-fade-in">
                 {/* Home is one page: the chat (homeChat) and its Dashboard

@@ -6,7 +6,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { formatTokens } from '../lib/chat';
 import { useT } from '../lib/i18n';
-import { choiceName, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
+import { choiceName, claudeChoices, fullWindow, groupChoices, isRecommended, losesFullWindow, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
 import { cn, errorMessage, humanBytes, parseBytes, timeAgo } from '../lib/utils';
 import { JobProgress } from './JobProgress';
 import { aiLabel } from './state';
@@ -61,9 +61,6 @@ const roles = {
   },
 } as const;
 
-// fullWindow is the 1M window, stored as its count of tokens.
-const fullWindow = '1000000';
-
 // windowsFor are the context windows a role's default model has, smallest
 // first, from the ones the daemon worked out per model. A model it has no entry
 // for — one typed by name — is taken to have only the first, which is the
@@ -82,9 +79,8 @@ function windowsFor(settings: T.Settings | undefined, role: Role): number[] {
 // page spans them all.
 //
 // The choices are the ones a Claude Code adapter really advertised, remembered
-// from the last chat that started (see rememberChoices in internal/chat),
-// plus AgentBox's own small pinned list — Fable, chief among them, marked
-// with a note since the account gates it (D69).
+// from the last chat that started or the last update of Claude Code, as the
+// user changed them under "Claude models" (ClaudeModels.tsx).
 export function DefaultModel({ role }: { role: Role }) {
   const t = useT();
   const r = roles[role];
@@ -96,17 +92,15 @@ export function DefaultModel({ role }: { role: Role }) {
     // A model without the 1M window takes the role's window back to the
     // compact one in the same request: the daemon refuses the pair otherwise.
     mutationFn: (model: string) => {
-      const all = settings.data?.claudeContextWindows ?? {};
-      const windows = all[model || r.emptyModel] ?? (all.default ?? []).slice(0, 1);
-      const drop = settings.data && r.window(settings.data) === fullWindow && !windows.includes(Number(fullWindow));
+      const drop = settings.data && losesFullWindow(settings.data, r.window(settings.data), model || r.emptyModel);
       return api.updateSettings(r.save(model, drop ? '' : undefined));
     },
     onSuccess: (next) => queryClient.setQueryData(['settings'], next),
     onError: (err) => toast.error(errorMessage(err)),
   });
 
-  const choices = settings.data?.claudeModelChoices ?? [];
   const value = (settings.data && r.model(settings.data)) ?? '';
+  const choices = claudeChoices(settings.data, value);
   const current = choices.find((c) => c.value === value);
   const missing = unavailableValue(choices, value);
   const groups = groupChoices(choices.filter((c) => matchesQuery(c, query)));

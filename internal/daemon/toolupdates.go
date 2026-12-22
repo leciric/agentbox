@@ -22,7 +22,7 @@ import (
 // "Keep Claude Code up to date" and "Keep Codex up to date" (each on by
 // default): new releases without an AgentBox release. While one is on, the
 // daemon asks npm for the newest Claude Code and claude-agent-acp (or Codex
-// and codex-acp) as it starts, once a day and when
+// and codex-acp) as it starts, every hour and when
 // you press Check now, and moves the base image's copies on in place the way
 // a tools.txt bump is (image.UpdateTools): a copy of the base gets them, every
 // tool's check from tools.txt runs, and the copy is swapped in only if all
@@ -30,7 +30,10 @@ import (
 // in tools.txt, whose pins stay the floor (image.Overrides): a pin moved past
 // them takes over. A failure leaves the base and the recorded versions as
 // they were and says why in Settings; unlike a failed tools.txt bump it asks
-// for no rebuild, since the base works as it is. Turning it off forgets the
+// for no rebuild, since the base works as it is. The versions that failed are
+// remembered (toolFailure), and the hourly check leaves them alone until npm
+// has others or you press Check now: trying them copies the whole base image,
+// or downloads Claude Code again for the leads. Turning it off forgets the
 // versions, which puts the base back on the pins (updateBaseTools).
 //
 // Agents made after an update start on the new base. One that already exists
@@ -48,6 +51,7 @@ import (
 // adapter was installed after, catches up at the next check. Turning the
 // setting off puts it back on the pin as well. A lead's update that fails
 // leaves its adapter as it was and says why in Settings beside the agents'.
+// The model menu of the Claude Code they then run is read next (claudemenu.go).
 
 // autoUpdate is an AI tool AgentBox can keep up to date past its pins.
 // OpenCode could join with an entry, and a setting.
@@ -93,7 +97,9 @@ func (u autoUpdate) names() []string {
 
 const (
 	// toolUpdateInterval is how often the daemon looks for newer versions.
-	toolUpdateInterval = 24 * time.Hour
+	// A check that finds nothing new is two small requests a tool and a look
+	// at the image's record: no copy of the image, no chat restarted.
+	toolUpdateInterval = time.Hour
 	// toolUpdateRetry is how soon it looks again when another job held the
 	// base image.
 	toolUpdateRetry = 5 * time.Minute
@@ -107,7 +113,7 @@ type toolUpdates struct {
 	checking map[string]bool   // a check, or the update it started, runs
 	job      map[string]string // the update's job
 	// leadErr is why moving the leads' adapter last failed, "" when it
-	// didn't: kept until the next try, which every check makes.
+	// didn't: kept until the next try.
 	leadErr map[string]string
 	now     chan struct{} // pokes watchToolUpdates to check at once
 }
@@ -150,6 +156,9 @@ func (s *Server) watchToolUpdates(ctx context.Context) {
 		for _, u := range autoUpdates {
 			s.checkToolUpdate(ctx, u)
 		}
+		// Whether or not that is on: the pins move too, with an AgentBox
+		// release. While an update runs, it reads the menu as it ends.
+		s.refreshClaudeMenu(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -164,15 +173,80 @@ func (s *Server) watchToolUpdates(ctx context.Context) {
 // there are.
 func (s *Server) checkToolUpdate(ctx context.Context, u autoUpdate) {
 	if s.beginToolCheck(ctx, u) {
-		s.runToolCheck(ctx, u)
+		s.runToolCheck(ctx, u, false)
 	}
 }
 
-// checkToolUpdateNow is Check now: the check is marked running before this
-// returns, so the settings it answers with say so.
+// checkToolUpdateNow is Check now, which tries versions that failed again:
+// the check is marked running before this returns, so the settings it answers
+// with say so.
 func (s *Server) checkToolUpdateNow(u autoUpdate) {
 	if ctx := s.background(); s.beginToolCheck(ctx, u) {
-		go s.runToolCheck(ctx, u)
+		go func() {
+			s.runToolCheck(ctx, u, true)
+			s.refreshClaudeMenu(ctx)
+		}()
+	}
+}
+
+// toolFailure is the versions of a tool that failed to install or to pass
+// their checks, by package, and why: kept in a setting so that a daemon
+// starting again doesn't try them either.
+type toolFailure struct {
+	Versions map[string]string `json:"versions"`
+	Error    string            `json:"error"`
+}
+
+// The two places an update can fail, each with a failure of its own: the
+// agents' base image and what leads run on the host.
+const (
+	toolFailedBase  = "tool_update_failed_base_"
+	toolFailedLeads = "tool_update_failed_leads_"
+)
+
+// versionsOf are u's packages' versions among want, "" for one on its pin.
+func (u autoUpdate) versionsOf(want map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, p := range u.packages {
+		out[p.name] = want[p.name]
+	}
+	return out
+}
+
+// toolFailed is why want failed at where before, or "" when it didn't: other
+// versions, a newer release among them, are worth trying.
+func (s *Server) toolFailed(ctx context.Context, where string, u autoUpdate, want map[string]string) string {
+	raw, err := s.store.Setting(ctx, where+u.tool)
+	if err != nil || raw == "" {
+		return ""
+	}
+	var f toolFailure
+	if json.Unmarshal([]byte(raw), &f) != nil || !maps.Equal(f.Versions, u.versionsOf(want)) {
+		return ""
+	}
+	return cmp.Or(f.Error, "these versions failed before")
+}
+
+// recordToolFailure remembers that want failed at where, or with a nil err
+// that nothing does. ctx is the job's: one that was cancelled, as the daemon
+// stopping does, says nothing about the versions.
+func (s *Server) recordToolFailure(ctx context.Context, where string, u autoUpdate, want map[string]string, failed error) {
+	if failed != nil && ctx.Err() != nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if failed == nil {
+		if err := s.store.DeleteSetting(ctx, where+u.tool); err != nil {
+			s.logf("forgetting %s's failed versions: %v", u.tool, err)
+		}
+		return
+	}
+	raw, err := json.Marshal(toolFailure{Versions: u.versionsOf(want), Error: failed.Error()})
+	if err == nil {
+		err = s.store.SetSetting(ctx, where+u.tool, string(raw))
+	}
+	if err != nil {
+		s.logf("recording %s's failed versions: %v", u.tool, err)
 	}
 }
 
@@ -183,8 +257,9 @@ func (s *Server) beginToolCheck(ctx context.Context, u autoUpdate) bool {
 	return s.toolUpdates.begin(u.tool)
 }
 
-// runToolCheck is the check beginToolCheck began, and ends it.
-func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
+// runToolCheck is the check beginToolCheck began, and ends it. force tries
+// versions that failed before again.
+func (s *Server) runToolCheck(ctx context.Context, u autoUpdate, force bool) {
 	started := false
 	defer func() {
 		if !started {
@@ -236,6 +311,10 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 			return
 		}
 		// The agents have them; the leads' adapter is behind.
+		if why := s.toolFailed(ctx, toolFailedLeads, u, want); why != "" && !force {
+			s.toolUpdates.setLeadErr(u.tool, why)
+			return
+		}
 		j, err := s.jobs.start("tool-update", u.tool, func(ctx context.Context, log io.Writer) (any, error) {
 			defer s.toolUpdates.end(u.tool)
 			s.logf("job tool-update started")
@@ -246,6 +325,10 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		}
 		started = true
 		s.toolUpdates.setJob(u.tool, j.info.ID)
+		return
+	}
+	if why := s.toolFailed(ctx, toolFailedBase, u, want); why != "" && !force {
+		s.recordToolCheck(ctx, u, latest, now, errors.New(why))
 		return
 	}
 	if s.disk != nil && s.diskStatus().Level == agent.DiskFull {
@@ -277,9 +360,11 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		if err != nil {
 			s.logf("job tool-update failed: %v", err)
 			_, _ = fmt.Fprintf(log, "==> %v\n==> Agents keep the versions they have\n", err)
+			s.recordToolFailure(ctx, toolFailedBase, u, want, err)
 			s.recordToolCheck(context.WithoutCancel(ctx), u, latest, now, err)
 			return nil, err
 		}
+		s.recordToolFailure(ctx, toolFailedBase, u, want, nil)
 		if on, err := s.store.FlagOn(ctx, u.setting); err == nil && !on {
 			revert = true
 			return nil, fmt.Errorf("keeping %s up to date was turned off while it updated", u.tool)
@@ -316,21 +401,37 @@ func (t *toolUpdates) setJob(tool, id string) {
 // says the recorded versions did, which the Home chat on the user's computer
 // is sent as it starts (agent.Manager.LeadPackage).
 func (s *Server) updateLeadTools(ctx context.Context, u autoUpdate, log io.Writer, moved bool) error {
+	want, werr := s.store.ToolOverrides(ctx)
 	changed, err := s.manager(s.cfg.Log).UpdateLeadTools(ctx, u.tool, log)
-	s.toolUpdates.mu.Lock()
-	if err != nil {
-		s.toolUpdates.leadErr[u.tool] = err.Error()
-	} else {
-		delete(s.toolUpdates.leadErr, u.tool)
+	if werr == nil {
+		s.recordToolFailure(ctx, toolFailedLeads, u, want, err)
 	}
-	s.toolUpdates.mu.Unlock()
+	why := ""
 	if err != nil {
+		why = err.Error()
 		s.logf("keeping %s up to date for project chats: %v", u.tool, err)
 	}
+	s.toolUpdates.setLeadErr(u.tool, why)
 	if changed || moved {
 		s.chat.LeadToolUpdated(u.tool)
 	}
+	if err == nil && u.tool == claudeAutoUpdate.tool {
+		// The menu the models of this Claude Code are chosen from.
+		s.refreshClaudeMenu(ctx)
+	}
 	return err
+}
+
+// setLeadErr says why the leads' tools are behind, or with "" that they
+// aren't.
+func (t *toolUpdates) setLeadErr(tool, why string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if why == "" {
+		delete(t.leadErr, tool)
+	} else {
+		t.leadErr[tool] = why
+	}
 }
 
 // recordToolVersions records that the base image runs want, which latest

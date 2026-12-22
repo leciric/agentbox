@@ -46,13 +46,20 @@ the updated one is in place. If the update fails, the image stays as it was and 
 Setup says why and offers **Rebuild base image**.
 
 To get new Claude Code releases without waiting for an AgentBox release, turn on **Keep Claude Code
-up to date** in Settings → Models. Once a day, and when AgentBox starts, the daemon asks npm for the
+up to date** in Settings → Models. Every hour, and when AgentBox starts, the daemon asks npm for the
 newest Claude Code and its chat adapter and updates them in the base image the same way, checking
 every tool before the new image is used. Agents created after that start on the new versions;
 existing agents move to them when their chat next starts, or before the next turn of a chat that
 is running, never in the middle of one. If an update fails, agents keep the versions they have and
-Settings says why. The version an AgentBox release ships with is the oldest it ever uses, and
-turning the setting off goes back to it. **Check now** checks at once.
+Settings says why; a version that failed isn't tried again until a newer one comes out or you press
+**Check now**. The version an AgentBox release ships with is the oldest it ever uses, and turning the
+setting off goes back to it.
+
+Once Claude Code has moved on, the daemon reads its model menu, so new models reach every menu
+without a chat having to start, and the app tells you about each new one once. (It needs a Claude
+Code login, and the Claude Code that a project’s first chat installs.) Under **Claude
+models** in Settings → Models you can also add a model by its id and hide the ones you don't use.
+Hiding only affects the menus: what already runs on a hidden model stays on it.
 
 ## What `provision.sh` sets up
 

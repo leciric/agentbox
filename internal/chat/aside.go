@@ -130,9 +130,17 @@ func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, pro
 	}
 	// A new session every time, never a resume: the one thing this must not
 	// do is read, or add to, the conversation the user is having.
+	// It lists the models the user added too, so one of them can be the
+	// review's model.
+	var added state.ClaudeMenu
+	if a.AI == "claude" {
+		if added, err = m.Store.ClaudeMenu(ctx); err != nil {
+			return "", "", err
+		}
+	}
 	var session acp.SessionResponse
 	if err := conn.Call(start, acp.MethodSessionNew, acp.NewSessionRequest{
-		Cwd: sessionCwd(proc, a), McpServers: []acp.McpServer{},
+		Cwd: sessionCwd(proc, a), McpServers: []acp.McpServer{}, Meta: acp.ClaudeCustomModelsMeta(claudeModels(added.Custom())...),
 	}, &session); err != nil {
 		return "", "", explain(err)
 	}
@@ -144,7 +152,7 @@ func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, pro
 	options := toOptions(session.ConfigOptions)
 	ranOn = optionValueOf(options, "model")
 	if model != "" {
-		set, err := setAsideModel(start, conn, session.SessionID, options, model)
+		set, err := setAsideModel(start, conn, session.SessionID, options, model, added.Adds(model))
 		if err != nil {
 			return "", "", fmt.Errorf("%s wouldn't run on %q: %w", ToolNames[a.AI], model, err)
 		}
@@ -244,14 +252,16 @@ func withoutImages(prompt []acp.ContentBlock, drop bool) []acp.ContentBlock {
 // its refusal arrives as an internal error that says nothing useful. Unlike
 // the chat, an aside has nowhere to store a preference for next time: this
 // session is the only one there will be, so a model it can't take is an
-// answer now, and the caller falls back.
-func setAsideModel(ctx context.Context, conn *acp.Conn, sessionID string, options []api.ChatOption, model string) (string, error) {
+// answer now, and the caller falls back. One the user added is sent all the
+// same: the menu leaves it out when an alias already is that model, which
+// setting it then chooses.
+func setAsideModel(ctx context.Context, conn *acp.Conn, sessionID string, options []api.ChatOption, model string, added bool) (string, error) {
 	i := slices.IndexFunc(options, func(o api.ChatOption) bool { return o.ID == "model" })
 	if i < 0 {
 		return "", errors.New("it offers no model setting")
 	}
 	option := options[i]
-	if !validValue(option, model) {
+	if !added && !validValue(option, model) {
 		return "", fmt.Errorf("this account's menu doesn't list it (it offers %s)", strings.Join(choiceValues(option), ", "))
 	}
 	var out acp.SetConfigOptionResponse

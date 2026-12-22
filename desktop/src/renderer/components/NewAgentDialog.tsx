@@ -8,7 +8,7 @@ import { branchSlug, branchSlugPattern, maxBranchSlugLen } from '../lib/branch';
 import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
-import { choiceName } from '../lib/modelChoices';
+import { choiceName, claudeChoices } from '../lib/modelChoices';
 import { placementValue, places, requestPlace } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
@@ -134,7 +134,7 @@ export function NewAgentDialog({
   // The Claude Code menus, exactly as an adapter advertised them for this
   // account; AgentBox composes neither, so before any chat has run there is
   // only the fallback to offer.
-  const modelChoices = settings.data?.claudeModelChoices ?? [];
+  const modelChoices = claudeChoices(settings.data, form.model);
   const effortChoices = settings.data?.claudeEffortChoices ?? [];
   // OpenCode's models are its own provider/model ids, remembered the same way:
   // from a chat that has run, or from `opencode models` against AgentBox's own
@@ -165,7 +165,7 @@ export function NewAgentDialog({
   const codexEffort = codexEfforts.includes(form.effort) ? form.effort : '';
   // Cursor has no command-line interface to work with: only its chat.
   const iface = form.ai === 'cursor' ? 'chat' : form.iface;
-  const fallbackModel = settingLabel(modelChoices, projectDefaults.model || settings.data?.defaultClaudeModel || '', 'opus');
+  const fallbackModel = settingLabel(claudeChoices(settings.data, projectDefaults.model, settings.data?.defaultClaudeModel ?? ''), projectDefaults.model || settings.data?.defaultClaudeModel || '', 'opus');
   // The windows the model it will run on has: the one picked, else the
   // project's, else the installation's default. "Default" is the window new
   // agents start with in Settings when that model has it, else the first, the

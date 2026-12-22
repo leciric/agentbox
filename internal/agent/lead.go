@@ -484,8 +484,9 @@ func (m *Manager) DestroyLead(ctx context.Context, project string) error {
 func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Project, root, socket string) error {
 	home := m.leadHome(a)
 	// The models are the ones a Claude Code adapter really advertised, plus
-	// AgentBox's own small pinned list (D69), so a lead told to choose one
-	// names a model worth naming even before any chat has run.
+	// those added in Settings → Models and without those hidden there, so a
+	// lead told to choose one names a model worth naming even before any chat
+	// has run.
 	menu, err := m.Store.Setting(ctx, state.SettingClaudeModelChoices)
 	if err != nil {
 		return err
@@ -493,7 +494,16 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	// "default" is on that menu and is not a model: it is the menu's own word
 	// for "the tool's own default" (modelSettingFor), so it says nothing about
 	// what an agent will cost and has no place in a list to choose one from.
-	models := state.MergePinnedClaudeModelValues(slices.DeleteFunc(state.ChoiceValues(menu), func(v string) bool { return v == "default" }))
+	claudeMenu, err := m.Store.ClaudeMenu(ctx)
+	if err != nil {
+		return err
+	}
+	var models []string
+	for _, c := range claudeMenu.Visible(state.ClaudeChoices(menu)) {
+		if c.Value != state.ClaudeDefaultChoice {
+			models = append(models, c.Value)
+		}
+	}
 	openCodeReady, err := m.OpenCodeReady(ctx)
 	if err != nil {
 		return err

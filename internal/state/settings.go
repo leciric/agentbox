@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/trace"
 )
 
 // Settings that belong to the installation rather than to one project. Unlike
@@ -57,9 +57,9 @@ const (
 	// advertised, as JSON. AgentBox never invents a model list here — it
 	// arrives over ACP, per account — so this remembers the real one between
 	// sessions and gives the overview something true to offer. A reader of
-	// this setting sees only what the adapter sent; MergePinnedClaudeModels
-	// adds AgentBox's small pinned list (D69) on top, at every place the menu
-	// is shown.
+	// this setting sees only what the adapter sent; ClaudeMenu puts the models
+	// the user added on top and takes the hidden ones out, at every place the
+	// menu is shown.
 	SettingClaudeModelChoices = "claude_model_choices"
 	// SettingEnforceAgentDefaults says whether the lead must create every
 	// Claude Code agent on exactly SettingDefaultClaudeModel and
@@ -876,96 +876,6 @@ func ChoiceValues(raw string) []string {
 	return values
 }
 
-// pinnedClaudeModel is a model AgentBox knows about and offers on every
-// Claude model menu, whether or not a Claude Code adapter has ever
-// advertised it for this account. Unlike the remembered menu — otherwise the
-// only list AgentBox composes (D45) — this one is fixed and small: adding an
-// entry here is a commitment to keep offering it, not a guess at what an
-// account can run.
-//
-// Fable is the model this exists for: the account gates it, so it can never
-// earn a place on the remembered menu the way an ordinary model does before
-// someone has already typed it once (see ModelByName.tsx). opus[1m] was
-// pinned too, until the window became a choice of its own (D91).
-//
-// Alias is the short name Claude Code's own menu lists it by once the account
-// does offer it, like "fable": that entry is the same model, so the pinned
-// one would be a second "Fable 5.2" beside it.
-type pinnedClaudeModel struct{ Value, Alias, Name string }
-
-var pinnedClaudeModels = []pinnedClaudeModel{
-	{Value: "claude-fable-5-2", Alias: "fable", Name: "Fable 5.2"},
-}
-
-// offers reports whether a menu already has the pinned model, by its value,
-// its alias or its name.
-func (p pinnedClaudeModel) offers(c api.ChatOptionChoice) bool {
-	return c.Value == p.Value || c.Value == p.Alias || c.Name == p.Name
-}
-
-// pinnedClaudeModelNote marks a pinned choice in the UI: pinning one here is
-// not a promise it runs, and the account still decides that.
-const pinnedClaudeModelNote = "may not be enabled for this account"
-
-// pinnedClaudeChoice is the api.ChatOptionChoice AgentBox itself contributes
-// for a pinned model, or ok=false when value isn't one.
-func pinnedClaudeChoice(value string) (choice api.ChatOptionChoice, ok bool) {
-	i := slices.IndexFunc(pinnedClaudeModels, func(p pinnedClaudeModel) bool { return p.Value == value })
-	if i < 0 {
-		return api.ChatOptionChoice{}, false
-	}
-	p := pinnedClaudeModels[i]
-	return api.ChatOptionChoice{Value: p.Value, Name: p.Name, Description: pinnedClaudeModelNote}, true
-}
-
-// IsPinnedClaudeChoice reports whether choice is exactly the entry
-// MergePinnedClaudeModels would add for its value — AgentBox's own, not one a
-// Claude Code adapter sent. rememberChoices (internal/chat) uses this to keep
-// the remembered menu the adapter's alone: a pinned entry earns a real place
-// on it only once the adapter actually advertises it, same as any model
-// named outside the menu (D46).
-func IsPinnedClaudeChoice(choice api.ChatOptionChoice) bool {
-	pinned, ok := pinnedClaudeChoice(choice.Value)
-	return ok && len(choice.Efforts) == 0 && pinned.Value == choice.Value && pinned.Name == choice.Name &&
-		pinned.Description == choice.Description && pinned.Group == choice.Group && pinned.Kind == choice.Kind
-}
-
-// MergePinnedClaudeModels adds AgentBox's pinned models to a menu a Claude
-// Code adapter really advertised, skipping any value already on it — so an
-// account that does offer Fable, or its own 1M Opus, shows the adapter's own
-// entry rather than AgentBox's placeholder for it.
-//
-// It also folds a "[1m]" variant into its model when the menu has both, like
-// "opus[1m]" beside "opus": the window is chosen on its own (D91), and two
-// entries for one model would be the duplicate that replaced.
-func MergePinnedClaudeModels(choices []api.ChatOptionChoice) []api.ChatOptionChoice {
-	out := slices.DeleteFunc(slices.Clone(choices), func(c api.ChatOptionChoice) bool {
-		base, oneM := SplitClaudeModel(c.Value)
-		return oneM && slices.ContainsFunc(choices, func(o api.ChatOptionChoice) bool { return o.Value == base })
-	})
-	for _, p := range pinnedClaudeModels {
-		if slices.ContainsFunc(choices, p.offers) {
-			continue
-		}
-		choice, _ := pinnedClaudeChoice(p.Value)
-		out = append(out, choice)
-	}
-	return out
-}
-
-// MergePinnedClaudeModelValues is MergePinnedClaudeModels for a bare list of
-// values, like ChoiceValues returns — used where there's no choice metadata
-// to carry, such as the lead's brief (internal/agent/lead.go).
-func MergePinnedClaudeModelValues(values []string) []string {
-	out := slices.Clone(values)
-	for _, p := range pinnedClaudeModels {
-		if !slices.Contains(values, p.Value) && !slices.Contains(values, p.Alias) {
-			out = append(out, p.Value)
-		}
-	}
-	return out
-}
-
 // Setting returns a setting's value, or "" when it was never set.
 func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	var value string
@@ -993,6 +903,23 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
+}
+
+// SetSettings stores several settings together: all of them, or on an error
+// none.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := trace.BeginTx(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for key, value := range values {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // DeleteSetting forgets key, which then reads as "".

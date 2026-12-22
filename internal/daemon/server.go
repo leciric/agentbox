@@ -220,6 +220,13 @@ type Server struct {
 	themes      *omarchy.Watcher // the desktop theme this machine is running, if any
 	updates     updates          // what the hourly update check last found
 	toolUpdates *toolUpdates     // keeping Claude Code up to date (toolupdates.go)
+	// claudeModels reads Claude Code's model menu, and claudeMenuVersion says
+	// which versions it would be read with, "" for not at all: fields so tests
+	// need no Claude Code (claudemenu.go).
+	claudeModels      func(ctx context.Context) ([]api.ChatOptionChoice, error)
+	claudeMenuVersion func(ctx context.Context) string
+	claudeMenuMu      sync.Mutex // one read of the menu at a time, and its notices
+	claudeEditMu      sync.Mutex // one change to the added and hidden models at a time
 	stop        context.CancelFunc
 	incus       *incusWatch   // whether Incus answers, and what to do when it doesn't
 	disk        *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
@@ -854,6 +861,7 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
+	s.defaultClaudeMenu(func() *agent.Manager { return s.manager(s.cfg.Log) })
 	s.poolWIP = func(ctx context.Context, a state.Agent) (string, string, error) {
 		return s.manager(io.Discard).PoolWorkInProgress(ctx, a)
 	}
@@ -1093,6 +1101,10 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sendCrashes(ctx) })
 	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
+	// Before anything below starts a chat, which may remember a newer menu.
+	if _, err := s.seenClaudeModels(ctx); err != nil {
+		s.logf("recording the Claude models there are: %v", err)
+	}
 	loops.Go(func() { s.resumePairedLeads(ctx) })
 	// After_retire hooks a stopped daemon claimed but didn't make.
 	loops.Go(func() { s.resumeHookRuns(ctx) })
@@ -1119,6 +1131,8 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		go s.updateBaseTools(ctx)
 		// And past them, to the newest Claude Code, when you asked for that.
 		loops.Go(func() { s.watchToolUpdates(ctx) })
+	} else {
+		loops.Go(func() { s.watchClaudeMenu(ctx) })
 	}
 	// A new installation's first base image is fetched at once, while you
 	// finish Setup and talk to your projects' chats (imagebuild.go).

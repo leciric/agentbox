@@ -2219,6 +2219,12 @@ let defaultsSettings = {
     { value: 'sonnet', name: 'Sonnet', description: 'Sonnet 5 for everyday tasks' },
     { value: 'haiku', name: 'Haiku', description: 'Haiku 4.5 for quick answers' },
   ],
+  claudeModels: [
+    { value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 with 1M context' },
+    { value: 'sonnet', name: 'Sonnet', description: 'Sonnet 5 for everyday tasks' },
+    { value: 'haiku', name: 'Haiku', description: 'Haiku 4.5 for quick answers' },
+  ] as T.ClaudeModel[],
+  newClaudeModels: [] as T.NewClaudeModel[],
   claudeContextWindows: { default: [200_000, 1_000_000], opus: [200_000, 1_000_000], sonnet: [200_000, 1_000_000], haiku: [200_000] },
   claudeMenuKnown: true,
   defaultClaudeEffort: '',
