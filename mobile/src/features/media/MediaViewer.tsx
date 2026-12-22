@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
-import { mediaFilePath, mediaSource } from '../../connection/api.ts';
+import { mediaFilePath, useMediaSource, type MediaSource } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
@@ -106,12 +106,19 @@ function Body({ item, active }: { item: T.MediaItem; active: boolean }) {
 }
 
 // Player plays a recording from the daemon, with the token a phone's request
-// carries (a phone build's player sends it; Expo's web build has none).
+// carries (a phone build's player sends it; Expo's web build has none). It
+// keeps the address it began with: another would start it over, and a drop or
+// a change of route isn't one. Opened with no connection, it begins when there
+// is one.
 function Player({ item }: { item: T.MediaItem }) {
+  const now = useMediaSource(mediaFilePath(item.id));
+  const [src, setSrc] = useState(now);
+  if (!src?.headers && now?.headers) setSrc(now);
+  return <Playing key={src?.headers ? 'reached' : 'waiting'} src={src?.headers ? src : undefined} aspect={aspectOf(item)} />;
+}
+
+function Playing({ src, aspect }: { src: MediaSource | undefined; aspect: number }) {
   const t = useT();
-  // As it was when it opened: another source would start it over, and a drop
-  // or a change of route isn't one.
-  const [src] = useState(() => mediaSource(mediaFilePath(item.id)));
   const player = useVideoPlayer(src ? { uri: src.uri, headers: src.headers } : null, (p) => {
     p.loop = false;
     p.play();
@@ -132,7 +139,7 @@ function Player({ item }: { item: T.MediaItem }) {
   }
   // A texture, not Android's default surface: a SurfaceView draws in a
   // window of its own behind the Modal's, which shows only black.
-  return <VideoView player={player} nativeControls surfaceType="textureView" contentFit="contain" style={[styles.media, { aspectRatio: aspectOf(item) }]} testID="media-player" />;
+  return <VideoView player={player} nativeControls surfaceType="textureView" contentFit="contain" style={[styles.media, { aspectRatio: aspect }]} testID="media-player" />;
 }
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

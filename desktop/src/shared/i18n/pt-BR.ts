@@ -4995,6 +4995,7 @@ export const ptBR: Messages = {
   'web.phone.back': 'Voltar para os chats',
   'mobile.timedOut': 'O AgentBox em {host} demorou demais para responder: confira se este celular está conectado e tente de novo.',
   'mobile.chat.couldntLoad': 'Não foi possível carregar esta conversa: {error}',
+  'mobile.emptyAnswer': 'O AgentBox não respondeu nada: tente de novo',
   'mobile.chat.sending': 'Enviando…',
   'mobile.chat.waitingToSend': 'Aguardando conexão',
   'mobile.chat.discard': 'Remover',

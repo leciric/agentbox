@@ -10,7 +10,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import type * as T from '../shared/api.ts';
-import { decode, decodeChat, decodeIndex, decodeLists, encode, encodeLists, evict, limits, trimThread, whole, type Entry, type Kept, type KeptList, type Limits } from './cacheRules.ts';
+import { bytesOf, decode, decodeChat, decodeIndex, decodeLists, encode, encodeLists, evict, limits, trimThread, whole, type Entry, type Kept, type KeptList, type Limits } from './cacheRules.ts';
 
 // Files is the storage, by path under the cache's own folder (disk.ts).
 export interface Files {
@@ -22,12 +22,14 @@ export interface Files {
   list: (path: string) => string[];
 }
 
+const unsentFiles = ['unsent.json', 'unsent.other.json'];
+
 const hashed = (s: string) => bytesToHex(sha256(utf8ToBytes(s))).slice(0, 32);
 export const folderOf = (computer: string) => hashed(computer);
 
 export class ComputerCache {
   private readonly files: Files;
-  private readonly folder: string;
+  private folder: string;
   private readonly now: () => number;
   private readonly max: Limits;
   private entries: Map<string, Entry>;
@@ -88,7 +90,7 @@ export class ComputerCache {
     if (thread.items.length === 0) return this.dropChat(ref);
     if (!whole(thread)) return;
     const text = encode(`chat:${ref}`, trimThread(thread), at);
-    const next = new Map(this.entries).set(ref, { ref, bytes: text.length, used: this.now(), at });
+    const next = new Map(this.entries).set(ref, { ref, bytes: bytesOf(text), used: this.now(), at });
     const { keep, drop } = evict([...next.values()], this.max);
     for (const e of drop) this.files.remove(this.pathOf(e.ref));
     const fits = keep.some((e) => e.ref === ref) && this.files.write(this.pathOf(ref), text);
@@ -125,6 +127,49 @@ export class ComputerCache {
   saveSmall(name: string, data: unknown): void {
     if (!this.closed) this.files.write(`${this.folder}/${name}.json`, encode(name, data, this.now()));
   }
+
+  // unsent is what the user wrote and the computer doesn't have: unlike the
+  // rest, it can't be read again. It has two files, written in turn, so one
+  // cut short (the app ended, the phone is full) leaves the one before it.
+  unsent(): unknown {
+    return this.slots()[0]?.kept.data;
+  }
+
+  saveUnsent(data: unknown): void {
+    if (this.closed) return;
+    const held = this.slots();
+    const to = unsentFiles.find((f) => f !== held[0]?.file)!;
+    this.files.write(`${this.folder}/${to}`, encode('unsent', data, Math.max(this.now(), (held[0]?.kept.at ?? 0) + 1)));
+  }
+
+  private slots() {
+    return unsentFiles
+      .flatMap((file) => {
+        const kept = decode(this.files.read(`${this.folder}/${file}`), 'unsent');
+        return kept ? [{ file, kept }] : [];
+      })
+      .sort((a, b) => b.kept.at - a.kept.at);
+  }
+
+  // moveTo takes all that is kept to another key: the computer turned out to
+  // be one also paired another way (ComputerStore's aliases). merge joins
+  // what was unsent there with what is unsent here.
+  moveTo(computer: string, merge: (there: unknown, here: unknown) => unknown): void {
+    const there = new ComputerCache(this.files, computer, this.now, this.max);
+    if (there.folder === this.folder) return;
+    const unsent = merge(there.unsent(), this.unsent());
+    for (const e of [...this.entries.values()].sort((a, b) => a.used - b.used)) {
+      const kept = this.chat(e.ref);
+      if (kept && kept.at > there.readAt(e.ref)) there.saveChat(e.ref, kept.data, kept.at);
+    }
+    if (there.lists().length === 0) there.saveLists(this.lists());
+    there.saveUnsent(unsent);
+    const last = this.small('chat');
+    if (last !== undefined) there.saveSmall('chat', last);
+    this.files.remove(this.folder);
+    this.folder = there.folder;
+    this.entries = there.entries;
+  }
 }
 
 // sweep removes what is kept of every computer but these, the ones the phone
@@ -132,4 +177,10 @@ export class ComputerCache {
 export function sweep(files: Files, computers: readonly string[]): void {
   const paired = new Set(computers.map(folderOf));
   for (const name of files.list('')) if (!paired.has(name)) files.remove(name);
+}
+
+// clearRead removes what was read from the computers and leaves what the user
+// wrote (boot.ts, after a crash on start).
+export function clearRead(files: Files): void {
+  for (const folder of files.list('')) for (const name of files.list(folder)) if (!unsentFiles.includes(name)) files.remove(`${folder}/${name}`);
 }

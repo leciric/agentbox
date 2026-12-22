@@ -1,0 +1,140 @@
+// The sending of a computer's messages on their way (outboxRules.ts), apart
+// from the phone's modules so that it can be tested whole: one at a time in
+// each chat, only to the computer they were written to, again when nothing
+// answered, and never twice.
+import type * as T from '../../shared/api.ts';
+import { afterFailure, mayGo, nextToSend, unanswered, type Outgoing } from './outboxRules.ts';
+
+// Failure is why a request got no answer: its status, 0 when nothing
+// answered, and whether it left the phone.
+export interface Failure {
+  status: number;
+  left: boolean;
+  error: string;
+}
+
+export interface SenderDeps {
+  // isOpen says the computer the messages are for is the one requests go to.
+  isOpen: () => boolean;
+  // routed says there is a route to it now.
+  routed: () => boolean;
+  // sendOnce says it takes a message sent twice once.
+  sendOnce: () => boolean;
+  start: (ref: string) => Promise<unknown>;
+  send: (m: Outgoing) => Promise<T.ChatItem>;
+  failure: (err: unknown) => Failure;
+  // took puts the answer in its chat, and says whether the chat is held, so
+  // that the message shows there.
+  took: (m: Outgoing, item: T.ChatItem) => boolean;
+  // changed hears the messages each time one changes.
+  changed: (all: readonly Outgoing[]) => void;
+  // unsure is what a message that may have arrived says.
+  unsure: () => string;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+}
+
+// How long a message nothing answered waits while the connection says it is
+// fine (a tunnel's 502): longer each time, up to a minute.
+const retryAfter = (tries: number) => Math.min(1_000 * 2 ** tries, 60_000);
+
+export class Sender {
+  private all: readonly Outgoing[];
+  private readonly deps: SenderDeps;
+  private tries = 0;
+  private timer: unknown;
+  private closed = false;
+
+  constructor(all: readonly Outgoing[], deps: SenderDeps) {
+    this.all = all;
+    this.deps = deps;
+  }
+
+  list = (): readonly Outgoing[] => this.all;
+
+  // close stops sending: another computer is opened. What was going stays as
+  // it is, for when this one is again.
+  close(): void {
+    this.closed = true;
+    this.stopTimer();
+  }
+
+  add(m: Outgoing): void {
+    this.set([...this.all, m]);
+    this.sendWaiting(true);
+  }
+
+  // retry sends one that failed again, by the user's word.
+  retry(id: string): void {
+    this.change(id, (m) => ({ ...m, state: 'waiting', tried: undefined, error: undefined }));
+    this.sendWaiting(true);
+  }
+
+  // cancel takes one back while it waits. One being sent can't be.
+  cancel(id: string): void {
+    this.drop(this.all.filter((m) => m.id === id && (m.state === 'waiting' || m.state === 'failed')).map((m) => m.id));
+  }
+
+  // drop forgets those their chats have.
+  drop(ids: readonly string[]): void {
+    if (ids.length > 0) this.set(this.all.filter((m) => !ids.includes(m.id)));
+  }
+
+  // sendWaiting sends what waits, when there is a route; now also looks for one.
+  sendWaiting(now = false): void {
+    if (this.closed || !this.deps.isOpen() || (!now && !this.deps.routed())) return;
+    for (const m of nextToSend(this.all)) {
+      if (mayGo(m, this.deps.sendOnce())) void this.sendOne(m);
+      else this.change(m.id, (x) => ({ ...x, state: 'failed', error: this.deps.unsure() }));
+    }
+  }
+
+  private set(all: readonly Outgoing[]) {
+    this.all = all;
+    this.deps.changed(all);
+  }
+
+  private change(id: string, to: (m: Outgoing) => Outgoing) {
+    this.set(this.all.map((m) => (m.id === id ? to(m) : m)));
+  }
+
+  private stopTimer() {
+    if (this.timer !== undefined) (this.deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)))(this.timer);
+    this.timer = undefined;
+  }
+
+  private async sendOne(m: Outgoing): Promise<void> {
+    this.change(m.id, (x) => ({ ...x, state: 'sending' }));
+    // Set as the message itself goes: starting its chat isn't sending it.
+    let going = false;
+    try {
+      // A lead that never ran starts with its first message.
+      if (m.start) await this.deps.start(m.ref);
+      if (this.closed || !this.deps.isOpen()) return this.away(m.id);
+      going = true;
+      const item = await this.deps.send(m);
+      if (this.closed) return;
+      this.tries = 0;
+      if (this.deps.took(m, item)) this.drop([m.id]);
+      // The chat couldn't be read yet: the message stays until it is.
+      else this.change(m.id, (x) => ({ ...x, state: 'sent' }));
+    } catch (err) {
+      if (this.closed) return;
+      const f = this.deps.failure(err);
+      this.change(m.id, (x) => afterFailure(x, { ...f, left: going && f.left }, this.deps.sendOnce(), this.deps.unsure()));
+      if (unanswered(f.status)) {
+        // A new route sends it; while the route stays, a timer does.
+        this.stopTimer();
+        if (this.deps.routed()) this.timer = (this.deps.setTimer ?? setTimeout)(() => this.sendWaiting(), retryAfter(this.tries++));
+        return;
+      }
+    }
+    // Sent, or refused for good: the next of its chat goes.
+    this.sendWaiting();
+  }
+
+  // away puts one back that never went: another computer is open.
+  private away(id: string) {
+    if (!this.closed) this.change(id, (x) => ({ ...x, state: 'waiting' }));
+  }
+}

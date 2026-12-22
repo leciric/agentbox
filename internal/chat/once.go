@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"agentbox/internal/api"
+	"agentbox/internal/state"
 )
 
 // A message is sent once. A phone whose connection dropped before the answer
@@ -29,6 +30,21 @@ func (c *conversation) sentBefore(id string) (api.ChatItem, bool, error) {
 		return clone(*it), true, nil
 	}
 	return api.ChatItem{}, false, nil
+}
+
+// Sent is the message with that ID, when a's chat has it: asked before a's
+// machine is woken for a message, so one sent again doesn't start a machine
+// stopped since it arrived.
+func (m *Manager) Sent(a state.Agent, id string) (api.ChatItem, bool, error) {
+	if id == "" {
+		return api.ChatItem{}, false, nil
+	}
+	c, err := m.conversation(a)
+	if err != nil {
+		return api.ChatItem{}, false, err
+	}
+	defer c.mu.Unlock()
+	return c.sentBefore(id)
 }
 
 // nameNext gives the next item added (add) that ID, and returns what takes it

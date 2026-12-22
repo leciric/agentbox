@@ -8,7 +8,7 @@ import { AppState } from 'react-native';
 import { ComputerCache, sweep } from '../cache/cache.ts';
 import { files } from '../cache/disk.ts';
 import { persist, restore, type Persisted } from '../cache/persist.ts';
-import { openOutbox } from '../features/threads/outbox.ts';
+import { flushOutbox, joinUnsent, openOutbox } from '../features/threads/outbox.ts';
 import { store, whenLoaded } from './computers.ts';
 
 interface Open {
@@ -31,11 +31,24 @@ function newClient(): QueryClient {
 
 let open: Open | undefined;
 
+// follow keeps up with a computer that turned out to be one also paired
+// another way (ComputerStore's aliases): the same computer, which keeps its
+// queries and all that was kept of it.
+function follow(): void {
+  const became = open?.computer ? store.get(open.computer)?.key : undefined;
+  if (!open || !became || became === open.computer) return;
+  flushOutbox();
+  open.persisted?.flush();
+  open.cache?.moveTo(became, joinUnsent);
+  open.computer = became;
+  openOutbox(became, open.queryClient, open.cache);
+}
+
 // clientFor is the computer's QueryClient, the same one while that computer
-// is open: a saved computer keeps it when its key changes, as when it turns
-// out to be one also paired another way (ComputerStore's aliases).
+// is open.
 export function clientFor(computer: string | undefined): QueryClient {
-  if (open && (open.computer === computer || (open.computer && computer && store.get(open.computer)?.key === computer))) return open.queryClient;
+  follow();
+  if (open && open.computer === computer) return open.queryClient;
   open?.persisted?.stop();
   const queryClient = newClient();
   open = { computer, queryClient };
@@ -45,7 +58,7 @@ export function clientFor(computer: string | undefined): QueryClient {
     open.cache = cache;
     open.persisted = persist(queryClient, cache);
   }
-  openOutbox(queryClient, open.cache);
+  openOutbox(computer, queryClient, open.cache);
   return queryClient;
 }
 
@@ -54,7 +67,9 @@ export const openCache = (): ComputerCache | undefined => open?.cache;
 
 // Android may end an app in the background at any moment.
 AppState.addEventListener('change', (state) => {
-  if (state === 'background') open?.persisted?.flush();
+  if (state !== 'background') return;
+  open?.persisted?.flush();
+  flushOutbox();
 });
 
 // What is kept of a computer goes when its pairing does, whichever way:
@@ -63,6 +78,7 @@ whenLoaded(() => {
   let had = store.list().length;
   const clean = () => {
     const now = store.list();
+    follow();
     if (open?.computer && !store.get(open.computer)) {
       // Before the folder goes, so that nothing writes it again.
       open.cache?.close();

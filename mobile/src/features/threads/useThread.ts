@@ -13,7 +13,7 @@ import { whole } from '../../cache/cacheRules.ts';
 import type * as T from '../../shared/api.ts';
 import { api, background, promote } from '../../connection/api.ts';
 import { openCache } from '../../connection/client.ts';
-import { catchUp, chatKey, gapOf, isMessage, joinGap, mergeLatest, pageSize, prependPage } from './thread.ts';
+import { behind, catchUp, chatKey, gapOf, isMessage, joinGap, mergeLatest, pageSize, prependPage } from './thread.ts';
 
 // The chats on screen, which read a whole page: the others, on the list, only
 // their latest message. One query holds both, and either screen may be the
@@ -97,6 +97,25 @@ export function useThread(ref: string | undefined) {
 // readOpenChats reads the chats on screen again, unless they are being read.
 export function readOpenChats(queryClient: QueryClient): void {
   for (const ref of open.keys()) void queryClient.refetchQueries({ queryKey: chatKey(ref), exact: true }, { cancelRefetch: false });
+}
+
+// confirmOpenChats makes sure nothing was missed between reading the chats on
+// screen and the stream hearing its first event: a read of their latest
+// message only says which event the chat is at, and one that is behind it is
+// read again.
+export async function confirmOpenChats(queryClient: QueryClient): Promise<void> {
+  await Promise.all(
+    [...open.keys()].map(async (ref) => {
+      try {
+        const { seq } = await api.chat(ref, { limit: 1 });
+        await queryClient.getQueryCache().find({ queryKey: chatKey(ref), exact: true })?.promise;
+        const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
+        if (held && behind(held, seq)) await queryClient.refetchQueries({ queryKey: chatKey(ref), exact: true });
+      } catch {
+        // The connection went again: the next stream looks again.
+      }
+    }),
+  );
 }
 
 // showKept puts what the phone kept of a chat under what is held of it: all

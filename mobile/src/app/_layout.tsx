@@ -29,7 +29,7 @@ import { connect } from '../connection/events.ts';
 import { loadConnect } from '../connection/connectSession.ts';
 import { loadSession, refreshPhone, unpair, useSession } from '../connection/session.ts';
 import { chatPath } from '../features/home/HomeScreen.tsx';
-import { decodeLastChat, reopens } from '../features/threads/lastChat.ts';
+import { decodeLastChat, reopens, shownChat } from '../features/threads/lastChat.ts';
 import { prefetch } from '../features/threads/prefetch.ts';
 import { openedByNotification, usePushRegistration } from '../features/notifications/push.ts';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
@@ -71,7 +71,6 @@ function useLastChat() {
   const path = usePathname();
   const router = useRouter();
   const started = useRef(false);
-  const ref = path.startsWith('/chat/') ? path.slice('/chat/'.length).split('/').map(decodeURIComponent).join('/') : undefined;
   useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -80,12 +79,12 @@ function useLastChat() {
     if (again && !openedByNotification()) router.push(chatPath(again));
   }, [path, router]);
   useEffect(() => {
-    const keep = () => openCache()?.saveSmall('chat', { ref: ref ?? '', at: Date.now() });
+    const keep = () => openCache()?.saveSmall('chat', { ref: shownChat() ?? '', at: Date.now() });
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'background') keep();
     });
     return () => sub.remove();
-  }, [ref]);
+  }, []);
 }
 
 export default function RootLayout() {

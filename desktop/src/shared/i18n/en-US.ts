@@ -4995,6 +4995,7 @@ export const enUS = {
   'web.phone.unreachable': 'AgentBox on your computer isn\'t reachable',
   'mobile.timedOut': 'AgentBox at {host} took too long to answer: check that this phone is online, then try again.',
   'mobile.chat.couldntLoad': 'Couldn\'t load this chat: {error}',
+  'mobile.emptyAnswer': 'AgentBox answered with nothing: try again',
   'mobile.chat.sending': 'Sending…',
   'mobile.chat.waitingToSend': 'Waiting for a connection',
   'mobile.chat.discard': 'Remove',

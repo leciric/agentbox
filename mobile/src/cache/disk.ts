@@ -4,7 +4,7 @@
 // system may empty it when the phone is out of space; the computer has it all.
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
-import type { Files } from './cache.ts';
+import { clearRead, type Files } from './cache.ts';
 
 const root = 'computers';
 const dir = (path: string) => new Directory(Paths.cache, root, ...path.split('/').filter(Boolean));
@@ -43,7 +43,7 @@ const disk: Files = {
 // Expo's web build, for development, keeps nothing.
 export const files: Files | undefined = Platform.OS === 'web' ? undefined : disk;
 
-// clearFiles removes everything kept, of every computer (boot.ts).
+// clearFiles removes what was read from every computer (boot.ts).
 export function clearFiles(): void {
-  if (files) quiet(() => dir('').exists && dir('').delete(), undefined);
+  if (files) clearRead(files);
 }

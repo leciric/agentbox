@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 import type * as T from '../shared/api.ts';
 import { chatKey } from '../features/threads/thread.ts';
-import { ComputerCache, folderOf, sweep, type Files } from './cache.ts';
-import { cacheFormat, decode, decodeChat, decodeLists, encode, encodeLists, evict, isList, limits, trimThread, whole } from './cacheRules.ts';
+import { clearRead, ComputerCache, folderOf, sweep, type Files } from './cache.ts';
+import { bytesOf, cacheFormat, decode, decodeChat, decodeLists, encode, encodeLists, evict, isList, limits, trimThread, whole } from './cacheRules.ts';
 import { persist, restore } from './persist.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 11, 22, 12, 0, s)).toISOString();
@@ -63,6 +63,8 @@ test('a chat only peeked at is not a page', () => {
   assert.equal(whole(thread([item(1)], { older: true })), false);
   assert.equal(whole(thread([item(1)])), true);
   assert.equal(whole(thread(messages(20), { older: true })), true);
+  // A page AgentBox cut at its 120 items, most of them steps.
+  assert.equal(whole(thread(Array.from({ length: 120 }, (_, i) => item(i, 'tool')), { older: true })), true);
 });
 
 test('the least recently used chats go first, by number, by size and in all', () => {
@@ -126,7 +128,7 @@ test('unpairing a computer removes all that was kept of it, and only that', () =
     const c = new ComputerCache(files, k);
     c.saveChat('web/a', thread(messages(3)));
     c.saveLists([{ key: ['projects'], at: 1, data: [{ name: 'web' }] }]);
-    c.saveSmall('outbox', { all: [], drafts: { 'web/a': 'half' } });
+    c.saveUnsent({ all: [], drafts: { 'web/a': 'half' } });
   }
   sweep(files, ['k2']);
   assert.deepEqual(files.list(''), [folderOf('k2')]);
@@ -141,7 +143,7 @@ test('a cache closed for a computer being forgotten writes nothing more', () => 
   c.close();
   c.saveChat('web/a', thread(messages(3)));
   c.saveLists([{ key: ['projects'], at: 1, data: [] }]);
-  c.saveSmall('outbox', {});
+  c.saveUnsent({});
   assert.equal(files.held.size, 0);
 });
 
@@ -150,11 +152,11 @@ test('only the lists of the first screens are kept, made safe, the big ones left
   assert.equal(isList(['projectChat', 'web', undefined]), false);
   assert.equal(isList(['changes', 'web']), false);
   assert.equal(isList(['toString']), false);
-  const max = { ...limits, listBytes: 60, listsBytes: 100 };
+  const max = { ...limits, listBytes: 90, listsBytes: 160 };
   const raw = encodeLists(
     [
       { key: ['projects'], at: 3, data: [{ name: 'web' }, null, { nope: 1 }] },
-      { key: ['pulls', 'web'], at: 3, data: 'x'.repeat(80) },
+      { key: ['pulls', 'web'], at: 3, data: 'x'.repeat(100) },
       { key: ['questions', 'web'], at: 4, data: [] },
     ],
     9,
@@ -199,6 +201,78 @@ test('an agent the computer no longer has takes its chat along', async () => {
   const p = persist(qc, cache, () => 1, () => {});
   await qc.fetchQuery({ queryKey: ['agents'], queryFn: () => [{ ref: 'web/a' }] });
   assert.deepEqual(cache.refs().sort(), ['web/a', 'web/lead', 'web/lead.prod']);
+  p.stop();
+  qc.clear();
+});
+
+test('sizes are counted as written, in UTF-8', () => {
+  for (const text of ['plain', 'ação', '界界', '👋 hi', '']) assert.equal(bytesOf(text), Buffer.byteLength(text));
+  const wide = encodeLists([{ key: ['projects'], at: 1, data: '界'.repeat(100) }], 1, JSON.stringify, { ...limits, listBytes: 200 });
+  assert.deepEqual(decodeLists(wide), [], 'a hundred characters, three hundred bytes');
+});
+
+test('lists kept with nonsense in them are made safe to draw', () => {
+  const raw = encodeLists(
+    [
+      { key: ['schedules', 'web'], at: 1, data: [{ id: 's1' }, null, 3, {}] },
+      { key: ['notifications', 'unseen'], at: 1, data: { items: 'x' } },
+      { key: ['projectIcon', 'web', 2], at: 1, data: { image: 4, emoji: '🦊' } },
+    ],
+    1,
+  );
+  assert.deepEqual(decodeLists(raw).map((l) => l.data), [[{ id: 's1' }], { items: [], total: 0 }, { image: undefined, emoji: '🦊' }]);
+});
+
+test('what is unsent survives a write cut short, and a crash on start', () => {
+  const files = memory();
+  let now = 10;
+  const c = new ComputerCache(files, 'k1', () => now);
+  c.saveUnsent('first');
+  c.saveUnsent('second'); // the same moment: still the later one
+  assert.equal(c.unsent(), 'second');
+  const newest = [...files.held].find(([, text]) => text.includes('second'))![0];
+  files.held.set(newest, '{"v":1,"holds":"unse');
+  assert.equal(new ComputerCache(files, 'k1').unsent(), 'first');
+  now = 20;
+  c.saveUnsent('third');
+  assert.equal(c.unsent(), 'third');
+  c.saveChat('web/a', thread(messages(3)));
+  c.saveLists([{ key: ['projects'], at: 1, data: [{ name: 'web' }] }]);
+  clearRead(files);
+  const again = new ComputerCache(files, 'k1');
+  assert.equal(again.unsent(), 'third');
+  assert.deepEqual([again.refs(), again.lists()], [[], []]);
+});
+
+test('a computer that turns out to be another one paired keeps all of both', () => {
+  const files = memory();
+  const old = new ComputerCache(files, 'old');
+  const same = new ComputerCache(files, 'same');
+  old.saveChat('web/a', thread(messages(5)), 200);
+  old.saveChat('web/b', thread(messages(3)), 100);
+  old.saveUnsent(['mine']);
+  same.saveChat('web/a', thread(messages(2)), 100);
+  same.saveChat('web/b', thread(messages(4)), 300);
+  same.saveUnsent(['theirs']);
+  old.moveTo('same', (there, here) => [...(there as string[]), ...(here as string[])]);
+  sweep(files, ['same']);
+  for (const c of [old, new ComputerCache(files, 'same')]) {
+    assert.equal(c.chat('web/a')?.data.items.length, 5);
+    assert.equal(c.chat('web/b')?.data.items.length, 4);
+    assert.deepEqual(c.unsent(), ['theirs', 'mine']);
+  }
+  assert.deepEqual(files.list(''), [folderOf('same')]);
+});
+
+test('an agent gone takes along a chat waiting to be written', async () => {
+  const cache = new ComputerCache(memory(), 'k1');
+  const qc = new QueryClient();
+  const p = persist(qc, cache, () => 1, () => {});
+  qc.setQueryData(chatKey('web/gone'), thread(messages(3)));
+  qc.setQueryData(chatKey('web/lead'), thread(messages(3)));
+  await qc.fetchQuery({ queryKey: ['agents'], queryFn: () => [{ ref: 'web/a' }] });
+  p.flush();
+  assert.deepEqual(cache.refs(), ['web/lead']);
   p.stop();
   qc.clear();
 });

@@ -38,6 +38,8 @@ export const chatPath = (ref: string) => `/chat/${ref.split('/').map(encodeURICo
 
 const projectLabel = (p: T.Project) => p.displayName || p.name;
 
+const startedAt = Date.now();
+
 const leadQuery = (name: string) => ({ queryKey: ['projectChat', name], queryFn: () => background(`projectChat:${name}`, () => api.projectChat(name)) });
 const questionsQuery = (name: string) => ({ queryKey: ['questions', name], queryFn: () => background(`questions:${name}`, () => api.questions(name)) });
 
@@ -81,7 +83,8 @@ export function HomeScreen() {
   });
   // Android's progress notifications follow what this shows, once it is
   // read: a project with nothing going on has none.
-  const settled = agents.isSuccess && questions.every((q) => q.isSuccess);
+  // Read since the app started, not kept from before it.
+  const settled = [agents, ...questions].every((q) => q.isSuccess && q.dataUpdatedAt >= startedAt);
   const busy = entries
     .filter((e) => e.needYou > 0 || e.working > 0)
     .map((e) => e.p.name)

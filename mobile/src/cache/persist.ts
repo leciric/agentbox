@@ -26,6 +26,9 @@ export function restore(queryClient: QueryClient, cache: ComputerCache): void {
 
 export function persist(queryClient: QueryClient, cache: ComputerCache, setTimer: (fn: () => void, ms: number) => unknown = setTimeout, clearTimer: (t: unknown) => void = (t) => clearTimeout(t as ReturnType<typeof setTimeout>)): Persisted {
   const chats = new Set<string>();
+  // The agents the computer said it has, once it did: a chat of another isn't
+  // kept, one waiting to be written included.
+  let there: Set<string> | undefined;
   let lists = false;
   let timer: unknown;
   const flush = () => {
@@ -35,7 +38,7 @@ export function persist(queryClient: QueryClient, cache: ComputerCache, setTimer
     chats.clear();
     for (const ref of refs) {
       const state = queryClient.getQueryState<T.ChatThread>(chatKey(ref));
-      if (state?.data) cache.saveChat(ref, state.data, state.dataUpdatedAt);
+      if (state?.data && !gone(ref, there)) cache.saveChat(ref, state.data, state.dataUpdatedAt);
     }
     if (!lists) return;
     lists = false;
@@ -53,7 +56,10 @@ export function persist(queryClient: QueryClient, cache: ComputerCache, setTimer
       lists = true;
       // An agent that is gone takes its chat with it. A manual one is an
       // event's or the cache's own, on a list held: nothing went.
-      if (kind === 'agents' && !ev.action.manual) prune(cache, ev.query.state.data as T.Agent[] | undefined);
+      if (kind === 'agents' && !ev.action.manual) {
+        there = new Set((ev.query.state.data as T.Agent[]).map((a) => a.ref));
+        for (const r of cache.refs()) if (gone(r, there)) cache.dropChat(r);
+      }
     } else return;
     timer ??= setTimer(flush, saveAfter);
   });
@@ -66,11 +72,9 @@ export function persist(queryClient: QueryClient, cache: ComputerCache, setTimer
   };
 }
 
-function prune(cache: ComputerCache, agents: T.Agent[] | undefined): void {
-  if (!agents) return;
-  const there = new Set(agents.map((a) => a.ref));
-  for (const ref of cache.refs()) {
-    const name = ref.split('/')[1];
-    if (name && name !== 'lead' && !name.startsWith('lead.') && !there.has(ref)) cache.dropChat(ref);
-  }
+// gone says a chat is of an agent the computer no longer has; a project's
+// chat is no agent's.
+function gone(ref: string, there: ReadonlySet<string> | undefined): boolean {
+  const name = ref.split('/')[1];
+  return !!there && !!name && name !== 'lead' && !name.startsWith('lead.') && !there.has(ref);
 }

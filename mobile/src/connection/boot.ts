@@ -2,7 +2,8 @@
 // Each launch counts itself unfinished (bootRules.ts) until it has stayed up
 // a while or gone to the background. A launch that finds the last one
 // unfinished clears what the phone keeps of the computer's data — expo-image's
-// disk cache of screenshots, and the lists and chats kept (cache/disk.ts) —
+// disk cache of screenshots, and the lists and chats kept (cache/disk.ts), not
+// what the user wrote and hasn't been sent —
 // before it reads them, and says so on the home screen; after two in a row it waits on a screen that
 // shows the error and offers to try again or unpair (app/_layout.tsx). The
 // pairing itself stays: it is how the phone reaches the computer at all.

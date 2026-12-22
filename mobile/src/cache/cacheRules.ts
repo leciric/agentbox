@@ -35,6 +35,17 @@ export interface Kept<D> {
   at: number;
 }
 
+// bytesOf is how much text takes on the phone, written as UTF-8.
+export function bytesOf(text: string): number {
+  let bytes = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // A surrogate pair is two units and four bytes.
+    if (c >= 0x80) bytes += c < 0x800 || (c >= 0xd800 && c < 0xe000) ? 1 : 2;
+  }
+  return bytes;
+}
+
 export function encode(holds: string, data: unknown, at: number): string {
   return JSON.stringify({ v: cacheFormat, holds, at, data });
 }
@@ -71,9 +82,13 @@ export function trimThread(thread: T.ChatThread): T.ChatThread {
   return from === 0 ? thread : { ...thread, items: items.slice(from), older: true };
 }
 
+// leanItems is the most items AgentBox puts in a page, however few of them
+// are messages (internal/chat/lean.go).
+const leanItems = 120;
+
 // whole says a chat is worth keeping: a page of it was read, not only the
 // latest message the list peeks at.
-export const whole = (thread: T.ChatThread): boolean => !thread.older || thread.items.filter(isMessage).length >= pageSize || thread.items.length >= maxItems;
+export const whole = (thread: T.ChatThread): boolean => !thread.older || thread.items.length >= leanItems || thread.items.filter(isMessage).length >= pageSize;
 
 export function decodeChat(raw: string | undefined, ref: string): Kept<T.ChatThread> | undefined {
   const kept = decode(raw, `chat:${ref}`);
@@ -115,8 +130,13 @@ export function evict(entries: readonly Entry[], max: Limits = limits): { keep: 
 
 // ---- Lists
 
-const array = (v: unknown) => (Array.isArray(v) ? v : undefined);
-const object = (v: unknown) => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v : undefined);
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const withID = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter((x): x is Obj => isObj(x) && typeof x.id === 'string') : []);
+const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+const notificationPage = (v: unknown) => (isObj(v) ? { ...v, items: withID(v.items), total: typeof v.total === 'number' ? v.total : 0 } : undefined);
+const projectIcon = (v: unknown) => (isObj(v) ? { ...v, image: text(v.image), emoji: text(v.emoji) } : undefined);
 
 // The queries kept for the first screen and a chat's header, by the first
 // part of their key, each with what makes its answer safe to show: a cache
@@ -132,9 +152,9 @@ const lists: Record<string, (v: unknown) => unknown> = {
   review: P.reviewPage,
   pulls: P.pulls,
   todoCounts: P.todoCounts,
-  schedules: array,
-  notifications: object,
-  projectIcon: object,
+  schedules: withID,
+  notifications: notificationPage,
+  projectIcon,
 };
 
 export const isList = (key: readonly unknown[]): boolean => typeof key[0] === 'string' && Object.hasOwn(lists, key[0]) && key.every((k) => typeof k === 'string' || typeof k === 'number');
@@ -150,10 +170,11 @@ export function encodeLists(entries: readonly KeptList[], at: number, json: (dat
   const out: string[] = [];
   let bytes = 0;
   for (const e of entries) {
-    const data = json(e.data);
-    if (data.length > (e.key[0] === 'projectIcon' ? max.iconBytes : max.listBytes) || bytes + data.length > max.listsBytes) continue;
-    bytes += data.length;
-    out.push(`{"key":${JSON.stringify(e.key)},"at":${e.at},"data":${data}}`);
+    const one = `{"key":${JSON.stringify(e.key)},"at":${e.at},"data":${json(e.data)}}`;
+    const size = bytesOf(one) + 1;
+    if (size > (e.key[0] === 'projectIcon' ? max.iconBytes : max.listBytes) || bytes + size > max.listsBytes) continue;
+    bytes += size;
+    out.push(one);
   }
   return `{"v":${cacheFormat},"holds":"lists","at":${at},"data":[${out.join(',')}]}`;
 }

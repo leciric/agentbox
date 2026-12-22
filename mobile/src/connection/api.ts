@@ -10,7 +10,7 @@ import { t } from '../shared/i18n.ts';
 import { failed, timed, type Pace } from '../features/threads/prefetchRules.ts';
 import { lanes, type Lane } from './lanes.ts';
 import { useMemo } from 'react';
-import { refused, routed, session, supervisor, unreachable, useSession, type Session } from './session.ts';
+import { isOpen, refused, routed, session, supervisor, unreachable, useSession, type Session } from './session.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -46,8 +46,19 @@ const inLane = <R>(l: Lane | undefined, read: () => Promise<R>): Promise<R> => {
 // background reads when nothing the user asked for is waiting (lanes.ts): the
 // lists' many small reads, and chats read ahead. tag names the read, for
 // promote and so that one still waiting isn't asked for twice.
-export const background = <R>(tag: string, read: () => Promise<R>): Promise<R> => queue.run('background', () => inLane(undefined, read), tag);
-export const promote = queue.promote;
+//
+// It is a read of the computer open now: one still waiting when another is
+// opened fails instead, and isn't taken for the other's, whose chats may have
+// the same names.
+export const background = <R>(tag: string, read: () => Promise<R>): Promise<R> => {
+  const of = session()?.key;
+  return queue.run('background', async () => {
+    if (!isOpen(of)) throw new Unsent('another computer is open', 0);
+    return inLane(undefined, read);
+  }, tagged(of, tag));
+};
+const tagged = (computer: string | undefined, tag: string) => `${computer ?? ''} ${tag}`;
+export const promote = (tag: string): void => queue.promote(tagged(session()?.key, tag));
 export const requestsIdle = queue.idle;
 
 let reads: Pace = {};
@@ -67,14 +78,16 @@ export function abandon(): void {
 
 function request(method: string, path: string, body?: unknown, again = method === 'GET'): Promise<string> {
   const read = method === 'GET';
+  // The computer it is for: waiting for a route or its turn, it goes to no other.
+  const of = session()?.key;
   const run = async () => {
     try {
-      return await attempt(method, path, body, again);
+      return await attempt(of, method, path, body, again);
     } catch (err) {
       // Once more when the connection dropped under it, as soon as there is
       // a route: a blip is not an answer.
       if (!read || !(err instanceof ApiError) || err.status !== 0 || err instanceof Unsent) throw err;
-      return attempt(method, path, body, again, true);
+      return attempt(of, method, path, body, again, true);
     }
   };
   // A write goes at once: it is something the user did.
@@ -84,7 +97,7 @@ function request(method: string, path: string, body?: unknown, again = method ==
 // attempt asks once: under /api, and what it answers is the body; a path
 // that starts with /lan/ is the phone's own, beside it (its push
 // notifications).
-async function attempt(method: string, path: string, body: unknown, again: boolean, patient = false): Promise<string> {
+async function attempt(of: string | undefined, method: string, path: string, body: unknown, again: boolean, patient = false): Promise<string> {
   if (!session()) throw new ApiError('not paired', 401);
   let s: Session;
   try {
@@ -92,6 +105,7 @@ async function attempt(method: string, path: string, body: unknown, again: boole
   } catch (err) {
     throw new Unsent(err instanceof Error ? err.message : String(err), session() ? 0 : 401);
   }
+  if (!isOpen(of)) throw new Unsent('another computer is open', 0);
   const abort = new AbortController();
   if (again) repeatable.add(abort);
   let late = false;
@@ -140,15 +154,15 @@ async function attempt(method: string, path: string, body: unknown, again: boole
     }
     throw new ApiError(message || `HTTP ${res.status}`, res.status);
   }
-  // Every read answers something: nothing at all is a proxy's or a cut
-  // connection's, and read as an empty list it would clear the screen.
-  if (method === 'GET' && !text) throw new ApiError(unreachable(s.origin).message, 0);
   return text;
 }
 
 // call is request's answer as JSON.
 async function call<R>(method: string, path: string, body?: unknown, again?: boolean): Promise<R> {
   const text = await request(method, path, body, again);
+  // Every read of JSON answers something: nothing at all is a proxy's or a
+  // cut connection's, and read as an empty list it would clear the screen.
+  if (method === 'GET' && !text) throw new ApiError(t('mobile.emptyAnswer'), 0);
   return (text ? JSON.parse(text) : undefined) as R;
 }
 
@@ -304,12 +318,18 @@ export const api = {
   testPush: () => call<T.PhonePushTest>('POST', '/lan/push/test'),
 };
 
+export interface MediaSource {
+  uri: string;
+  headers?: Record<string, string>;
+  cacheKey: string;
+}
+
 // mediaSource is an image of the daemon's for <Image source>: its address,
 // the token it needs, and the name it is kept under on the phone, which is
 // the same whatever route it came over. Without a route it still names the
 // picture, so one already on the phone stays on screen while the connection
 // is away; the token goes only to a route that proved itself.
-export function mediaSource(path: string, s: Session | null | undefined = session()): { uri: string; headers?: Record<string, string>; cacheKey: string } | undefined {
+export function mediaSource(path: string, s: Session | null | undefined = session()): MediaSource | undefined {
   if (!s) return undefined;
   const uri = `${s.origin}/api${path}`;
   return { uri, cacheKey: `${s.key}${path}`, ...(s.route ? { headers: { Authorization: `Bearer ${s.token}` } } : {}) };

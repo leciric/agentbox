@@ -38,6 +38,9 @@ func (s *Server) tellAgent(ctx context.Context, a state.Agent, text string, imag
 
 // tellAgentMessage is tellAgent for a message with files as well as pictures.
 func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error) {
+	if had, ok, err := s.chat.Sent(a, msg.ID); ok || err != nil {
+		return told{item: had}, err
+	}
 	s.wakeIdle(a.Ref())
 	if !a.IsLead() && (a.Status == state.AgentCreating || a.Status == state.AgentQueued) {
 		// Its machine is still being made, and its AI tool can't start in it:

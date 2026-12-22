@@ -166,8 +166,10 @@ export class ComputerStore {
       const twin = next.id && next.id !== was.id ? this.computers.find((o) => o !== was && o.id === next.id) : undefined;
       if (twin) {
         const merged = mergeComputers(twin, next);
-        await this.drop(was);
+        // Before it goes, which its listeners hear: they find the computer it
+        // became rather than none, as if it had been removed.
         this.aliases.set(was.key, twin.key);
+        await this.drop(was);
         await this.put(merged);
         return merged;
       }

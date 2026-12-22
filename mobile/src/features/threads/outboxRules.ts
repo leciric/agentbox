@@ -19,7 +19,9 @@ export interface Outgoing {
   start?: boolean;
   // When it was written (ms).
   at: number;
-  state: 'waiting' | 'sending' | 'failed';
+  // sent has AgentBox's answer and waits to be seen in the chat, which isn't
+  // held: the message stays on screen meanwhile.
+  state: 'waiting' | 'sending' | 'sent' | 'failed';
   // It went out without an answer: it may have arrived.
   tried?: boolean;
   error?: string;
@@ -32,7 +34,7 @@ export function nextToSend(all: readonly Outgoing[]): Outgoing[] {
   const busy = new Set<string>();
   const out: Outgoing[] = [];
   for (const m of all) {
-    if (m.state === 'failed' || busy.has(m.ref)) continue;
+    if (m.state === 'failed' || m.state === 'sent' || busy.has(m.ref)) continue;
     busy.add(m.ref);
     if (m.state === 'waiting') out.push(m);
   }
@@ -49,7 +51,7 @@ export interface Outcome {
 
 // unanswered are the statuses that are a tunnel's or a proxy's rather than
 // AgentBox's: whether it heard the message isn't known.
-const unanswered = (status: number) => status === 0 || status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530);
+export const unanswered = (status: number) => status === 0 || status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530);
 
 // afterFailure is the message after a try that failed. Nothing answered: it
 // waits for the connection, unless it may have arrived and this AgentBox is
@@ -60,6 +62,11 @@ export function afterFailure(m: Outgoing, o: Outcome, sendOnce: boolean, unsure:
   if (!o.left) return { ...m, state: 'waiting' };
   return sendOnce ? { ...m, state: 'waiting', tried: true } : { ...m, state: 'failed', tried: true, error: unsure };
 }
+
+// mayGo says a message waiting can be sent now without asking: not one that
+// may have arrived, to an AgentBox that would take it twice, as after the app
+// ended while it was going.
+export const mayGo = (m: Outgoing, sendOnce: boolean): boolean => !m.tried || sendOnce;
 
 // arrived are the messages the chat has now, which are no longer on their way.
 export function arrived(all: readonly Outgoing[], ref: string, thread: T.ChatThread | undefined): string[] {
@@ -77,6 +84,7 @@ export function encodeOutbox(all: readonly Outgoing[], drafts: Readonly<Record<s
   let bytes = 0;
   const kept: Outgoing[] = [];
   for (const m of all) {
+    if (m.state === 'sent') continue;
     const size = m.text.length + (m.images ?? []).reduce((n, i) => n + i.data.length, 0) + (m.files ?? []).reduce((n, f) => n + JSON.stringify(f).length, 0);
     if (bytes + size > savedLimit) continue;
     bytes += size;
@@ -92,6 +100,7 @@ export function decodeOutbox(v: unknown): { all: Outgoing[]; drafts: Record<stri
   const all = (Array.isArray(o.all) ? (o.all as Partial<Outgoing>[]) : []).flatMap((m): Outgoing[] => {
     if (!m || typeof m.id !== 'string' || typeof m.ref !== 'string' || typeof m.text !== 'string' || typeof m.at !== 'number') return [];
     const base = { ...(m as Outgoing), images: Array.isArray(m.images) ? m.images : undefined, files: Array.isArray(m.files) ? m.files : undefined };
+    if (m.state === 'sent') return [];
     if (m.state === 'sending') return [{ ...base, state: 'waiting', tried: true }];
     return [{ ...base, state: m.state === 'failed' ? 'failed' : 'waiting' }];
   });

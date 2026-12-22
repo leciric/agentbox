@@ -31,6 +31,7 @@ import { Markdown } from './Markdown.tsx';
 import { stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
 import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
+import { showChat } from './lastChat.ts';
 import type { Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
 
@@ -59,13 +60,12 @@ export function ChatScreen() {
   // active last, held from the first screen: a round trip less.
   const latest = queryClient.getQueryData<T.ProjectChat>(['projectChat', project]);
   const shown = list.find((s) => s.id === chosen) ?? latestSession(list) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
-  // The one shown first stays: another that becomes active meanwhile, as the
-  // sessions are read again after a drop, doesn't take its place.
-  const settledOn = sessions.data ? shown?.id : undefined;
+  // The one shown first stays, the one kept from before included: another that
+  // became active meanwhile doesn't take its place when the sessions are read.
+  const shownID = shown?.id;
   useEffect(() => {
-    if (settledOn) setChosen((was) => (was && list.some((s) => s.id === was) ? was : settledOn));
-    // oxlint-disable-next-line react/exhaustive-deps -- list is what settledOn came from
-  }, [settledOn]);
+    if (shownID) setChosen(shownID);
+  }, [shownID]);
   // The session on screen is read, on the desktop too.
   const shownLast = shown?.last?.at;
   useEffect(() => {
@@ -116,17 +116,18 @@ export function ChatScreen() {
   };
   // More happened while the phone was away than a page holds: at the chat's
   // end what is between is read by itself, out of sight.
-  const atEnd = useRef(true);
+  const [atEnd, setAtEnd] = useState(true);
   const gap = thread.data?.items[gapOf(thread.data)]?.id;
   useEffect(() => {
-    if (ref && gap && atEnd.current) void fillGap(queryClient, ref).catch(() => undefined);
-  }, [queryClient, ref, gap]);
+    if (ref && gap && atEnd) void fillGap(queryClient, ref).catch(() => undefined);
+  }, [queryClient, ref, gap, atEnd]);
   const needs = lead ? [sessions, info] : [agents];
   const load = chatLoad(thread, needs);
   const retry = () => {
     for (const q of [...needs, thread]) if (q.error) void q.refetch();
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
+  useEffect(() => showChat(chatRef), [chatRef]);
   const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
 
   const outbox = useOutbox();
@@ -184,7 +185,8 @@ export function ChatScreen() {
           // Messages that come while you read further up don't move what you read.
           maintainVisibleContentPosition={keepPlace}
           onScroll={(ev) => {
-            atEnd.current = ev.nativeEvent.contentOffset.y < nearEnd;
+            // The same value draws nothing again.
+            setAtEnd(ev.nativeEvent.contentOffset.y < nearEnd);
           }}
           scrollEventThrottle={100}
           keyboardDismissMode="interactive"
@@ -372,15 +374,25 @@ function SendingRow({ message: m }: { message: Outgoing }) {
         {m.images?.map((img, i) => (
           <Image key={i} source={{ uri: `data:${img.mimeType};base64,${img.data}` }} style={styles.image} contentFit="cover" />
         ))}
+        {/* Pictures for a tool that can't read them go as files. */}
+        {m.files?.map((f, i) =>
+          f.mimeType?.startsWith('image/') ? (
+            <Image key={`f${i}`} source={{ uri: `data:${f.mimeType};base64,${f.data}` }} style={styles.image} contentFit="cover" accessibilityLabel={f.name} />
+          ) : (
+            <Text key={`f${i}`} style={styles.userText}>
+              {f.name}
+            </Text>
+          ),
+        )}
         {m.text ? <Text style={styles.userText}>{m.text}</Text> : null}
       </View>
-      <View style={styles.sendingFoot}>
+      {m.state !== 'sent' && (<View style={styles.sendingFoot}>
         <Text style={failed ? styles.sendingFailed : styles.sendingText}>
           {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : 'mobile.chat.waitingToSend')}
         </Text>
         {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
         {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}
-      </View>
+      </View>)}
     </View>
   );
 }

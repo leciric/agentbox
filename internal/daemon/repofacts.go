@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -90,14 +91,20 @@ func readRepoFacts(root string) (repoFacts, error) {
 	if err != nil {
 		return repoFacts{}, err
 	}
-	f := repoFacts{branch: repo.CurrentBranch()}
+	branch, branchErr := repo.Branch()
+	f := repoFacts{branch: branch}
 	has, err := repo.HasRemote()
 	if err != nil {
 		return f, err
 	}
 	f.noRemote = !has
-	if gh, err := github.RepoOf(root); has && err == nil {
-		f.github = gh.String()
+	if has {
+		gh, err := github.RepoOf(root)
+		if err == nil {
+			f.github = gh.String()
+		} else if !errors.Is(err, github.ErrNoRepo) {
+			return f, err
+		}
 	}
-	return f, nil
+	return f, branchErr
 }

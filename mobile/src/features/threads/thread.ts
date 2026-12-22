@@ -117,11 +117,20 @@ export function joinGap(thread: T.ChatThread, page: T.ChatThread): T.ChatThread 
   return { ...thread, items: [...before, gapBefore(first), ...found, ...after] };
 }
 
+// behind says a chat went on after the thread held was read: its latest
+// number, read once the stream was open, is past the thread's, which the
+// events since have not brought there.
+export const behind = (held: T.ChatThread, latest: number): boolean => latest > held.seq;
+
 // withItem is the thread with an item AgentBox just answered a message sent
 // with, which its event may bring first: the message shows at once, and the
 // chat needn't be read again for it.
+// One older than the thread's end is a message sent again that had arrived
+// long ago: it has its place further up, not at the end.
 export function withItem(thread: T.ChatThread, item: T.ChatItem): T.ChatThread {
-  return thread.items.some((it) => it.id === item.id) ? thread : { ...thread, items: [...thread.items, item] };
+  const last = thread.items.at(-1);
+  if (thread.items.some((it) => it.id === item.id) || (last && Date.parse(item.createdAt) < Date.parse(last.createdAt))) return thread;
+  return { ...thread, items: [...thread.items, item] };
 }
 
 // The latest events of each chat, as they came: a thread read while they
@@ -189,13 +198,14 @@ export const applyChatEvent = (queryClient: QueryClient, ev: ChatEvent): void =>
 // read would be missing. One being read right now is as new as the stream:
 // reading it again would only start it over, twice the bytes over a slow
 // link. Before, that read everything the screen had just asked for twice.
-// since is when the stream was asked for: a chat read after that, as the one
-// on screen is, holds all that came before the stream, and its events' numbers
-// tell what came after.
+// since is when the stream was asked for: the chat on screen was read then,
+// beside it, and is looked at on its own (confirmOpenChats).
 const freshFor = 10_000;
 export function reread(first: boolean, now = Date.now(), since = Infinity) {
   return (q: { queryKey: readonly unknown[]; state: { dataUpdatedAt: number; data: unknown; fetchStatus?: string } }): boolean => {
-    if (q.state.fetchStatus === 'fetching') return false;
+    // After a drop, a list on its way may have been asked before the stream
+    // heard anything: it is asked again.
+    if (q.state.fetchStatus === 'fetching') return !first && q.queryKey[0] !== 'chat';
     if (q.queryKey[0] === 'chat' && q.state.dataUpdatedAt >= since) return false;
     if (!first || now - q.state.dataUpdatedAt > freshFor) return true;
     const thread = q.queryKey[0] === 'chat' ? (q.state.data as T.ChatThread | undefined) : undefined;

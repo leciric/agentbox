@@ -949,6 +949,7 @@ impl ChatView {
                         to: to.clone(),
                         run_on,
                         intent: String::new(),
+                        ..Default::default()
                     },
                 )
                 .await;

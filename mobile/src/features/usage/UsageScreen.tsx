@@ -28,7 +28,7 @@ export function UsageScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const data = report.data;
   const fullest = data?.agents.reduce<T.AgentTokens | undefined>((best, a) => (!best || a.maxContext > best.maxContext ? a : best), undefined);
-  const noLimits = claude.isSuccess && codex.isSuccess && !claude.data.length && !codex.data.length;
+  const noLimits = claude.data?.length === 0 && codex.data?.length === 0;
 
   return (
     <View style={styles.root}>

@@ -18,7 +18,7 @@ import EventSource from 'react-native-sse';
 import * as T from '../shared/api.ts';
 import { applyHere, hereKey } from '../features/people/here.ts';
 import { applyChatEvents, reread, resetChatEvents, type ChatEvent } from '../features/threads/thread.ts';
-import { readOpenChats } from '../features/threads/useThread.ts';
+import { confirmOpenChats, readOpenChats } from '../features/threads/useThread.ts';
 import * as P from './parse.ts';
 import { reconnector, type Reconnector } from './reconnect.ts';
 import type { ConnectionState } from '../shared/computers.ts';
@@ -159,6 +159,17 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
   }
 }
 
+// forgetQueued drops what waits to be applied: it is one computer's, and
+// another's queries may be next.
+function forgetQueued() {
+  clearTimeout(soonTimer);
+  soonTimer = undefined;
+  soon.clear();
+  clearTimeout(chatTimer);
+  chatTimer = undefined;
+  chatQueue = [];
+}
+
 function close() {
   source?.removeAllEventListeners();
   source?.close();
@@ -196,6 +207,7 @@ function follow() {
     setState('connected');
     // What was sent while it was away: read it again.
     void queryClient.invalidateQueries({ predicate: reread(!opened, Date.now(), since) });
+    void confirmOpenChats(queryClient);
     opened = true;
   });
   es.addEventListener('error', () => {
@@ -287,6 +299,7 @@ export function connect(queryClient: QueryClient): () => void {
 let networkListener: { remove: () => void } | undefined;
 
 function stop() {
+  forgetQueued();
   unwatch?.();
   unwatch = undefined;
   networkListener?.remove();

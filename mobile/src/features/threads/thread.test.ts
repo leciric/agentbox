@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { agentStatus, leadStatus, liveStatus, rank, workLabel } from './activity.ts';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { advance, applyChatEvents, catchUp, chatKey, chatLoad, gapOf, joinGap, mergeLatest, prependPage, reread, resetChatEvents, withItem } from './thread.ts';
+import { advance, applyChatEvents, behind, catchUp, chatKey, chatLoad, gapOf, joinGap, mergeLatest, prependPage, reread, resetChatEvents, withItem } from './thread.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 15, 12, 0, s)).toISOString();
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: at(Number(id.replace(/\D/g, '')) || 0), updatedAt: at(0), ...more });
@@ -208,12 +208,26 @@ test('a message just sent shows once, whichever of its answer and its event come
   if (after !== 'gap') assert.deepEqual(idsOf(after), ['m1', 'm2', 'm5']);
 });
 
-test('what is being read as the stream opens is not read twice', () => {
-  const q = (fetchStatus: string) => ({ queryKey: ['projects'], state: { dataUpdatedAt: 0, data: undefined, fetchStatus } });
-  for (const first of [true, false]) {
-    assert.equal(reread(first, 1_000_000)(q('fetching')), false);
-    assert.equal(reread(first, 1_000_000)(q('idle')), true);
-  }
+test('what is being read as the stream opens is not read twice, but a list after a drop', () => {
+  const q = (key: string, fetchStatus: string) => ({ queryKey: [key], state: { dataUpdatedAt: 0, data: undefined, fetchStatus } });
+  assert.equal(reread(true, 1_000_000)(q('projects', 'fetching')), false);
+  // Asked before the stream heard anything: it may miss what came between.
+  assert.equal(reread(false, 1_000_000)(q('projects', 'fetching')), true);
+  assert.equal(reread(false, 1_000_000)(q('chat', 'fetching')), false);
+  for (const first of [true, false]) assert.equal(reread(first, 1_000_000)(q('projects', 'idle')), true);
+});
+
+test('a chat that went on between its read and the stream is behind', () => {
+  const held = thread(run(1, 2), 7);
+  assert.equal(behind(held, 7), false);
+  assert.equal(behind(held, 9), true);
+  // Its events brought it past what was read.
+  assert.equal(behind({ ...held, seq: 12 }, 9), false);
+});
+
+test('a message sent again that arrived long ago is not put at the end', () => {
+  const th = thread(run(5, 6));
+  assert.equal(withItem(th, item('m1', 'user', { text: 'old' })), th);
 });
 
 test('the chat on screen, read beside the stream, is not read again when it opens', () => {

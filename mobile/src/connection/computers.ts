@@ -114,7 +114,8 @@ const parse = <V>(raw: string | null): V | null => {
 // version kept the first time.
 export async function loadComputers(): Promise<void> {
   await store.load();
-  let key = await kv.get(activeKeyName);
+  const stored = await kv.get(activeKeyName);
+  let key = stored;
   const old = parse<OldSession>(await kv.get(oldSessionKey));
   if (old || (store.list().length === 0 && (await kv.get(oldMachinesKey)))) {
     const m = migrate(old, parse<Record<string, OldMachineSession>>(await kv.get(oldMachinesKey)) ?? {});
@@ -131,7 +132,7 @@ export async function loadComputers(): Promise<void> {
     await kv.remove(oldSessionKey);
   }
   active = key && store.get(key) ? store.get(key)!.key : null;
-  if (active && active !== key) await kv.set(activeKeyName, active);
+  if (active && active !== stored) await kv.set(activeKeyName, active);
   loaded = true;
   for (const fn of onLoaded.splice(0)) fn();
   emit();

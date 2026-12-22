@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { afterFailure, arrived, decodeOutbox, encodeOutbox, nextToSend, savedLimit, type Outgoing } from './outboxRules.ts';
+import { afterFailure, arrived, decodeOutbox, encodeOutbox, mayGo, nextToSend, savedLimit, type Outgoing } from './outboxRules.ts';
 
 const msg = (id: string, more: Partial<Outgoing> = {}): Outgoing => ({ id, ref: 'web/lead', text: id, at: 1, state: 'waiting', ...more });
 const ids = (all: Outgoing[]) => all.map((m) => m.id);
@@ -46,4 +46,16 @@ test('messages and drafts come back after the app is ended', () => {
 test('pictures too big to keep leave the other messages kept', () => {
   const big = msg('big', { images: [{ mimeType: 'image/png', data: 'x'.repeat(savedLimit + 1) }] });
   assert.deepEqual(ids(encodeOutbox([big, msg('b')], {}).all), ['b']);
+});
+
+test('one that was going when the app ended goes again only to an AgentBox that takes it once', () => {
+  const [m] = decodeOutbox(encodeOutbox([msg('a', { state: 'sending' })], {})).all;
+  assert.equal(mayGo(m, true), true);
+  assert.equal(mayGo(m, false), false);
+  assert.equal(mayGo(msg('b'), false), true, 'never sent: any AgentBox');
+});
+
+test('one sent and not seen in its chat yet is not sent again, nor kept', () => {
+  assert.deepEqual(nextToSend([msg('a', { state: 'sent' }), msg('b')]).map((m) => m.id), ['b']);
+  assert.deepEqual(encodeOutbox([msg('a', { state: 'sent' })], {}).all, []);
 });

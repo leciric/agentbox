@@ -73,6 +73,23 @@ func TestAMessageSentAgainWithItsIDIsSentOnce(t *testing.T) {
 	}
 }
 
+func TestSentSaysWhetherAMessageArrived(t *testing.T) {
+	t.Parallel()
+	m, _ := newManager(t, openStore(t), newFakeTool(func(_ *fakeTool, _, _ string) acp.PromptResponse { return acp.PromptResponse{StopReason: "end_turn"} }))
+	if _, ok, err := m.Sent(testAgent, phoneID); ok || err != nil {
+		t.Errorf("before it was sent: %v, %v", ok, err)
+	}
+	if _, err := m.SendMessage(testAgent, api.ChatMessageRequest{ID: phoneID, Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, ok, err := m.Sent(testAgent, phoneID); !ok || err != nil || it.Text != "hi" {
+		t.Errorf("after: %+v, %v, %v", it, ok, err)
+	}
+	if _, ok, err := m.Sent(testAgent, ""); ok || err != nil {
+		t.Errorf("no id: %v, %v", ok, err)
+	}
+}
+
 func TestAMessageTellingAnAgentIsNotedOnce(t *testing.T) {
 	t.Parallel()
 	m, _ := newManager(t, openStore(t), newFakeTool(func(_ *fakeTool, _, _ string) acp.PromptResponse { return acp.PromptResponse{} }))

@@ -268,6 +268,10 @@ export function refused(token: string): void {
   if (current?.token === token) supervisor()?.wakeup('retry');
 }
 
+// isOpen says a computer is the one open now, also after it turned out to be
+// one paired another way too (ComputerStore's aliases).
+export const isOpen = (key: string | undefined): boolean => !!key && !!current && (key === current.key || store.get(key)?.key === current.key);
+
 // sendsOnce says the open computer takes a message sent twice once
 // (LANSession.sendOnce), as it said when last connected.
 export function sendsOnce(): boolean {
