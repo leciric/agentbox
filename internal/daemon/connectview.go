@@ -60,9 +60,11 @@ import (
 //   - while the computer can't be reached, answers a chat's read from its last
 //     synced copy (the "agent" and "lead" records), and refuses the rest,
 //     saying it is offline. Once it is settled that it is off (reach.go), its
-//     agents and their reviews are in no list until it is back.
+//     agents and their reviews are in no list until it is back, and its
+//     sessions only in the chat's history (mountsessions.go).
 //   - keeps here, and never sends there, what the user drops from the review
-//     or removes from this computer (remoteforget.go).
+//     or removes from this computer (remoteforget.go), and the sessions they
+//     close (mountsessions.go).
 //
 // A whole computer: /v1/connect/machines/{id}/api/<route> is <route> on that
 // computer, its events as server-sent events like this daemon's own
@@ -695,28 +697,6 @@ func (s *Server) syncedAgentRecords(ctx context.Context, project, machine string
 	return out, true
 }
 
-// mountedSessions are the sessions of the other computers' leads in
-// project, which is synced with them.
-func (s *Server) mountedSessions(ctx context.Context, project string) []api.LeadSession {
-	var out []api.LeadSession
-	for _, m := range s.mountMachines(ctx, project) {
-		if !m.Synced {
-			continue
-		}
-		l, ok := s.mountListOf(m, project)
-		online := !s.mountWasDown(m.ID)
-		if ok {
-			for _, ls := range l.sessions {
-				ls.Computer = m.on(online)
-				out = append(out, ls)
-			}
-			continue
-		}
-		out = append(out, s.syncedSessions(ctx, project, m, online)...)
-	}
-	return out
-}
-
 // syncedSessions are computer m's lead sessions as its synced "lead"
 // records hold them.
 func (s *Server) syncedSessions(ctx context.Context, project string, m mountMachine, online bool) []api.LeadSession {
@@ -978,6 +958,9 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 		}
 		if m := mountSessionRoute.FindStringSubmatch(path); m != nil {
 			if base, machine, ok := splitMount(m[2]); ok {
+				if s.keepMountedSessionHere(w, r, m[1], m[2], m[3]) {
+					return
+				}
 				s.toMount(w, r, m[1], machine, "/v1/projects/{project}/sessions/"+url.PathEscape(base)+m[3], true, base)
 				return
 			}
@@ -1018,9 +1001,13 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 				return out
 			})
 			return
-		case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/projects/") && strings.HasSuffix(path, "/sessions") && r.URL.Query().Get("closed") != "true":
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/projects/") && strings.HasSuffix(path, "/sessions"):
 			project := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/sessions")
 			if !strings.Contains(project, "/") {
+				if r.URL.Query().Get("closed") == "true" {
+					s.withMountedHistory(w, r, next, project)
+					return
+				}
 				s.withMounted(w, r, next, func(ctx context.Context) []any {
 					var out []any
 					for _, ls := range s.mountedSessions(ctx, project) {

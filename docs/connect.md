@@ -66,8 +66,13 @@ computer's. **This computer** switches back.
 You don't have to switch to see an agent of another computer: one your project's chat started there,
 or one of a project synced with it, sits in the project's list here with an **on <computer>** badge,
 and opens like any other agent, with its chat, terminal, files, desktop and review. In a synced
-project, the other computer's chat sessions are tabs of the project's chat too. While that computer
-is off, they show what was last synced, read-only, and say it is offline.
+project, the other computer's chat sessions are tabs of the project's chat too.
+
+A minute after that computer stops answering, its sessions leave the tabs, and they return when it is
+back. Until then they are in the chat's **History**, marked as being on a computer that is off, and
+open there as last synced, read-only. One you are reading when it goes off stays on screen until you
+leave it. You can also **close** another computer's tab: that hides it on this computer only, leaving
+it open on the other one, until you reopen it from **History**.
 
 A minute after that computer stops answering, its agents leave the lists, the counts and what is ready
 to review, and they return when it is back. Until then they are in **Work**, under **On computers that

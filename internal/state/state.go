@@ -2462,6 +2462,15 @@ var migrations = []string{
 		dropped_finish TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (project, machine_id, agent)
 	)`,
+	// Another computer's lead sessions closed here: hidden from this
+	// computer's tabs, and left as they are there. session is the id it has
+	// here, "<session>@<computer>".
+	`CREATE TABLE remote_sessions_closed (
+		project   TEXT NOT NULL,
+		session   TEXT NOT NULL,
+		closed_at INTEGER NOT NULL,
+		PRIMARY KEY (project, session)
+	)`,
 	// A project's own secret, name, shared with another project, peer
 	// (secretshares.go): a link, never a copy. The key is what makes a second
 	// share of one name into one project impossible.
@@ -3404,6 +3413,7 @@ var projectOwned = []string{
 	"remote_agents",
 	"remote_removed",
 	"remote_reviews",
+	"remote_sessions_closed",
 	"lead_sessions",
 	"lead_session_groups",
 	"lead_session_ids",
