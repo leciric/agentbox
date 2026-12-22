@@ -2,8 +2,9 @@
 //
 // A secret is a name, validated like an environment variable, and a value,
 // global (every agent of every project gets it), at project scope (every agent
-// of the project gets it) or for one agent. The narrower scope wins a name
-// they share: agent > project > global. Values
+// of the project gets it) or for one agent. A project's secret can also be
+// shared with other projects, as a link to it (state.SecretShare). The narrower
+// scope wins a name they share: agent > project > shared > global. Values
 // are sealed with AES-256-GCM under a key in ~/.config/agentbox/secrets.key
 // before they reach SQLite, and are opened in one direction only: into the
 // agent they belong to, as a file inside its machine.
@@ -87,10 +88,17 @@ type Secret struct {
 	// LeadManaged is a project secret the project's lead keeps fresh and may
 	// fulfil agents' requests for (state.Secret.LeadManaged).
 	LeadManaged bool
+	// SharedInto is the project that gets it through a share, for a secret of
+	// another project (state.Secret.SharedInto).
+	SharedInto string
 }
 
-// Scope is state.ScopeGlobal, state.ScopeProject or state.ScopeAgent.
+// Scope is state.ScopeGlobal, state.ScopeShared, state.ScopeProject or
+// state.ScopeAgent.
 func (s Secret) Scope() string {
+	if s.SharedInto != "" {
+		return state.ScopeShared
+	}
 	if s.Project == state.GlobalProject {
 		return state.ScopeGlobal
 	}
@@ -171,31 +179,49 @@ func (s Store) SetDelivery(ctx context.Context, project, agent, secretName strin
 	if err := s.ready(); err != nil {
 		return Secret{}, err
 	}
-	d = Normalize(d)
-	if err := ValidateDelivery(d); err != nil {
-		return Secret{}, err
-	}
-	stored, err := s.State.Secret(ctx, project, agent, secretName)
+	stored, d, err := s.checkDelivery(ctx, project, agent, secretName, d)
 	if err != nil {
 		return Secret{}, err
-	}
-	if !envName.MatchString(stored.Name) {
-		return Secret{}, fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
-	}
-	if d.Host != "" {
-		value, err := s.open(stored.Value)
-		if err != nil {
-			return Secret{}, err
-		}
-		if err := checkHeaderValue(secretName, value, d); err != nil {
-			return Secret{}, err
-		}
 	}
 	if err := s.State.SetSecretDelivery(ctx, project, agent, secretName, d); err != nil {
 		return Secret{}, err
 	}
 	stored.Delivery = d
 	return without([]state.Secret{stored})[0], nil
+}
+
+// CheckDelivery is what SetDelivery would store, or why it would refuse to,
+// with nothing changed: what the user is asked to approve can be saved.
+func (s Store) CheckDelivery(ctx context.Context, project, agent, secretName string, d Delivery) (Delivery, error) {
+	if err := s.ready(); err != nil {
+		return Delivery{}, err
+	}
+	_, d, err := s.checkDelivery(ctx, project, agent, secretName, d)
+	return d, err
+}
+
+func (s Store) checkDelivery(ctx context.Context, project, agent, secretName string, d Delivery) (state.Secret, Delivery, error) {
+	d = Normalize(d)
+	if err := ValidateDelivery(d); err != nil {
+		return state.Secret{}, d, err
+	}
+	stored, err := s.State.Secret(ctx, project, agent, secretName)
+	if err != nil {
+		return state.Secret{}, d, err
+	}
+	if !envName.MatchString(stored.Name) {
+		return state.Secret{}, d, fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
+	}
+	if d.Host != "" {
+		value, err := s.open(stored.Value)
+		if err != nil {
+			return state.Secret{}, d, err
+		}
+		if err := checkHeaderValue(secretName, value, d); err != nil {
+			return state.Secret{}, d, err
+		}
+	}
+	return stored, d, nil
 }
 
 // SetSetting keeps a secret of AgentBox's own, not of any project's agents —
@@ -300,59 +326,77 @@ func without(stored []state.Secret) []Secret {
 		if !envName.MatchString(sec.Name) {
 			continue // AgentBox's own, like the browser cookies
 		}
-		out = append(out, Secret{Project: sec.Project, Agent: sec.Agent, Name: sec.Name, UpdatedAt: sec.UpdatedAt, LeadManaged: sec.LeadManaged, Delivery: sec.Delivery})
+		out = append(out, Secret{Project: sec.Project, Agent: sec.Agent, Name: sec.Name, UpdatedAt: sec.UpdatedAt, LeadManaged: sec.LeadManaged, Delivery: sec.Delivery, SharedInto: sec.SharedInto})
 	}
 	return out
 }
 
 // Layers is what can reach one agent, scope by scope, from the widest to the
-// narrowest: the global secrets, its project's, and its own. A name in a
-// narrower layer overrides the same name in a wider one (agent > project >
-// global), which is the order ForAgent applies them in. An agent of "" has no
-// own layer.
-func (s Store) Layers(ctx context.Context, project, agent string) (global, scoped, own []Secret, err error) {
-	if err := s.ready(); err != nil {
-		return nil, nil, nil, err
-	}
-	g, p, a, err := s.layers(ctx, project, agent)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return without(g), without(p), without(a), nil
+// narrowest: the global secrets, those other projects share with its project,
+// its project's own, and its own. A name in a narrower layer overrides the
+// same name in a wider one (agent > project > shared > global), which is the
+// order ForAgent applies them in.
+type Layers struct {
+	Global, Shared, Project, Own []Secret
 }
 
-func (s Store) layers(ctx context.Context, project, agent string) (global, scoped, own []state.Secret, err error) {
-	if global, err = s.State.Secrets(ctx, state.GlobalProject, ""); err != nil {
-		return nil, nil, nil, err
+// Layers reads them for one agent; an agent of "" has no own layer.
+func (s Store) Layers(ctx context.Context, project, agent string) (Layers, error) {
+	if err := s.ready(); err != nil {
+		return Layers{}, err
+	}
+	l, err := s.layers(ctx, project, agent)
+	if err != nil {
+		return Layers{}, err
+	}
+	return Layers{Global: without(l.global), Shared: without(l.shared), Project: without(l.project), Own: without(l.own)}, nil
+}
+
+// sealedLayers is Layers before the ciphertext is dropped.
+type sealedLayers struct {
+	global, shared, project, own []state.Secret
+}
+
+// all is every layer, the narrower after the wider it overrides.
+func (l sealedLayers) all() []state.Secret {
+	return slices.Concat(l.global, l.shared, l.project, l.own)
+}
+
+func (s Store) layers(ctx context.Context, project, agent string) (l sealedLayers, err error) {
+	if l.global, err = s.State.Secrets(ctx, state.GlobalProject, ""); err != nil {
+		return sealedLayers{}, err
 	}
 	if project == "" || project == state.GlobalProject {
-		return global, nil, nil, nil
+		return l, nil
 	}
-	if scoped, err = s.State.Secrets(ctx, project, ""); err != nil {
-		return nil, nil, nil, err
+	if l.shared, err = s.State.SharedSecrets(ctx, project); err != nil {
+		return sealedLayers{}, err
+	}
+	if l.project, err = s.State.Secrets(ctx, project, ""); err != nil {
+		return sealedLayers{}, err
 	}
 	if agent != "" {
-		if own, err = s.State.Secrets(ctx, project, agent); err != nil {
-			return nil, nil, nil, err
+		if l.own, err = s.State.Secrets(ctx, project, agent); err != nil {
+			return sealedLayers{}, err
 		}
 	}
-	return global, scoped, own, nil
+	return l, nil
 }
 
 // ForAgent is what one agent gets, opened and ready to write into it: the
-// global secrets, then its project's, then its own, each overriding the one
-// before it under the same name (agent > project > global). Names are sorted,
+// global secrets, then those shared with its project, then its project's, then
+// its own, each overriding the one before it under the same name. Names are sorted,
 // so an unchanged set renders to an unchanged file.
 func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	global, scoped, own, err := s.layers(ctx, project, agent)
+	l, err := s.layers(ctx, project, agent)
 	if err != nil {
 		return nil, err
 	}
 	byName := map[string]Value{}
-	for _, sec := range slices.Concat(global, scoped, own) {
+	for _, sec := range l.all() {
 		if !envName.MatchString(sec.Name) {
 			continue
 		}
@@ -420,12 +464,12 @@ func (s Store) NamesForAgent(ctx context.Context, project, agent string) ([]stri
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	global, scoped, own, err := s.layers(ctx, project, agent)
+	l, err := s.layers(ctx, project, agent)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for _, sec := range slices.Concat(global, scoped, own) {
+	for _, sec := range l.all() {
 		if envName.MatchString(sec.Name) && !slices.Contains(names, sec.Name) {
 			names = append(names, sec.Name)
 		}
@@ -441,16 +485,12 @@ func (s Store) DeliveredForAgent(ctx context.Context, project, agent string) ([]
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	scoped, err := s.State.Secrets(ctx, project, "")
-	if err != nil {
-		return nil, err
-	}
-	own, err := s.State.Secrets(ctx, project, agent)
+	l, err := s.layers(ctx, project, agent)
 	if err != nil {
 		return nil, err
 	}
 	byName := map[string]Secret{}
-	for _, sec := range without(slices.Concat(scoped, own)) {
+	for _, sec := range without(slices.Concat(l.shared, l.project, l.own)) {
 		byName[sec.Name] = sec
 	}
 	var out []Secret
@@ -500,7 +540,8 @@ func EnvFile(values []Value, caFile string) string {
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // Resolve opens the one secret an agent holds under a name: its own, or else
-// its project's, or else the global one — the value ForAgent would give it. An
+// its project's, or else one shared with its project, or else the global one —
+// the value ForAgent would give it. An
 // agent of "" starts at the project's. It is how a connector that sends a
 // secret as a header gets its value, on the host, at the moment it relays a
 // request.
@@ -511,14 +552,12 @@ func (s Store) Resolve(ctx context.Context, project, agent, secretName string) (
 	if !envName.MatchString(secretName) {
 		return "", fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
 	}
-	scopes := [][2]string{{project, agent}, {project, ""}, {state.GlobalProject, ""}}
-	var err error
+	scopes := [][2]string{{project, agent}, {project, ""}}
 	for i, sc := range scopes {
 		if i > 0 && sc == scopes[i-1] {
 			continue
 		}
-		var sec state.Secret
-		sec, err = s.State.Secret(ctx, sc[0], sc[1], secretName)
+		sec, err := s.State.Secret(ctx, sc[0], sc[1], secretName)
 		if err == nil {
 			return s.open(sec.Value)
 		}
@@ -526,12 +565,26 @@ func (s Store) Resolve(ctx context.Context, project, agent, secretName string) (
 			return "", err
 		}
 	}
-	return "", err
+	shared, err := s.State.SharedSecrets(ctx, project)
+	if err != nil {
+		return "", err
+	}
+	for _, sec := range shared {
+		if sec.Name == secretName {
+			return s.open(sec.Value)
+		}
+	}
+	sec, err := s.State.Secret(ctx, state.GlobalProject, "", secretName)
+	if err != nil {
+		return "", err
+	}
+	return s.open(sec.Value)
 }
 
 // Own opens a secret of exactly one scope, with nothing inherited: what a
 // project itself stores under a name, for the code that copies a project's
-// secrets in or out and must not mistake a global one for the project's.
+// secrets in or out and must not mistake a global or a shared one for the
+// project's.
 func (s Store) Own(ctx context.Context, project, agent, secretName string) (string, error) {
 	if err := s.ready(); err != nil {
 		return "", err

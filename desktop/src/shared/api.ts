@@ -2183,6 +2183,8 @@ export interface Secret {
   leadManaged: boolean;
   overridden?: boolean;
   overriddenBy?: string[];
+  sharedWith?: string[];
+  sharedFrom?: string;
 }
 
 export interface SecretDelivery {
@@ -2199,6 +2201,17 @@ export interface SetSecretRequest {
 
 export interface SecretSettingsRequest {
   leadManaged: boolean;
+}
+
+export interface ChatSecretApproval {
+  name: string;
+  from: string;
+  to?: string;
+  delivery?: SecretDelivery;
+  before?: SecretDelivery;
+  leadManagedBefore?: boolean;
+  leadManaged?: boolean;
+  note?: string;
 }
 
 export interface Skill {
@@ -4382,6 +4395,7 @@ export interface ChatPermission {
   approval?: string;
   detail?: string;
   diffs?: ChatDiff[];
+  secret?: ChatSecretApproval;
   planApprove?: string;
 }
 

@@ -27,6 +27,37 @@ agentbox secrets list pawly          # the DELIVERED column says how each one ge
 A secret an agent asked for with `request_credential` goes into the environment, as it asked,
 unless AgentBox knows its host.
 
+## Sharing a secret with another project
+
+A project's secret can be shared with other projects: the share button on its row in Settings →
+Secrets. It is a link to the secret, not a copy. The other project's agents get it with the same value
+and delivery, and every later change reaches them too. They lose it when you stop sharing it, remove
+it, or remove either project.
+
+- The project it comes from lists it as "Shared with …". The other one lists it as "from …", read-only.
+- An agent gets the narrowest secret of a name: its own, then its project's, then one shared with the
+  project, then a global one.
+- A project gets one shared secret of each name. Sharing a second one is refused until the first stops.
+- An export or a sync of a project leaves out the secrets shared with it.
+
+## What the project's lead can do
+
+The lead sees the names of the project's secrets and how they are delivered, never a value. It can
+also ask to:
+
+- share one of the project's secrets with another project;
+- get a secret of another project, by name. It isn't told which secrets that project has: only the
+  card you answer says whether there is one;
+- change where a secret goes: another host or header, the environment, or being managed by the lead.
+
+Each of these waits for you on a card in its chat, whatever its permission mode. The card shows the
+secret, the projects, the host and header and, for a change, before and after. Refuse it, and nothing
+changes. You can answer it from your phone, but a paired AgentBox can't. Without asking, the lead can
+stop a share, and take a host, the environment or its own management away from a secret.
+
+The lead's own shell runs on your machine as you, and the cards don't restrict it. Keep a permission
+mode that asks before running commands if you want to see those too.
+
 ## What the proxy does, and doesn't
 
 Inside a machine, `/etc/hosts` sends each mapped host to `127.10.0.1:443`, which AgentBox relays

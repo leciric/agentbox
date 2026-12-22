@@ -608,6 +608,10 @@ export const api = {
     call<T.Secret>('PUT', `${secretsBase(target)}/${encodeURIComponent(name)}/delivery`, delivery),
   setSecretLeadManaged: (project: string, name: string, leadManaged: boolean) =>
     call<T.Secret>('PATCH', `${secretsBase(project)}/${encodeURIComponent(name)}`, { leadManaged } satisfies T.SecretSettingsRequest),
+  shareSecret: (name: string, secret: string, withProject: string) =>
+    call<T.Secret>('PUT', `${project(name)}/secrets/${encodeURIComponent(secret)}/shares/${encodeURIComponent(withProject)}`),
+  unshareSecret: (name: string, secret: string, withProject: string) =>
+    call<void>('DELETE', `${project(name)}/secrets/${encodeURIComponent(secret)}/shares/${encodeURIComponent(withProject)}`),
   removeSecret: (target: string, name: string) => call<void>('DELETE', `${secretsBase(target)}/${encodeURIComponent(name)}`),
 
   // A project's browser cookies, imported from an export the user made: the

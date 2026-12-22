@@ -2462,6 +2462,26 @@ var migrations = []string{
 		dropped_finish TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (project, machine_id, agent)
 	)`,
+	// Another computer's lead sessions closed here: hidden from this
+	// computer's tabs, and left as they are there. session is the id it has
+	// here, "<session>@<computer>".
+	`CREATE TABLE remote_sessions_closed (
+		project   TEXT NOT NULL,
+		session   TEXT NOT NULL,
+		closed_at INTEGER NOT NULL,
+		PRIMARY KEY (project, session)
+	)`,
+	// A project's own secret, name, shared with another project, peer
+	// (secretshares.go): a link, never a copy. The key is what makes a second
+	// share of one name into one project impossible.
+	`CREATE TABLE secret_shares (
+		project    TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		peer       TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (peer, name)
+	)`,
+	`CREATE INDEX secret_shares_by_source ON secret_shares (project, name)`,
 	// A connector that runs a command on the user's computer has it here
 	// instead of a url (ConnectorCommand, JSON), and its variables' values
 	// sealed beside it.
@@ -3405,6 +3425,7 @@ var projectOwned = []string{
 	"remote_agents",
 	"remote_removed",
 	"remote_reviews",
+	"remote_sessions_closed",
 	"lead_sessions",
 	"lead_session_groups",
 	"lead_session_ids",
@@ -3435,6 +3456,7 @@ var projectOwned = []string{
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",
+	"secret_shares",
 	"connectors",
 	"connector_projects",
 	"skill_projects",
@@ -3463,8 +3485,9 @@ var projectOwned = []string{
 }
 
 // peerOwned is the tables that also name a project as peer: the other side
-// of a talk between two projects' leads, which goes with either of them.
-var peerOwned = []string{"project_threads", "project_messages", "project_links"}
+// of a talk between two projects' leads, or of a shared secret, which goes
+// with either of them.
+var peerOwned = []string{"project_threads", "project_messages", "project_links", "secret_shares"}
 
 // projectKept is the project-keyed tables a removed project leaves alone, and
 // why.

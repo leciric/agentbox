@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"agentbox/internal/trace"
 )
 
 // Secret is one secret you handed to every agent (global), to a project or to a
@@ -29,6 +31,9 @@ type Secret struct {
 	// answer agents' requests for it with the stored value: the lead keeps it
 	// fresh itself. Setting the value leaves it as it was.
 	LeadManaged bool
+	// SharedInto, for a secret read through a share (SharedSecrets), is the
+	// project it is shared with; Project is still the one it belongs to.
+	SharedInto string
 }
 
 // SecretDelivery is how a secret reaches the agents that get it. The zero
@@ -54,18 +59,23 @@ func (d SecretDelivery) Delivered() bool { return d.Env || d.Host != "" }
 const GlobalProject = "*"
 
 // Scopes a secret can have. When two scopes have a secret of the same name,
-// the narrower one is what the agent gets: agent > project > global.
+// the narrower one is what the agent gets: agent > project > shared > global.
 const (
 	// ScopeGlobal is a secret every agent of every project gets.
 	ScopeGlobal = "global"
 	// ScopeProject is a secret every agent of the project gets.
 	ScopeProject = "project"
+	// ScopeShared is another project's secret, shared with this one.
+	ScopeShared = "shared"
 	// ScopeAgent is a secret one agent gets.
 	ScopeAgent = "agent"
 )
 
-// Scope is ScopeGlobal, ScopeProject or ScopeAgent.
+// Scope is ScopeGlobal, ScopeShared, ScopeProject or ScopeAgent.
 func (s Secret) Scope() string {
+	if s.SharedInto != "" {
+		return ScopeShared
+	}
 	if s.Project == GlobalProject {
 		return ScopeGlobal
 	}
@@ -166,15 +176,27 @@ func (s *Store) SecretsVersion(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%d/%d", n, newest), err
 }
 
+// RemoveSecret forgets one secret, and every share of a project's: one set
+// again later under the same name is not shared until the user says so.
 func (s *Store) RemoveSecret(ctx context.Context, project, agent, name string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM secrets WHERE project = ? AND agent = ? AND name = ?`, project, agent, name)
+	tx, err := trace.BeginTx(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE project = ? AND agent = ? AND name = ?`, project, agent, name)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("secret %s: %w", name, ErrNotFound)
 	}
-	return nil
+	if agent == "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM secret_shares WHERE project = ? AND name = ?`, project, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // RemoveAgentSecrets forgets the secrets that belonged to one agent. Destroying
@@ -187,6 +209,9 @@ func (s *Store) RemoveAgentSecrets(ctx context.Context, project, agent string) e
 
 // RemoveProjectSecrets forgets every secret of a project, in both scopes.
 func (s *Store) RemoveProjectSecrets(ctx context.Context, project string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM secret_shares WHERE project = ?`, project); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM secrets WHERE project = ?`, project)
 	return err
 }

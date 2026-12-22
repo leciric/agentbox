@@ -183,7 +183,7 @@ func TestAnotherAppOverRemoteMCP(t *testing.T) {
 	script := `#!/bin/sh
 while read -r line; do
   case "$line" in
-    *'"id":2'*tools/list*) echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_agents"},{"name":"message_project"}]}}';;
+    *'"id":2'*tools/list*) echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_agents"},{"name":"message_project"},{"name":"secrets"}]}}';;
     *'"id":2'*) echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"called on $AGENTBOX_SOCKET\"}],\"isError\":false}}";;
   esac
 done
@@ -206,7 +206,7 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, failed := mcpTool(t, hubMCP, scoped.Token, "lead_tools", map[string]any{"project": "hello-stack"}); failed || strings.Contains(text, "message_project") {
+	if text, failed := mcpTool(t, hubMCP, scoped.Token, "lead_tools", map[string]any{"project": "hello-stack"}); failed || strings.Contains(text, "message_project") || strings.Contains(text, "secrets") {
 		t.Errorf("a scoped pairing's lead_tools = %q, %v", text, failed)
 	}
 	if text, failed := mcpTool(t, hubMCP, scoped.Token, "call_lead_tool", map[string]any{"project": "hello-stack", "tool": "message_project", "arguments": map[string]any{"project": "other-stack"}}); !failed || !strings.Contains(text, "reaches other projects") {

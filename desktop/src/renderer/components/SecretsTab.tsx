@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, Globe, KeyRound, LoaderCircle, Lock, Plus, Settings2, X } from 'lucide-react';
+import { Eye, EyeOff, Globe, KeyRound, LoaderCircle, Lock, Plus, Settings2, Share2, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -13,6 +13,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, Code, Notice } from './ui/card';
 import { Field, Input } from './ui/input';
+import { Select, SelectOption } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 import { AIToolSecretWarning } from './ToolCredential';
@@ -21,7 +22,7 @@ import { AIToolSecretWarning } from './ToolCredential';
 // app's Settings: API keys and tokens handed to every agent of every project
 // (global), to a project's agents, or to one agent. A target is globalSecrets,
 // "pawly" or "pawly/agent-01". Of secrets of one name, the narrower scope is
-// what an agent gets (agent > project > global): a global one a project or an
+// what an agent gets (agent > project > shared > global): a global one a project or an
 // agent overrides is still listed, marked overridden.
 //
 // The value field is write-only, and not because the app hides it: the daemon
@@ -45,6 +46,7 @@ export function SecretsTab({ target, embedded }: { target: string; embedded?: bo
   // belong to the project, or to every project.
   const mine = secrets.data?.filter((s) => s.scope === scope) ?? [];
   const fromGlobal = forGlobal ? [] : (secrets.data?.filter((s) => s.scope === 'global') ?? []);
+  const shared = secrets.data?.filter((s) => s.scope === 'shared') ?? [];
   const inherited = forAgent ? (secrets.data?.filter((s) => s.scope === 'project') ?? []) : [];
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['secrets'] });
 
@@ -62,6 +64,16 @@ export function SecretsTab({ target, embedded }: { target: string; embedded?: bo
             <ul className="grid gap-2" aria-label={t('agent.secrets.globalList')}>
               {fromGlobal.map((secret) => (
                 <SecretRow key={secret.name} secret={secret} />
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        {shared.length > 0 && (
+          <Card title={t('agent.secrets.fromShared', { count: shared.length })} icon={Share2} description={t('agent.secrets.fromSharedDescription')}>
+            <ul className="grid gap-2" aria-label={t('agent.secrets.sharedList')}>
+              {shared.map((secret) => (
+                <SecretRow key={secret.name} secret={secret} projects={projects.data} />
               ))}
             </ul>
           </Card>
@@ -107,7 +119,7 @@ export function SecretsTab({ target, embedded }: { target: string; embedded?: bo
           )}
           <ul className="grid gap-2" aria-label={t('agent.secrets.list')}>
             {mine.map((secret) => (
-              <SecretRow key={secret.name} secret={secret} target={target} onSaved={refresh} onDelete={() => setDeleting(secret)} onChanged={refresh} />
+              <SecretRow key={secret.name} secret={secret} projects={projects.data} target={target} onSaved={refresh} onDelete={() => setDeleting(secret)} onChanged={refresh} />
             ))}
           </ul>
         </Card>
@@ -123,7 +135,12 @@ export function SecretsTab({ target, embedded }: { target: string; embedded?: bo
           deleting?.scope === 'global'
             ? t('agent.secrets.removeGlobal', { name: deleting?.name ?? '' })
             : deleting?.scope === 'project'
-              ? t('agent.secrets.removeProject', { project: projectLabel(deleting?.project ?? '', projects.data) })
+              ? [
+                  t('agent.secrets.removeProject', { project: projectLabel(deleting?.project ?? '', projects.data) }),
+                  deleting?.sharedWith?.length ? t('agent.secrets.removeShared', { projects: labels(deleting.sharedWith, projects.data) }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
               : t('agent.secrets.removeAgent', { agent: deleting?.agent ?? '' })
         }
         confirmLabel={t('common.remove')}
@@ -237,10 +254,12 @@ function SecretForm({ target, scope, onSaved }: { target: string; scope: T.Secre
 //
 // A project secret's own row has the lead-managed switch: whether the project's
 // lead may fulfil agents' requests for it with the stored value. Elsewhere
-// (an agent's list of its project's secrets) it is only a badge.
-function SecretRow({ secret, target, onSaved, onDelete, onChanged }: { secret: T.Secret; target?: string; onSaved?: () => Promise<unknown>; onDelete?: () => void; onChanged?: () => Promise<unknown> }) {
+// (an agent's list of its project's secrets) it is only a badge. It also has
+// who the secret is shared with, and the form that shares it.
+function SecretRow({ secret, projects, target, onSaved, onDelete, onChanged }: { secret: T.Secret; projects?: T.Project[]; target?: string; onSaved?: () => Promise<unknown>; onDelete?: () => void; onChanged?: () => Promise<unknown> }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const leadManaged = useMutation({
     mutationFn: (managed: boolean) => api.setSecretLeadManaged(secret.project, secret.name, managed),
     onSuccess: async (changed) => {
@@ -260,7 +279,7 @@ function SecretRow({ secret, target, onSaved, onDelete, onChanged }: { secret: T
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-ui text-primary">${secret.name}</span>
         <Badge variant={secret.scope === 'agent' ? 'brand' : 'info'}>
-          {secret.scope === 'global' ? t('agent.secrets.scopeGlobal') : secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}
+          {secret.scope === 'shared' ? t('agent.secrets.scopeShared', { project: projectLabel(secret.sharedFrom ?? '', projects) }) : secret.scope === 'global' ? t('agent.secrets.scopeGlobal') : secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}
         </Badge>
         {secret.overridden && (
           <Tip label={t('agent.secrets.overriddenTip', { name: secret.name })}>
@@ -268,6 +287,12 @@ function SecretRow({ secret, target, onSaved, onDelete, onChanged }: { secret: T
           </Tip>
         )}
         <DeliveryBadges delivery={secret.delivery} />
+        {(secret.sharedWith?.length ?? 0) > 0 && (
+          <Badge variant="info" className="min-w-0 whitespace-normal break-words" data-secret-shared-with>
+            <Share2 className="shrink-0" />
+            {t('agent.secrets.sharedWith', { projects: labels(secret.sharedWith!, projects) })}
+          </Badge>
+        )}
         <span className="text-caption text-subtle" title={formatDateTime(secret.updatedAt)}>
           {t('agent.secrets.updated', { when: timeAgo(secret.updatedAt) })}
         </span>
@@ -281,37 +306,47 @@ function SecretRow({ secret, target, onSaved, onDelete, onChanged }: { secret: T
           </Tip>
         )}
         {secret.leadManaged && !switchable && <Badge variant="info">{t('agent.secrets.leadManaged')}</Badge>}
-        {switchable && (
-          <Tip label={t('agent.secrets.leadManagedTip')}>
-            <label className="ml-auto flex items-center gap-2 text-caption text-subtle">
-              {t('agent.secrets.leadManaged')}
-              <Switch
-                aria-label={t('agent.secrets.leadManagedSwitch', { name: secret.name })}
-                data-secret-lead-managed
-                checked={secret.leadManaged}
-                disabled={leadManaged.isPending}
-                onCheckedChange={(managed) => leadManaged.mutate(managed)}
-              />
-            </label>
-          </Tip>
-        )}
-        <div className={`flex items-center gap-1 ${switchable ? '' : 'ml-auto'}`}>
-          {target && onSaved && (
-            <Tip label={t('agent.secrets.delivery.edit')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.delivery.editLabel', { name: secret.name })} aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
-                <Settings2 />
-              </Button>
+        <div className="ml-auto flex items-center gap-3">
+          {switchable && (
+            <Tip label={t('agent.secrets.leadManagedTip')}>
+              <label className="flex items-center gap-2 text-caption text-subtle">
+                {t('agent.secrets.leadManaged')}
+                <Switch
+                  aria-label={t('agent.secrets.leadManagedSwitch', { name: secret.name })}
+                  data-secret-lead-managed
+                  checked={secret.leadManaged}
+                  disabled={leadManaged.isPending}
+                  onCheckedChange={(managed) => leadManaged.mutate(managed)}
+                />
+              </label>
             </Tip>
           )}
-          {onDelete && (
-            <Tip label={t('common.remove')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
-                <X />
-              </Button>
-            </Tip>
-          )}
+          <div className="flex items-center gap-1">
+            {switchable && (
+              <Tip label={t('agent.secrets.share.open')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.share.openLabel', { name: secret.name })} aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>
+                  <Share2 />
+                </Button>
+              </Tip>
+            )}
+            {target && onSaved && (
+              <Tip label={t('agent.secrets.delivery.edit')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.delivery.editLabel', { name: secret.name })} aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
+                  <Settings2 />
+                </Button>
+              </Tip>
+            )}
+            {onDelete && (
+              <Tip label={t('common.remove')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
+                  <X />
+                </Button>
+              </Tip>
+            )}
+          </div>
         </div>
       </div>
+      {sharing && switchable && <ShareForm secret={secret} projects={projects ?? []} onChanged={onChanged!} />}
       {editing && target && onSaved && (
         <DeliveryForm
           secret={secret}
@@ -323,6 +358,89 @@ function SecretRow({ secret, target, onSaved, onDelete, onChanged }: { secret: T
         />
       )}
     </li>
+  );
+}
+
+// labels is projects by what the user calls them, in one line.
+function labels(slugs: string[], projects: T.Project[] | undefined): string {
+  return slugs.map((slug) => projectLabel(slug, projects)).join(', ');
+}
+
+// ShareForm shares a project's secret with another project, or stops. The
+// user is the one here, so nothing waits for an approval, as a lead's share
+// does.
+function ShareForm({ secret, projects, onChanged }: { secret: T.Secret; projects: T.Project[]; onChanged: () => Promise<unknown> }) {
+  const t = useT();
+  const [picked, setPicked] = useState('');
+  const sharedWith = secret.sharedWith ?? [];
+  const others = projects.filter((p) => p.name !== secret.project && !sharedWith.includes(p.name));
+  const share = useMutation({
+    mutationFn: (project: string) => api.shareSecret(secret.project, secret.name, project),
+    onSuccess: async (_, project) => {
+      setPicked('');
+      toast(t('agent.secrets.share.done', { name: secret.name, project: projectLabel(project, projects) }));
+      await onChanged();
+    },
+  });
+  const stop = useMutation({
+    mutationFn: (project: string) => api.unshareSecret(secret.project, secret.name, project),
+    onSuccess: async (_, project) => {
+      toast(t('agent.secrets.share.stopped', { name: secret.name, project: projectLabel(project, projects) }));
+      await onChanged();
+    },
+  });
+  const error = share.error ?? stop.error;
+  return (
+    <form
+      className="mt-3 grid gap-3 border-t border-line-faint pt-3"
+      aria-label={t('agent.secrets.share.openLabel', { name: secret.name })}
+      onSubmit={(event) => {
+        event.preventDefault();
+        stop.reset();
+        if (picked) share.mutate(picked);
+      }}
+    >
+      <p className="text-xs leading-relaxed text-subtle">{t('agent.secrets.share.explain', { name: secret.name })}</p>
+      {sharedWith.length > 0 && (
+        <ul className="grid gap-1">
+          {sharedWith.map((project) => (
+            <li key={project} data-secret-share={project} className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 truncate text-ui text-primary">{projectLabel(project, projects)}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label={t('agent.secrets.share.stopLabel', { name: secret.name, project: projectLabel(project, projects) })}
+                disabled={stop.isPending}
+                onClick={() => {
+                  share.reset();
+                  stop.mutate(project);
+                }}
+              >
+                {t('agent.secrets.share.stop')}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {others.length > 0 ? (
+        <div className="flex items-center gap-2">
+          <Select className="min-w-0 flex-1" aria-label={t('agent.secrets.share.pick')} placeholder={t('agent.secrets.share.pick')} value={picked} onChange={setPicked}>
+            {others.map((p) => (
+              <SelectOption key={p.name} value={p.name}>
+                {projectLabel(p)}
+              </SelectOption>
+            ))}
+          </Select>
+          <Button type="submit" variant="primary" disabled={!picked || share.isPending}>
+            {share.isPending ? <LoaderCircle className="animate-spin" /> : <Share2 />}
+            {t('agent.secrets.share.share')}
+          </Button>
+        </div>
+      ) : (
+        sharedWith.length === 0 && <p className="text-xs text-subtle">{t('agent.secrets.share.noProjects')}</p>
+      )}
+      {error && <Notice>{errorMessage(error)}</Notice>}
+    </form>
   );
 }
 

@@ -39,7 +39,9 @@ A secret with neither reaches no agent.
 A global secret (--global) goes to every agent of every project. A project's
 secrets go to every agent of the project, including the ones you make later.
 An agent's own secrets go to that agent alone. When two scopes have a secret
-of the same name, the narrower one wins: agent > project > global.
+of the same name, the narrower one wins: agent > project > shared > global. A
+shared secret is another project's, shared with this one in that project's
+Settings.
 
 The value is read from stdin, or asked for without echoing it. It is never
 taken as an argument: that would leave it in your shell history and in ps.`,
@@ -176,10 +178,11 @@ func newSecretsListCmd(a *app) *cobra.Command {
 		Long: `Names, scopes and when each value was last set. Values are never listed.
 
 --global lists the secrets every agent of every project gets, and who
-overrides each. A project lists its own secrets, then the global ones. An agent
-lists everything it has: the global secrets, its project's and its own, with
-the scope of each. A global secret the project or the agent has its own of is
-marked overridden: the narrower one is what the agents get.`,
+overrides each. A project lists its own secrets, then those other projects share
+with it, then the global ones. An agent lists everything it has: the global
+secrets, the shared ones, its project's and its own, with the scope of each. A
+global or shared secret the project or the agent has its own of is marked
+overridden: the narrower one is what the agents get.`,
 		Args: secretsTargetArgs(&global, 0, "agentbox secrets list <project | project/agent | --global>"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, _ := secretsArgs(global, args)
@@ -204,6 +207,12 @@ marked overridden: the narrower one is what the agents get.`,
 			_, _ = fmt.Fprintln(w, "NAME\tSCOPE\tUPDATED\tDELIVERED\tIN")
 			for _, s := range secrets {
 				scope := s.Scope
+				if s.SharedFrom != "" {
+					scope += " by " + s.SharedFrom
+				}
+				if len(s.SharedWith) > 0 {
+					scope += ", shared with " + strings.Join(s.SharedWith, ", ")
+				}
 				if s.LeadManaged {
 					scope += ", lead-managed"
 				}

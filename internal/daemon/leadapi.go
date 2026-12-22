@@ -191,6 +191,13 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	mux.HandleFunc("GET /v1/project/machines", withProject(s.leadMachines))
 	mux.HandleFunc("/v1/project/machines/{machine}/api/{path...}", withProject(s.leadOnMachine))
 	mux.HandleFunc("GET /v1/project/secrets", withProject(s.leadSecrets))
+	// Sharing one, asking another project for one, and widening where one
+	// goes wait for the user on a card, which nothing here can answer
+	// (secretshares.go).
+	mux.HandleFunc("PATCH /v1/project/secrets/{name}", withProject(s.leadChangeSecret))
+	mux.HandleFunc("POST /v1/project/secrets/{name}/share", withProject(s.leadShareSecret))
+	mux.HandleFunc("POST /v1/project/secrets/{name}/ask", withProject(s.leadAskSecret))
+	mux.HandleFunc("POST /v1/project/secrets/{name}/unshare", withProject(s.leadUnshareSecret))
 	// Other projects' leads (projectmessages.go): the one boundary a lead
 	// crosses, and only to talk, lead to lead.
 	mux.HandleFunc("GET /v1/project/threads", withProject(s.leadProjectThreads))

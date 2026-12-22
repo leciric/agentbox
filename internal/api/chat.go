@@ -516,12 +516,15 @@ type ChatPermission struct {
 	Outcome string                 `json:"outcome,omitempty"` // the ID of the option chosen, or "cancelled"; empty while it waits
 	// Approval is set when AgentBox asks rather than the AI tool: what it
 	// is about ("skill", "project" for a lead's first message to another
-	// project's, "home" for a lead asking the Home chat, or "agent" for
-	// destroying an agent's uncommitted work), with Detail saying what would
-	// change and Diffs showing it.
+	// project's, "home" for a lead asking the Home chat, "agent" for
+	// destroying an agent's uncommitted work, or "secret" for where a secret
+	// goes), with Detail saying what would change and Diffs showing it.
 	Approval string     `json:"approval,omitempty"`
 	Detail   string     `json:"detail,omitempty"`
 	Diffs    []ChatDiff `json:"diffs,omitempty"`
+	// Secret is what a "secret" approval is about, which Detail also says in
+	// words.
+	Secret *ChatSecretApproval `json:"secret,omitempty"`
 	// PlanApprove is set on a plan's approval (Claude Code's ExitPlanMode):
 	// the option that approves it and runs on the permission mode chosen
 	// beside Plan, bypass included.
@@ -766,7 +769,9 @@ type LeadSession struct {
 	Group string `json:"group,omitempty"`
 	// Computer is the other AgentBox Connect computer the session's chat
 	// runs on, in a project synced with it; absent for this computer's own.
-	// Its ID here is "<id there>@<computer id>".
+	// Its ID here is "<id there>@<computer id>". While that computer is off
+	// (Online false, past the grace period) it is listed only in the closed
+	// sessions; so is one closed here, which has ClosedAt.
 	Computer *OnComputer `json:"computer,omitempty"`
 }
 
