@@ -26,6 +26,7 @@ import { AgentAvatar, PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
+import { useTextHold } from '../updates/hold.ts';
 import { ChangesLink } from '../changes/ChangesLink.tsx';
 import { chatPath } from '../home/HomeScreen.tsx';
 import { Markdown } from '../threads/Markdown.tsx';
@@ -153,6 +154,7 @@ function ReviewActions({
   const remembered = useMergeMethod();
   const [asking, setAsking] = useState(false);
   const [text, setText] = useState<string | null>(null);
+  useTextHold(text);
   const name = item.title || item.agent;
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['review', item.project] });

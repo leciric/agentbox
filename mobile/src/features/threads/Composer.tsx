@@ -29,6 +29,7 @@ import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
 import { draftOf, moveDraft, send as sendMessage, setDraft } from './outbox.ts';
 import { useDictation } from './useDictation.ts';
+import { useHold } from '../updates/hold.ts';
 
 // The target each session's composer sends to, by its chat's ref.
 const targets = new Map<string, string>();
@@ -120,6 +121,8 @@ export function Composer({
     setImages([]);
   };
   const dictation = useDictation(text, setText);
+  // An update never restarts the app over these; the text itself is kept.
+  useHold(dictation.listening || attaching || images.length > 0);
   const submit = () => {
     if (!sendTo) return send({ text: text.trim(), images, intent: running ? intent : 'auto' });
     const body = at ? at.text : text.trim();

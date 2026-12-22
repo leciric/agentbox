@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { afterFailure, arrived, decodeOutbox, encodeOutbox, mayGo, nextToSend, savedLimit, unsaved, type Outgoing } from './outboxRules.ts';
+import { afterFailure, arrived, decodeOutbox, encodeOutbox, mayGo, nextToSend, savedLimit, sendingNow, unsaved, type Outgoing } from './outboxRules.ts';
 
 const msg = (id: string, more: Partial<Outgoing> = {}): Outgoing => ({ id, ref: 'web/lead', text: id, at: 1, state: 'waiting', ...more });
 const ids = (all: Outgoing[]) => all.map((m) => m.id);
@@ -67,4 +67,11 @@ test('attachments kept with nonsense in them neither come back nor stop the chat
   const [m] = decodeOutbox({ all: [{ ...msg('a'), files: [{}, null, { data: 'x', name: 'f' }], images: 3 }] }).all;
   assert.deepEqual([m.files, m.images], [[{ data: 'x', name: 'f' }], undefined]);
   assert.equal(unsaved([m]).size, 0);
+});
+
+test('only a message going out this moment holds a restart back', () => {
+  assert.equal(sendingNow([msg('a', { state: 'failed' }), msg('b', { state: 'sending' })]), true);
+  // Kept on the phone, or already with AgentBox.
+  assert.equal(sendingNow([msg('a'), msg('b', { state: 'failed', tried: true }), msg('c', { state: 'sent' })]), false);
+  assert.equal(sendingNow([]), false);
 });

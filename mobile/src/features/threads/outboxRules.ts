@@ -45,6 +45,10 @@ export function nextToSend(all: readonly Outgoing[]): Outgoing[] {
   return out;
 }
 
+// sendingNow says a message is going out this moment, which a restart would
+// cut off. One that waits, failed or needs confirming is kept on the phone.
+export const sendingNow = (all: readonly Outgoing[]): boolean => all.some((m) => m.state === 'sending');
+
 // Outcome is how a try to send ended: the status AgentBox answered with, 0
 // when nothing answered, and whether the request left the phone at all.
 export interface Outcome {

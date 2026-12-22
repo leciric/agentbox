@@ -28,6 +28,15 @@ func TestLookupFindsTheModelHoweverItsToolNamesIt(t *testing.T) {
 		"claude-sonnet-5.5": "claude-sonnet-5-5",
 		"claude-opus-4.8":   "claude-opus-4-8",
 		"claude-haiku-4.5":  "claude-haiku-4-5",
+		// Sonnet 5.6, as each tool may name it.
+		"claude-sonnet-5-6":                    "claude-sonnet-5-6",
+		"claude-sonnet-5-6[1m]":                "claude-sonnet-5-6",
+		"anthropic/claude-sonnet-5-6":          "claude-sonnet-5-6",
+		"opencode/anthropic/claude-sonnet-5-6": "claude-sonnet-5-6",
+		"anthropic/claude-sonnet-5-6[1m]":      "claude-sonnet-5-6",
+		"claude-5.6-sonnet":                    "claude-sonnet-5-6",
+		"claude-5.6-sonnet-thinking":           "claude-sonnet-5-6",
+		"claude-sonnet-5.6":                    "claude-sonnet-5-6",
 	} {
 		got, ok := Lookup(model)
 		if !ok || got != table[want] {
@@ -53,6 +62,17 @@ func TestCostAddsEachKindAtItsPrice(t *testing.T) {
 	got := p.Cost(1_000_000, 100_000, 10_000_000, 200_000)
 	if want := 3 + 1.5 + 3 + 0.75; math.Abs(got-want) > 1e-9 {
 		t.Errorf("Cost = %v, want %v", got, want)
+	}
+}
+
+// The 5.5 and 5.6 Sonnets read their cache at 0.05× input, not the 0.1× of
+// most models: https://platform.claude.com/docs/en/about-claude/pricing.
+func TestSonnetCacheReadsArePricedAtTheirOwnMultiplier(t *testing.T) {
+	want := Price{Input: 2, Output: 10, CacheRead: 0.10, CacheWrite: 2.50}
+	for _, model := range []string{"claude-sonnet-5-5", "claude-sonnet-5-6"} {
+		if got, ok := Lookup(model); !ok || got != want {
+			t.Errorf("Lookup(%q) = %+v, %v; want %+v", model, got, ok, want)
+		}
 	}
 }
 

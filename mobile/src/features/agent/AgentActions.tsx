@@ -16,6 +16,7 @@ import { api } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
+import { useHold } from '../updates/hold.ts';
 import { lifecycleActions, type LifecycleAction } from './agentActions.ts';
 import { budgetOK, draftOf, GoalMaxBudget, specOf, type GoalDraft } from './goal.ts';
 import { canConfirmRetire, retireCheck } from './retireCheck.ts';
@@ -136,6 +137,7 @@ function GoalForm({ agent, name, back, close }: Props) {
   const t = useT();
   const keep = useKeepGoal(agent);
   const [draft, setDraft] = useState<GoalDraft>(() => draftOf(liveGoal(agent)));
+  useHold(true, true);
   const set = <K extends keyof GoalDraft>(key: K, v: GoalDraft[K]) => setDraft((d) => ({ ...d, [key]: v }));
   const spec = specOf(draft);
   const commands = draft.commands.split('\n').filter((c) => c.trim());

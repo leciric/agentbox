@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["dev.agentbox.updates.UpdateRecoveryModule"]
+  }
+}

@@ -66,11 +66,15 @@ export function clientFor(computer: string | undefined): QueryClient {
 // openCache is what is kept of the open computer.
 export const openCache = (): ComputerCache | undefined => open?.cache;
 
+// flushKept writes now what waits on a timer, before the app may be gone.
+export function flushKept(): void {
+  flushOutbox();
+  open?.persisted?.flush();
+}
+
 // Android may end an app in the background at any moment.
 AppState.addEventListener('change', (state) => {
-  if (state !== 'background') return;
-  open?.persisted?.flush();
-  flushOutbox();
+  if (state === 'background') flushKept();
 });
 
 // What is kept of a computer goes when its pairing does, whichever way:

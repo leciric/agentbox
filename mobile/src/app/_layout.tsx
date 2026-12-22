@@ -32,6 +32,7 @@ import { chatPath } from '../features/home/HomeScreen.tsx';
 import { decodeLastChat, reopens, shownChat } from '../features/threads/lastChat.ts';
 import { prefetch } from '../features/threads/prefetch.ts';
 import { openedByNotification, usePushRegistration } from '../features/notifications/push.ts';
+import { UpdateGate } from '../features/updates/UpdateGate.tsx';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
 import { ConnectionWatch } from '../ui/ConnectionNotice.tsx';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
@@ -107,6 +108,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="light" />
         <Crashed crashes={boot.crashes} error={boot.error} onRetry={() => setRetried(true)} />
+        <QueryClientProvider client={queryClient}>
+          <UpdateGate />
+        </QueryClientProvider>
       </SafeAreaProvider>
     );
   }
@@ -142,6 +146,7 @@ export default function RootLayout() {
             {session && <Paired key={session.key} queryClient={queryClient} />}
           </KeyboardAvoidingView>
         </ErrorBoundary>
+        <UpdateGate />
       </QueryClientProvider>
     </SafeAreaProvider>
   );

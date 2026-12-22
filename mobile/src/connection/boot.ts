@@ -7,13 +7,18 @@
 // before it reads them, and says so on the home screen; after two in a row it waits on a screen that
 // shows the error and offers to try again or unpair (app/_layout.tsx). The
 // pairing itself stays: it is how the phone reaches the computer at all.
+// When what crashed is an update over the air, the third launch goes back to
+// the version before it instead of waiting (features/updates/leave.ts).
 //
 // The error itself is kept when the app sees it: a fatal JavaScript error
 // (React Native's global handler) or one the root error boundary caught.
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
+import * as Updates from 'expo-updates';
 import { AppState, Platform } from 'react-native';
 import { clearFiles } from '../cache/disk.ts';
+import { stopGuarding } from '../features/updates/guard.ts';
+import { canRestart, leaveUpdate, reloadScreen, runningUpdate } from '../features/updates/leave.ts';
 import { begin, healthyAfterMs, parseBoot, type BootMode, type BootRecord } from './bootRules.ts';
 
 const key = 'agentbox.boot';
@@ -34,6 +39,8 @@ let finished = false;
 // failed is a start the root error boundary had to catch: it isn't counted
 // as finished, however long it stays up showing the error.
 let failed = false;
+// ending is a restart after a fatal error, on its way.
+let ending = false;
 
 const save = () => store.set(key, JSON.stringify(record)).catch(() => {});
 
@@ -47,11 +54,22 @@ export const bootState = (): Boot => boot;
 export async function startBoot(): Promise<Boot> {
   try {
     const prev = parseBoot(await store.get(key).catch(() => null));
-    const next = begin(prev);
+    const next = begin(prev, runningUpdate());
     record = next.record;
     boot = { mode: next.mode, crashes: next.crashes, error: next.error };
     await save();
     if (next.mode !== 'normal') await clearSyncCache();
+    if (next.mode === 'leave') {
+      // The version it restarts into is not the one that crashed.
+      record = { starts: 0 };
+      await save();
+      await leaveUpdate();
+      // Still here: it couldn't (iOS). The screen that waits for the user,
+      // then, now and at the next start.
+      record = next.record;
+      await save();
+      boot = { ...boot, mode: 'safe' };
+    }
     watch();
   } catch {
     // keep going
@@ -75,16 +93,38 @@ export function finishBoot(): void {
   void save();
 }
 
+// finishForRestart is for a restart the app makes itself, into an update: it
+// isn't a crash, however soon after the start it comes.
+export async function finishForRestart(): Promise<void> {
+  finished = true;
+  record = { starts: 0 };
+  await save();
+}
+
+// restartAfter starts the app again after an error that ended it; otherwise
+// is for when it can't.
+function restartAfter(otherwise: () => void): void {
+  if (ending) return;
+  ending = true;
+  void save()
+    .then(() => Updates.reloadAsync(reloadScreen))
+    .catch(otherwise);
+}
+
 // recordCrash keeps the error that is ending this start, for the next one.
-export function recordCrash(error: unknown): void {
+// In an update over the air that comes at once, without asking: the screen
+// that says so is for an app that has nothing better to go back to.
+export function recordCrash(error: unknown, otherwise: () => void = () => {}): void {
   if (finished) return;
   failed = true;
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   record = { ...record, error: text.slice(0, 500) };
-  void save();
+  if (canRestart && runningUpdate()) restartAfter(otherwise);
+  else void save();
 }
 
 function watch(): void {
+  stopGuarding();
   setTimeout(finishBoot, healthyAfterMs);
   // Put away rather than crashed: the user left it.
   const sub = AppState.addEventListener('change', (state) => {
@@ -94,11 +134,19 @@ function watch(): void {
     }
   });
   // A fatal JavaScript error outside rendering (a timer, a promise's
-  // handler) ends the app: keep it first.
+  // handler) ends the app: keep it first. With expo-updates in the app, the
+  // error no longer closes it but leaves an empty screen for good (Expo's
+  // handleInstanceException throws only when nothing handles it), so the app
+  // starts itself again. Crashes on start are counted as before, so it does
+  // that twice at most before it leaves the update, or waits for the user.
   const errorUtils = (globalThis as { ErrorUtils?: { getGlobalHandler(): (e: unknown, fatal?: boolean) => void; setGlobalHandler(h: (e: unknown, fatal?: boolean) => void): void } }).ErrorUtils;
   const previous = errorUtils?.getGlobalHandler();
   errorUtils?.setGlobalHandler((e, fatal) => {
-    if (fatal) recordCrash(e);
-    previous?.(e, fatal);
+    const asBefore = () => previous?.(e, fatal);
+    if (!fatal) return asBefore();
+    recordCrash(e, asBefore);
+    if (!canRestart) return asBefore();
+    console.error(e);
+    restartAfter(asBefore);
   });
 }
