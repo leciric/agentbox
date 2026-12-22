@@ -4,6 +4,8 @@ package chv
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -75,7 +77,20 @@ func TestCheckVZ(t *testing.T) {
 		}
 		return
 	}
-	if err == nil || !strings.Contains(err.Error(), "scripts/mac-sign.sh") {
-		t.Errorf("an unsigned binary: %v", err)
+	// The linker signs an arm64 binary, ad hoc, but not an amd64 one, whose
+	// missing signature CheckVZ leaves to the framework: sign a copy.
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(plain, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("codesign", "--force", "--sign", "-", plain).CombinedOutput(); err != nil {
+		t.Fatalf("codesign: %v\n%s", err, out)
+	}
+	if err := CheckVZ(plain); err == nil || !strings.Contains(err.Error(), "scripts/mac-sign.sh") {
+		t.Errorf("a binary signed without the entitlement: %v", err)
 	}
 }

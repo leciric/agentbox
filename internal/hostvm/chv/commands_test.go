@@ -65,6 +65,9 @@ func guestDaemon(t *testing.T, socket string, h http.Handler) {
 // The supervisor attaches to the daemon over vsock, shows and approves on its
 // own socket, runs what is approved, and ends it as the VM stops.
 func TestSupervisorRunsConnectorsCommands(t *testing.T) {
+	if !hostcmd.Supported() {
+		t.Skip("connectors don't run commands on this OS yet, so the supervisor has no routes for them")
+	}
 	s := testSupervisor(t, &fakeCH{})
 	s.p = paths.In(t.TempDir())
 	s.commands = s.newCommandHost()
