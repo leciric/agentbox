@@ -115,12 +115,12 @@ function restartAfter(otherwise: () => void): void {
 // recordCrash keeps the error that is ending this start, for the next one.
 // In an update over the air that comes at once, without asking: the screen
 // that says so is for an app that has nothing better to go back to.
-export function recordCrash(error: unknown): void {
+export function recordCrash(error: unknown, otherwise: () => void = () => {}): void {
   if (finished) return;
   failed = true;
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   record = { ...record, error: text.slice(0, 500) };
-  if (canRestart && runningUpdate()) restartAfter(() => {});
+  if (canRestart && runningUpdate()) restartAfter(otherwise);
   else void save();
 }
 
@@ -143,10 +143,11 @@ function watch(): void {
   const errorUtils = (globalThis as { ErrorUtils?: { getGlobalHandler(): (e: unknown, fatal?: boolean) => void; setGlobalHandler(h: (e: unknown, fatal?: boolean) => void): void } }).ErrorUtils;
   const previous = errorUtils?.getGlobalHandler();
   errorUtils?.setGlobalHandler((e, fatal) => {
-    if (!fatal) return previous?.(e, fatal);
-    recordCrash(e);
-    if (!canRestart) return previous?.(e, fatal);
+    const asBefore = () => previous?.(e, fatal);
+    if (!fatal) return asBefore();
+    recordCrash(e, asBefore);
+    if (!canRestart) return asBefore();
     console.error(e);
-    restartAfter(() => previous?.(e, fatal));
+    restartAfter(asBefore);
   });
 }

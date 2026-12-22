@@ -140,12 +140,16 @@ export async function main(argv, { env = process.env, say = console.log, from = 
         metadata: {},
         extra: { expoClient: from.config(appEnv), agentbox: { channel: name, message: o.message, commit: git.commit } },
       };
+      // What the last requirement said isn't this one's, unless an APK or a
+      // build is still required with it.
+      const said = o['notice-en'] !== undefined || o['notice-pt'] !== undefined || channel.policy?.android || channel.policy?.ios ? message : undefined;
       const plan = [
         `publish ${platform} update ${manifest.id}: ${o.message}`,
         `from commit ${git.commit.slice(0, 9)}${git.dirty ? ' with uncommitted changes' : ''}, runtime version ${runtime}`,
         `upload what the server lacks of ${files.length} files (${kb(files.reduce((n, f) => n + f.bytes.length, 0))})`,
       ];
       if (o.force) plan.push('REQUIRE it: phones on this runtime version show "Updating…" and restart into it');
+      if (o.force) for (const [lang, text] of Object.entries(said ?? {})) plan.push(`say, in ${lang}: ${text}`);
       if (!fits) plan.push(`NOTE: ${misfit}`);
       if (platform === 'android' && !channel.apk) plan.push("NOTE: no APK is published on this channel, so nothing says which phones this fits");
       return finish(plan, async () => {
@@ -159,7 +163,7 @@ export async function main(argv, { env = process.env, say = console.log, from = 
         channel.setHead(platform, runtime, { kind: 'update', id: manifest.id, ...key.sign(manifest) });
         if (o.force) {
           const minimums = channel.policy?.minimumUpdates;
-          channel.setPolicy({ minimumUpdates: { ...minimums, [platform]: { ...minimums?.[platform], [runtime]: { id: manifest.id, createdAt } } }, message }, createdAt);
+          channel.setPolicy({ minimumUpdates: { ...minimums, [platform]: { ...minimums?.[platform], [runtime]: { id: manifest.id, createdAt } } }, message: said }, createdAt);
         }
         await channel.commit();
         const got = await asPhone(at, name, platform, runtime, key.publicKey);

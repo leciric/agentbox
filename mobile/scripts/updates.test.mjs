@@ -155,8 +155,9 @@ test('--dry-run writes nothing, whatever the command', async () => {
 });
 
 test('--force requires what it publishes, and a newer update meets it', async () => {
-  await run(`publish --channel preview -m first --force`);
+  await run(['publish', '--channel', 'preview', '-m', 'first', '--force', '--notice-en', 'Take the first']);
   const got = await ask();
+  assert.equal(got.policy.message['en-US'], 'Take the first');
   assert.equal(got.must.id, got.manifest.id);
   assert.equal(updateRequired(got.policy, after(got)), undefined);
   await run(`publish --channel preview -m second`);
@@ -164,6 +165,12 @@ test('--force requires what it publishes, and a newer update meets it', async ()
   assert.notEqual(next.manifest.id, got.manifest.id);
   assert.equal(updateRequired(next.policy, after(next)), undefined);
   assert.ok(next.must, 'a phone that never updated still must');
+});
+
+test('a requirement doesn’t say what the last one said', async () => {
+  await run(['publish', '--channel', 'preview', '-m', 'first', '--force', '--notice-en', 'Take the first']);
+  await run('publish --channel preview -m second --force');
+  assert.equal((await ask()).policy.message, undefined);
 });
 
 test('a rollback names its runtime version in the policy, and lifts the requirement', async () => {
