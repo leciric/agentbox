@@ -86,6 +86,9 @@ export function PermissionCard({ chatRef, item, tool }: { chatRef: string; item:
       </Head>
       <Text style={styles.cardBody}>{perm.title}</Text>
       <Detail tool={tool} title={perm.title} />
+      {/* What AgentBox itself asks about is in its words: for a secret, the
+          host and the header it would go to. Never cut short. */}
+      {perm.approval && perm.detail ? <Text style={styles.context}>{perm.detail}</Text> : null}
       {allowed ? <Options permission={perm} busy={answer.isPending} onAnswer={(id) => answer.mutate(id)} /> : <Text style={styles.cant}>{t('mobile.chat.cantAnswer')}</Text>}
     </View>
   );

@@ -487,7 +487,8 @@ func (s *Server) syncServe(w http.ResponseWriter, r *http.Request, addr string) 
 }
 
 // sealSecrets seals the values of the secrets a record names, as this
-// computer has them, to x, y.
+// computer has them, to x, y. Only the project's own: one another project
+// shares with it, or a global one, is that project's or this computer's.
 func (s *Server) sealSecrets(ctx context.Context, project string, body []byte, x, y string) (string, error) {
 	var names syncSecrets
 	if err := json.Unmarshal(body, &names); err != nil {
@@ -495,7 +496,7 @@ func (s *Server) sealSecrets(ctx context.Context, project string, body []byte, x
 	}
 	values := map[string]string{}
 	for _, n := range names.Names {
-		v, err := s.secrets().Resolve(ctx, project, "", n)
+		v, err := s.secrets().Own(ctx, project, "", n)
 		if err != nil {
 			continue
 		}
@@ -1038,22 +1039,33 @@ func (s *Server) syncApplySecrets(ctx context.Context, sp state.SyncProject, r s
 	if err != nil {
 		return err
 	}
+	// Read before any goes: a removed secret takes its shares with it.
+	peers, err := s.sharedWith(ctx, sp.Project, "")
+	if err != nil {
+		return err
+	}
+	changed := false
 	for _, h := range have {
 		if !slices.Contains(names.Names, h.Name) {
 			if err := s.secrets().Remove(ctx, sp.Project, "", h.Name); err != nil {
 				return err
 			}
+			changed = true
 		}
 	}
 	for name, v := range values {
-		if cur, err := s.secrets().Resolve(ctx, sp.Project, "", name); err == nil && cur == v {
+		if cur, err := s.secrets().Own(ctx, sp.Project, "", name); err == nil && cur == v {
 			continue
 		}
 		if _, err := s.secrets().Set(ctx, sp.Project, "", name, v); err != nil {
 			return err
 		}
+		changed = true
 	}
-	return nil
+	if !changed {
+		return nil
+	}
+	return s.deliverTo(ctx, append([]string{sp.Project}, peers...))
 }
 
 // ---------------------------------------------------------------- publishing

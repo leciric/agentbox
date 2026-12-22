@@ -45,7 +45,8 @@ func TestDescribeSecrets(t *testing.T) {
 	got := describeSecrets([]api.Secret{
 		{Name: "STRIPE_KEY", Scope: "project"},
 		{Name: "AGENT_TOKEN", Scope: "agent", Agent: "agent-02"},
-		{Name: "AZURE_TOKEN", Scope: "project", LeadManaged: true},
+		{Name: "AZURE_TOKEN", Scope: "project", LeadManaged: true, SharedWith: []string{"web", "docs"}, Delivery: api.SecretDelivery{Host: "management.azure.com", Header: "Authorization"}},
+		{Name: "MAPS_KEY", Scope: "shared", SharedFrom: "web", Delivery: api.SecretDelivery{Env: true}},
 		{Name: "NPM_TOKEN", Scope: "global"},
 		{Name: "STRIPE_KEY", Scope: "global", Overridden: true},
 		{Name: "SENTRY_DSN", Scope: "global", OverriddenBy: []string{"pawly/agent-01"}},
@@ -55,8 +56,9 @@ func TestDescribeSecrets(t *testing.T) {
 		!strings.Contains(got, "$SENTRY_DSN — global: every agent of every project, set in AgentBox's Settings; overridden for pawly/agent-01") {
 		t.Errorf("describeSecrets didn't mark the global ones: %q", got)
 	}
-	if !strings.Contains(got, "$STRIPE_KEY — every agent of this project\n") || !strings.Contains(got, "$AGENT_TOKEN — agent-02 only") ||
-		!strings.Contains(got, "$AZURE_TOKEN — every agent of this project; managed by you") {
+	if !strings.Contains(got, "$STRIPE_KEY — every agent of this project; delivered to no agent\n") || !strings.Contains(got, "$AGENT_TOKEN — agent-02 only") ||
+		!strings.Contains(got, "$AZURE_TOKEN — every agent of this project; delivered to management.azure.com as Authorization; shared with web, docs; managed by you") ||
+		!strings.Contains(got, "$MAPS_KEY — every agent of this project, shared by project web, where alone it can be changed; delivered in the environment\n") {
 		t.Errorf("describeSecrets = %q", got)
 	}
 }

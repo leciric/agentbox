@@ -2471,6 +2471,17 @@ var migrations = []string{
 		closed_at INTEGER NOT NULL,
 		PRIMARY KEY (project, session)
 	)`,
+	// A project's own secret, name, shared with another project, peer
+	// (secretshares.go): a link, never a copy. The key is what makes a second
+	// share of one name into one project impossible.
+	`CREATE TABLE secret_shares (
+		project    TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		peer       TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (peer, name)
+	)`,
+	`CREATE INDEX secret_shares_by_source ON secret_shares (project, name)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3433,6 +3444,7 @@ var projectOwned = []string{
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",
+	"secret_shares",
 	"connectors",
 	"connector_projects",
 	"skill_projects",
@@ -3461,8 +3473,9 @@ var projectOwned = []string{
 }
 
 // peerOwned is the tables that also name a project as peer: the other side
-// of a talk between two projects' leads, which goes with either of them.
-var peerOwned = []string{"project_threads", "project_messages", "project_links"}
+// of a talk between two projects' leads, or of a shared secret, which goes
+// with either of them.
+var peerOwned = []string{"project_threads", "project_messages", "project_links", "secret_shares"}
 
 // projectKept is the project-keyed tables a removed project leaves alone, and
 // why.

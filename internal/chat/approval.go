@@ -13,6 +13,21 @@ import (
 // would wait in a chat nobody is in.
 var errNoTurn = errors.New("the chat has no turn running to ask the user in")
 
+// Approval is what the request for approval item, in a's chat, is about
+// (api.ChatPermission.Approval), "" for the AI tool's own requests and for
+// what isn't one.
+func (m *Manager) Approval(a state.Agent, item string) string {
+	c, err := m.conversation(a)
+	if err != nil {
+		return ""
+	}
+	defer c.mu.Unlock()
+	if it := c.byID[item]; it != nil && it.Permission != nil {
+		return it.Permission.Approval
+	}
+	return ""
+}
+
 // Approve asks the user, in a's chat, whether AgentBox may do something one
 // of its tools asked for, and waits for the answer: true when they approved.
 // It is the card the AI tool's own permission requests make (Request), and

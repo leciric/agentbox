@@ -202,7 +202,8 @@ erDiagram
   transcript. See [Chat over ACP](chat.md).
 - **questions** — an agent's `agentbox ask` to the lead, and its answer.
 - **media**, **secrets**, **project_sections** — screenshots/recordings, per-project/per-agent
-  secrets, and the app's project grouping.
+  secrets, and the app's project grouping. **secret_shares** links a project's secret to another
+  project that gets it too (`project`, `name`, `peer`); it holds no value.
 
 ## The hub, from this side
 

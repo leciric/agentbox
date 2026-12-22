@@ -99,3 +99,43 @@ func (c *Client) ProjectSecretNames(ctx context.Context) ([]Secret, error) {
 	var out []Secret
 	return out, c.do(ctx, http.MethodGet, c.leadPath("/secrets"), nil, &out)
 }
+
+// ShareSecret shares a project's own secret with another project, as the user.
+func (c *Client) ShareSecret(ctx context.Context, project, name, with string) (Secret, error) {
+	var out Secret
+	return out, c.do(ctx, http.MethodPut, secretSharePath(project, name, with), nil, &out)
+}
+
+// UnshareSecret stops that.
+func (c *Client) UnshareSecret(ctx context.Context, project, name, with string) error {
+	return c.do(ctx, http.MethodDelete, secretSharePath(project, name, with), nil, nil)
+}
+
+func secretSharePath(project, name, with string) string {
+	return "/v1/projects/" + url.PathEscape(project) + "/secrets/" + url.PathEscape(name) + "/shares/" + url.PathEscape(with)
+}
+
+// LeadShareSecret shares one of the lead's project's secrets with another
+// project, once the user has approved it on a card in the chat.
+func (c *Client) LeadShareSecret(ctx context.Context, name, with string) (Secret, error) {
+	var out Secret
+	return out, c.do(ctx, http.MethodPost, c.leadPath("/secrets/"+url.PathEscape(name)+"/share"), LeadSecretShareRequest{Project: with}, &out)
+}
+
+// LeadAskSecret asks for a secret of another project, by name, the same way.
+func (c *Client) LeadAskSecret(ctx context.Context, name, from string) (Secret, error) {
+	var out Secret
+	return out, c.do(ctx, http.MethodPost, c.leadPath("/secrets/"+url.PathEscape(name)+"/ask"), LeadSecretShareRequest{Project: from}, &out)
+}
+
+// LeadUnshareSecret stops a share between the lead's project and another.
+func (c *Client) LeadUnshareSecret(ctx context.Context, name, other string) error {
+	return c.do(ctx, http.MethodPost, c.leadPath("/secrets/"+url.PathEscape(name)+"/unshare"), LeadSecretShareRequest{Project: other}, nil)
+}
+
+// LeadChangeSecret changes the settings of one of the lead's project's own
+// secrets, once the user has approved what sends its value anywhere new.
+func (c *Client) LeadChangeSecret(ctx context.Context, name string, req LeadSecretSettingsRequest) (Secret, error) {
+	var out Secret
+	return out, c.do(ctx, http.MethodPatch, c.leadPath("/secrets/"+url.PathEscape(name)), req, &out)
+}

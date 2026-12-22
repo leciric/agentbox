@@ -445,6 +445,13 @@ func (s *Server) answerChat(from agentFrom) func(http.ResponseWriter, *http.Requ
 		if err := readJSON(r, &req); err != nil {
 			return err
 		}
+		// Secrets are never a paired AgentBox's (shareNever), nor is letting
+		// one go somewhere new.
+		if s.chat.Approval(a, r.PathValue("item")) == approvalSecret {
+			if err := refuseSharePeer(r.Context(), "answer for where a secret goes"); err != nil {
+				return err
+			}
+		}
 		item, err := s.chat.Answer(a, r.PathValue("item"), req.OptionID)
 		if err != nil {
 			return err

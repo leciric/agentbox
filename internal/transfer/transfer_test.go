@@ -554,6 +554,29 @@ func TestConflictsCanBeChosen(t *testing.T) {
 	}
 }
 
+// TestExportLeavesSharedSecretsOut: an export holds a project's own secrets,
+// never one another project shares with it, or a global one.
+func TestExportLeavesSharedSecretsOut(t *testing.T) {
+	in, ctx := newInstance(t), context.Background()
+	addProject(t, in, "web")
+	addProject(t, in, "api")
+	for _, s := range [][2]string{{"web", "OWN_KEY"}, {"api", "SHARED_KEY"}, {state.GlobalProject, "WIDE_KEY"}} {
+		if _, err := in.Secrets.Set(ctx, s[0], "", s[1], "value-of-"+s[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := in.Store.ShareSecret(ctx, "api", "SHARED_KEY", "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	list, err := in.projectSecrets(ctx, "web")
+	if err != nil || len(list) != 1 || list[0].Name != "OWN_KEY" {
+		t.Errorf("web's export holds %d secrets, %v; want its own alone", len(list), err)
+	}
+	if _, err := in.SyncRows(ctx, "web", "secret_shares"); err == nil {
+		t.Error("a sync carries the shares")
+	}
+}
+
 // TestImportSecretsNeverGlobal: an archive's secrets go to the project they
 // were exported from. One made to name the global secrets' project, or no
 // project (where wide connectors keep tokens), is refused rather than turned

@@ -974,11 +974,12 @@ func (m *remoteMCP) leadMCP(ctx context.Context, project, method string, params 
 }
 
 // leadToolAllowed reports whether a pairing may call one of the lead's tools.
-// A pairing for some projects only doesn't get the one that talks to other
-// projects' leads: the lead may reach them, with the user's approval, but an
-// app that was given these projects wasn't given those.
+// A pairing for some projects only doesn't get the ones that talk to other
+// projects' leads and share secrets with other projects: the lead may reach
+// them, with the user's approval, but an app that was given these projects
+// wasn't given those.
 func (m *remoteMCP) leadToolAllowed(tool string) bool {
-	return len(m.pairing.Projects) == 0 || tool != "message_project"
+	return len(m.pairing.Projects) == 0 || (tool != "message_project" && tool != "secrets")
 }
 
 func (m *remoteMCP) leadTools(ctx context.Context, project string) (string, error) {

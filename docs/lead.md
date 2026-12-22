@@ -167,6 +167,9 @@ is kept short: a family of operations on one thing is one tool, with an `action`
 - `questions` with `fulfil` — answer an agent's request for a secret marked "managed by the lead",
   with the value AgentBox has stored for it. The lead names the request and never sees or sends the
   value; any other credential request stays the user's.
+- `secrets` — share one of the project's secrets with another project, ask for one of another
+  project's, stop a share, or change how one is delivered. Whatever sends a value somewhere new waits
+  for you on a card in the chat (see [Secrets](secrets.md)).
 
 Two further MCP servers exist for an agent's own AI tool, not the lead's:
 

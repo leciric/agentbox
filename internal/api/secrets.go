@@ -13,9 +13,10 @@ import "time"
 type Secret struct {
 	Name string `json:"name"`
 	// Scope is "global" (every agent of every project gets it), "project"
-	// (every agent of the project gets it) or "agent". Of two secrets of the
-	// same name, the narrower scope is the one an agent gets: agent > project >
-	// global.
+	// (every agent of the project gets it), "shared" (another project's, which
+	// every agent of this one gets while it is shared) or "agent". Of two
+	// secrets of the same name, the narrower scope is the one an agent gets:
+	// agent > project > shared > global.
 	Scope string `json:"scope"`
 	// Project is empty for a global secret.
 	Project string `json:"project"`
@@ -37,14 +38,20 @@ type Secret struct {
 	// fresh and may fulfil agents' credential requests for it with the stored
 	// value, by name (questions fulfil): it never reads the value either.
 	LeadManaged bool `json:"leadManaged"`
-	// Overridden, in a project's or an agent's list, is a global secret that
-	// list's agents don't get because the project or the agent has its own of
+	// Overridden, in a project's or an agent's list, is a global or shared
+	// secret that list's agents don't get because a narrower scope has one of
 	// the same name. It is listed so the override is visible, not delivered.
 	Overridden bool `json:"overridden,omitempty"`
 	// OverriddenBy, for a global secret, are the scopes that have their own of
 	// the same name and so don't get it: projects ("pawly") and agents
 	// ("pawly/agent-01"). Removing one of those gives the global back.
 	OverriddenBy []string `json:"overriddenBy,omitempty"`
+	// SharedWith, for a project secret, is the projects it is shared with:
+	// their agents get it too, as it is now, until the share stops.
+	SharedWith []string `json:"sharedWith,omitempty"`
+	// SharedFrom, for a shared secret, is the project it belongs to, where
+	// alone it can be changed. Project is the one it is shared with.
+	SharedFrom string `json:"sharedFrom,omitempty"`
 }
 
 // SecretDelivery is how a secret reaches the agents that get it. Its value
@@ -78,6 +85,45 @@ type SetSecretRequest struct {
 // what can change about a project secret without giving its value again.
 type SecretSettingsRequest struct {
 	LeadManaged bool `json:"leadManaged"`
+}
+
+// LeadSecretShareRequest is the body of a lead's share, ask and unshare of a
+// secret: the other project, by its name or slug. Whose secret it is, the
+// route says; share and ask are answered once the user has.
+type LeadSecretShareRequest struct {
+	Project string `json:"project"`
+}
+
+// LeadSecretSettingsRequest is a lead's change to one of its project's own
+// secrets. What is left out stays as it is; an empty Host maps the secret to
+// none.
+type LeadSecretSettingsRequest struct {
+	Host        *string `json:"host,omitempty"`
+	Header      *string `json:"header,omitempty"`
+	Prefix      *string `json:"prefix,omitempty"`
+	Env         *bool   `json:"env,omitempty"`
+	LeadManaged *bool   `json:"leadManaged,omitempty"`
+}
+
+// ChatSecretApproval is what a card asking the user about a secret shows
+// (ChatPermission.Secret): names and settings, never the value.
+type ChatSecretApproval struct {
+	Name string `json:"name"`
+	// From is the project the secret belongs to, and To the one it would be
+	// shared with, by what the user calls them; To is empty on a change to the
+	// secret's own settings.
+	From string `json:"from"`
+	To   string `json:"to,omitempty"`
+	// Delivery is how it reaches agents, once approved. A share of a secret
+	// From doesn't have has none.
+	Delivery *SecretDelivery `json:"delivery,omitempty"`
+	// Before is how it reaches them now, on a change to its settings, with
+	// LeadManagedBefore and LeadManaged for whether the lead manages it.
+	Before            *SecretDelivery `json:"before,omitempty"`
+	LeadManagedBefore bool            `json:"leadManagedBefore,omitempty"`
+	LeadManaged       bool            `json:"leadManaged,omitempty"`
+	// Note is what else to know before answering.
+	Note string `json:"note,omitempty"`
 }
 
 // FulfilCredentialResponse is what the lead learns from fulfilling an
