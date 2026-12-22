@@ -28,7 +28,7 @@ import { Composer } from './Composer.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
-import { stableRows, timelineRows, type Row } from './timeline.ts';
+import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
 import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
 import { hideChat, showChat } from './lastChat.ts';
@@ -106,6 +106,11 @@ export function ChatScreen() {
   // asks for it again only after Retry: before, the history just stopped
   // there, each scroll asking again unseen over a tunnel that dropped it.
   const [olderError, setOlderError] = useState<string>();
+  // One that failed for want of a connection is asked for again once there is one.
+  const route = session?.route?.url;
+  useEffect(() => {
+    if (route) setOlderError(undefined);
+  }, [route]);
   const older = async (retry = false) => {
     if (!ref || !thread.data?.older || loadingOlder || (olderError && !retry)) return;
     setLoadingOlder(true);
@@ -132,11 +137,23 @@ export function ChatScreen() {
   // it, are still this chat's.
   useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
   useEffect(() => () => hideChat(chatRef), [chatRef]);
-  const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
+  const renderRow = useCallback(({ item: row }: { item: ShownRow }) => row.kind === 'sending' ? <SendingRow message={row.message} unkept={row.unkept} /> : <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
 
   const outbox = useOutbox();
   const unkept = useMemo(() => unsaved(outbox), [outbox]);
-  const sending = outbox.filter((m) => m.ref === chatRef && !thread.data?.items.some((it) => it.id === m.id));
+  // On their way, after everything the chat has. Each is a row under its
+  // message's ID, which is the chat's once it arrives: the same row then, so
+  // what you read further up stays where it is.
+  const shownRows = useMemo((): ShownRow[] => {
+    const held = new Set(thread.data?.items.map((it) => it.id));
+    const sending = outbox.filter((m) => m.ref === chatRef && !held.has(m.id));
+    return sending.length > 0 ? [...sending.reverse().map((m) => ({ kind: 'sending' as const, id: m.id, message: m, unkept: unkept.has(m.id) })), ...rows] : rows;
+  }, [outbox, unkept, rows, thread.data, chatRef]);
+  // The list keeps its place by watching one row, and what is missed in a drop
+  // comes in behind the messages sent meanwhile: it watches the first after
+  // them. It can only watch one that is always drawn (initialNumToRender).
+  const own = leadingOwn(shownRows, thread.data);
+  const keepPlace = useMemo(() => ({ minIndexForVisible: Math.min(own, firstRows - 1), autoscrollToTopThreshold: nearEnd }), [own]);
 
   const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
   return (
@@ -179,14 +196,14 @@ export function ChatScreen() {
       ) : (
         <FlatList
           inverted
-          data={rows}
+          data={shownRows}
           keyExtractor={(row) => row.id}
           renderItem={renderRow}
           contentContainerStyle={styles.list}
           onEndReached={() => void older()}
           onEndReachedThreshold={0.3}
           // What is on screen comes first, the rest of the page after it.
-          initialNumToRender={6}
+          initialNumToRender={firstRows}
           // Messages that come while you read further up don't move what you read.
           maintainVisibleContentPosition={keepPlace}
           onScroll={(ev) => {
@@ -207,10 +224,6 @@ export function ChatScreen() {
                   </Text>
                 </View>
               )}
-              {/* On their way, after everything the chat has: the newest last. */}
-              {sending.map((m) => (
-                <SendingRow key={m.id} message={m} unkept={unkept.has(m.id)} />
-              ))}
               {waiting.map((q) => (
                 <ErrorBoundary key={q.id} label={t('mobile.error.row')} resetKey={q}>
                   <QuestionCard question={q} />
@@ -269,7 +282,7 @@ export function ChatScreen() {
 
 // Within a few lines of the end, new messages scroll into view.
 const nearEnd = 80;
-const keepPlace = { minIndexForVisible: 0, autoscrollToTopThreshold: nearEnd };
+const firstRows = 6;
 
 const latestSession = (list: T.LeadSession[]): T.LeadSession | undefined => [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
 
@@ -280,6 +293,9 @@ function sessionFrom(project: string, latest: T.ProjectChat | undefined, chosen:
   const id = ref && sessionOf(ref);
   return ref && id ? ({ project, id, ref, topic: '', chat: latest?.ref === ref ? latest.chat : '', activeAt: '', createdAt: '' } as T.LeadSession) : undefined;
 }
+
+// ShownRow is a row of the chat, or a message on its way to it.
+type ShownRow = Row | { kind: 'sending'; id: string; message: Outgoing; unkept: boolean };
 
 // RowView is a row drawn again only when it changed (stableRows); a
 // permission's card also when the tool it asks about did.

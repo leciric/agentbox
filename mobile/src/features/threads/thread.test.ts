@@ -235,3 +235,32 @@ test('the chat on screen, read beside the stream, is not read again when it open
   assert.equal(reread(false, 2_000, 1_000)(chat(1_500)), false);
   assert.equal(reread(false, 2_000, 1_000)(chat(900)), true);
 });
+
+test('a message answered before the page comes does not take what is held with it', () => {
+  // A long drop: m1 to m3 held, m4 to m9 missed, m10 waiting and sent first.
+  const held = withItem({ ...thread(run(1, 3)), older: true }, item('m10', 'user', { text: 'sent' }));
+  const next = mergeLatest(held, { ...thread(run(8, 10), 10), older: true });
+  assert.deepEqual(idsOf(next), ['m1', 'm2', 'm3', 'gap:m8', 'm8', 'm9', 'm10']);
+  assert.equal(next.older, true);
+  // Several of them, and a page that does reach what is held.
+  const two = withItem(held, item('m11', 'user', { text: 'sent too' }));
+  assert.deepEqual(idsOf(mergeLatest(two, { ...thread(run(9, 11), 11), older: true })), ['m1', 'm2', 'm3', 'gap:m9', 'm9', 'm10', 'm11']);
+  assert.deepEqual(idsOf(mergeLatest(two, { ...thread(run(3, 11), 11), older: true })), ['m1', 'm2', ...idsOf(thread(run(3, 11)))]);
+});
+
+test('a page read just before a message arrived keeps it, once', () => {
+  const held = withItem({ ...thread(run(1, 3)), older: true }, item('m10', 'user', { text: 'sent' }));
+  const far = mergeLatest(held, { ...thread(run(8, 9), 9), older: true });
+  assert.deepEqual(idsOf(far), ['m1', 'm2', 'm3', 'gap:m8', 'm8', 'm9', 'm10']);
+  const near = mergeLatest(held, { ...thread(run(2, 4), 4), older: true });
+  assert.deepEqual(idsOf(near), ['m1', 'm2', 'm3', 'm4', 'm10']);
+  // In a chat a page holds whole, too.
+  assert.deepEqual(idsOf(mergeLatest(held, thread(run(1, 4), 4))), ['m1', 'm2', 'm3', 'm4', 'm10']);
+  // Not in the next either: the chat went back past it.
+  assert.deepEqual(idsOf(mergeLatest(near, { ...thread(run(2, 4), 5), older: true })), ['m1', 'm2', 'm3', 'm4']);
+});
+
+test('a page that covers all after a gap, and not the gap, keeps what is before it', () => {
+  const split = mergeLatest({ ...thread(run(1, 3)), older: true }, { ...thread(run(8, 9)), older: true });
+  assert.deepEqual(idsOf(mergeLatest(split, { ...thread(run(6, 9), 9), older: true })), ['m1', 'm2', 'm3', 'gap:m6', 'm6', 'm7', 'm8', 'm9']);
+});

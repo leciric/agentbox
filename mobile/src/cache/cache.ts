@@ -89,7 +89,7 @@ export class ComputerCache {
     if (this.closed) return;
     if (thread.items.length === 0) return this.dropChat(ref);
     if (!whole(thread)) return;
-    const text = encode(`chat:${ref}`, trimThread(thread), at);
+    const text = encode(`chat:${ref}`, { ...trimThread(thread), sent: undefined }, at);
     const next = new Map(this.entries).set(ref, { ref, bytes: bytesOf(text), used: this.now(), at });
     const { keep, drop } = evict([...next.values()], this.max);
     for (const e of drop) this.files.remove(this.pathOf(e.ref));

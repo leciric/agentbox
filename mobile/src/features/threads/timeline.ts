@@ -3,7 +3,7 @@
 // into one row per run that names what it did last, and the cards that wait
 // on you. A smaller cut of the desktop's timelineRows (renderer/lib/chat.ts).
 import type * as T from '../../shared/api.ts';
-import { gapKind, isActive } from './thread.ts';
+import { gapKind, isActive, type Held } from './thread.ts';
 
 export type Row =
   | { kind: 'user' | 'assistant' | 'error' | 'note' | 'status' | 'gap'; id: string; item: T.ChatItem }
@@ -83,4 +83,12 @@ export function stableRows(before: Row[] | undefined, rows: Row[]): Row[] {
 function sameRow(a: Row, b: Row): boolean {
   if (a.kind === 'work' || b.kind === 'work') return a.kind === 'work' && b.kind === 'work' && a.live === b.live && a.items.length === b.items.length && a.items.every((it, i) => it === b.items[i]);
   return a.kind === b.kind && a.item === b.item;
+}
+
+// leadingOwn is how many of a chat's rows, newest first, are messages on
+// their way or just answered (thread.ts's sent): what is read after a drop
+// goes in behind them.
+export function leadingOwn(rows: readonly { kind: string; id: string }[], thread: Held | undefined): number {
+  const i = rows.findIndex((r) => r.kind !== 'sending' && !thread?.sent?.includes(r.id));
+  return i < 0 ? rows.length : i;
 }
