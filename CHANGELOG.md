@@ -3,6 +3,27 @@
 All notable, user-facing changes to AgentBox are documented here, in the style of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nothing older than 0.3.0 is listed.
 
+## [0.21.0](https://github.com/leciric/agentbox/compare/v0.20.0...v0.21.0) (2026-12-22)
+
+
+### Added
+
+* new Claude models appear on their own within the hour, and Settings → Models lets you add or hide models ([#1127](https://github.com/leciric/agentbox/issues/1127)) ([82cd2b9](https://github.com/leciric/agentbox/commit/82cd2b9c9bcd3d4a8e3f8b64e1ebbdd312bd765e))
+* set an icon on a sidebar folder: a symbol, an emoji or an uploaded image ([#1121](https://github.com/leciric/agentbox/issues/1121)) ([8259d28](https://github.com/leciric/agentbox/commit/8259d281e8663f49e5912fa12bebfeb5472d2f68))
+* the phone app updates itself over the air, and can require an update ([#1131](https://github.com/leciric/agentbox/issues/1131)) ([9e45a56](https://github.com/leciric/agentbox/commit/9e45a56f085eb776b955d75026be31d68180a9b7))
+
+
+### Fixed
+
+* a lead's scheduled task runs in the chat session that created it, not whichever was last active ([#1123](https://github.com/leciric/agentbox/issues/1123)) ([e1339b3](https://github.com/leciric/agentbox/commit/e1339b3d3015ba50cb1d4734ed353cf89d9623fd))
+* agents on a computer that is off are hidden, also from the review list, and agents on other computers can be removed ([#1128](https://github.com/leciric/agentbox/issues/1128)) ([3b6f3c6](https://github.com/leciric/agentbox/commit/3b6f3c6cd9fc8ec80117c35cda604983bc617b77))
+* chats run the Claude Code AgentBox installs, so new models like Opus 5.6 appear ([#1126](https://github.com/leciric/agentbox/issues/1126)) ([a081cb3](https://github.com/leciric/agentbox/commit/a081cb3f6cedca311a71eba026c0c6ecfacef097))
+* dismissing a new model's notice, or making it the default, no longer hangs while Claude Code is asked for its models ([#1129](https://github.com/leciric/agentbox/issues/1129)) ([a265a26](https://github.com/leciric/agentbox/commit/a265a260a62b9b1c5580e2db165c2fbdca179257))
+* project chats get new Claude Code and Codex releases too when Keep … up to date is on ([#1125](https://github.com/leciric/agentbox/issues/1125)) ([ef65b23](https://github.com/leciric/agentbox/commit/ef65b23775abb2e4020b37d7b898ddaa898637d4))
+* Sonnet 5.6 usage now counts toward the week's cost, and Sonnet 5.5 cached reads are no longer charged double ([#1132](https://github.com/leciric/agentbox/issues/1132)) ([dac0511](https://github.com/leciric/agentbox/commit/dac051170b7e84eb59ae8e3209924d201f35e88a))
+* the phone opens chats at once and keeps everything on screen when the connection drops ([#1130](https://github.com/leciric/agentbox/issues/1130)) ([d268e0f](https://github.com/leciric/agentbox/commit/d268e0ff2c93bc7f5430c0acaa51a92ee7b1d945))
+* the phone's lead chat loads its whole history over a slow tunnel and no longer lags while a turn streams ([#1120](https://github.com/leciric/agentbox/issues/1120)) ([2badba1](https://github.com/leciric/agentbox/commit/2badba1da4ea0849ceae7fb12bd7ab9035751c54))
+
 ## [0.20.0](https://github.com/leciric/agentbox/compare/v0.19.0...v0.20.0) (2026-12-21)
 
 
