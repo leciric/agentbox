@@ -300,39 +300,39 @@ export function SessionTabs({
         <ContextMenuContent>
           {!mounted && (
             <>
-            <ContextMenuItem icon={s.pinned ? PinOff : Pin} onSelect={() => onPin(s.id, !s.pinned)} data-session-pin={s.id}>
-              {s.pinned ? t('sessions.unpin') : t('sessions.pin')}
-            </ContextMenuItem>
-            <ContextMenuItem icon={Pencil} onSelect={() => setRenaming(s.id)} hint="F2">
-              {t('sessions.rename')}
-            </ContextMenuItem>
-            {!s.pinned && onGroup && (
-              <>
-                <ContextMenuSeparator />
-                <ContextMenuMore label={t('sessions.group.moveTo')} icon={Layers}>
-                  {groups
-                    .filter((g) => g.id !== s.group)
-                    .map((g) => (
-                      <ContextMenuItem key={g.id} onSelect={() => onGroup(s.id, g.id)} data-session-move-to={g.id}>
-                        <span className="flex items-center gap-2.5">
-                          <GroupDot color={g.color} />
-                          <span className="truncate">{g.name || t('sessions.group.unnamed')}</span>
-                        </span>
-                      </ContextMenuItem>
-                    ))}
-                  {groups.some((g) => g.id !== s.group) && <ContextMenuSeparator />}
-                  <ContextMenuItem icon={FolderPlus} onSelect={() => void onNewGroup?.([s.id]).then((g) => g && setMenu({ group: g.id, editing: true }))} data-session-new-group={s.id}>
-                    {t('sessions.group.new')}
-                  </ContextMenuItem>
-                </ContextMenuMore>
-                {s.group && (
-                  <ContextMenuItem icon={LogOut} onSelect={() => onGroup(s.id, '')} data-session-ungroup={s.id}>
-                    {t('sessions.group.remove')}
-                  </ContextMenuItem>
-                )}
-              </>
-            )}
-            <ContextMenuSeparator />
+              <ContextMenuItem icon={s.pinned ? PinOff : Pin} onSelect={() => onPin(s.id, !s.pinned)} data-session-pin={s.id}>
+                {s.pinned ? t('sessions.unpin') : t('sessions.pin')}
+              </ContextMenuItem>
+              <ContextMenuItem icon={Pencil} onSelect={() => setRenaming(s.id)} hint="F2">
+                {t('sessions.rename')}
+              </ContextMenuItem>
+              {!s.pinned && onGroup && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuMore label={t('sessions.group.moveTo')} icon={Layers}>
+                    {groups
+                      .filter((g) => g.id !== s.group)
+                      .map((g) => (
+                        <ContextMenuItem key={g.id} onSelect={() => onGroup(s.id, g.id)} data-session-move-to={g.id}>
+                          <span className="flex items-center gap-2.5">
+                            <GroupDot color={g.color} />
+                            <span className="truncate">{g.name || t('sessions.group.unnamed')}</span>
+                          </span>
+                        </ContextMenuItem>
+                      ))}
+                    {groups.some((g) => g.id !== s.group) && <ContextMenuSeparator />}
+                    <ContextMenuItem icon={FolderPlus} onSelect={() => void onNewGroup?.([s.id]).then((g) => g && setMenu({ group: g.id, editing: true }))} data-session-new-group={s.id}>
+                      {t('sessions.group.new')}
+                    </ContextMenuItem>
+                  </ContextMenuMore>
+                  {s.group && (
+                    <ContextMenuItem icon={LogOut} onSelect={() => onGroup(s.id, '')} data-session-ungroup={s.id}>
+                      {t('sessions.group.remove')}
+                    </ContextMenuItem>
+                  )}
+                </>
+              )}
+              <ContextMenuSeparator />
             </>
           )}
           <ContextMenuItem icon={X} onSelect={() => onClose(s.id)}>

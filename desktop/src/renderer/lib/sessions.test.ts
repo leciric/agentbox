@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { afterClose, awake, byActivity, isSnoozed, keptSession, snoozeChoices, snoozedOf, isUnread, isWorking, moveTab, needsYouCount, neighbour, openSession, pickSession, SESSION_COLORS, sessionAlerts, sessionColor, sessionStatus, sortTabs, topicFrom, withSession } from './sessions.ts';
+import { afterClose, awake, byActivity, isSnoozed, keptSession, snoozeChoices, snoozedOf, isUnread, isWorking, moveTab, needsYouCount, neighbour, openSession, pickSession, SESSION_COLORS, sessionAlerts, sessionColor, sessionStatus, sortTabs, topicFrom, whyLeft, withSession } from './sessions.ts';
 
 const session = (id: string, activeAt: string, over: Partial<T.LeadSession> = {}): T.LeadSession => ({
   project: 'web',
@@ -209,24 +209,56 @@ test('a dragged tab drops in the gap it is over, on its side of the pinned ones'
   assert.deepEqual(ids(sortTabs([a, { ...b, pinned: true }, c, { ...d, pinned: true }])), ['b', 'd', 'a', 'c']);
 });
 
+const onDesk = { id: 'k3j2', name: 'desk', online: true };
+const theirs = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: onDesk, unread: true });
+const past = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: { ...onDesk, online: false } });
+
 test('keptSession keeps the session on screen while its computer is off', () => {
-  const on = { id: 'k3j2', name: 'desk', online: true };
-  const off = { ...on, online: false };
-  const theirs = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: on, unread: true });
-  const past = session('main@k3j2', '2026-10-28T10:00:00Z', { computer: off });
   const open = [main];
-  const kept = keptSession(theirs, theirs.id, open, [past]);
+  const kept = keptSession(theirs, theirs.id, open, past);
   assert.equal(kept?.id, theirs.id);
   assert.equal(kept?.computer?.online, false);
   assert.equal(kept?.unread, false);
-  // Until the history says why it left the tabs, it stays as it was.
+  // Until it is known why it left the tabs, and when it is back, it stays as it was.
   assert.equal(keptSession(theirs, theirs.id, open, undefined), theirs);
-  // Closed here, or closed on its own computer: it goes.
-  assert.equal(keptSession(theirs, theirs.id, open, [{ ...past, closedAt: '2026-10-28T11:00:00Z' }]), undefined);
-  assert.equal(keptSession(theirs, theirs.id, open, []), undefined);
-  // Back online, the open list has it again; left for another, it is let go.
-  assert.equal(keptSession(theirs, theirs.id, [main, theirs], [past]), undefined);
-  assert.equal(keptSession(theirs, main.id, open, [past]), undefined);
+  assert.equal(keptSession(theirs, theirs.id, open, 'back'), theirs);
+  assert.equal(keptSession(theirs, theirs.id, open, 'closed'), undefined);
+  // In the open list again, or left for another, it is let go.
+  assert.equal(keptSession(theirs, theirs.id, [main, theirs], past), undefined);
+  assert.equal(keptSession(theirs, main.id, open, past), undefined);
   // A session of this computer is never kept.
-  assert.equal(keptSession(main, main.id, [], [{ ...main, closedAt: '2026-10-28T11:00:00Z' }]), undefined);
+  assert.equal(keptSession(main, main.id, [], 'back'), undefined);
+});
+
+test('whyLeft tells closed, off and back apart', async () => {
+  const list = (...s: T.LeadSession[]) => () => Promise.resolve(s);
+  assert.equal(await whyLeft(theirs.id, list(past), list(main)), past);
+  // Closed here, or closed on its own computer.
+  assert.equal(await whyLeft(theirs.id, list({ ...past, closedAt: '2026-10-28T11:00:00Z' }), list(main)), 'closed');
+  assert.equal(await whyLeft(theirs.id, list(), list(main)), 'closed');
+  // Its computer is back: the history has it no more, and the open list,
+  // read after it, does.
+  assert.equal(await whyLeft(theirs.id, list(), list(main, theirs)), 'back');
+});
+
+test('whyLeft reads the open sessions only once the history has answered', async () => {
+  const read: string[] = [];
+  // The computer comes back while the history is being read: an open list
+  // read then would be from before, and this one is read after.
+  let back = false;
+  const why = await whyLeft(
+    theirs.id,
+    async () => {
+      await new Promise((r) => setTimeout(r, 1));
+      read.push('history');
+      back = true;
+      return [];
+    },
+    () => {
+      read.push('open');
+      return Promise.resolve(back ? [theirs] : []);
+    },
+  );
+  assert.deepEqual(read, ['history', 'open']);
+  assert.equal(why, 'back');
 });
