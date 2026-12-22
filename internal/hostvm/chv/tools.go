@@ -106,13 +106,13 @@ type bundleFile struct {
 }
 
 // chvBundle is Cloud Hypervisor, which every Linux VM runs, and the GPU
-// device that runs beside it when "GPU for agents" is on (gpu.go): v53.0 with
-// Spectrum OS's virtio-gpu patchset rebased onto it (scripts/chv-gpu/patches),
-// built static, which without --gpu runs as upstream's v53.0 does; crosvm's
-// GPU device and virglrenderer with Venus, which use the host's own graphics
-// libraries (Mesa, libdrm, libgbm, the Vulkan loader). crosvm finds
-// libvirglrenderer in ../lib and virgl_render_server is passed to it, so the
-// three keep the tarball's layout under gpuDir.
+// device that runs beside it when "GPU for agents" is on (gpu.go): upstream's
+// release with Spectrum OS's virtio-gpu patchset rebased onto it
+// (scripts/chv-gpu/patches), built static, which without --gpu runs as
+// upstream's does; crosvm's GPU device and virglrenderer with Venus, which use
+// the host's own graphics libraries (Mesa, libdrm, libgbm, the Vulkan loader).
+// crosvm finds libvirglrenderer in ../lib and virgl_render_server is passed to
+// it, so the three keep the tarball's layout under gpuDir.
 var chvBundle = bundle{
 	name:    "cloud-hypervisor",
 	version: "v53.0 (AgentBox build bc3e70f239d7)",

@@ -19,10 +19,10 @@ Signed-off-by: Alyssa Ross <hi@alyssa.is>
  3 files changed, 21 insertions(+), 38 deletions(-)
 
 diff --git a/vhost/src/vhost_user/connection.rs b/vhost/src/vhost_user/connection.rs
-index c0b289b..806aa63 100644
+index d985918..5e27b72 100644
 --- a/vhost/src/vhost_user/connection.rs
 +++ b/vhost/src/vhost_user/connection.rs
-@@ -546,7 +546,7 @@ impl<H: MsgHeader> Endpoint<H> {
+@@ -550,7 +550,7 @@ impl<H: MsgHeader> Endpoint<H> {
      /// accepted and all other file descriptor will be discard silently.
      ///
      /// # Return:
@@ -31,7 +31,7 @@ index c0b289b..806aa63 100644
      /// * - SocketRetry: temporary error caused by signals or short of resources.
      /// * - SocketBroken: the underline socket is broken.
      /// * - SocketError: other socket related errors.
-@@ -555,15 +555,13 @@ impl<H: MsgHeader> Endpoint<H> {
+@@ -559,15 +559,13 @@ impl<H: MsgHeader> Endpoint<H> {
      #[allow(clippy::type_complexity)]
      pub fn recv_payload_into_buf<T: ByteValued + Sized + VhostUserMsgValidator + Default>(
          &mut self,
@@ -52,7 +52,7 @@ index c0b289b..806aa63 100644
              iovec {
                  iov_base: (&mut body as *mut T) as *mut c_void,
                  iov_len: mem::size_of::<T>(),
-@@ -573,19 +571,16 @@ impl<H: MsgHeader> Endpoint<H> {
+@@ -577,19 +575,16 @@ impl<H: MsgHeader> Endpoint<H> {
                  iov_len: buf.len(),
              },
          ];

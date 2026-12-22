@@ -37,7 +37,7 @@ index 6be26f2..75073dc 100644
  
  // Bit mask for vhost-user-gpu protocol feature flags.
 diff --git a/vhost/src/vhost_user/message.rs b/vhost/src/vhost_user/message.rs
-index 88dbcaf..8d0852a 100644
+index 506938e..1263967 100644
 --- a/vhost/src/vhost_user/message.rs
 +++ b/vhost/src/vhost_user/message.rs
 @@ -70,6 +70,9 @@ pub(super) trait MsgHeader: ByteValued + Copy + Default + VhostUserMsgValidator
