@@ -59,6 +59,7 @@ jobs:
       desktop: ${{ steps.paths.outputs.desktop }}
       mobile: ${{ steps.paths.outputs.mobile }}
       connect: ${{ steps.paths.outputs.connect }}
+      updates: ${{ steps.paths.outputs.updates }}
       hub: ${{ steps.paths.outputs.hub }}
       helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
@@ -135,7 +136,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true windows=true
+            go=true desktop=true mobile=true connect=true updates=true hub=true helm=true vuln=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -147,7 +148,7 @@ jobs:
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "updates=$updates" "hub=$hub" "helm=$helm" "vuln=$vuln" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
   # Everything about the Go code, in two jobs that run side by side: vet,
   # golangci-lint and go mod tidy in one, the builds for a Mac, its VM and
@@ -455,6 +456,33 @@ jobs:
       - run: npm --prefix connect run typecheck
 
       - run: npm --prefix connect test
+
+  # The phone app's update server (mobile-updates/): its tests run inside workerd
+  # with R2. Publishing to it isn't CI's: the signing key stays with a person.
+  updates:
+    name: Phone update server
+    needs: changes
+    if: needs.changes.outputs.updates == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-mobile-updates-${{ runner.os }}-${{ hashFiles('mobile-updates/package-lock.json') }}
+          restore-keys: npm-mobile-updates-${{ runner.os }}-
+
+      - run: npm --prefix mobile-updates ci --no-audit --no-fund
+
+      - run: npm --prefix mobile-updates run typecheck
+
+      - run: npm --prefix mobile-updates test
 
   # The Windows front end (D94): agentbox.exe, which runs everything else in a
   # WSL distro, and the relay the app reaches the daemon through. Its tests

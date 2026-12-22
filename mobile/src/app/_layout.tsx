@@ -27,6 +27,7 @@ import { connect } from '../connection/events.ts';
 import { loadConnect } from '../connection/connectSession.ts';
 import { loadSession, refreshPhone, unpair, useSession } from '../connection/session.ts';
 import { usePushRegistration } from '../features/notifications/push.ts';
+import { UpdateGate } from '../features/updates/UpdateGate.tsx';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
 import { ConnectionBar } from '../ui/ConnectionBar.tsx';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
@@ -76,6 +77,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="light" />
         <Crashed crashes={boot.crashes} error={boot.error} onRetry={() => setRetried(true)} />
+        <QueryClientProvider client={queryClient}>
+          <UpdateGate />
+        </QueryClientProvider>
       </SafeAreaProvider>
     );
   }
@@ -112,6 +116,7 @@ export default function RootLayout() {
             </Stack>
           </KeyboardAvoidingView>
         </ErrorBoundary>
+        <UpdateGate />
       </QueryClientProvider>
     </SafeAreaProvider>
   );

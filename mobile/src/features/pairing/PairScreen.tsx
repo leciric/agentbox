@@ -18,6 +18,7 @@ import { Logo } from '../../ui/Logo.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { ConnectMachines } from './ConnectMachines.tsx';
 import { colors, mono } from '../../ui/theme.ts';
+import { useTextHold } from '../updates/hold.ts';
 
 export function PairScreen() {
   const t = useT();
@@ -25,6 +26,7 @@ export function PairScreen() {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [link, setLink] = useState('');
+  useTextHold(link);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const tried = useRef(new Set<string>());

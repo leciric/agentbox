@@ -61,6 +61,7 @@ export const Pause = hidden(L.Pause);
 export const Pin = hidden(L.Pin);
 export const Play = hidden(L.Play);
 export const Plus = hidden(L.Plus);
+export const Download = hidden(L.Download);
 export const RotateCw = hidden(L.RotateCw);
 export const ScanQrCode = hidden(L.ScanQrCode);
 export const Search = hidden(L.Search);

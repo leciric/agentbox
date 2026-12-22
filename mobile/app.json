@@ -67,6 +67,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "dev.agentbox.mobile",
+      "versionCode": 5,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.POST_NOTIFICATIONS"
@@ -130,6 +131,23 @@
       "expo-video"
     ],
     "scheme": "agentbox",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "enabled": true,
+      "url": "https://mobile-updates.useagentbox.dev/manifest",
+      "checkAutomatically": "ON_ERROR_RECOVERY",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      },
+      "codeSigningCertificate": "./updates.crt",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      }
+    },
     "backgroundColor": "#0b0b10",
     "experiments": {
       "typedRoutes": false
