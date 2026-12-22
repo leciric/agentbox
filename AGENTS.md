@@ -21,15 +21,7 @@ container of its own.
   (`internal/agentrt`), whose devices, snapshots and storage are optional capabilities:
   `agentrt.Incus`, and `agentrt.Placed`, which sends a pool agent's machine to `pool.Runtime`;
   only the base image needs Incus itself (`IncusOf`).
-- **Pools** (`placement` `pool:<name>`, on a project or an agent): the machine is a runner pod in
-  a Kubernetes cluster behind a hub (`hubapi/pool.go`). `agentbox runner` (`internal/runner`)
-  claims a placement, clones the GitHub repository and serves `internal/runnerapi` through the
-  hub; `internal/pool` is the daemon's side, and `hub/internal/hub/pool.go` the hub's (the queue in
-  its database, runners' tunnels in its memory). No worktree here, snapshots, devices, GPU or
-  Android; work in progress goes to `refs/agentbox/wip/<branch>`. Its image is `packaging/runner/`.
-  `internal/` tests use the stand-in `internal/hubtest`; `TestPoolAgentMachine` runs against a real
-  hub with `AGENTBOX_TEST_POOL_HUB`, `_TOKEN` and `_RUNNER_SECRET` set.
-  A project's **lead** is its chat: it runs on the host with no machine, directs the agents over
+- A project's **lead** is its chat: it runs on the host with no machine, directs the agents over
   MCP and never does the work itself.
 - **Six AI tools**: Claude Code, Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI, driven by the app's chat through **ACP**
   adapters (`internal/acp`, `ChatAdapters` in `internal/agent/chat.go`, D40).
@@ -37,10 +29,6 @@ container of its own.
   same database, searched with FTS5; no model calls or embeddings in the store. Capture from the
   daemon's chokepoints, consolidation on the tool's cheap model, and a context builder that gives
   each agent the slice its task needs.
-- **Token ledger**: `token_usage`, one row per model per turn (`internal/chat/tokens.go`), read by
-  `agentbox tokens` and each project's Tokens tab. Claude Code chats compact at the installation's
-  compact window (500k by default); the desktop tools and Playwright belong to a `desktop` subagent,
-  searches go to an `Explore` subagent on Haiku, at most three subagents at once (D83–D86).
 - **The brief** is the instructions each AI tool gets about its machine, rendered by `internal/brief`
   from [`brief.md.tmpl`](internal/brief/brief.md.tmpl) (agents) and `lead.md.tmpl` (the lead), with
   the project's notes (`internal/notes`) and memory folded in. It is resent with every model call,
@@ -50,11 +38,6 @@ container of its own.
 
 AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's front end
 (`internal/hostvm`): `agentbox vm …` manages the VM, and every other command runs inside it.
-
-- **Linux**: Cloud Hypervisor (`internal/hostvm/chv`); host mode only for older installs.
-- **Mac** (D92): Lima, with krunkit or vz. **Windows** (D94): a WSL 2 distro (`internal/hostwsl`).
-- **Installing**: `install.sh` and `install.ps1` in `internal/installsh`.
-- **The native app** (`native/`, Rust and GPUI, experimental): a second client of the socket; CI doesn't build it.
 
 Details, VM disks and worktrees: [`internal/hostvm/AGENTS.md`](internal/hostvm/AGENTS.md).
 
@@ -91,12 +74,6 @@ packages (`internal/daemon`, `internal/chat`, `internal/agent`) run tests in par
 CI is billed by the minute and runs only what a change can break, as `scripts/ci-changes.sh` decides;
 the rules, caches and releasing are in [`.github/AGENTS.md`](.github/AGENTS.md).
 
-## Testing against a real daemon
-
-An agent's own machine has no Incus, so image builds, devices and networking can only be unit-tested
-there, against fakes. **Nesting** gives an agent a real Incus of its own (`agentbox image build --incus`,
-then turn it on in the project's Settings); details in [`internal/agent/AGENTS.md`](internal/agent/AGENTS.md).
-
 ## Commits
 
 Conventional commits: `feat: ...`, `fix: ...`, `refactor: ...`, `docs: ...`, and `chore(release): <version>` for a release.
@@ -109,3 +86,5 @@ Conventional commits: `feat: ...`, `fix: ...`, `refactor: ...`, `docs: ...`, and
 - [`hub/AGENTS.md`](hub/AGENTS.md): the hub, its tests and CI.
 - [`internal/hostvm/AGENTS.md`](internal/hostvm/AGENTS.md): where it runs, per OS.
 - [`internal/agent/AGENTS.md`](internal/agent/AGENTS.md): nesting, testing against a real Incus.
+- [`internal/pool/AGENTS.md`](internal/pool/AGENTS.md): pool agents, on runner pods behind a hub.
+- [`internal/chat/AGENTS.md`](internal/chat/AGENTS.md): the token ledger, compaction and subagents.
