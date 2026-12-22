@@ -127,7 +127,8 @@ export function HomeScreen() {
             {session?.phone.name}
           </Text>
           {/* The route in use: the local network, or through the internet (a tunnel, Connect, a hub). Settings names it. */}
-          {session?.route && (session.route.kind === 'lan' ? <Wifi size={12} color={colors.faint} /> : <Globe size={12} color={colors.faint} />)}
+          {/* Its place stays without one: the name beside it doesn't move. */}
+          {session?.route ? session.route.kind === 'lan' ? <Wifi size={12} color={colors.faint} /> : <Globe size={12} color={colors.faint} /> : <View style={styles.noRoute} />}
         </Pressable>
       </View>
       {list.length > 0 && (
@@ -453,6 +454,7 @@ const styles = StyleSheet.create({
   orderChip: { maxWidth: 170, height: 38, justifyContent: 'center', borderRadius: 12, paddingHorizontal: 12, backgroundColor: colors.raised },
   orderText: { color: colors.muted, fontSize: 13, fontWeight: '500' },
   phoneChip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 170, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.raised },
+  noRoute: { width: 12, height: 12 },
   phoneChipText: { flexShrink: 1, color: colors.muted, fontSize: 12 },
   content: { paddingHorizontal: 10, paddingTop: 14, gap: 22 },
   head: { gap: 22 },
