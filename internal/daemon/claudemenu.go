@@ -83,35 +83,30 @@ func (s *Server) storeClaudeMenu(ctx context.Context, version string, choices []
 	if err != nil {
 		return err
 	}
-	changed, fresh, err := s.storeClaudeNotices(ctx, version, choices, string(encoded))
+	fresh, err := s.storeClaudeNotices(ctx, version, choices, string(encoded))
 	if err != nil {
 		return err
 	}
 	s.logf("read the model menu of Claude Code %s: %d models, %d new", version, len(choices), fresh)
-	if changed {
-		s.claudeMenuChanged(ctx, false)
-	} else if fresh > 0 {
-		s.events.publish(api.EventSettings, struct{}{})
-	}
+	// Told even when the stored menu was this one already: a chat may have
+	// stored it while Claude Code answered, and the other chats not know. It is
+	// once per version.
+	s.claudeMenuChanged(ctx, false)
 	return nil
 }
 
 // storeClaudeNotices is storeClaudeMenu's part under claudeNoticeMu. It says
-// whether the menu changed and how many of its models are new.
-func (s *Server) storeClaudeNotices(ctx context.Context, version string, choices []api.ChatOptionChoice, encoded string) (changed bool, news int, err error) {
+// how many of the menu's models are new.
+func (s *Server) storeClaudeNotices(ctx context.Context, version string, choices []api.ChatOptionChoice, encoded string) (news int, err error) {
 	s.claudeNoticeMu.Lock()
 	defer s.claudeNoticeMu.Unlock()
-	raw, err := s.store.Setting(ctx, state.SettingClaudeModelChoices)
-	if err != nil {
-		return false, 0, err
-	}
 	menu, err := s.store.ClaudeMenu(ctx)
 	if err != nil {
-		return false, 0, err
+		return 0, err
 	}
 	seen, err := s.seenClaudeModels(ctx)
 	if err != nil {
-		return false, 0, err
+		return 0, err
 	}
 	fresh := []state.AddedClaudeModel{}
 	if len(seen) > 0 {
@@ -127,7 +122,7 @@ func (s *Server) storeClaudeNotices(ctx context.Context, version string, choices
 	if len(fresh) > 0 {
 		pending, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsNew)
 		if err != nil {
-			return false, 0, err
+			return 0, err
 		}
 		// "opus" again, another model on: the notice about the last one is stale.
 		pending = slices.DeleteFunc(pending, func(p state.AddedClaudeModel) bool {
@@ -135,7 +130,7 @@ func (s *Server) storeClaudeNotices(ctx context.Context, version string, choices
 		})
 		store[state.SettingClaudeModelsNew] = state.EncodeClaudeModels(append(pending, fresh...))
 	}
-	return encoded != raw, len(fresh), s.store.SetSettings(ctx, store)
+	return len(fresh), s.store.SetSettings(ctx, store)
 }
 
 // seenClaudeModels are the models the user's menus have had. Until the daemon

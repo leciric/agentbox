@@ -287,6 +287,47 @@ func TestNoticesAreAnsweredWhileTheMenuIsRead(t *testing.T) {
 	}
 }
 
+// A chat that starts while the menu is read may store the very menu the read
+// then finds; the chats already open are shown it all the same.
+func TestOpenChatsGetAMenuAnotherChatStoredFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	claude := &fakeClaudeMenu{}
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: claude.install})
+	rememberMenu(t, d, choice("opus", "Opus 5.5"))
+	open := state.Agent{Project: "hello-stack", Name: "agent-01", AI: "claude"}
+	names := func() []string {
+		th, err := d.srv.chat.Thread(open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range th.Session.Options {
+			if o.ID == "model" {
+				return choiceNames(o.Choices)
+			}
+		}
+		return nil
+	}
+	if got := names(); !slices.Contains(got, "Opus 5.5") {
+		t.Fatalf("the open chat's menu is %v", got)
+	}
+
+	hold := make(chan chan struct{})
+	claude.mu.Lock()
+	claude.hold = hold
+	claude.mu.Unlock()
+	claude.set("2", nil, choice("opus", "Opus 5.6"))
+	done := make(chan struct{})
+	go func() { d.srv.refreshClaudeMenu(ctx); close(done) }()
+	answer := <-hold
+	rememberMenu(t, d, choice("opus", "Opus 5.6"))
+	close(answer)
+	<-done
+	if got := names(); !slices.Contains(got, "Opus 5.6") || slices.Contains(got, "Opus 5.5") {
+		t.Errorf("after the read the open chat's menu is %v", got)
+	}
+}
+
 // Settings → Models adds, removes, hides and shows models. Hiding is about the
 // menus: a default on a hidden model keeps it, its name and its windows.
 func TestManagingClaudeModels(t *testing.T) {
