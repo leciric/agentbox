@@ -90,6 +90,7 @@ var tsConstants = [][2]string{
 	{"LeadName", LeadName}, {"HomeProject", HomeProject}, {"AgentModelAuto", AgentModelAuto}, {"DefaultFinishCheck", DefaultFinishCheck},
 	{"ConsolidationModelCheap", ConsolidationModelCheap}, {"ConsolidationModelChat", ConsolidationModelChat},
 	{"EventGroup", EventGroup}, {"EventChat", EventChat}, {"EventChatCache", EventChatCache}, {"EventLeadSessions", EventLeadSessions}, {"EventSessionsSettled", EventSessionsSettled}, {"EventLeadSessionStatus", EventLeadSessionStatus}, {"SessionNeedsYou", SessionNeedsYou}, {"SessionFailed", SessionFailed}, {"SessionWorking", SessionWorking}, {"SessionIdle", SessionIdle}, {"EventQuestion", EventQuestion}, {"EventSchedule", EventSchedule}, {"EventHooks", EventHooks}, {"HookBeforeCreate", HookBeforeCreate}, {"HookAfterRetire", HookAfterRetire}, {"EventTodo", EventTodo}, {"EventAgentEvent", EventAgentEvent},
+	{"ReachOnline", ReachOnline}, {"ReachOffline", ReachOffline}, {"ReachUnknown", ReachUnknown},
 	{"ReviewReviewed", ReviewReviewed}, {"ReviewDismissed", ReviewDismissed}, {"EventReview", EventReview},
 	{"AgentCreated", AgentCreated}, {"AgentFinished", AgentFinished}, {"AgentAsked", AgentAsked}, {"AgentAnswered", AgentAnswered},
 	{"AgentReviewed", AgentReviewed}, {"AgentReviewPass", AgentReviewPass}, {"AgentReviewProblems", AgentReviewProblems}, {"AgentReviewError", AgentReviewError},

@@ -1581,8 +1581,12 @@ func createFailedNote(err error) string {
 	if errors.As(err, &left) {
 		return fmt.Sprintf("create_agent failed: %v. %s still exists: retire it rather than create the agent again.", err, left.Agent)
 	}
-	return fmt.Sprintf("create_agent failed: %v. Nothing was created, so trying again is safe.", err)
+	return fmt.Sprintf("create_agent failed: %v. %s", err, createFailedSafe)
 }
+
+// createFailedSafe ends the note of a create_agent that left nothing behind,
+// by which another computer knows one from an AgentBox before peerEvent.Unmade.
+const createFailedSafe = "Nothing was created, so trying again is safe."
 
 // defaultTool fills in the AI tool of a request that names none: the one the
 // account it names belongs to, else Claude Code for a model only Claude Code
@@ -1739,10 +1743,17 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 				// is still waiting on, the same as a finish it asked for.
 				failed := createFailedNote(err)
 				if req.OriginID != "" {
-					s.sendPeerEvent(req.OriginID, req.OriginName, peerEvent{
+					ev := peerEvent{
 						Project: req.OriginProject, Agent: cmp.Or(req.Name, req.Title, "(new agent)"), Title: req.Title,
-						Status: state.RemoteFailed, Summary: failed, Notice: failed, Act: true,
-					})
+						Status: state.RemoteFailed, Summary: failed, Notice: failed, Act: true, Unmade: true,
+					}
+					var left *agent.LeftBehindError
+					if errors.As(err, &left) {
+						// There is an agent, to be retired by its own name.
+						_, ev.Agent, _ = strings.Cut(left.Agent, "/")
+						ev.Unmade = false
+					}
+					s.sendPeerEvent(req.OriginID, req.OriginName, ev)
 				} else {
 					s.tellSession(ctx, req.Project, req.LeadSession, failed, true)
 				}

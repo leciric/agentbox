@@ -1636,6 +1636,13 @@ func (c *Client) SyncedAgents(ctx context.Context, project string) ([]SyncedAgen
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/synced-agents", nil, &out)
 }
 
+// RemoveRemoteAgent forgets an agent on another computer (RemoteAgent's
+// MachineID and Name) here alone, until that computer reports something new
+// of it: its machine, branch and work there are untouched.
+func (c *Client) RemoveRemoteAgent(ctx context.Context, project, machineID, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(project)+"/remote-agents/"+url.PathEscape(machineID)+"/"+url.PathEscape(name), nil, nil)
+}
+
 // CheckMigration compares the daemon's state with the state.db it was made from.
 func (c *Client) CheckMigration(ctx context.Context, req MigrationCheckRequest) (MigrationCheck, error) {
 	var out MigrationCheck

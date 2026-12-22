@@ -4950,6 +4950,8 @@ pub struct Fleet {
     pub pulls_fetched_at: Option<String>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub remote: Vec<RemoteAgent>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub away: Vec<RemoteAgent>,
     #[serde(rename = "pullsRefreshing", skip_serializing_if = "is_empty")]
     pub pulls_refreshing: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
@@ -4980,6 +4982,9 @@ pub struct RemoteAgent {
     pub here: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub synced: bool,
+    pub reach: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub review: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5289,6 +5294,8 @@ pub struct ReviewItem {
     pub updated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<OnComputer>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub returned: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -9795,6 +9802,9 @@ pub const HOOK_BEFORE_CREATE: &str = "before_create";
 pub const HOOK_AFTER_RETIRE: &str = "after_retire";
 pub const EVENT_TODO: &str = "todo";
 pub const EVENT_AGENT_EVENT: &str = "agent.event";
+pub const REACH_ONLINE: &str = "online";
+pub const REACH_OFFLINE: &str = "offline";
+pub const REACH_UNKNOWN: &str = "unknown";
 pub const REVIEW_REVIEWED: &str = "reviewed";
 pub const REVIEW_DISMISSED: &str = "dismissed";
 pub const EVENT_REVIEW: &str = "review";

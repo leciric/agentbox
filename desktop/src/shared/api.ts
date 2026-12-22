@@ -2949,6 +2949,7 @@ export interface Fleet {
   githubError?: GitHubError;
   pullsFetchedAt?: string;
   remote?: RemoteAgent[];
+  away?: RemoteAgent[];
   pullsRefreshing?: boolean;
   elsewhere?: SyncedAgent[];
 }
@@ -2966,6 +2967,8 @@ export interface RemoteAgent {
   shared?: boolean;
   here?: boolean;
   synced?: boolean;
+  reach: string;
+  review?: boolean;
 }
 
 export interface Machine {
@@ -3150,6 +3153,7 @@ export interface ReviewItem {
   headline?: ReviewHeadline;
   updated?: boolean;
   computer?: OnComputer;
+  returned?: boolean;
 }
 
 export interface ReviewHeadline {
@@ -5973,6 +5977,9 @@ export const HookBeforeCreate = "before_create";
 export const HookAfterRetire = "after_retire";
 export const EventTodo = "todo";
 export const EventAgentEvent = "agent.event";
+export const ReachOnline = "online";
+export const ReachOffline = "offline";
+export const ReachUnknown = "unknown";
 export const ReviewReviewed = "reviewed";
 export const ReviewDismissed = "dismissed";
 export const EventReview = "review";

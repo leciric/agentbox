@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlaceBadge } from '../PlaceBadge';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { Archive, ArrowRightLeft, ChevronRight, ChevronsLeft, HardDrive, Laptop, ListX, Plus, Server, ShieldAlert, TriangleAlert } from 'lucide-react';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
@@ -30,7 +30,7 @@ import { useT, type MessageKey } from '../../lib/i18n';
 import { awaitsApproval, type AgentSt } from '../../lib/leadFirst';
 import { pastAgentsKey } from '../../lib/pastAgents';
 import { projectLabel } from '../../lib/projectName';
-import { displayName, withoutMounted } from '../../lib/agentName';
+import { awayAgents, displayName, withoutMounted } from '../../lib/agentName';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { OnComputerBadge } from '../OnComputerBadge';
 import { useAgentCounts } from '../../lib/useAgentCounts';
@@ -40,6 +40,8 @@ import { SessionStatusMark } from '../chat/SessionStatusMark';
 import { cn, humanBytes, timeAgo } from '../../lib/utils';
 import { AgentContextMenu } from '../AgentContextMenu';
 import { ContinueHereDialog } from '../ContinueHereDialog';
+import { RemoveRemoteDialog } from '../RemoveRemoteDialog';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
 import { PrChip } from '../PrChip';
 import { LiveDesktop } from '../pip/LiveDesktop';
@@ -126,6 +128,8 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
   const past = useQuery({ queryKey: [...pastAgentsKey, 'panel', project], queryFn: () => api.archivedAgents({ project, limit: 50 }), staleTime: 30_000 });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const name = projectLabel(project, projects.data);
+  // Another AgentBox's project: what it lists is for its people to tidy.
+  const mirrored = !!projects.data?.find((p) => p.name === project)?.remote;
 
   // Each row is kept apart (RowGuard): one agent whose data a row can't
   // take shows as its title alone, never as the whole list failing.
@@ -249,7 +253,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
           <div className="flex flex-col gap-px">
             {[...rail.remoteMoving, ...rail.remoteDone].map((a) => (
               <RowGuard key={`${a.machineId}/${a.name}`} title={a.title || a.name}>
-                <RemoteLine project={project} agent={a} />
+                <RemoteLine project={project} agent={a} removable={!mirrored} />
               </RowGuard>
             ))}
           </div>
@@ -257,7 +261,8 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
       )}
       {rail.loaded && rail.mine.length === 0 && rail.remote.length === 0 && <RailEmpty project={name} onNewAgent={() => onNewAgent(project)} />}
 
-      {(past.data?.length ?? 0) > 0 && (
+      {/* The agents on computers that are off are there too (AwayAgents). */}
+      {((past.data?.length ?? 0) > 0 || rail.away > 0) && (
         <button
           type="button"
           onClick={() => onSelect({ kind: 'work', project })}
@@ -266,7 +271,12 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
         >
           <Archive className="size-3.5 shrink-0" />
           {t('pastAgents.title')}
-          <span className="tabular-nums text-faint">· {past.data!.length >= 50 ? '50+' : past.data!.length}</span>
+          {(past.data?.length ?? 0) > 0 && <span className="tabular-nums text-faint">· {past.data!.length >= 50 ? '50+' : past.data!.length}</span>}
+          {rail.away > 0 && (
+            <span className="min-w-0 truncate text-faint" data-list-away={rail.away}>
+              · {t('panel.list.away', { count: rail.away })}
+            </span>
+          )}
         </button>
       )}
     </div>
@@ -461,10 +471,12 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
 // not the agent, so the row opens nothing here: the project's chat directs
 // it, and its tooltip says what it last reported.
 // One of the user's other computers' agents in a synced project (synced) can
-// be carried on here: "Continue here" (ContinueHereDialog).
-function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAgent }) {
+// be carried on here: "Continue here" (ContinueHereDialog). Any is removed
+// from this computer's lists by its right-click menu (RemoveRemoteDialog).
+function RemoteLine({ project, agent: a, removable }: { project: string; agent: T.RemoteAgent; removable: boolean }) {
   const t = useT();
   const [continuing, setContinuing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const status: Record<string, MessageKey> = {
     creating: 'panel.remote.creating',
     working: 'panel.remote.working',
@@ -518,7 +530,29 @@ function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAge
   );
   return (
     <>
-      {row}
+      {removable ? (
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div>{row}</div>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {a.synced && !a.here && (
+              <>
+                <ContextMenuItem icon={ArrowRightLeft} onSelect={() => setContinuing(true)}>
+                  {t('agent.continueHere.button')}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
+            )}
+            <ContextMenuItem icon={ListX} onSelect={() => setRemoving(true)} data-menu-remove-remote>
+              {t('agent.removeRemote.menu')}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      ) : (
+        row
+      )}
+      {removing && <RemoveRemoteDialog project={project} agent={a} open={removing} onOpenChange={setRemoving} />}
       {continuing && <ContinueHereDialog project={project} agent={a} open={continuing} onOpenChange={setContinuing} />}
     </>
   );
@@ -639,9 +673,10 @@ function useRailAgents(project: string | null) {
   // Those of a Connect computer that come as mounted agents too (their
   // computer's agents, in this project) are rows of their own.
   const remote = withoutMounted(fleet.data?.remote ?? [], agents.data ?? [], project ?? '');
+  const away = awayAgents(fleet.data).length;
   const remoteMoving = remote.filter((a) => ['creating', 'working', 'asking'].includes(a.status));
   const remoteDone = remote.filter((a) => !remoteMoving.includes(a));
-  return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, events: events.data, asking, question, mood, showFinished, setShowFinished, remote, remoteMoving, remoteDone };
+  return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, events: events.data, asking, question, mood, showFinished, setShowFinished, remote, away, remoteMoving, remoteDone };
 }
 
 // RowGuard is one row of the list, which, should it fail to render, is its

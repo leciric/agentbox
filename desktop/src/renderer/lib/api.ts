@@ -401,6 +401,7 @@ export const api = {
   removePreviousBase: (name: string) => call<void>('DELETE', `${project(name)}/base?previous=1`),
 
   agents: () => call<T.Agent[]>('GET', '/v1/agents'),
+  oneAgent: (ref: string) => call<T.Agent>('GET', agent(ref)),
   // Making or starting an agent in VM mode brings the VM up first, so the
   // one click is all it takes after Free resources turned everything off.
   createAgent: async (req: T.CreateAgentRequest) => {
@@ -864,6 +865,8 @@ export const api = {
   // The agents the user's other computers carry on in a synced project;
   // moveAgent("<project>/<id>", { to: 'local' }) carries one on here.
   syncedAgents: (name: string) => call<T.SyncedAgent[]>('GET', `${project(name)}/synced-agents`),
+  // Forget an agent on another computer (T.RemoteAgent) here, and only here.
+  removeRemoteAgent: (name: string, machineId: string, agentName: string) => call<void>('DELETE', `${project(name)}/remote-agents/${encodeURIComponent(machineId)}/${encodeURIComponent(agentName)}`),
   checkpoints: (ref: string) => call<T.Checkpoint[]>('GET', `${agent(ref)}/checkpoints`),
   rollback: (ref: string, checkpoint: string) => call<T.RollbackResult>('POST', `${agent(ref)}/rollback`, { checkpoint } satisfies T.RollbackRequest),
 

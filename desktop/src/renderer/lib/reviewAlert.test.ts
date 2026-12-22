@@ -54,3 +54,11 @@ test('reviewing is on until turned off, and the choice is kept', () => {
   setReviewing(true);
   assert.equal(kept.get('agentbox.review.on'), 'true');
 });
+
+test('an agent back with its computer is not news, new work of its is', () => {
+  const base = detectNewlyReady(null, []);
+  const back = detectNewlyReady(base.known, [{ ...item('a1'), returned: true }]);
+  assert.deepEqual(back.fresh, []);
+  const again = { ...item('a1'), fingerprint: 'its next finish' };
+  assert.deepEqual(detectNewlyReady(back.known, [again]).fresh, [again]);
+});

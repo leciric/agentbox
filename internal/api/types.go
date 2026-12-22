@@ -2996,7 +2996,21 @@ type RemoteAgent struct {
 	// agent as one of the project's own, from GET /v1/agents
 	// (Agent.Computer), and not from here.
 	Synced bool `json:"synced,omitempty"`
+	// Reach is whether its machine can be reached now (Reach*): a machine
+	// that stopped answering is online until it hasn't for a minute.
+	Reach string `json:"reach"`
+	// Review says it waits for the user's review, as last heard. Set on
+	// Fleet.Away's, whose reviews are listed nowhere until they are back.
+	Review bool `json:"review,omitempty"`
 }
+
+// Where another computer stands (RemoteAgent.Reach). Unknown is before it
+// was ever heard from or given up on: not called off, nor shown as on.
+const (
+	ReachOnline  = "online"
+	ReachOffline = "offline"
+	ReachUnknown = "unknown"
+)
 
 // Machine is another machine connected to the same hub account, which a
 // project's lead can create and direct agents on (list_resources machines).
@@ -3550,8 +3564,11 @@ type ReviewItem struct {
 	Updated bool `json:"updated,omitempty"`
 	// Computer is the other Connect computer the agent runs on, absent for
 	// this computer's own (Agent.Computer). Opening it, a verdict and a
-	// merge go to that computer.
+	// merge go to that computer; dropping it is this computer's alone.
 	Computer *OnComputer `json:"computer,omitempty"`
+	// Returned says it was listed here before its computer went off, and is
+	// back with it: nothing new to alert about.
+	Returned bool `json:"returned,omitempty"`
 }
 
 // ReviewHeadline is what the review says an agent's work is: a short title,
@@ -4006,12 +4023,15 @@ type Fleet struct {
 	// from cache.
 	PullsFetchedAt *time.Time `json:"pullsFetchedAt,omitempty"`
 	// Remote are the agents this project's lead runs on other machines of
-	// its hub account, as their notices last described them.
+	// its hub account, as their notices last described them, while those
+	// machines can be reached; Away are those of the machines that can't,
+	// which no other list or count has until they are back.
 	Remote          []RemoteAgent `json:"remote,omitempty"`
+	Away            []RemoteAgent `json:"away,omitempty"`
 	PullsRefreshing bool          `json:"pullsRefreshing,omitempty"`
 	// Elsewhere are the agents the user's other computers carry on in this
 	// project, when it is synced with them: move_agent "local" carries one
-	// on here.
+	// on here. Those of a computer that is off are in Away.
 	Elsewhere []SyncedAgent `json:"elsewhere,omitempty"`
 }
 

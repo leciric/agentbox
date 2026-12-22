@@ -104,9 +104,13 @@ func (s *Server) fleet(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	out.Remote = s.remoteAgents(ctx, project)
-	if elsewhere, err := s.syncedElsewhere(ctx, project); err == nil && len(elsewhere) > 0 {
-		out.Elsewhere = elsewhere
+	out.Remote, out.Away = s.remoteAgents(ctx, project)
+	if elsewhere, err := s.syncedElsewhere(ctx, project); err == nil {
+		for _, e := range elsewhere {
+			if s.reachable(ctx, syncConnectPrefix+e.Computer) {
+				out.Elsewhere = append(out.Elsewhere, e)
+			}
+		}
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

@@ -69,6 +69,15 @@ and opens like any other agent, with its chat, terminal, files, desktop and revi
 project, the other computer's chat sessions are tabs of the project's chat too. While that computer
 is off, they show what was last synced, read-only, and say it is offline.
 
+A minute after that computer stops answering, its agents leave the lists, the counts and what is ready
+to review, and they return when it is back. Until then they are in **Work**, under **On computers that
+are off**, where an agent of a synced project can be carried on with **Continue here**.
+
+**Remove from this computer**, there or in an agent's right-click menu, takes an agent of another
+computer out of this one's lists. Its machine, branch and work on the other computer aren't touched,
+and it shows here again if it does something new there. **Drop** in the review also applies only to the
+computer you drop it on: the agent is back to review once it finishes new work.
+
 The computer you open from is a device of that computer, as a phone is. It is listed there under
 **Settings → Computers → This computer → Paired phones**, with its own name, and it asks for approval if that computer
 requires it. Signing the computer you open from out of Connect ends its sessions on the others.

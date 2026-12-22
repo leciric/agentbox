@@ -200,6 +200,8 @@
 //   ?mounted=offline        an offline Connect computer's agents (agent-116…120@phxdcq3ufs
 //                           and a failed create's title-named row) and lead session, as
 //                           the daemon sends them, chats with null options; with &connect=linked
+//   ?away=1                 agents on computers that are off: in no list, under Past agents
+//                           (&app=work), each removed or, synced, continued here
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)
@@ -486,7 +488,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -763,13 +765,24 @@ function linuxBeforeSetupBridge(kvmProblem: 'denied' | 'module' | 'novirt' | nul
 const chat = params.get('chat');
 const asleepRef = `${PROJECT}/asleep`;
 const fixtures = buildFixtures();
-if (params.get('remote') === '1') {
-  fixtures.fleet.remote = remoteAgents();
+if (params.get('remote') === '1' || params.get('away') === '1') {
+  if (params.get('remote') === '1') fixtures.fleet.remote = remoteAgents();
+  if (params.get('away') === '1') fixtures.fleet.away = awayAgents();
   // Continue here: the copies of the user's other computers' agents.
   const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === `/v1/projects/${PROJECT}/synced-agents`) return { status: 200, body: JSON.stringify(syncedAgents()), contentType: 'application/json' };
+    // Removed from this computer: out of the fleet, as the daemon has it.
+    const removed = method === 'DELETE' && new RegExp(`^/v1/projects/${PROJECT}/remote-agents/([^/]+)/([^/]+)$`).exec(path);
+    if (removed) {
+      const [machine, name] = removed.slice(1).map(decodeURIComponent);
+      const kept = (list?: T.RemoteAgent[]) => list?.filter((a) => a.machineId !== machine || a.name !== name);
+      fixtures.fleet.remote = kept(fixtures.fleet.remote);
+      fixtures.fleet.away = kept(fixtures.fleet.away);
+      queryClient.setQueryData<T.Fleet>(['fleet', PROJECT], { ...fixtures.fleet });
+      return { status: 204, body: '', contentType: '' };
+    }
     return inner(method, path, body);
   };
 }

@@ -129,11 +129,15 @@ func (s *Server) syncedElsewhere(ctx context.Context, project string) ([]api.Syn
 		}
 	}
 	out := []api.SyncedAgent{}
+	removed := s.removedAgents(ctx, project)
 	for id, cs := range copies {
 		c, ok := liveCopy(cs)
 		if !ok || c.Owner == me || here[id] {
 			// Carried on here, even before the records saying so are written.
 			continue
+		}
+		if _, gone := removed[remoteKey(syncConnectPrefix+c.Owner, c.Name)]; gone {
+			continue // removed from this computer (remoteforget.go)
 		}
 		out = append(out, api.SyncedAgent{
 			ID: c.ID, Name: c.Name, Title: c.Title, AI: c.AI, Branch: c.Branch, Status: c.Status, Activity: c.Activity,

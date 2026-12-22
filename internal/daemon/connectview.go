@@ -59,7 +59,10 @@ import (
 //     streams; until mountIdle after the last request about it.
 //   - while the computer can't be reached, answers a chat's read from its last
 //     synced copy (the "agent" and "lead" records), and refuses the rest,
-//     saying it is offline.
+//     saying it is offline. Once it is settled that it is off (reach.go), its
+//     agents and their reviews are in no list until it is back.
+//   - keeps here, and never sends there, what the user drops from the review
+//     or removes from this computer (remoteforget.go).
 //
 // A whole computer: /v1/connect/machines/{id}/api/<route> is <route> on that
 // computer, its events as server-sent events like this daemon's own
@@ -249,8 +252,10 @@ func (s *Server) mountWasDown(id string) bool {
 }
 
 // mountReached records whether computer id answered, and reports whether
-// that changed.
+// that changed. What is asked of it goes by this at once; its agents leave the
+// lists only when it stays so (reach.go).
 func (s *Server) mountReached(id string, ok bool) bool {
+	s.noteReach(connectOriginPrefix+id, ok)
 	s.mounts.mu.Lock()
 	defer s.mounts.mu.Unlock()
 	if s.mounts.down == nil {
@@ -286,7 +291,7 @@ func (s *Server) mountProjectName(ctx context.Context, m mountMachine, project s
 		return "", err
 	}
 	if !found.Has {
-		return "", fmt.Errorf("%s has no project cloned from %s", m.Name, repo)
+		return "", errConnectAnswer{fmt.Errorf("%s has no project cloned from %s", m.Name, repo)}
 	}
 	s.mounts.mu.Lock()
 	if s.mounts.projects == nil {
@@ -366,6 +371,14 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 	}
 	s.mounts.mu.Unlock()
 	flipped := s.mountReached(m.ID, err == nil)
+	switch {
+	case err == nil:
+		// After it is known to be back: what it finished meanwhile is seen
+		// since then, and is news (api.ReviewItem.Returned).
+		s.keepReviews(ctx, m, project, got)
+	case connectAnswered(err):
+		s.noteReach(connectOriginPrefix+m.ID, true) // on, with nothing of this project to read
+	}
 	if err != nil && flipped {
 		s.logf("connect: %s can't be reached for %s's agents: %v", m.Name, project, err)
 	}
@@ -428,12 +441,26 @@ func isVia(data []byte) bool {
 }
 
 // mountedExtra is what the other computers last listed of project besides
-// their agents: pick chooses which.
+// their agents: pick chooses which. As with the agents, nothing of a computer
+// that is off or of an agent removed here.
 func (s *Server) mountedExtra(ctx context.Context, project string, pick func(mountList) []json.RawMessage) []json.RawMessage {
 	var out []json.RawMessage
+	removed := s.removedAgents(ctx, project)
 	for _, m := range s.mountMachines(ctx, project) {
-		if l, ok := s.mountListOf(m, project); ok {
-			out = append(out, pick(l)...)
+		machine := connectOriginPrefix + m.ID
+		l, ok := s.mountListOf(m, project)
+		if !ok || !s.reachable(ctx, machine) {
+			continue
+		}
+		for _, raw := range pick(l) {
+			var x struct {
+				Ref string `json:"ref"`
+			}
+			_ = json.Unmarshal(raw, &x)
+			_, name, _ := strings.Cut(x.Ref, "/")
+			if _, gone := removed[remoteKey(machine, strings.TrimSuffix(name, mountSep+m.ID))]; !gone {
+				out = append(out, raw)
+			}
 		}
 	}
 	return out
@@ -449,34 +476,52 @@ func mountsOn(ctx context.Context) bool { return ctx.Value(mountsOnKey{}) != nil
 // mountedReview are the other computers' agents of project that wait for
 // review and, for the Work page, the ones reviewed (reviewList sorts them
 // out), for a list asked for on the socket. Each is served from what its
-// computer last answered; before that, and while it is off, from the agents
-// this computer knows of it, finished ones only.
+// computer last answered, or, before it answers this daemon, from what was
+// kept of its last answer (keepReviews). None while its computer is off, nor
+// once removed here; one dropped here is dismissed, whatever its computer has.
 func (s *Server) mountedReview(ctx context.Context, project string) []api.ReviewItem {
 	if !mountsOn(ctx) {
 		return nil
 	}
 	var out []api.ReviewItem
-	for _, m := range s.mountMachines(ctx, project) {
+	machines := s.mountMachines(ctx, project)
+	if len(machines) == 0 {
+		return nil
+	}
+	removed, reviews := s.removedAgents(ctx, project), s.remoteReviews(ctx, project)
+	for _, m := range machines {
+		machine := connectOriginPrefix + m.ID
 		l, ok := s.mountListOf(m, project)
-		on := m.on(!s.mountWasDown(m.ID))
-		if !ok {
-			for _, a := range m.Agents {
-				if a.Status != state.RemoteDone {
-					continue
-				}
-				name := a.Agent + mountSep + m.ID
-				out = append(out, api.ReviewItem{Project: project, Agent: name, Ref: project + "/" + name, Title: a.Title, Branch: a.Branch, Summary: a.Summary, FinishedAt: a.UpdatedAt, Computer: on})
-			}
+		reach, since := s.reachOf(ctx, machine)
+		if reach != api.ReachOnline {
 			continue
 		}
-		for _, raws := range [][]json.RawMessage{l.review, l.reviewed} {
-			for _, raw := range raws {
-				var it api.ReviewItem
-				if json.Unmarshal(raw, &it) == nil {
-					it.Computer = on
-					out = append(out, it)
+		raws := slices.Concat(l.review, l.reviewed)
+		if !ok {
+			for _, r := range reviews {
+				if r.MachineID == machine && r.Item != "" {
+					raws = append(raws, json.RawMessage(r.Item))
 				}
 			}
+		}
+		on := m.on(!s.mountWasDown(m.ID))
+		for _, raw := range raws {
+			var it api.ReviewItem
+			if json.Unmarshal(raw, &it) != nil {
+				continue
+			}
+			key := remoteKey(machine, strings.TrimSuffix(it.Agent, mountSep+m.ID))
+			if _, gone := removed[key]; gone {
+				continue
+			}
+			r := reviews[key]
+			it.Computer = on
+			it.Returned = !r.SeenAt.IsZero() && r.SeenAt.Before(since.Truncate(time.Millisecond)) && !markIn(r.Mark).movedTo(markIn(it.Fingerprint))
+			if it.Verdict == "" && dropped(r, it) {
+				at := r.DroppedAt
+				it.Verdict, it.ReviewedAt = api.ReviewDismissed, &at
+			}
+			out = append(out, it)
 		}
 	}
 	return out
@@ -568,14 +613,24 @@ func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string,
 	return out, nil
 }
 
-// mountedAgents are the other computers' agents in project, as listed here.
+// mountedAgents are the other computers' agents in project, as listed here:
+// not those of one that is off, which are the fleet's Away until it is back
+// (reach.go), nor those removed here (remoteforget.go).
 func (s *Server) mountedAgents(ctx context.Context, project string) []api.Agent {
 	var out []api.Agent
+	removed := s.removedAgents(ctx, project)
 	for _, m := range s.mountMachines(ctx, project) {
+		machine := connectOriginPrefix + m.ID
 		l, ok := s.mountListOf(m, project)
+		if !s.reachable(ctx, machine) {
+			continue
+		}
 		online := !s.mountWasDown(m.ID)
 		if ok {
 			for _, a := range l.agents {
+				if _, gone := removed[remoteKey(machine, strings.TrimSuffix(a.Name, mountSep+m.ID))]; gone {
+					continue
+				}
 				a.Computer = m.on(online)
 				out = append(out, a)
 			}
@@ -909,6 +964,14 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 		path := r.URL.Path
 		if m := mountAgentRoute.FindStringSubmatch(path); m != nil {
 			if base, machine, ok := splitMount(m[3]); ok {
+				if r.Method == http.MethodPost && m[1] == "agents" && m[4] == "/review" {
+					if handled, err := s.dropMounted(w, r, m[2], machine, base); err != nil {
+						writeError(w, err)
+						return
+					} else if handled {
+						return
+					}
+				}
 				s.toMount(w, r, m[2], machine, "/v1/"+m[1]+"/{project}/"+url.PathEscape(base)+m[4], false, base)
 				return
 			}

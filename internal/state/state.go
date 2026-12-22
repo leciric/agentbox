@@ -2430,7 +2430,51 @@ var migrations = []string{
 	// go to that session rather than whichever was last active. '' for the
 	// user's schedules and those from before.
 	`ALTER TABLE schedules ADD COLUMN lead_session TEXT NOT NULL DEFAULT ''`,
+	// A create_agent that failed on another computer was kept as an agent
+	// there, under the title it was asked for, though none was ever made
+	// (failedCreates; internal/daemon/peers.go keeps none now).
+	failedCreates,
+	// Agents on other computers the user removed here, only here
+	// (internal/daemon/remoteforget.go): what the agent's computer had last
+	// said of it, so that sending the same again doesn't bring it back.
+	`CREATE TABLE remote_removed (
+		project    TEXT NOT NULL,
+		machine_id TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		agent_id   TEXT NOT NULL DEFAULT '',
+		last_item  TEXT NOT NULL DEFAULT '',
+		activity   TEXT NOT NULL DEFAULT '',
+		removed_at INTEGER NOT NULL,
+		PRIMARY KEY (project, machine_id, agent)
+	)`,
+	// What the review list last knew of an agent on another computer: item is
+	// its review item while it waits for one, mark the fingerprint it was
+	// first listed with, at seen_at; dropped_at is when the user dropped it
+	// here, with the finish dropped.
+	`CREATE TABLE remote_reviews (
+		project        TEXT NOT NULL,
+		machine_id     TEXT NOT NULL,
+		agent          TEXT NOT NULL,
+		item           TEXT NOT NULL DEFAULT '',
+		mark           TEXT NOT NULL DEFAULT '',
+		seen_at        INTEGER NOT NULL DEFAULT 0,
+		dropped_at     INTEGER NOT NULL DEFAULT 0,
+		dropped_finish TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (project, machine_id, agent)
+	)`,
 }
+
+// failedCreates drops the rows a failed create_agent left among the remote
+// agents. An agent that was made has a branch, whatever became of it, and one
+// a failed create left behind is to be retired, so neither matches. The
+// summary was cut to 200 characters: with its end gone, only a row named by
+// its title, which no agent is, is taken for one.
+const failedCreates = `DELETE FROM remote_agents
+	WHERE status = 'failed' AND branch = '' AND pr_url = ''
+		AND summary LIKE 'create_agent failed: %'
+		AND summary NOT LIKE '%still exists: retire it%'
+		AND (summary LIKE '%Nothing was created, so trying again is safe.'
+			OR (summary LIKE '%…' AND agent IN (title, '(new agent)')))`
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
 // when it is zero. Nothing reads that column any more: how long media is kept
@@ -3347,6 +3391,8 @@ var projectOwned = []string{
 	"paired_lead_ops",
 	"peer_agents",
 	"remote_agents",
+	"remote_removed",
+	"remote_reviews",
 	"lead_sessions",
 	"lead_session_groups",
 	"lead_session_ids",
