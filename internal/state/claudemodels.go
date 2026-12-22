@@ -128,19 +128,23 @@ func (s *Store) ClaudeMenu(ctx context.Context) (ClaudeMenu, error) {
 
 // SetClaudeMenu stores it.
 func (s *Store) SetClaudeMenu(ctx context.Context, m ClaudeMenu) error {
-	for key, v := range map[string]any{
-		SettingClaudeModelsAdded:  append([]AddedClaudeModel{}, m.Added...),
-		SettingClaudeModelsHidden: append([]string{}, m.Hidden...),
-	} {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		if err := s.SetSetting(ctx, key, string(raw)); err != nil {
-			return err
-		}
+	hidden, err := json.Marshal(append([]string{}, m.Hidden...))
+	if err != nil {
+		return err
 	}
-	return nil
+	return s.SetSettings(ctx, map[string]string{
+		SettingClaudeModelsAdded:  EncodeClaudeModels(m.Added),
+		SettingClaudeModelsHidden: string(hidden),
+	})
+}
+
+// EncodeClaudeModels is models as the settings that hold them store them.
+func EncodeClaudeModels(models []AddedClaudeModel) string {
+	raw, err := json.Marshal(append([]AddedClaudeModel{}, models...))
+	if err != nil {
+		return "[]" // two strings each: it can't fail
+	}
+	return string(raw)
 }
 
 // ClaudeChoices reads a remembered menu, as SettingClaudeModelChoices stores
@@ -221,12 +225,14 @@ func (m ClaudeMenu) Custom() []AddedClaudeModel {
 	})
 }
 
-// Advertised is what to remember of a session's menu: without the entries that
-// are there only because AgentBox added them, which stop being true once the
-// user removes the model.
-func (m ClaudeMenu) Advertised(choices []api.ChatOptionChoice) []api.ChatOptionChoice {
+// AdvertisedClaudeModels is what of a session's menu is Claude Code's own:
+// without the entries that are there only because AgentBox asked the session,
+// as it started, to list asked too. Which those are is the session's to say,
+// not the added models of now: the user may have removed one since.
+func AdvertisedClaudeModels(choices []api.ChatOptionChoice, asked []AddedClaudeModel) []api.ChatOptionChoice {
 	return slices.DeleteFunc(slices.Clone(choices), func(c api.ChatOptionChoice) bool {
-		return IsAddedClaudeChoice(c) || m.Adds(c.Value) && strings.HasPrefix(c.Description, customClaudeModel)
+		return IsAddedClaudeChoice(c) || strings.HasPrefix(c.Description, customClaudeModel) &&
+			slices.ContainsFunc(asked, func(a AddedClaudeModel) bool { return a.Value == c.Value })
 	})
 }
 
@@ -324,9 +330,5 @@ func (s *Store) ClaudeModelList(ctx context.Context, key string) ([]AddedClaudeM
 
 // SetClaudeModelList stores one.
 func (s *Store) SetClaudeModelList(ctx context.Context, key string, models []AddedClaudeModel) error {
-	raw, err := json.Marshal(append([]AddedClaudeModel{}, models...))
-	if err != nil {
-		return err
-	}
-	return s.SetSetting(ctx, key, string(raw))
+	return s.SetSetting(ctx, key, EncodeClaudeModels(models))
 }

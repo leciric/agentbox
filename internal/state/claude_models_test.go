@@ -102,8 +102,8 @@ func TestAddingAndRemovingAClaudeModel(t *testing.T) {
 	sent := append(menu,
 		api.ChatOptionChoice{Value: "claude-next-9", Name: "claude-next-9", Description: "Custom model (claude-next-9)"},
 		api.ChatOptionChoice{Value: "claude-opus-5-6", Name: "Opus 5.6", Description: "For complex work"})
-	if got := m.Advertised(sent); hasValue(got, "claude-next-9") || !hasValue(got, "claude-opus-5-6") || len(got) != 3 {
-		t.Errorf("Advertised() = %+v", got)
+	if got := state.AdvertisedClaudeModels(sent, m.Added); hasValue(got, "claude-next-9") || !hasValue(got, "claude-opus-5-6") || len(got) != 3 {
+		t.Errorf("AdvertisedClaudeModels() = %+v", got)
 	}
 
 	// Removing them all, the built-in one too, stays that way.

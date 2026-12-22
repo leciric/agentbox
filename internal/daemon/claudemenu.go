@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
@@ -21,6 +22,21 @@ import (
 //
 // Settings → Models adds models by id and hides them; state.ClaudeMenu says
 // what that does to the menus.
+
+// watchClaudeMenu is watchToolUpdates for an AgentBox server, whose tools move
+// only with its release: it has project chats, and so a menu, all the same.
+func (s *Server) watchClaudeMenu(ctx context.Context) {
+	tick := time.NewTicker(toolUpdateInterval)
+	defer tick.Stop()
+	for {
+		s.refreshClaudeMenu(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
 
 // refreshClaudeMenu reads the Claude model menu when the versions that decide
 // it aren't the ones it was last read with. It costs a file read when they
@@ -69,12 +85,11 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 		// What the user added is on their menu already, by the name they gave it.
 		fresh = state.NewClaudeModels(append(slices.Clone(seen), menu.Added...), choices)
 	}
-	if err := s.store.SetSetting(ctx, state.SettingClaudeModelChoices, string(encoded)); err != nil {
-		return err
-	}
-	seen = append(seen, state.NewClaudeModels(seen, choices)...)
-	if err := s.store.SetClaudeModelList(ctx, state.SettingClaudeModelsSeen, seen); err != nil {
-		return err
+	// Stored together, so a model is never marked as seen without its notice.
+	store := map[string]string{
+		state.SettingClaudeModelChoices: string(encoded),
+		state.SettingClaudeModelsSeen:   state.EncodeClaudeModels(append(seen, state.NewClaudeModels(seen, choices)...)),
+		state.SettingClaudeMenuVersion:  version,
 	}
 	if len(fresh) > 0 {
 		pending, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsNew)
@@ -85,11 +100,9 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 		pending = slices.DeleteFunc(pending, func(p state.AddedClaudeModel) bool {
 			return slices.ContainsFunc(fresh, func(f state.AddedClaudeModel) bool { return f.Value == p.Value })
 		})
-		if err := s.store.SetClaudeModelList(ctx, state.SettingClaudeModelsNew, append(pending, fresh...)); err != nil {
-			return err
-		}
+		store[state.SettingClaudeModelsNew] = state.EncodeClaudeModels(append(pending, fresh...))
 	}
-	if err := s.store.SetSetting(ctx, state.SettingClaudeMenuVersion, version); err != nil {
+	if err := s.store.SetSettings(ctx, store); err != nil {
 		return err
 	}
 	s.logf("read the model menu of Claude Code %s: %d models, %d new", version, len(choices), len(fresh))
@@ -102,9 +115,9 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 }
 
 // seenClaudeModels are the models the user's menus have had. Until the daemon
-// has read a menu they are the ones a chat remembered, kept from here on:
-// watchToolUpdates asks as the daemon starts, before a chat can restart on a
-// newer Claude Code and remember its menu instead. None at all is a new
+// has read a menu they are the ones a chat remembered, kept from here on: the
+// daemon asks as it starts, before a chat can restart on a newer Claude Code
+// and remember its menu instead. None at all is a new
 // installation, whose user has seen no menu and is told of no model.
 func (s *Server) seenClaudeModels(ctx context.Context) ([]state.AddedClaudeModel, error) {
 	seen, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsSeen)
@@ -179,13 +192,16 @@ func (s *Server) updateClaudeModels(ctx context.Context, req api.UpdateSettingsR
 	return nil
 }
 
-func (s *Server) dismissNewClaudeModel(ctx context.Context, value string) error {
+// dismissNewClaudeModel closes the notice of the model called name. Its name,
+// not its value, since a newer model may have taken the alias over by the time
+// the answer to the last one's notice arrives.
+func (s *Server) dismissNewClaudeModel(ctx context.Context, name string) error {
 	pending, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsNew)
 	if err != nil {
 		return err
 	}
 	return s.store.SetClaudeModelList(ctx, state.SettingClaudeModelsNew,
-		slices.DeleteFunc(pending, func(p state.AddedClaudeModel) bool { return p.Value == value }))
+		slices.DeleteFunc(pending, func(p state.AddedClaudeModel) bool { return p.Name == name }))
 }
 
 // claudeMenuSettings are the menu as Settings shows it: what may be chosen,
@@ -216,8 +232,10 @@ func (s *Server) claudeMenuSettings(ctx context.Context, advertised []api.ChatOp
 	}
 	fresh = []api.NewClaudeModel{}
 	for _, p := range pending {
-		// One the user hides isn't news to them, nor one gone from the menu.
-		if menu.Hides(p.Value) || !slices.ContainsFunc(merged, func(c api.ChatOptionChoice) bool { return c.Value == p.Value }) {
+		// One the user hides isn't news to them, nor one the menu hasn't got
+		// (any more, or for the account the last chat ran on): by its name
+		// too, as the alias may be on another model.
+		if menu.Hides(p.Value) || !slices.ContainsFunc(merged, func(c api.ChatOptionChoice) bool { return c.Value == p.Value && c.Name == p.Name }) {
 			continue
 		}
 		fresh = append(fresh, api.NewClaudeModel{Value: p.Value, Name: p.Name, Default: windows.NormalizeClaudeModel(def) == p.Value})

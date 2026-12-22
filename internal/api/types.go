@@ -1180,7 +1180,7 @@ type UpdateSettingsRequest struct {
 	// ShowClaudeModel puts it back. What runs on it isn't touched.
 	HideClaudeModel *string `json:"hideClaudeModel,omitempty"`
 	ShowClaudeModel *string `json:"showClaudeModel,omitempty"`
-	// DismissNewClaudeModel closes the notice of a new model, by its value.
+	// DismissNewClaudeModel closes the notice of a new model, by its name.
 	DismissNewClaudeModel *string `json:"dismissNewClaudeModel,omitempty"`
 	// SeeFeature adds a feature's id to SeenFeatures, clearing its dot.
 	SeeFeature *string `json:"seeFeature,omitempty"`

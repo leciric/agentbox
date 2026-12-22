@@ -1666,7 +1666,9 @@ type conversation struct {
 	stored   state.Chat
 	// models is Claude Code's model menu as its adapter last advertised it,
 	// before the user's changes to it (claudemenu.go).
-	models  []api.ChatOptionChoice
+	models []api.ChatOptionChoice
+	// asked are the added models its session was asked to list as it started.
+	asked   []state.AddedClaudeModel
 	adapter *adapter // nil while no adapter runs
 	turn    *turn    // the running turn
 	gone    bool     // the agent was destroyed: nothing more is stored
@@ -2439,9 +2441,9 @@ func (c *conversation) connect(ad *adapter) error {
 		// an older one would refuse every turn with it.
 		// The models the user added are listed in the session's own menu.
 		c.mu.Lock()
-		custom := c.claudeMenu().Custom()
+		c.asked = c.claudeMenu().Custom()
+		meta = acp.ClaudeSessionMeta(model, claudeModels(c.asked)...)
 		c.mu.Unlock()
-		meta = acp.ClaudeSessionMeta(model, claudeModels(custom)...)
 	}
 	var resp acp.SessionResponse
 	var resumeErr error
@@ -3969,7 +3971,7 @@ func (c *conversation) rememberChoices() {
 			menus[key] = slices.Clone(c.session.Options[i].Choices)
 			if key == state.SettingClaudeModelChoices {
 				// The menu as the adapter sent it, not as the user changed it.
-				menus[key] = c.claudeMenu().Advertised(c.models)
+				menus[key] = state.AdvertisedClaudeModels(c.models, c.asked)
 			}
 		}
 	}

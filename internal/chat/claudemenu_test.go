@@ -86,7 +86,9 @@ func TestAddedAndHiddenModelsInAChat(t *testing.T) {
 	if _, err := m.Send(a, "hello"); err != nil {
 		t.Fatal(err)
 	}
-	waitThread(t, m, a, "the answer", func(th api.ChatThread) bool { return th.Session.State == api.ChatReady && find(th, "assistant", 0).Text != "" })
+	waitThread(t, m, a, "the answer", func(th api.ChatThread) bool {
+		return th.Session.State == api.ChatReady && find(th, "assistant", 0).Text != ""
+	})
 	if s, err = m.SetOption(ctx, a, "model", "sonnet"); err != nil || offers(s, "claude-next-9") {
 		t.Errorf("after moving off the hidden model: %+v, %v", s.Options, err)
 	}
@@ -97,6 +99,36 @@ func TestAddedAndHiddenModelsInAChat(t *testing.T) {
 
 	// None of it is remembered as Claude Code's own menu.
 	raw, _ := store.Setting(ctx, state.SettingClaudeModelChoices)
+	if got := state.ChoiceValues(raw); slices.Contains(got, "claude-next-9") || !slices.Contains(got, "haiku") {
+		t.Errorf("remembered %v", got)
+	}
+}
+
+// A session goes on listing an added model it was asked for; once the user
+// removes the model, it leaves the chat's menu and isn't remembered as one the
+// account offers.
+func TestARemovedModelLeavesARunningChat(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	setClaudeMenu(t, store, func(m *state.ClaudeMenu) error { return m.Add("claude-next-9", "", nil) })
+	a := testAgent
+	f := newFakeTool(answerHello)
+	f.custom = "claude-next-9"
+	m, _ := newManager(t, store, f)
+	if _, err := m.Start(a); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, a, "the session", func(th api.ChatThread) bool { return th.Session.State == api.ChatReady })
+	if !offers(th.Session, "claude-next-9") {
+		t.Fatalf("the menu is %+v", th.Session.Options)
+	}
+	setClaudeMenu(t, store, func(m *state.ClaudeMenu) error { return m.Remove("claude-next-9") })
+	m.ClaudeMenuChanged(true)
+	if th = mustThread(t, m, a); offers(th.Session, "claude-next-9") || !offers(th.Session, "haiku") {
+		t.Errorf("after removing it: %+v", th.Session.Options)
+	}
+	m.existing(a.Ref()).rememberChoices()
+	raw, _ := store.Setting(context.Background(), state.SettingClaudeModelChoices)
 	if got := state.ChoiceValues(raw); slices.Contains(got, "claude-next-9") || !slices.Contains(got, "haiku") {
 		t.Errorf("remembered %v", got)
 	}

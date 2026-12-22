@@ -135,12 +135,21 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 		t.Error("the menu was read again though nothing moved")
 	}
 
+	// While the menu has the alias on another model, as a chat on an account
+	// without the new one leaves it, its notice would be wrong; and an answer
+	// to another model's notice isn't one to this.
+	rememberMenu(t, d, choice("opus", "Opus 5.5"), choice("lyric", "Lyric 1"))
+	if out = mustPatch(t, d, `{"dismissNewClaudeModel":"Opus 5.5"}`); len(out.NewClaudeModels) != 1 || out.NewClaudeModels[0].Value != "lyric" {
+		t.Errorf("with opus on Opus 5.5 again: %+v", out.NewClaudeModels)
+	}
+	rememberMenu(t, d, updated...)
+
 	// Making one the default answers its notice; the other is dismissed.
-	out = mustPatch(t, d, `{"defaultClaudeModel":"lyric","defaultAgentContextWindow":"","dismissNewClaudeModel":"lyric"}`)
+	out = mustPatch(t, d, `{"defaultClaudeModel":"lyric","defaultAgentContextWindow":"","dismissNewClaudeModel":"Lyric 1"}`)
 	if len(out.NewClaudeModels) != 1 || out.NewClaudeModels[0].Default || out.DefaultClaudeModel != "lyric" {
 		t.Errorf("after choosing Lyric: default %q, announced %+v", out.DefaultClaudeModel, out.NewClaudeModels)
 	}
-	mustPatch(t, d, `{"dismissNewClaudeModel":"opus"}`)
+	mustPatch(t, d, `{"dismissNewClaudeModel":"Opus 5.6"}`)
 
 	// Each is announced once, even when it goes and comes back.
 	claude.set("2.1.355 0.119.0", nil, choice("default", "Default"), choice("opus", "Opus 5.5"))

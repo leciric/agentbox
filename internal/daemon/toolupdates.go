@@ -152,9 +152,6 @@ func (t *toolUpdates) end(tool string) {
 func (s *Server) watchToolUpdates(ctx context.Context) {
 	tick := time.NewTicker(toolUpdateInterval)
 	defer tick.Stop()
-	if _, err := s.seenClaudeModels(ctx); err != nil {
-		s.logf("recording the Claude models there are: %v", err)
-	}
 	for {
 		for _, u := range autoUpdates {
 			s.checkToolUpdate(ctx, u)

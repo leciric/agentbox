@@ -1101,6 +1101,10 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sendCrashes(ctx) })
 	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
+	// Before anything below starts a chat, which may remember a newer menu.
+	if _, err := s.seenClaudeModels(ctx); err != nil {
+		s.logf("recording the Claude models there are: %v", err)
+	}
 	loops.Go(func() { s.resumePairedLeads(ctx) })
 	// After_retire hooks a stopped daemon claimed but didn't make.
 	loops.Go(func() { s.resumeHookRuns(ctx) })
@@ -1127,6 +1131,8 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		go s.updateBaseTools(ctx)
 		// And past them, to the newest Claude Code, when you asked for that.
 		loops.Go(func() { s.watchToolUpdates(ctx) })
+	} else {
+		loops.Go(func() { s.watchClaudeMenu(ctx) })
 	}
 	// A new installation's first base image is fetched at once, while you
 	// finish Setup and talk to your projects' chats (imagebuild.go).

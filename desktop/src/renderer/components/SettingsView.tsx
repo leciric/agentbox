@@ -1636,7 +1636,7 @@ function InstalledSettings({
               description: t("settings.claudeModels.description"),
               label: t("settings.entry.claude-model-list.label"),
               keywords: t("settings.entry.claude-model-list.keywords"),
-              modified: changed((s) => s.claudeModels.some((m) => m.hidden)),
+              modified: changed((s) => s.claudeModels?.some((m) => m.hidden) ?? false),
               render: () => <ClaudeModelList />,
             },
             {

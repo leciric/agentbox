@@ -29,8 +29,18 @@ func (c *conversation) claudeMenu() state.ClaudeMenu {
 // modelMenu is the menu to show while the chat is on model current, which
 // stays on it when hidden: the composer takes the model's name from there.
 // Caller holds c.mu.
+//
+// A running session goes on listing the added models it started with, so one
+// the user removed since is taken out here.
 func (c *conversation) modelMenu(current string) []api.ChatOptionChoice {
-	return c.claudeMenu().Visible(c.models, current)
+	menu := c.claudeMenu()
+	var removed []state.AddedClaudeModel
+	for _, a := range c.asked {
+		if a.Value != current && !menu.Adds(a.Value) {
+			removed = append(removed, a)
+		}
+	}
+	return menu.Visible(state.AdvertisedClaudeModels(c.models, removed), current)
 }
 
 // refreshModelMenu makes the model option's menu again from what was last

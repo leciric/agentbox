@@ -134,7 +134,7 @@ export function NewAgentDialog({
   // The Claude Code menus, exactly as an adapter advertised them for this
   // account; AgentBox composes neither, so before any chat has run there is
   // only the fallback to offer.
-  const modelChoices = settings.data?.claudeModelChoices ?? [];
+  const modelChoices = claudeChoices(settings.data, form.model);
   const effortChoices = settings.data?.claudeEffortChoices ?? [];
   // OpenCode's models are its own provider/model ids, remembered the same way:
   // from a chat that has run, or from `opencode models` against AgentBox's own

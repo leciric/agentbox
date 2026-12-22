@@ -66,6 +66,9 @@ type fakeTool struct {
 	// the way claude-agent-acp answers an unresolvable one ("Invalid value for
 	// config option model: fable").
 	strictModel bool
+	// custom is a model it lists as claude-agent-acp lists one from
+	// modelPicker, "" for none.
+	custom string
 	// promptErr fails every turn with it, the way an adapter passes the
 	// provider's own refusal back.
 	promptErr *acp.Error
@@ -268,6 +271,9 @@ func (f *fakeTool) options() []map[string]any {
 		modelChoices = append(modelChoices, map[string]any{"value": "opus", "name": "Opus 5"})
 	} else {
 		modelChoices = append(modelChoices, map[string]any{"value": "opus[1m]", "name": "Opus 5", "description": "Opus 5 with 1M context"})
+	}
+	if f.custom != "" {
+		modelChoices = append(modelChoices, map[string]any{"value": f.custom, "name": f.custom, "description": "Custom model (" + f.custom + ")"})
 	}
 	if f.oldSonnet {
 		modelChoices = append(modelChoices, map[string]any{"value": "claude-sonnet-4-5", "name": "Sonnet 4.5"})

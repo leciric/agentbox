@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/trace"
 )
 
 // Settings that belong to the installation rather than to one project. Unlike
@@ -902,6 +903,23 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
+}
+
+// SetSettings stores several settings together: all of them, or on an error
+// none.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := trace.BeginTx(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for key, value := range values {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // DeleteSetting forgets key, which then reads as "".

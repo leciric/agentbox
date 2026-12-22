@@ -116,10 +116,10 @@ export function AddClaudeModel() {
         }}
       >
         <Field label={t('settings.claudeModels.id')} htmlFor="claude-model-id">
-          <Input id="claude-model-id" className="font-mono" spellCheck={false} autoComplete="off" placeholder="claude-opus-5-6" value={value} onChange={(e) => setValue(e.target.value)} />
+          <Input id="claude-model-id" className="font-mono" spellCheck={false} autoComplete="off" placeholder="claude-opus-5-6" disabled={save.isPending} value={value} onChange={(e) => setValue(e.target.value)} />
         </Field>
         <Field label={t('settings.claudeModels.name')} htmlFor="claude-model-name">
-          <Input id="claude-model-name" autoComplete="off" maxLength={60} placeholder="Opus 5.6" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input id="claude-model-name" autoComplete="off" maxLength={60} placeholder="Opus 5.6" disabled={save.isPending} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Button type="submit" className="justify-self-start" disabled={!id || save.isPending}>
           {t('settings.claudeModels.add')}

@@ -20,7 +20,7 @@ export function NewModelNotice() {
   const answer = useMutation({
     mutationFn: ({ model, makeDefault }: { model: T.NewClaudeModel; makeDefault: boolean }) =>
       api.updateSettings({
-        dismissNewClaudeModel: model.value,
+        dismissNewClaudeModel: model.name,
         ...(makeDefault && { defaultClaudeModel: model.value }),
         ...(makeDefault && losesFullWindow(settings.data, settings.data?.defaultAgentContextWindow ?? '', model.value) && { defaultAgentContextWindow: '' }),
       }),
@@ -32,7 +32,7 @@ export function NewModelNotice() {
   });
   return settings.data?.newClaudeModels?.map((model) => (
     <div
-      key={model.value}
+      key={model.name}
       role="status"
       data-new-model={model.value}
       className="mx-4 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface-raised py-2 pr-2 pl-4 md:mx-6"

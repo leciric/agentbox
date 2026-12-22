@@ -56,7 +56,8 @@ Settings says why; a version that failed isn't tried again until a newer one com
 setting off goes back to it.
 
 Once Claude Code has moved on, the daemon reads its model menu, so new models reach every menu
-without a chat having to start, and the app tells you about each new one once. Under **Claude
+without a chat having to start, and the app tells you about each new one once. (It needs a Claude
+Code login, and the Claude Code that a project’s first chat installs.) Under **Claude
 models** in Settings → Models you can also add a model by its id and hide the ones you don't use.
 Hiding only affects the menus: what already runs on a hidden model stays on it.
 
