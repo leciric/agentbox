@@ -18,7 +18,7 @@ export function PhoneTabs({ tabs, current, label, onTab, onMore }: { tabs: Phone
     bar.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current]);
   if (tabs.length < 2 && !onMore) return null;
-  const look = 'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-body font-medium';
+  const look = 'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-body font-medium focus-visible:-outline-offset-2!';
   return (
     <nav ref={bar} aria-label={label} className="flex shrink-0 overflow-x-auto border-b border-line bg-overlay/90 px-1 [scrollbar-width:none]" data-phone-tabs>
       {tabs.map((tab) => {
