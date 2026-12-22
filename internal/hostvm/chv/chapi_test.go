@@ -50,7 +50,7 @@ func (f *fakeCH) serve(t *testing.T) string {
 		case "vm.info":
 			_, _ = io.WriteString(w, info)
 		case "vmm.ping":
-			_, _ = io.WriteString(w, `{"version":"v53.0"}`)
+			_, _ = io.WriteString(w, `{"version":"v54.2"}`)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
