@@ -20,7 +20,7 @@ export type BootMode =
   // the starts before crashed too: wait for the user before syncing again.
   | 'safe'
   // those starts all ran the same update over the air, which never finished
-  // one: leave it for what came in the APK (features/updates/leave.ts).
+  // one: leave it for the version before it (features/updates/leave.ts).
   // expo-updates only does this for a crash before anything was drawn, and
   // this app draws its empty root before it reads anything.
   | 'leave';

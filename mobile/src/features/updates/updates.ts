@@ -9,7 +9,7 @@
 // native code (app.json, codeSigningCertificate) and only ever launches
 // updates of the APK's own runtime version; policy.ts checks the policy's
 // signature with the same key; rules.ts refuses what was signed for another
-// channel, is older than what was seen, or crashed here before.
+// channel, or is older than what was seen.
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
@@ -19,7 +19,7 @@ import { finishForRestart } from '../../connection/boot.ts';
 import { saveDrafts } from './drafts.ts';
 import { free } from './hold.ts';
 import { keep, kept } from './kept.ts';
-import { disown, reloadScreen } from './leave.ts';
+import { canRestart, disown, reloadScreen } from './leave.ts';
 import { readPolicy, type Policy } from './policy.ts';
 import { binaryRequired, due, forcedPatience, judge, mayForce, updateRequired, type Offer, type Running } from './rules.ts';
 import type { Signed } from './signature.ts';
@@ -53,7 +53,7 @@ interface Config {
 const config = Constants.expoConfig?.extra?.updates as Config | undefined;
 
 // Off in development and on the web, where expo-updates does nothing.
-export const updatesOn: boolean = Updates.isEnabled && !__DEV__ && !!config;
+export const updatesOn: boolean = canRestart && !!config;
 
 export const running: Running = {
   platform: Platform.OS === 'ios' ? 'ios' : 'android',
@@ -62,7 +62,8 @@ export const running: Running = {
   build: Number(Application.nativeBuildVersion) || 0,
   updateId: Updates.updateId ?? '',
   createdAt: (Updates.createdAt ?? new Date(0)).toISOString(),
-  embedded: Updates.isEmbeddedLaunch,
+  // No id is expo-updates' emergency launch, which runs the APK's own too.
+  embedded: Updates.isEmbeddedLaunch || !Updates.updateId,
 };
 
 let state: UpdatesState = { phase: 'idle', unmet: false };
@@ -155,8 +156,7 @@ async function run(want: Config, byHand: boolean): Promise<void> {
     problem('check', err);
   }
   set({ lastChecked: Date.now() });
-  const verdict = judge(offer, running, policy, kept());
-  if (verdict === 'crashed') problem('crashed');
+  const verdict = judge(offer, running, policy, kept().newest);
   if (verdict === 'refused') problem('refused');
 
   const min = updateRequired(policy, running);
@@ -218,8 +218,8 @@ async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy 
     if (!got.isNew) throw new Error('the update did not download');
     // What was downloaded is a second answer, which may not be the first.
     const next = offerOf(got.manifest);
-    if (next.kind !== 'update' || judge(next, running, policy, kept()) !== 'take') {
-      disown(next.kind === 'update' ? next.id : 'refused');
+    if (next.kind !== 'update' || judge(next, running, policy, kept().newest) !== 'take') {
+      if (next.kind === 'update') await disown(next.id);
       problem('refused');
       return set({ phase: 'idle', ready: undefined, required: undefined, unmet: needed });
     }
@@ -263,8 +263,6 @@ let started = false;
 export function startUpdates(): void {
   if (started || !updatesOn || !config) return;
   started = true;
-  // A header kept by an earlier build of another channel, installed over.
-  if (Updates.channel !== config.channel) Updates.setUpdateRequestHeadersOverride(null);
   void check();
   AppState.addEventListener('change', (next) => {
     if (next === 'active' && due(Date.now(), last, !!state.required || state.unmet)) void check();

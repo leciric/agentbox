@@ -5959,7 +5959,7 @@ export const ptBR: Messages = {
   'mobile.updates.problem.policy': 'Não deu para ler o que esta versão precisa. O AgentBox funciona como antes.',
   'mobile.updates.problem.check': 'Não deu para procurar atualizações.',
   'mobile.updates.problem.download': 'Não deu para baixar a atualização.',
-  'mobile.updates.problem.crashed': 'A atualização mais nova parou de funcionar neste celular, então o AgentBox voltou para uma versão anterior. Ele avança quando sair uma mais nova.',
+  'mobile.updates.problem.crashed': 'A atualização mais nova parou de funcionar neste celular, então o AgentBox voltou para a versão anterior a ela. Ele avança quando sair uma mais nova.',
   'mobile.updates.problem.refused': 'O servidor ofereceu uma atualização que não é para este app. Ela não foi usada.',
   'mobile.updates.problem.restart': 'Não deu para reiniciar com a atualização. Ela entra na próxima vez que o AgentBox abrir.',
   'mobile.updates.problem.apk': 'É preciso uma nova versão, mas não dá para baixá-la agora.',

@@ -29,7 +29,7 @@ test('a record it cannot read counts as a crash, not as a reason to crash', () =
   assert.equal(begin(parseBoot('null')).mode, 'normal');
 });
 
-test('an update that keeps crashing on start is left for the APK’s version, which starts afresh', () => {
+test('an update that keeps crashing on start is left for the version before it, which starts afresh', () => {
   let record = parseBoot('{"starts":0}');
   const modes: string[] = [];
   for (let i = 0; i < 3; i++) {

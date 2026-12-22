@@ -14,7 +14,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { minimumUpdateFor } from '../src/features/updates/policy.ts';
 import { inspectApk } from './updates/apk.mjs';
-import { asPhone, headTime, loadKey, open, refuse, Refused, root, server, sha256 } from './updates/channel.mjs';
+import { asPhone, headTime, loadKey, open, refuse, Refused, root, server, sha256, sizeOf } from './updates/channel.mjs';
 
 const usage = `Usage: node scripts/updates.mjs <command> --channel production|preview [options]
 
@@ -150,7 +150,11 @@ export async function main(argv, { env = process.env, say = console.log, from = 
       if (platform === 'android' && !channel.apk) plan.push("NOTE: no APK is published on this channel, so nothing says which phones this fits");
       return finish(plan, async () => {
         let sent = 0;
-        for (const f of files) if (await channel.put(f)) sent += 1;
+        const left = [...files];
+        const worker = async () => {
+          for (let f = left.shift(); f; f = left.shift()) if (await channel.put(f)) sent += 1;
+        };
+        await Promise.all(Array.from({ length: 6 }, worker));
         say(`Uploaded ${sent} files; all ${files.length} are served.`);
         channel.setHead(platform, runtime, { kind: 'update', id: manifest.id, ...key.sign(manifest) });
         if (o.force) {
@@ -238,8 +242,7 @@ async function policy(what, { o, channel, at, message, finish, thisRuntime, say 
     const record = channel.apk;
     if (!record || record.versionCode < min) refuse(`The newest APK published on ${channel.name} is ${record ? record.versionCode : 'none'}: phones would be asked for ${min}, which they can't get. Publish it first.`);
     const url = `${at.origin}/apk/${record.sha256}.apk`;
-    const res = await fetch(url, { method: 'HEAD' });
-    if (!res.ok || Number(res.headers.get('content-length')) !== record.size) refuse(`${url} isn't being served (HTTP ${res.status}): phones couldn't download it.`);
+    if ((await sizeOf(url)) !== record.size) refuse(`${url} isn't being served whole: phones couldn't download it.`);
     change.android = { minVersionCode: min, apk: apkOf(record, url) };
     plan.push(`REQUIRE an APK: Android phones below version code ${min} show "Update required" and a link to ${record.versionName} (${record.versionCode})`);
   }

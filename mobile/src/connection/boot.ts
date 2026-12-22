@@ -7,14 +7,15 @@
 // shows the error and offers to try again or unpair (app/_layout.tsx). The
 // pairing itself stays: it is how the phone reaches the computer at all.
 // When what crashed is an update over the air, the third launch goes back to
-// the APK's own version instead of waiting (features/updates/leave.ts).
+// the version before it instead of waiting (features/updates/leave.ts).
 //
 // The error itself is kept when the app sees it: a fatal JavaScript error
 // (React Native's global handler) or one the root error boundary caught.
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
+import * as Updates from 'expo-updates';
 import { AppState, Platform } from 'react-native';
-import { leaveUpdate, runningUpdate } from '../features/updates/leave.ts';
+import { canRestart, leaveUpdate, reloadScreen, runningUpdate } from '../features/updates/leave.ts';
 import { begin, healthyAfterMs, parseBoot, type BootMode, type BootRecord } from './bootRules.ts';
 
 const key = 'agentbox.boot';
@@ -41,6 +42,8 @@ let finished = false;
 // failed is a start the root error boundary had to catch: it isn't counted
 // as finished, however long it stays up showing the error.
 let failed = false;
+// ending is a restart after a fatal error, on its way.
+let ending = false;
 
 const save = () => store.set(key, JSON.stringify(record)).catch(() => {});
 
@@ -117,11 +120,22 @@ function watch(): void {
     }
   });
   // A fatal JavaScript error outside rendering (a timer, a promise's
-  // handler) ends the app: keep it first.
+  // handler) ends the app: keep it first. With expo-updates in the app, the
+  // error no longer closes it but leaves an empty screen for good (Expo's
+  // handleInstanceException throws only when nothing handles it), so the app
+  // starts itself again. Crashes on start are counted as before, so it does
+  // that twice at most before it leaves the update, or waits for the user.
   const errorUtils = (globalThis as { ErrorUtils?: { getGlobalHandler(): (e: unknown, fatal?: boolean) => void; setGlobalHandler(h: (e: unknown, fatal?: boolean) => void): void } }).ErrorUtils;
   const previous = errorUtils?.getGlobalHandler();
   errorUtils?.setGlobalHandler((e, fatal) => {
-    if (fatal) recordCrash(e);
-    previous?.(e, fatal);
+    if (!fatal) return previous?.(e, fatal);
+    recordCrash(e);
+    if (!canRestart) return previous?.(e, fatal);
+    console.error(e);
+    if (ending) return;
+    ending = true;
+    void save()
+      .then(() => Updates.reloadAsync(reloadScreen))
+      .catch(() => previous?.(e, fatal));
   });
 }

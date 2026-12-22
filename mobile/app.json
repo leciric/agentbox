@@ -140,8 +140,7 @@
       "checkAutomatically": "ON_ERROR_RECOVERY",
       "fallbackToCacheTimeout": 0,
       "requestHeaders": {
-        "expo-channel-name": "production",
-        "agentbox-rolled-back": "none"
+        "expo-channel-name": "production"
       },
       "codeSigningCertificate": "./updates.crt",
       "codeSigningMetadata": {

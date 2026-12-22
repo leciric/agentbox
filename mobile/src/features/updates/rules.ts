@@ -45,13 +45,13 @@ export function updateRequired(policy: Policy | undefined, running: Running): Mi
 // What the server offers, as expo-updates read it: its signature is checked.
 export type Offer = { kind: 'none' } | { kind: 'update'; id: string; createdAt: string; runtime?: string; channel?: string } | { kind: 'rollback'; commitTime?: string };
 
-export type Verdict = 'take' | 'none' | 'crashed' | 'refused';
+export type Verdict = 'take' | 'none' | 'refused';
 
 // judge is what to do with an offer. The signature says who made it; this
-// says it was made for this app, is not one that crashed here, and is not
-// older than what this phone was once offered. expo-updates itself refuses
-// one older than what is running.
-export function judge(offer: Offer, running: Running, policy: Policy | undefined, kept: { crashed: readonly string[]; newest?: string }): Verdict {
+// says it was made for this app, and is not older than what this phone was
+// once offered. expo-updates itself refuses one older than what is running,
+// and one that crashed here.
+export function judge(offer: Offer, running: Running, policy: Policy | undefined, newest?: string): Verdict {
   if (offer.kind === 'none') return 'none';
   if (offer.kind === 'rollback') {
     const named = rollbackFor(policy, running.platform, running.runtime);
@@ -59,9 +59,8 @@ export function judge(offer: Offer, running: Running, policy: Policy | undefined
     return 'take';
   }
   if (offer.id === running.updateId) return 'none';
-  if (kept.crashed.includes(offer.id)) return 'crashed';
   if (offer.runtime !== running.runtime || offer.channel !== running.channel) return 'refused';
-  if (kept.newest && Date.parse(offer.createdAt) < Date.parse(kept.newest)) return 'refused';
+  if (newest && Date.parse(offer.createdAt) < Date.parse(newest)) return 'refused';
   return 'take';
 }
 
@@ -74,6 +73,3 @@ export const mayForce = (required: MinimumUpdate | undefined, offered: { id: str
 // How long "Updating…" may hold the app before it lets the user in and goes
 // on in the background.
 export const forcedPatience = 60_000;
-
-// The last crashed updates, newest last: only what the server might still offer.
-export const withCrashed = (crashed: readonly string[], id: string): string[] => [...crashed.filter((c) => c !== id), id].slice(-10);

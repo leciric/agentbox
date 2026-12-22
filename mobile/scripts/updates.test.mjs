@@ -3,6 +3,7 @@
 // publishes is read back with the app's own rules.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -38,7 +39,12 @@ const object = (key) => ({ size: files.get(key).length, httpEtag: '"x"', writeHt
 globalThis.fetch = async (input, init = {}) => {
   const req = new Request(input, { ...init, ...(init.body ? { duplex: 'half' } : {}) });
   const url = new URL(req.url);
-  if (url.host === 'updates.test') return handle(req, { BUCKET: bucket });
+  if (url.host === 'updates.test') {
+    const res = await handle(req, { BUCKET: bucket });
+    // As Cloudflare does with what it would compress.
+    if (req.headers.get('accept-encoding') !== 'identity') res.headers.delete('content-length');
+    return res;
+  }
   if (url.host === 'apps.apple.com') return new Response('', { status: url.pathname.includes('gone') ? 404 : 200 });
   assert.equal(url.host, 'api.test');
   assert.equal(req.headers.get('authorization'), 'Bearer token');
@@ -89,7 +95,7 @@ async function ask(running = phone) {
   }
   const answer = await fetch(`https://updates.test/policy?channel=${running.channel}`);
   const policy = answer.status === 204 ? undefined : readPolicy(await answer.json(), { publicKey, channel: running.channel });
-  return { manifest, offer, policy, verdict: judge(offer, running, policy, { crashed: [] }), must: updateRequired(policy, running), apk: binaryRequired(policy, running) };
+  return { manifest, offer, policy, verdict: judge(offer, running, policy), must: updateRequired(policy, running), apk: binaryRequired(policy, running) };
 }
 const after = ({ manifest }) => ({ ...phone, updateId: manifest.id, createdAt: manifest.createdAt, embedded: false });
 
@@ -279,6 +285,17 @@ test('each policy is later than the last, though the clock went back', async () 
   } finally {
     Date.now = now;
   }
+});
+
+test('a manifest the build edited has the fingerprint it had before', () => {
+  const { fileHookTransform: hook } = createRequire(import.meta.url)('../fingerprint.config.js');
+  const file = { type: 'file', filePath: 'node_modules/x/android/src/main/AndroidManifest.xml' };
+  const before = hook(file, Buffer.from('<manifest package="org.x" xmlns:android="http://a">\n<application android:name="y"/></manifest>'), false, 'utf8');
+  assert.equal(before, hook(file, Buffer.from('<manifest  xmlns:android="http://a">\n<application android:name="y"/></manifest>'), false, 'utf8'));
+  assert.match(before, /android:name="y"/);
+  assert.equal(hook(file, null, true, 'utf8'), null);
+  const other = Buffer.from('<manifest package="org.x">');
+  assert.equal(hook({ type: 'file', filePath: 'a.kt' }, other, false, 'utf8'), other);
 });
 
 test('expo-updates’ settings are read from aapt2’s tree', () => {

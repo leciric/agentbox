@@ -33,12 +33,21 @@ export function UpdateGate() {
   );
 }
 
+const shownFor = 20_000;
+
 function UpdatePill() {
   const t = useT();
   const insets = useSafeAreaInsets();
   const { ready, unmet, phase, required } = useUpdates();
   const [closed, setClosed] = useState<string>();
   const what = ready?.id ?? (unmet ? 'unmet' : undefined);
+  // Left alone, it goes by itself rather than cover what is under it:
+  // Settings keeps the offer, and the next start takes it.
+  useEffect(() => {
+    if (!what || required || phase === 'restarting') return;
+    const timer = setTimeout(() => setClosed(what), shownFor);
+    return () => clearTimeout(timer);
+  }, [what, required, phase]);
   if (!what || required || closed === what) return null;
   const waiting = phase === 'restarting';
   const working = phase !== 'idle';

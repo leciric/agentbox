@@ -123,9 +123,13 @@ export const headTime = (head) => {
   return head.kind === 'rollback' ? body.parameters.commitTime : body.createdAt;
 };
 
-async function served(at, file) {
-  const res = await fetch(`${at.origin}/${file.key}`, { method: 'HEAD' });
-  return res.ok && Number(res.headers.get('content-length')) === file.bytes.length;
+const served = async (at, file) => (await sizeOf(`${at.origin}/${file.key}`)) === file.bytes.length;
+
+// sizeOf is how much the server has at url: undefined when nothing. Asked for
+// as it is, since Cloudflare leaves the length out of what it would compress.
+export async function sizeOf(url) {
+  const res = await fetch(url, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
+  return res.ok ? Number(res.headers.get('content-length')) : undefined;
 }
 
 // asPhone asks the server what a phone would, for checking a publish.

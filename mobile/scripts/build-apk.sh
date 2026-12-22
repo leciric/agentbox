@@ -37,6 +37,8 @@ if [ ! -f "$KEYSTORE" ]; then
 fi
 
 npm ci
+# What publishing computes, from a tree nothing was built in yet.
+runtime="$(npx expo-updates runtimeversion:resolve --platform android | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).runtimeVersion')"
 # prebuild rewrites the android/ios scripts in package.json; restore it afterwards.
 cp package.json /tmp/agentbox-mobile-package.json.$$
 npx expo prebuild --platform android --clean --no-install
@@ -68,6 +70,6 @@ GRADLE
 apk="$PWD/android/app/build/outputs/apk/release/app-release.apk"
 # What makes the APK take updates, read back from the APK itself: an APK without it, or with a
 # runtime version that publishing wouldn't compute, could never be updated over the air.
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-apk.mjs "$apk"
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-apk.mjs "$apk" "$runtime"
 ls -l "$apk"
 echo "$apk"

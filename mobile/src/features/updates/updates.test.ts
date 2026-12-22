@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign as rsa, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parsePolicy, readPolicy, type Policy } from './policy.ts';
-import { binaryRequired, checkEvery, due, judge, mayForce, updateRequired, withCrashed, type Running } from './rules.ts';
+import { binaryRequired, checkEvery, due, judge, mayForce, updateRequired, type Running } from './rules.ts';
 import { verified } from './signature.ts';
 
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -101,31 +101,28 @@ test('an update is required of its own platform and runtime version, until one a
   assert.equal(updateRequired(p, { ...running, platform: 'ios' }), undefined);
 });
 
-test('an offer signed for somebody else, seen before or crashed here is not taken', () => {
+test('an offer signed for somebody else or older than one seen is not taken', () => {
   const offer = { kind: 'update' as const, id: 'bbb', createdAt: at(12), runtime, channel: 'production' };
-  const kept = { crashed: [] as string[] };
-  assert.equal(judge(offer, running, policy, kept), 'take');
-  assert.equal(judge({ kind: 'none' }, running, policy, kept), 'none');
-  assert.equal(judge({ ...offer, id: running.updateId }, running, policy, kept), 'none');
-  assert.equal(judge({ ...offer, channel: 'preview' }, running, policy, kept), 'refused');
-  assert.equal(judge({ ...offer, channel: undefined }, running, policy, kept), 'refused');
-  assert.equal(judge({ ...offer, runtime: 'other' }, running, policy, kept), 'refused');
-  assert.equal(judge(offer, running, policy, { crashed: ['bbb'] }), 'crashed');
+  assert.equal(judge(offer, running, policy), 'take');
+  assert.equal(judge({ kind: 'none' }, running, policy), 'none');
+  assert.equal(judge({ ...offer, id: running.updateId }, running, policy), 'none');
+  assert.equal(judge({ ...offer, channel: 'preview' }, running, policy), 'refused');
+  assert.equal(judge({ ...offer, channel: undefined }, running, policy), 'refused');
+  assert.equal(judge({ ...offer, runtime: 'other' }, running, policy), 'refused');
   // After going back to the APK, expo-updates alone would take an old one.
-  assert.equal(judge(offer, running, policy, { crashed: [], newest: at(13) }), 'refused');
-  assert.equal(judge(offer, running, policy, { crashed: [], newest: at(12) }), 'take');
+  assert.equal(judge(offer, running, policy, at(13)), 'refused');
+  assert.equal(judge(offer, running, policy, at(12)), 'take');
 });
 
 test('a rollback is taken only when the signed policy names it for this runtime version', () => {
   const back = { kind: 'rollback' as const, commitTime: at(14) };
-  const kept = { crashed: [] };
   const named = { ...policy, rollbacks: { android: { [runtime]: '2026-12-14T10:00:00Z' } } };
-  assert.equal(judge(back, running, named, kept), 'take');
-  assert.equal(judge(back, running, policy, kept), 'refused');
-  assert.equal(judge(back, running, undefined, kept), 'refused');
-  assert.equal(judge(back, { ...running, runtime: 'other' }, named, kept), 'refused');
-  assert.equal(judge({ ...back, commitTime: at(13) }, running, named, kept), 'refused');
-  assert.equal(judge({ kind: 'rollback' }, running, named, kept), 'refused');
+  assert.equal(judge(back, running, named), 'take');
+  assert.equal(judge(back, running, policy), 'refused');
+  assert.equal(judge(back, running, undefined), 'refused');
+  assert.equal(judge(back, { ...running, runtime: 'other' }, named), 'refused');
+  assert.equal(judge({ ...back, commitTime: at(13) }, running, named), 'refused');
+  assert.equal(judge({ kind: 'rollback' }, running, named), 'refused');
 });
 
 test('a required update restarts the app once, not in a loop', () => {
@@ -147,9 +144,4 @@ test('coming back to the app asks again after a while, and at once while held ba
   assert.equal(due(1, 0, true), true);
   // The clock went back.
   assert.equal(due(0, checkEvery, false), true);
-});
-
-test('the updates that crashed are kept, a few of them', () => {
-  assert.deepEqual(withCrashed(['a', 'b'], 'a'), ['b', 'a']);
-  assert.equal(withCrashed(Array.from({ length: 20 }, (_, i) => String(i)), 'x').length, 10);
 });

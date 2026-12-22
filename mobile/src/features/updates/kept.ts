@@ -8,8 +8,6 @@ export interface Kept {
   policySeen?: string;
   // createdAt of the newest update or rollback taken: likewise.
   newest?: string;
-  // Updates that crashed here and are not to be taken again.
-  crashed: string[];
   // The update last restarted into without asking (rules.ts, mayForce).
   tried?: string;
   // Text typed in chats, across a restart this app made.
@@ -20,12 +18,10 @@ const key = 'agentbox.updates';
 
 function read(): Kept {
   try {
-    if (Platform.OS === 'web') return { crashed: [] };
-    const v = JSON.parse(SecureStore.getItem(key) ?? '{}') as Partial<Kept> | null;
-    return { ...v, crashed: Array.isArray(v?.crashed) ? v.crashed.filter((c) => typeof c === 'string') : [] };
+    return Platform.OS === 'web' ? {} : ((JSON.parse(SecureStore.getItem(key) ?? '{}') as Kept | null) ?? {});
   } catch {
     // Unreadable: start over. It only ever makes the app more careful.
-    return { crashed: [] };
+    return {};
   }
 }
 

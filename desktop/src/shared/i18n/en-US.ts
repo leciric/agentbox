@@ -5960,7 +5960,7 @@ export const enUS = {
   'mobile.updates.problem.policy': 'Couldn\'t read what this version needs. AgentBox works as before.',
   'mobile.updates.problem.check': 'Couldn\'t check for updates.',
   'mobile.updates.problem.download': 'Couldn\'t download the update.',
-  'mobile.updates.problem.crashed': 'The newest update stopped working on this phone, so AgentBox went back to an earlier version. It moves on when a newer one is out.',
+  'mobile.updates.problem.crashed': 'The newest update stopped working on this phone, so AgentBox went back to the version before it. It moves on when a newer one is out.',
   'mobile.updates.problem.refused': 'The server offered an update that isn\'t for this app. It wasn\'t used.',
   'mobile.updates.problem.restart': 'Couldn\'t restart into the update. It applies the next time AgentBox starts.',
   'mobile.updates.problem.apk': 'A new version is needed, but it can\'t be downloaded right now.',
