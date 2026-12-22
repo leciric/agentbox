@@ -665,7 +665,7 @@ function ConnectorRow({
           {waiting && <LoaderCircle className="animate-spin" />}
           {status.label}
         </Badge>
-        {!c.enabled && !(command && target !== undefined) && <Badge>{t('project.connectors.off')}</Badge>}
+        {!c.enabled && !(command && (target !== undefined || control)) && <Badge>{t('project.connectors.off')}</Badge>}
         {isWide(c) && target === undefined && !control && <Badge variant="brand">{t('project.connectors.wideBadge')}</Badge>}
         <span className="min-w-0 truncate font-mono text-caption text-subtle" title={command ?? c.url}>
           {command ?? c.url}

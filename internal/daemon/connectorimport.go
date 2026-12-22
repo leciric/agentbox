@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
+	"agentbox/internal/hostos"
 	"agentbox/internal/state"
 )
 
@@ -64,7 +67,16 @@ func (s *Server) connectorCandidates(ctx context.Context, project string) ([]con
 	for _, c := range have {
 		conn := api.Connector{Name: c.Name, URL: c.URL}
 		if c.Command != nil {
-			conn.Command = &api.ConnectorCommand{Command: c.Command.Command, Args: c.Command.Args}
+			// The AI tools' files have whole paths, where the user may have typed ~.
+			command := c.Command.Command
+			if rest, ok := strings.CutPrefix(command, "~/"); ok {
+				home := hostos.Home()
+				if home == "" {
+					home, _ = os.UserHomeDir()
+				}
+				command = filepath.Join(home, rest)
+			}
+			conn.Command = &api.ConnectorCommand{Command: command, Args: c.Command.Args}
 		}
 		seen = append(seen, conn)
 	}

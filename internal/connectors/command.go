@@ -418,7 +418,7 @@ func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, 
 		return p, nil
 	}
 	if ctx.Err() != nil {
-		err = fmt.Errorf("%s didn't answer within %s of starting on the user's computer%s", c.name, c.times.Start, p.wrote())
+		err = fmt.Errorf("%s didn't answer within %s of starting%s", c.name, c.times.Start, p.wrote())
 	}
 	c.mu.Lock()
 	c.ending = p
@@ -430,7 +430,7 @@ func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, 
 // stop ends the command, if it runs, failing what it was working on with why;
 // failed says that is something wrong with it, for Settings to show.
 func (c *command) stop(why string, failed bool) {
-	err := fmt.Errorf("%s stopped on the user's computer: %s", c.name, why)
+	err := fmt.Errorf("%s stopped: %s", c.name, why)
 	c.mu.Lock()
 	p := c.proc
 	if p != nil {
@@ -734,9 +734,9 @@ func (p *process) finished(exit hostcmd.Exit) {
 			why = fmt.Errorf("%s: %s", c.name, exit.Failed)
 		}
 	case exit.Failed != "":
-		why = fmt.Errorf("%s couldn't start on the user's computer: %s", c.name, exit.Failed)
+		why = fmt.Errorf("%s couldn't start: %s", c.name, exit.Failed)
 	default:
-		why = fmt.Errorf("%s stopped on the user's computer (%s)%s", c.name, exit, p.wrote())
+		why = fmt.Errorf("%s stopped (%s)%s", c.name, exit, p.wrote())
 	}
 	p.fail(why)
 	c.mu.Lock()

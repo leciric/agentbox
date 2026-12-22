@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,6 +133,19 @@ func TestImportConnectors(t *testing.T) {
 	res, err = d.client.ImportConnectors(ctx, api.ImportConnectorsRequest{Project: "hello-stack", Servers: []api.ImportConnector{{URL: by["notion"].URL}}})
 	if err != nil || len(res.Added) != 0 || len(res.Failed) != 1 {
 		t.Errorf("importing notion again = %+v, %v", res, err)
+	}
+
+	// A program typed with ~ is the one a tool's file has whole.
+	user, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.client.SetConnector(ctx, "", "mine", api.SetConnectorRequest{Command: &api.SetConnectorCommand{Command: "~/bin/mine-mcp"}}); err != nil {
+		t.Fatal(err)
+	}
+	write(".gemini/settings.json", mustJSON(map[string]any{"mcpServers": map[string]any{"theirs": map[string]any{"command": user + "/bin/mine-mcp"}}}))
+	if scan, err = d.client.ScanConnectors(ctx, ""); err != nil || !slices.ContainsFunc(scan.Candidates, func(c api.ConnectorCandidate) bool { return c.Existing == "mine" }) {
+		t.Errorf("mine isn't marked as there: %s, %v", mustJSON(scan), err)
 	}
 
 	// AgentBox-wide, the header's value is kept with the connector, and no
