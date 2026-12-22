@@ -281,6 +281,30 @@ func regionSize(c Config, room Room) int64 {
 	return max((room.Memory-c.MemoryMin)/memHotplugAlign*memHotplugAlign, 0)
 }
 
+// poolQueuesMax is the most queues the pool's disk gets, and poolRequests how
+// many requests it takes at once over all of them: what Cloud Hypervisor's
+// default, one queue, takes.
+const (
+	poolQueuesMax = 4
+	poolRequests  = 128
+)
+
+// poolQueues is how many queues, each with a thread of its own in Cloud
+// Hypervisor, the pool's disk has, and the size of each. With one, everything
+// the agents read or write waits whenever that thread does, and it does often:
+// its allocator maps and unmaps memory for the requests, which takes the lock
+// the vCPUs' page faults hold. The queues share poolRequests rather than have
+// as many each, since what the guest has handed over its scheduler can no
+// longer order by the agents' I/O weights. Cloud Hypervisor refuses more
+// queues than the VM boots with vCPUs, and a size that isn't a power of two.
+func poolQueues(c Config) (queues, size int) {
+	queues = 1
+	for queues*2 <= min(c.CPUs, poolQueuesMax) {
+		queues *= 2
+	}
+	return queues, poolRequests / queues
+}
+
 // chArgs is Cloud Hypervisor's command line for the VM; gpu adds the GPU
 // device crosvm serves on Layout.GPUSocket.
 func chArgs(c Config, l Layout, room Room, gpu bool) []string {
@@ -310,6 +334,7 @@ func chArgs(c Config, l Layout, room Room, gpu bool) []string {
 		args = append(args, "--rate-limit-group", fmt.Sprintf("id=disks,bw_size=%d,bw_refill_time=1000", c.IOLimit))
 		limit = ",rate_limit_group=disks"
 	}
+	queues, queueSize := poolQueues(c)
 	// No direct=on: the host's page cache holds the disks' data, which its
 	// kernel reclaims when it needs to and which isn't the VM's memory, and
 	// the guest keeps only a small cache of its own (memory.go). With it
@@ -317,7 +342,7 @@ func chArgs(c Config, l Layout, room Room, gpu bool) []string {
 	// its peak, and each page it dropped was read again from the disk.
 	disks := []string{
 		"path=" + l.RootDisk() + ",image_type=raw" + limit,
-		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool" + limit,
+		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool" + fmt.Sprintf(",num_queues=%d,queue_size=%d", queues, queueSize) + limit,
 	}
 	if _, err := os.Stat(l.Seed()); err == nil {
 		// sparse=off: Cloud Hypervisor probes discard with fallocate, which a
