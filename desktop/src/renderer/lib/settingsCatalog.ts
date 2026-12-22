@@ -96,6 +96,8 @@ export const catalog: CatalogSetting[] = [
   { section: 'models', group: 'settings.group.lead.title', id: 'lead-window', label: 'settings.entry.lead-window.label', keywords: 'settings.entry.lead-window.keywords' },
   { section: 'models', group: 'settings.group.lead.title', id: 'lead-effort', label: 'settings.entry.lead-effort.label', keywords: 'settings.entry.lead-effort.keywords' },
   { section: 'models', group: 'settings.group.lead.title', id: 'lead-mode', label: 'settings.entry.lead-mode.label', keywords: 'settings.entry.lead-mode.keywords' },
+  { section: 'models', group: 'settings.group.claude-models.title', id: 'claude-model-list', label: 'settings.entry.claude-model-list.label', keywords: 'settings.entry.claude-model-list.keywords' },
+  { section: 'models', group: 'settings.group.claude-models.title', id: 'add-claude-model', label: 'settings.entry.add-claude-model.label', keywords: 'settings.entry.add-claude-model.keywords' },
   { section: 'models', group: 'settings.group.tool-versions.title', id: 'claude-code-update', label: 'settings.entry.claude-code-update.label', keywords: 'settings.entry.claude-code-update.keywords' },
   { section: 'models', group: 'settings.group.tool-versions.title', id: 'codex-update', label: 'settings.entry.codex-update.label', keywords: 'settings.entry.codex-update.keywords' },
   { section: 'models', group: 'settings.group.chats.title', id: 'compact', label: 'settings.entry.compact.label', keywords: 'settings.entry.compact.keywords' },
