@@ -3,6 +3,7 @@ package connectors
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -40,18 +41,18 @@ func TestFindServersReadsEveryTool(t *testing.T) {
 		// Claude Code: user scope, and a project's.
 		{ToolClaudeCode, "linear", Found{Transport: api.TransportHTTP, URL: "https://mcp.linear.app/mcp"}},
 		{ToolClaudeCode, "Sentry Prod", Found{Transport: api.TransportHTTP, URL: "https://mcp.sentry.dev/mcp/", Header: "Authorization", Scheme: "Bearer", Value: "${SENTRY_TOKEN}", Variable: "SENTRY_TOKEN", Unresolved: true}},
-		{ToolClaudeCode, "github", Found{Transport: api.TransportStdio, Command: "npx"}},
+		{ToolClaudeCode, "github", Found{Transport: api.TransportStdio, Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-github", "--token", "ghp_secret"}, Env: map[string]string{}}},
 		{ToolClaudeCode, "old-sse", Found{Transport: api.TransportSSE, URL: "https://sse.example.com/sse"}},
 		{ToolClaudeCode, "acme", Found{Project: "/home/ana/pawly", Transport: api.TransportHTTP, URL: "https://mcp.acme.io/mcp", Header: "X-Api-Key", Value: "acme-literal-key"}},
-		{ToolClaudeDesktop, "filesystem", Found{Transport: api.TransportStdio, Command: "npx"}},
+		{ToolClaudeDesktop, "filesystem", Found{Transport: api.TransportStdio, Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-filesystem", "/Users/ana"}, Env: map[string]string{}}},
 		// Codex: headers from the shell's variables, and a command with a key in it.
 		{ToolCodex, "linear", Found{Transport: api.TransportHTTP, URL: "https://mcp.linear.app/mcp/"}},
 		{ToolCodex, "figma", Found{Transport: api.TransportHTTP, URL: "https://mcp.figma.com/mcp", Header: "X-Figma-Token", Value: "${FIGMA_TOKEN}", Variable: "FIGMA_TOKEN", Unresolved: true}},
 		{ToolCodex, "stripe", Found{Transport: api.TransportHTTP, URL: "https://mcp.stripe.com", Header: "Authorization", Scheme: "Bearer", Value: "${STRIPE_KEY}", Variable: "STRIPE_KEY", Unresolved: true}},
-		{ToolCodex, "docs", Found{Transport: api.TransportStdio, Command: "uvx"}},
+		{ToolCodex, "docs", Found{Transport: api.TransportStdio, Command: "uvx", Args: []string{"docs-server", "--key", "abc"}, Env: map[string]string{"DOCS_KEY": "docs-literal", "DOCS_HOME": "${HOME}/docs"}}},
 		// OpenCode: JSON with comments and trailing commas.
 		{ToolOpenCode, "notion", Found{Transport: api.TransportHTTP, URL: "https://mcp.notion.com/mcp", Header: "Authorization", Scheme: "Bearer", Value: "{env:NOTION_TOKEN}", Variable: "NOTION_TOKEN", Unresolved: true}},
-		{ToolOpenCode, "local-db", Found{Transport: api.TransportStdio, Command: "bun"}},
+		{ToolOpenCode, "local-db", Found{Transport: api.TransportStdio, Command: "bun", Args: []string{"x", "db-mcp"}, Env: map[string]string{"DB": "db-literal"}}},
 		{ToolOpenCode, "dev", Found{Transport: api.TransportHTTP, URL: "http://localhost:3000/mcp"}},
 		{ToolCursor, "LINEAR", Found{Transport: api.TransportHTTP, URL: "HTTPS://MCP.LINEAR.APP/mcp"}},
 		{ToolCursor, "templated", Found{Transport: api.TransportHTTP, URL: "https://${env:HOST}/mcp"}},
@@ -62,20 +63,17 @@ func TestFindServersReadsEveryTool(t *testing.T) {
 		// GitHub Copilot CLI: typed http, sse and local servers.
 		{ToolCopilot, "sentry", Found{Transport: api.TransportHTTP, URL: "https://mcp.sentry.dev/mcp", Header: "Authorization", Scheme: "Bearer", Value: "${SENTRY_TOKEN}", Variable: "SENTRY_TOKEN", Unresolved: true}},
 		{ToolCopilot, "old", Found{Transport: api.TransportSSE, URL: "https://old.example.com/sse"}},
-		{ToolCopilot, "playwright", Found{Transport: api.TransportStdio, Command: "npx"}},
+		{ToolCopilot, "playwright", Found{Transport: api.TransportStdio, Command: "npx", Args: []string{"@playwright/mcp@latest"}, Env: map[string]string{}}},
 	} {
 		got := foundNamed(t, found, tc.tool, tc.name)
 		got.Tool, got.Path, got.Name = "", "", ""
-		if got != tc.want {
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s's %s:\n got %+v\nwant %+v", tc.tool, tc.name, got, tc.want)
 		}
 	}
 	for _, f := range found {
 		if f.Name == "not-an-object" {
 			t.Error("a server that isn't an object was read")
-		}
-		if strings.Contains(f.Command, "ghp_") || strings.Contains(f.Command, "abc") {
-			t.Errorf("a command's arguments were kept: %q", f.Command)
 		}
 	}
 	if f := foundNamed(t, found, ToolClaudeDesktop, "filesystem"); !strings.Contains(f.Path, filepath.Join("Application Support", "Claude")) {
@@ -109,10 +107,41 @@ func TestFindServersReportsMalformedConfigs(t *testing.T) {
 	}
 }
 
+// Where commands can run, a stdio server is a candidate, with its exact
+// command and its variables' names, and never their values.
+func TestCommandCandidates(t *testing.T) {
+	found, _ := findIn(t, "testdata/home")
+	have := []api.Connector{{Name: "db", Command: &api.ConnectorCommand{Command: "bun", Args: []string{"x", "db-mcp"}}}}
+	by := map[string]Candidate{}
+	for _, c := range Candidates(found, have, CheckURL, true) {
+		by[c.Name] = c
+		if raw, _ := json.Marshal(c.ConnectorCandidate); strings.Contains(string(raw), "literal") {
+			t.Errorf("a value is shown: %s", raw)
+		}
+	}
+	docs := by["docs"]
+	if docs.Problem != "" || docs.Line != "uvx docs-server --key abc" || strings.Join(docs.Variables, ",") != "DOCS_HOME,DOCS_KEY" ||
+		strings.Join(docs.Needs, ",") != "DOCS_HOME" || docs.Env["DOCS_KEY"] != "docs-literal" || docs.Key == "" {
+		t.Errorf("docs: %+v", docs)
+	}
+	if c := by["db"]; c.Existing != "db" {
+		t.Errorf("a command that is a connector already: %+v", c)
+	}
+	if c := by["github"]; c.Line != "npx -y @modelcontextprotocol/server-github --token ghp_secret" {
+		t.Errorf("github: %+v", c)
+	}
+	// Where they can't, only the program is shown: an argument can be a token.
+	for _, c := range Candidates(found, nil, CheckURL, false) {
+		if raw, _ := json.Marshal(c.ConnectorCandidate); strings.Contains(string(raw), "ghp_") || strings.Contains(string(raw), "abc") {
+			t.Errorf("shown for nothing: %s", raw)
+		}
+	}
+}
+
 func TestCandidates(t *testing.T) {
 	found, _ := findIn(t, "testdata/home")
 	have := []api.Connector{{Name: "stripe", URL: "https://MCP.stripe.com/"}, {Name: "typed", URL: "https://elsewhere.example.com/mcp"}}
-	got := Candidates(found, have, CheckURL)
+	got := Candidates(found, have, CheckURL, false)
 	by := map[string]Candidate{}
 	for _, c := range got {
 		if _, dup := by[c.Name]; dup {

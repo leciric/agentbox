@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,10 +62,14 @@ func (s *Server) connectorCandidates(ctx context.Context, project string) ([]con
 	}
 	seen := make([]api.Connector, 0, len(have))
 	for _, c := range have {
-		seen = append(seen, api.Connector{Name: c.Name, URL: c.URL})
+		conn := api.Connector{Name: c.Name, URL: c.URL}
+		if c.Command != nil {
+			conn.Command = &api.ConnectorCommand{Command: c.Command.Command, Args: c.Command.Args}
+		}
+		seen = append(seen, conn)
 	}
 	found, unreadable := connectors.FindServers(s.skillHomesFor())
-	return connectors.Candidates(found, seen, s.connectors.OAuth.CheckURL), unreadable, nil
+	return connectors.Candidates(found, seen, s.connectors.OAuth.CheckURL, s.commandsRefused() == nil), unreadable, nil
 }
 
 func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error {
@@ -84,11 +89,13 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 	for _, c := range found {
 		if c.URL != "" {
 			byURL[c.URL] = c
+		} else {
+			byURL[c.Key] = c
 		}
 	}
 	out := api.ImportConnectorsResult{Added: []api.Connector{}, Failed: []api.ImportConnectorFailure{}}
 	fail := func(srv api.ImportConnector, name string, err error) {
-		out.Failed = append(out.Failed, api.ImportConnectorFailure{URL: srv.URL, Name: name, Error: err.Error()})
+		out.Failed = append(out.Failed, api.ImportConnectorFailure{URL: srv.URL, Key: srv.Key, Name: name, Error: err.Error()})
 	}
 
 	// A server with no header to send is asked whether it wants a sign-in,
@@ -96,7 +103,7 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 	auth := make([]string, len(req.Servers))
 	var probes sync.WaitGroup
 	for i, srv := range req.Servers {
-		if c, ok := byURL[srv.URL]; ok && c.Header == "" && c.Problem == "" && c.Existing == "" {
+		if c, ok := byURL[srv.URL]; ok && c.URL != "" && c.Header == "" && c.Problem == "" && c.Existing == "" {
 			probes.Go(func() {
 				ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 				defer cancel()
@@ -109,7 +116,7 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 	secretsSet := false
 	var added []string
 	for i, srv := range req.Servers {
-		c, ok := byURL[srv.URL]
+		c, ok := byURL[cmp.Or(srv.URL, srv.Key)]
 		if !ok {
 			fail(srv, srv.Name, errors.New("none of your AI tools has this server any more: scan again"))
 			continue
@@ -118,7 +125,7 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 		set := api.SetConnectorRequest{URL: c.URL, Auth: auth[i]}
 		switch {
 		case c.Problem != "":
-			fail(srv, name, fmt.Errorf("%s can't be a connector: %s", c.URL, problemText(c.Problem)))
+			fail(srv, name, fmt.Errorf("%s can't be a connector: %s", cmp.Or(c.URL, c.Command), problemText(c.Problem)))
 			continue
 		case c.Existing != "":
 			fail(srv, name, fmt.Errorf("it is a connector already, %s", c.Existing))
@@ -127,6 +134,23 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 		if err := s.connectorNameFree(ctx, req.Project, name); err != nil {
 			fail(srv, name, err)
 			continue
+		}
+		scope := req.Project
+		if c.URL == "" {
+			// AgentBox-wide whatever is imported into: off, until the user
+			// approves it on their computer and turns it on for a project.
+			if scope = ""; req.Project != "" {
+				if err := s.connectorNameFree(ctx, "", name); err != nil {
+					fail(srv, name, err)
+					continue
+				}
+			}
+			command, err := importCommand(c, srv.Values)
+			if err != nil {
+				fail(srv, name, err)
+				continue
+			}
+			set = api.SetConnectorRequest{Command: command}
 		}
 		if c.Header != "" {
 			secret, stored, err := s.importSecret(ctx, req.Project, c, srv.Value)
@@ -137,7 +161,7 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 			secretsSet = secretsSet || (stored && req.Project != "")
 			set = api.SetConnectorRequest{URL: c.URL, Auth: api.ConnectorSecret, Secret: secret, Header: c.Header, Scheme: c.Scheme}
 		}
-		conn, err := s.connectors.Set(ctx, req.Project, "", name, set)
+		conn, err := s.connectors.Set(ctx, scope, "", name, set)
 		if err != nil {
 			fail(srv, name, err)
 			continue
@@ -158,6 +182,22 @@ func (s *Server) importConnectors(w http.ResponseWriter, r *http.Request) error 
 		s.logf("connectors imported into %s from the user's AI tools: %s", scopeRef(req.Project, ""), strings.Join(added, ", "))
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// importCommand is a stdio server as the connector that runs it: with its
+// variables' values from the tool's file, and those the file has the user's
+// shell fill in from values, entered by the user.
+func importCommand(c connectors.Candidate, values map[string]string) (*api.SetConnectorCommand, error) {
+	env := map[string]*string{}
+	for k, v := range c.Env {
+		if slices.Contains(c.Needs, k) {
+			if v = values[k]; v == "" {
+				return nil, fmt.Errorf("its variable %s comes from your shell, which AgentBox can't read: enter its value", k)
+			}
+		}
+		env[k] = &v
+	}
+	return &api.SetConnectorCommand{Command: c.Command, Args: c.Args, Env: env}, nil
 }
 
 // connectorNameFree refuses a name a connector of the scope has: an import
@@ -220,7 +260,9 @@ func (s *Server) importSecret(ctx context.Context, project string, c connectors.
 func problemText(problem string) string {
 	switch problem {
 	case api.ConnectorProblemStdio:
-		return "it is a command your AI tool runs on your machine, and a connector is a remote server"
+		return "it is a command, and this AgentBox can't run one on your computer: that needs AgentBox on Linux for now"
+	case api.ConnectorProblemCommand:
+		return "its command has something in it that can't be run, or shown, as it is"
 	case api.ConnectorProblemSSE:
 		return "it speaks the older SSE transport, and connectors speak streamable HTTP"
 	case api.ConnectorProblemVariable:

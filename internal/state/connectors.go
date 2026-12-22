@@ -53,6 +53,25 @@ type Connector struct {
 	Error       string
 	ConnectedAt time.Time
 	UpdatedAt   time.Time
+
+	// Command is what an AgentBox-wide connector runs on the user's computer
+	// instead of having a URL; nil for a remote server.
+	Command *ConnectorCommand
+}
+
+// ConnectorCommand is a stdio MCP server the user's own computer runs
+// (internal/hostcmd). ID is what the computer knows it by: it never changes
+// while the connector is there, and is never used again.
+type ConnectorCommand struct {
+	ID      string   `json:"id"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	// Env are the names of the environment variables it is given, sorted;
+	// Values are their values, as one JSON object, sealed like a token.
+	Env    []string `json:"env"`
+	Values []byte   `json:"-"`
+	// Revision changes with Values.
+	Revision string `json:"revision,omitempty"`
 }
 
 // ScopeAgentBox is an AgentBox-wide connector's scope.
@@ -83,7 +102,16 @@ func (c Connector) EnabledFor(project string) bool {
 
 const connectorColumns = `project, agent, name, url, auth, secret, header, scheme, enabled,
 	issuer, token_endpoint, resource, client_id, client_secret, token_auth, redirect_uri,
-	access_token, refresh_token, expires_at, scope, error, connected_at, updated_at`
+	access_token, refresh_token, expires_at, scope, error, connected_at, updated_at, command, command_env`
+
+// columns are the command's two, NULL for a remote server.
+func (c *ConnectorCommand) columns() (command sql.NullString, env []byte, err error) {
+	if c == nil {
+		return sql.NullString{}, nil, nil
+	}
+	b, err := json.Marshal(c)
+	return sql.NullString{String: string(b), Valid: true}, c.Values, err
+}
 
 // SetConnector stores a connector whole, replacing whatever was there under
 // (project, agent, name). Callers read, change and write it back. Only adding
@@ -91,11 +119,16 @@ const connectorColumns = `project, agent, name, url, auth, secret, header, schem
 // is already there (UpdateConnector), so it can't bring back a connector
 // removed meanwhile.
 func (s *Store) SetConnector(ctx context.Context, c Connector) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT OR REPLACE INTO connectors (`+connectorColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	command, env, err := c.Command.columns()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT OR REPLACE INTO connectors (`+connectorColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.Project, c.Agent, c.Name, c.URL, c.Auth, c.Secret, c.Header, c.Scheme, c.Enabled,
 		c.Issuer, c.TokenEndpoint, c.Resource, c.ClientID, c.ClientSecret, c.TokenAuth, c.RedirectURI,
-		c.AccessToken, c.RefreshToken, unixOrZero(c.ExpiresAt), c.Granted, c.Error, unixOrZero(c.ConnectedAt), c.UpdatedAt.Unix())
+		c.AccessToken, c.RefreshToken, unixOrZero(c.ExpiresAt), c.Granted, c.Error, unixOrZero(c.ConnectedAt), c.UpdatedAt.Unix(),
+		command, env)
 	return err
 }
 
@@ -104,14 +137,19 @@ func (s *Store) SetConnector(ctx context.Context, c Connector) error {
 // agent or its project was removed finds it gone (ErrNotFound) rather than
 // writing it, tokens and all, back.
 func (s *Store) UpdateConnector(ctx context.Context, c Connector) error {
+	command, env, err := c.Command.columns()
+	if err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE connectors SET url = ?, auth = ?, secret = ?, header = ?, scheme = ?, enabled = ?,
 		issuer = ?, token_endpoint = ?, resource = ?, client_id = ?, client_secret = ?, token_auth = ?, redirect_uri = ?,
-		access_token = ?, refresh_token = ?, expires_at = ?, scope = ?, error = ?, connected_at = ?, updated_at = ?
+		access_token = ?, refresh_token = ?, expires_at = ?, scope = ?, error = ?, connected_at = ?, updated_at = ?,
+		command = ?, command_env = ?
 		WHERE project = ? AND agent = ? AND name = ?`,
 		c.URL, c.Auth, c.Secret, c.Header, c.Scheme, c.Enabled,
 		c.Issuer, c.TokenEndpoint, c.Resource, c.ClientID, c.ClientSecret, c.TokenAuth, c.RedirectURI,
 		c.AccessToken, c.RefreshToken, unixOrZero(c.ExpiresAt), c.Granted, c.Error, unixOrZero(c.ConnectedAt), c.UpdatedAt.Unix(),
-		c.Project, c.Agent, c.Name)
+		command, env, c.Project, c.Agent, c.Name)
 	if err != nil {
 		return err
 	}
@@ -190,6 +228,11 @@ func (s *Store) AgentConnectors(ctx context.Context, project, agent string) ([]C
 	return firstOfEach(found, project, a), nil
 }
 
+// ReachesCommand reports whether an agent may be given c as far as where it
+// runs goes: a command on the user's computer isn't for an agent on a pool,
+// whose machine is somebody else's.
+func (a Agent) ReachesCommand(c Connector) bool { return c.Command == nil || a.Placement == "" }
+
 // firstOfEach keeps the first connector of each name of found, which is
 // ordered by name and then by which one counts. One a's limit leaves out is
 // skipped, and an AgentBox-wide one gets the project's Enabled.
@@ -199,7 +242,7 @@ func firstOfEach(found []Connector, project string, a Agent) []Connector {
 		if i > 0 && found[i-1].Name == c.Name {
 			continue
 		}
-		if c.Agent == "" && !a.GetsConnector(c.Name) {
+		if c.Agent == "" && !a.GetsConnector(c.Name) || !a.ReachesCommand(c) {
 			continue
 		}
 		if c.Wide() {
@@ -265,6 +308,9 @@ func (s *Store) RemoveConnector(ctx context.Context, project, agent, name string
 		return fmt.Errorf("connector %s: %w", name, ErrNotFound)
 	}
 	if project == "" {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM connector_listings WHERE connector = ?`, name); err != nil {
+			return err
+		}
 		_, err = s.db.ExecContext(ctx, `DELETE FROM connector_projects WHERE connector = ?`, name)
 	}
 	return err
@@ -299,10 +345,19 @@ func (s *Store) queryConnectors(ctx context.Context, clause string, args ...any)
 	for rows.Next() {
 		var c Connector
 		var expires, connected, updated int64
+		var command sql.NullString
+		var env []byte
 		if err := rows.Scan(&c.Project, &c.Agent, &c.Name, &c.URL, &c.Auth, &c.Secret, &c.Header, &c.Scheme, &c.Enabled,
 			&c.Issuer, &c.TokenEndpoint, &c.Resource, &c.ClientID, &c.ClientSecret, &c.TokenAuth, &c.RedirectURI,
-			&c.AccessToken, &c.RefreshToken, &expires, &c.Granted, &c.Error, &connected, &updated); err != nil {
+			&c.AccessToken, &c.RefreshToken, &expires, &c.Granted, &c.Error, &connected, &updated,
+			&command, &env); err != nil {
 			return nil, err
+		}
+		if command.Valid {
+			c.Command = &ConnectorCommand{Values: env}
+			if err := json.Unmarshal([]byte(command.String), c.Command); err != nil {
+				return nil, fmt.Errorf("connector %s: its command: %w", c.Name, err)
+			}
 		}
 		c.ExpiresAt, c.ConnectedAt = timeOrZero(expires), timeOrZero(connected)
 		c.UpdatedAt = time.Unix(updated, 0)
@@ -343,6 +398,30 @@ func (s *Store) connectorOverrides(ctx context.Context, found []Connector) error
 		}
 	}
 	return rows.Err()
+}
+
+// ConnectorListing is what a command's MCP server last said it has (JSON,
+// package connectors'), or "" before it first ran: an agent's chat that starts
+// while the command can't still gets its tools. It is kept by the command's
+// ID too, so a connector removed and added again starts without.
+func (s *Store) ConnectorListing(ctx context.Context, name, id string) (string, error) {
+	var listing string
+	err := s.db.QueryRowContext(ctx, `SELECT listing FROM connector_listings WHERE connector = ? AND command_id = ?`, name, id).Scan(&listing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return listing, err
+}
+
+// SetConnectorListing keeps a listing, or with "" forgets it: the command
+// changed, and may be another server.
+func (s *Store) SetConnectorListing(ctx context.Context, name, id, listing string) error {
+	if listing == "" {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM connector_listings WHERE connector = ?`, name)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO connector_listings (connector, command_id, listing) VALUES (?, ?, ?)`, name, id, listing)
+	return err
 }
 
 func unixOrZero(t time.Time) int64 {

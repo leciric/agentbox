@@ -105,7 +105,7 @@ func relayFor(t *testing.T, s *Service, c state.Connector) *Relay {
 			RelayError(w, http.StatusNotFound, err.Error())
 			return
 		}
-		s.Proxy(w, r, fresh, "")
+		s.Proxy(w, r, fresh, fresh.Project, "")
 	}))
 	t.Cleanup(daemon.Close)
 	return &Relay{HTTP: daemon.Client(), URL: daemon.URL}

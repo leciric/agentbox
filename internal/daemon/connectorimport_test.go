@@ -45,7 +45,8 @@ func TestImportConnectors(t *testing.T) {
 	write(".cursor/mcp.json", mustJSON(map[string]any{"mcpServers": map[string]any{
 		"Notion":  map[string]any{"url": fake.MCP() + "/"},
 		"withvar": map[string]any{"url": fake.MCP() + "?var", "headers": map[string]string{"Authorization": "Bearer ${TOK}"}},
-		"cmd":     map[string]any{"command": "npx", "args": []string{"server", "--key", "cmd-secret"}},
+		"cmd": map[string]any{"command": "npx", "args": []string{"server", "--fast"},
+			"env": map[string]string{"CMD_KEY": "env-literal", "CMD_HOME": "${HOME}/cmd"}},
 	}}))
 	write(".codex/config.toml", "[mcp_servers.broken\n")
 	d.srv.cfg.SkillHomes = []string{home}
@@ -55,7 +56,7 @@ func TestImportConnectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := mustJSON(scan)
-	for _, secret := range []string{"lit-value", "cmd-secret"} {
+	for _, secret := range []string{"lit-value", "env-literal"} {
 		if strings.Contains(raw, secret) {
 			t.Errorf("the scan shows %s: %s", secret, raw)
 		}
@@ -64,7 +65,8 @@ func TestImportConnectors(t *testing.T) {
 	for _, c := range scan.Candidates {
 		by[c.Name] = c
 	}
-	if len(scan.Candidates) != 4 || len(by["notion"].Sources) != 2 || by["cmd"].Problem != api.ConnectorProblemStdio ||
+	if len(scan.Candidates) != 4 || len(by["notion"].Sources) != 2 || by["cmd"].Problem != "" || by["cmd"].Line != "npx server --fast" ||
+		strings.Join(by["cmd"].Variables, ",") != "CMD_HOME,CMD_KEY" || strings.Join(by["cmd"].Needs, ",") != "CMD_HOME" ||
 		by["keyed"].Header != "X-Api-Key" || by["keyed"].Secret != "KEYED_TOKEN" || !by["withvar"].NeedsValue || by["withvar"].Secret != "TOK" {
 		t.Errorf("candidates = %s", raw)
 	}
@@ -100,6 +102,21 @@ func TestImportConnectors(t *testing.T) {
 	}
 	if v, _ := d.srv.secrets().Resolve(ctx, "hello-stack", "", "TOK"); v != "tok-1" {
 		t.Errorf("TOK = %q", v)
+	}
+
+	// A command is added AgentBox-wide and off, whatever it is imported into,
+	// for the user to approve; with the values its file has, sealed.
+	res, err = d.client.ImportConnectors(ctx, api.ImportConnectorsRequest{Project: "hello-stack", Servers: []api.ImportConnector{{Key: by["cmd"].Key}}})
+	if err != nil || len(res.Added) != 0 || len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Error, "CMD_HOME") {
+		t.Errorf("cmd without what it needs = %s, %v", mustJSON(res), err)
+	}
+	res, err = d.client.ImportConnectors(ctx, api.ImportConnectorsRequest{Project: "hello-stack", Servers: []api.ImportConnector{{Key: by["cmd"].Key, Values: map[string]string{"CMD_HOME": "/c"}}}})
+	if err != nil || len(res.Added) != 1 || res.Added[0].Scope != api.ConnectorWide || res.Added[0].Enabled || res.Added[0].Command == nil ||
+		res.Added[0].Status == api.ConnectorConnected || strings.Contains(mustJSON(res), "env-literal") {
+		t.Fatalf("cmd = %s, %v", mustJSON(res), err)
+	}
+	if _, values, err := d.srv.connectors.SpecOf(ctx, res.Added[0].Command.ID); err != nil || values["CMD_KEY"] != "env-literal" || values["CMD_HOME"] != "/c" {
+		t.Errorf("cmd's variables = %v, %v", values, err)
 	}
 
 	// What is a connector already is marked, and not imported twice.

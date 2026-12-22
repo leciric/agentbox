@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +13,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
+	"agentbox/internal/hostcmd"
+	"agentbox/internal/hostos"
 )
 
 // newConnectorCmd gives agents remote MCP servers — Notion, Linear, Figma… —
@@ -48,11 +52,19 @@ A server that can't sign AgentBox in with OAuth — Figma's, for one — can be
 sent one of the project's secrets as a header instead:
 
   agentbox secrets set pawly FIGMA_TOKEN
-  agentbox connector add pawly figma --url https://mcp.figma.com/mcp --secret FIGMA_TOKEN --header X-Figma-Token`,
+  agentbox connector add pawly figma --url https://mcp.figma.com/mcp --secret FIGMA_TOKEN --header X-Figma-Token
+
+A connector can instead run a command on your computer (on Linux): a stdio MCP
+server, like Roblox Studio's. It is off until you approve it here and turn it
+on for a project, whose agents then control that program:
+
+  agentbox connector add --global roblox --command ~/.local/bin/roblox-studio-mcp
+  agentbox connector approve roblox
+  agentbox connector override pawly roblox on`,
 	}
 	cmd.AddCommand(newConnectorAddCmd(a), newConnectorListCmd(a), newConnectorConnectCmd(a),
 		newConnectorDisconnectCmd(a), newConnectorRemoveCmd(a), newConnectorOverrideCmd(a), newConnectorMCPCmd(a),
-		newConnectorToolsCmd(a), newConnectorCallCmd(a), newConnectorImportCmd(a))
+		newConnectorToolsCmd(a), newConnectorCallCmd(a), newConnectorImportCmd(a), newConnectorApproveCmd(a), newConnectorCheckCmd(a))
 	return cmd
 }
 
@@ -94,8 +106,10 @@ func scopeArg(target string) string {
 func newConnectorAddCmd(a *app) *cobra.Command {
 	var req api.SetConnectorRequest
 	var disabled, enabled, global, valueStdin bool
+	var command string
+	var commandArgs, commandEnv []string
 	cmd := &cobra.Command{
-		Use:   "add <project | project/agent | --global> NAME --url URL",
+		Use:   "add <project | project/agent | --global> NAME (--url URL | --command PROGRAM)",
 		Short: "Add a connector, or change one",
 		Long: `NAME is what agents' AI tools know it as: lowercase letters, digits, - and _.
 
@@ -105,7 +119,13 @@ none. Changing the URL or --auth of a connector forgets its sign-in.
 
 A project's or an agent's connector sends one of its secrets (agentbox secrets
 set). An AgentBox-wide one (--global) keeps its own, asked for here, or read
-from stdin with --value-stdin, and gives it to no agent as a variable.`,
+from stdin with --value-stdin, and gives it to no agent as a variable.
+
+--command, with --global, is a program on your computer instead of a server:
+--arg is one argument, given as often as it has any, and --env the name of a
+variable to give it, whose value is asked for, or read from stdin, a line each.
+It runs without a shell, once you approve it (agentbox connector approve), and
+needs approving again after any change.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, name, err := connectorArgs(global, args)
@@ -121,6 +141,23 @@ from stdin with --value-stdin, and gives it to no agent as a variable.`,
 				req.Enabled = new(true)
 			}
 			switch {
+			case command == "" && req.URL == "":
+				return errors.New("give --url, a server's address, or --command, a program on your computer")
+			case command == "" && len(commandArgs)+len(commandEnv) > 0:
+				return errors.New("--arg and --env are for --command")
+			case command != "":
+				req.Command = &api.SetConnectorCommand{Command: command, Args: commandArgs, Env: map[string]*string{}}
+				stdin := bufio.NewReader(cmd.InOrStdin())
+				for _, name := range commandEnv {
+					if strings.Contains(name, "=") {
+						return errors.New("--env takes a variable's name alone, so its value isn't kept in your shell's history: it is asked for")
+					}
+					value, err := variableValue(stdin, name)
+					if err != nil {
+						return err
+					}
+					req.Command.Env[name] = &value
+				}
 			case global && req.Secret != "":
 				if req.SecretValue, err = secretValue(cmd, req.Secret, valueStdin); err != nil {
 					return err
@@ -137,6 +174,10 @@ from stdin with --value-stdin, and gives it to no agent as a variable.`,
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if conn.Command != nil {
+				_, _ = fmt.Fprintf(out, "%s is %s\n%s", conn.Name, describeConnector(conn), nextForCommand(conn.Name))
+				return nil
+			}
 			_, _ = fmt.Fprintf(out, "%s is %s for %s\n", conn.Name, describeConnector(conn), scopeText(target))
 			if conn.Auth == api.ConnectorOAuth && conn.Status != api.ConnectorConnected {
 				_, _ = fmt.Fprintf(out, "Sign in to it with: agentbox connector connect %s %s\n", scopeArg(target), conn.Name)
@@ -153,8 +194,116 @@ from stdin with --value-stdin, and gives it to no agent as a variable.`,
 	cmd.Flags().StringVar(&req.Scheme, "scheme", "", "what comes before the secret in the header (Bearer, for Authorization)")
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "keep it, but don't give it to agents")
 	cmd.Flags().BoolVar(&enabled, "enabled", false, "give it to agents again")
-	_ = cmd.MarkFlagRequired("url")
+	cmd.Flags().StringVar(&command, "command", "", "with --global, a program on your computer to run instead: a stdio MCP server")
+	cmd.Flags().StringArrayVar(&commandArgs, "arg", nil, "one argument of --command (repeat for more)")
+	cmd.Flags().StringArrayVar(&commandEnv, "env", nil, "the name of a variable to give --command, whose value is asked for (repeat for more)")
 	return cmd
+}
+
+// variableValue asks for a variable's value, or reads it from stdin's next line.
+func variableValue(stdin *bufio.Reader, name string) (string, error) {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		return readSecret(fmt.Sprintf("%s's value (not shown): ", name))
+	}
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("%s's value: a line on stdin for each --env: %w", name, err)
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// nextForCommand is what is left to do for a command just added or changed.
+func nextForCommand(name string) string {
+	return fmt.Sprintf("Approve it on your computer with: agentbox connector approve %s\n"+
+		"Then turn it on for a project with: agentbox connector override <project> %s on\n", name, name)
+}
+
+// newConnectorApproveCmd is the user letting their computer run a connector's
+// command. It runs on the computer itself (cmd/agentbox), and always asks: no
+// flag answers for the user.
+func newConnectorApproveCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "approve NAME",
+		Short: "Let your computer run a connector's command",
+		Long: `Shows the exact command a connector runs on your computer, and asks whether it
+may. Agents of the projects it is on in then control that program, with your
+account's access to your files. A changed command, argument or variable needs
+approving again.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !term.IsTerminal(int(os.Stdin.Fd())) {
+				return errors.New("approving asks you, in a terminal on your computer")
+			}
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			conn, err := c.Connector(cmd.Context(), "", args[0])
+			if err != nil {
+				return err
+			}
+			if conn.Command == nil {
+				return fmt.Errorf("%s is a remote server: there is no command to approve", conn.Name)
+			}
+			host := c
+			if _, err := os.Stat(a.paths.VMSocket()); err == nil && !hostos.InVM() {
+				host = api.NewClient(a.paths.VMSocket())
+			}
+			shown, err := host.HostConnector(cmd.Context(), conn.Command.ID)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "%s runs this on your computer, as you:\n\n  %s\n\n", shown.Name, shown.Line)
+			if shown.Path != shown.Command {
+				_, _ = fmt.Fprintf(out, "The program is %s\n", shown.Path)
+			}
+			if len(shown.Env) > 0 {
+				_, _ = fmt.Fprintf(out, "It is given the variables %s\n", strings.Join(shown.Env, ", "))
+			}
+			if shown.Approved {
+				_, _ = fmt.Fprintln(out, "You approved it already.")
+				return nil
+			}
+			_, _ = fmt.Fprint(out, "Agents of the projects it is on in will control this program. Let it run? [y/N] ")
+			var said string
+			_, _ = fmt.Fscanln(cmd.InOrStdin(), &said)
+			if said = strings.ToLower(said); said != "y" && said != "yes" {
+				return errors.New("not approved")
+			}
+			if _, err := host.ApproveHostConnector(cmd.Context(), conn.Command.ID, api.ApproveHostConnectorRequest{Fingerprint: shown.Fingerprint, Path: shown.Path}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(out, "Approved. Try it with: agentbox connector check %s\n", shown.Name)
+			return nil
+		},
+	}
+}
+
+// newConnectorCheckCmd starts a connector's command and says whether it works.
+func newConnectorCheckCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "check NAME",
+		Short: "Start a connector's command on your computer, and say whether it works",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			conn, err := c.CheckConnector(cmd.Context(), args[0])
+			switch {
+			case err != nil:
+				return err
+			case conn.Status == api.ConnectorApproval:
+				return fmt.Errorf("%s waits for your approval: agentbox connector approve %s", conn.Name, conn.Name)
+			case conn.Status != api.ConnectorConnected:
+				return errors.New(conn.Error)
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s works, with %d tools\n", conn.Name, conn.Command.Tools)
+			return nil
+		},
+	}
 }
 
 func newConnectorListCmd(a *app) *cobra.Command {
@@ -187,7 +336,7 @@ agent, with no argument, it lists that agent's.`,
 				w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 				_, _ = fmt.Fprintln(w, "NAME\tSTATUS\tURL")
 				for _, c := range mine {
-					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", c.Name, statusText(c.Status, c.Error), c.URL)
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", c.Name, tableLine(statusText(c.Status, c.Error)), selfWhere(c))
 				}
 				return w.Flush()
 			}
@@ -206,7 +355,7 @@ agent, with no argument, it lists that agent's.`,
 			w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 			_, _ = fmt.Fprintln(w, "NAME\tSCOPE\tAUTH\tSTATUS\tURL")
 			for _, conn := range found {
-				status := statusText(conn.Status, conn.Error)
+				status := tableLine(statusText(conn.Status, conn.Error))
 				switch {
 				case conn.Override != "":
 					status += " (" + conn.Override + " here)"
@@ -216,7 +365,7 @@ agent, with no argument, it lists that agent's.`,
 				if len(conn.Overrides) > 0 {
 					status += fmt.Sprintf(" (overridden in %d)", len(conn.Overrides))
 				}
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Scope, describeConnector(conn), status, conn.URL)
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Scope, describeConnector(conn), status, connectorWhere(conn))
 			}
 			return w.Flush()
 		},
@@ -232,7 +381,29 @@ func statusText(status, why string) string {
 	return status
 }
 
+// tableLine keeps a table's rows to a line each: a command's error quotes
+// what it printed.
+func tableLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// connectorWhere is where a connector's server is: its URL, or its command.
+func connectorWhere(c api.Connector) string {
+	if c.Command != nil {
+		return hostcmd.Spec{Command: c.Command.Command, Args: c.Command.Args}.Line()
+	}
+	return c.URL
+}
+
+func selfWhere(c api.SelfConnector) string {
+	if c.Local {
+		return "a program on the user's computer"
+	}
+	return c.URL
+}
+
 func describeConnector(c api.Connector) string {
+	if c.Command != nil {
+		return "a command on your computer"
+	}
 	switch c.Auth {
 	case api.ConnectorSecret:
 		scheme := ""

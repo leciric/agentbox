@@ -200,7 +200,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	// The project's connectors: listed for list_resources, and relayed to
 	// for the chat's own Claude Code, which is given them as MCP servers.
 	mux.HandleFunc("GET /v1/project/connectors", withProject(func(w http.ResponseWriter, r *http.Request) error {
-		return s.listConnectors(w, r, s.projectConnectorScope)
+		return s.listConnectorsFor(w, r, s.projectConnectorScope, true)
 	}))
 	mux.HandleFunc("GET /v1/self/connectors", withProject(s.leadConnectors))
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {

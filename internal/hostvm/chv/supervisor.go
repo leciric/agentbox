@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostcmd"
 	"agentbox/internal/hostos"
 	"agentbox/internal/lan"
 	"agentbox/internal/paths"
@@ -71,6 +72,9 @@ type supervisor struct {
 	boot api.VMBoot
 	// shedding says an agent is being stopped for the host (shedAgent).
 	shedding atomic.Bool
+	// commands runs the connectors' commands the user approved, on this
+	// computer (commands.go).
+	commands *hostcmd.Host
 	// runScript, when set, runs what ssh would in the VM: for tests.
 	runScript func(ctx context.Context, script string) (string, error)
 }
@@ -106,6 +110,7 @@ func Supervise(ctx context.Context, c Config, l Layout, p paths.Paths) error {
 		return err
 	}
 	s.mem.Requested = c.MemoryMin
+	s.commands = s.newCommandHost()
 	// Below the desktop, before it starts anything (priority_linux.go).
 	if failed := lowerPriority(); len(failed) > 0 {
 		s.logf("running the VM at the desktop's priority, as lowering it failed: %s", strings.Join(failed, "; "))
@@ -231,6 +236,10 @@ func (s *supervisor) run(ctx context.Context) error {
 		f.Open = func() bool { return s.getState() != api.VMPaused }
 		f.Run(loops)
 	}()
+	commandsDone := make(chan struct{})
+	go func() { defer close(commandsDone); s.commandLoop(loops) }()
+	// However the VM ends, what ran for it here has ended with it.
+	defer func() { stopLoops(); <-commandsDone }()
 	// Phones' port closes with the other forwards, before the VM stops.
 	defer func() { stopLoops(); <-lanDone }()
 	go s.memoryLoop(loops)

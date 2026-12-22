@@ -10,12 +10,16 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostcmd"
 )
 
 // handler is what the supervisor serves on paths.VMSocket: the VM's state,
 // and its controls (api.VMStatus).
 func (s *supervisor) handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.commands != nil && hostcmd.Supported() {
+		s.commands.Routes(mux)
+	}
 	mux.HandleFunc("GET /v1/vm", func(w http.ResponseWriter, r *http.Request) {
 		writeVMJSON(w, http.StatusOK, s.status(r.Context()))
 	})

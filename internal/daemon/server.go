@@ -36,6 +36,7 @@ import (
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/homehost"
+	"agentbox/internal/hostcmd"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
 	"agentbox/internal/imagecache"
@@ -323,6 +324,9 @@ type Server struct {
 	// connectors are the remote MCP servers agents use, signed in to here
 	// (connectors.go, internal/connectors).
 	connectors *connectors.Service
+	// commandHost runs connectors' commands where the daemon is on the
+	// user's computer itself (startCommandHost).
+	commandHost *hostcmd.Host
 	// pageLinks are the links to the HTML of the Hatch artifacts last
 	// previewed (artifacts.go).
 	pageLinks pageLinks
@@ -811,7 +815,7 @@ func New(cfg Config) (*Server, error) {
 	s.stallTell = func(ctx context.Context, a state.Agent, note string) { s.tellOwner(ctx, a, note, true) }
 	s.credentialTell = s.tellOwner
 	s.lostResumeDelay = 10 * time.Second
-	s.connectors = s.newConnectors()
+	s.connectors, s.commandHost = s.newConnectors(), s.newCommandHost()
 	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
@@ -1102,6 +1106,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		loops.Go(func() { s.watchPackageCache(ctx) })
 	}
 	loops.Go(func() { s.refreshConnectors(ctx) })
+	loops.Go(func() { s.startCommandHost(ctx) })
 	loops.Go(func() { s.dropMovedData(ctx, moved) })
 	loops.Go(func() { s.sendCrashes(ctx) })
 	loops.Go(func() { s.tellShareAddresses(ctx) })

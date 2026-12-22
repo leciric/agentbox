@@ -2527,7 +2527,41 @@ export interface Connector {
   connectedAt?: string;
   updatedAt: string;
   agents: string[];
+  command?: ConnectorCommand;
   removed?: boolean;
+}
+
+export interface ConnectorCommand {
+  id: string;
+  command: string;
+  args: string[];
+  env: string[];
+  state: string;
+  tools: number;
+  error?: string;
+}
+
+export interface SetConnectorCommand {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export interface HostConnector {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env: string[];
+  line: string;
+  path: string;
+  fingerprint: string;
+  approved: boolean;
+}
+
+export interface ApproveHostConnectorRequest {
+  fingerprint: string;
+  path: string;
 }
 
 export interface SetConnectorRequest {
@@ -2537,6 +2571,7 @@ export interface SetConnectorRequest {
   header?: string;
   scheme?: string;
   secretValue?: string;
+  command?: SetConnectorCommand;
   enabled?: boolean;
 }
 
@@ -2554,6 +2589,7 @@ export interface ConnectResult {
 export interface SelfConnector {
   name: string;
   url: string;
+  local?: boolean;
   status: string;
   error?: string;
 }
@@ -2590,6 +2626,11 @@ export interface ConnectorCandidate {
   url?: string;
   transport: string;
   command?: string;
+  args?: string[];
+  line?: string;
+  variables?: string[];
+  needs?: string[];
+  key?: string;
   sources: ConnectorSource[];
   header?: string;
   scheme?: string;
@@ -2614,6 +2655,8 @@ export interface ImportConnectorsRequest {
 
 export interface ImportConnector {
   url: string;
+  key?: string;
+  values?: Record<string, string>;
   name?: string;
   value?: string;
 }
@@ -2625,6 +2668,7 @@ export interface ImportConnectorsResult {
 
 export interface ImportConnectorFailure {
   url: string;
+  key?: string;
   name?: string;
   error: string;
 }
@@ -5924,6 +5968,7 @@ export const ReclaimAgentless = "agentless";
 export const ReclaimSnapshot = "snapshot";
 export const ReclaimBuildOutput = "build-output";
 export const ServerFeaturePackageCache = "package-cache";
+export const ServerFeatureHostCommands = "host-commands";
 export const ServerFeatureVMShare = "vm-share";
 export const ServerFeatureAddFolder = "add-folder";
 export const ServerFeatureCloneFolder = "clone-folder";
@@ -6022,6 +6067,12 @@ export const TransportHTTP = "http";
 export const TransportSSE = "sse";
 export const TransportStdio = "stdio";
 export const ConnectorProblemStdio = "stdio";
+export const ConnectorProblemCommand = "command";
+export const ConnectorApproval = "approval";
+export const CommandStopped = "stopped";
+export const CommandStarting = "starting";
+export const CommandRunning = "running";
+export const HostConnectorsPath = "/v1/host/connectors";
 export const ConnectorProblemSSE = "sse";
 export const ConnectorProblemURL = "url";
 export const ConnectorProblemVariable = "variable";

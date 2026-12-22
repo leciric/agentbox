@@ -4543,6 +4543,7 @@ const (
 	ServerFeaturePastAgentRestore = "past-agent-restore"
 	ServerFeatureDiskTrim         = "disk-trim"
 	ServerFeaturePackageCache     = "package-cache"
+	ServerFeatureHostCommands     = "host-commands"
 	ServerFeatureVMShare          = "vm-share"
 	ServerFeatureAddFolder        = "add-folder"
 	ServerFeatureCloneFolder      = "clone-folder"

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
+	"agentbox/internal/hostcmd"
+	"agentbox/internal/hostos"
 	"agentbox/internal/state"
 )
 
@@ -21,13 +24,133 @@ import (
 // newConnectors is the daemon's one connectors service. Every change is
 // published, and one to what an agent is given rewrites its MCP servers.
 func (s *Server) newConnectors() *connectors.Service {
-	return &connectors.Service{
+	service := &connectors.Service{
 		State:    s.store,
 		Secrets:  s.secrets(),
 		OAuth:    connectors.OAuth{ClientName: "AgentBox", Loopback: s.cfg.ConnectorsLoopback},
 		OnChange: s.connectorChanged,
 		Callback: s.connectorCallback,
+
+		CommandsRefused: s.commandsRefused,
+		NoHost:          noCommandHost,
+		Logf:            s.logf,
 	}
+	service.Commands = &hostcmd.Link{Lookup: service.SpecOf, OnChange: s.commandHostChanged}
+	return service
+}
+
+// commandsRefused says why this daemon can't have connectors that run a
+// command on the user's computer: a server has no such computer, and only a
+// Linux one runs them yet.
+func (s *Server) commandsRefused() error {
+	switch on := hostos.OS(); {
+	case s.onServer():
+		return s.notOnServer(api.ServerFeatureHostCommands, "A connector that runs a command on your computer", "")
+	case on == hostos.Windows, on == "darwin", !hostos.InVM() && !hostcmd.Supported():
+		return errors.New("a connector that runs a command on your computer needs AgentBox on Linux for now: it isn't there yet on a Mac or Windows")
+	}
+	return nil
+}
+
+// noCommandHost is what to do about a computer that isn't attached.
+func noCommandHost() string {
+	if hostos.InVM() {
+		return "the AgentBox that runs the VM is from before it could run commands on your computer: restart the VM (agentbox vm stop, then agentbox vm start)"
+	}
+	return "AgentBox is still starting: try again in a moment"
+}
+
+// commandHostChanged publishes every command's connector when the computer
+// attaches or goes, or the user approves one there.
+func (s *Server) commandHostChanged() {
+	wide, err := s.store.Connectors(context.Background(), "", "")
+	if err != nil {
+		return
+	}
+	for _, c := range wide {
+		if c.Command != nil {
+			s.connectorChanged(c, false)
+		}
+	}
+}
+
+func (s *Server) newCommandHost() *hostcmd.Host {
+	home, _ := os.UserHomeDir()
+	return &hostcmd.Host{Approvals: s.cfg.Paths.ConnectorApprovals(), Home: home, Logf: s.logf}
+}
+
+// startCommandHost runs connectors' commands from here, where the daemon runs
+// on the user's computer itself. In a VM, whatever runs the VM does, over the
+// same routes (internal/hostcmd).
+func (s *Server) startCommandHost(ctx context.Context) {
+	if hostos.InVM() || s.commandsRefused() != nil {
+		return
+	}
+	s.commandHost.Serve(ctx, func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", s.cfg.Paths.Socket())
+	})
+}
+
+// hostConnectorRoutes are the user's computer's side: where it attaches, and
+// where the user approves what it runs, which in a VM is on the computer's
+// own socket instead (hostcmd.Host.Routes).
+func (s *Server) hostConnectorRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+	h("GET "+hostcmd.LinkPath, func(w http.ResponseWriter, r *http.Request) error {
+		if err := s.commandsRefused(); err != nil {
+			return err
+		}
+		return s.connectors.Commands.ServeLink(w, r)
+	})
+	h("GET "+hostcmd.LinkPath+"/{run}", func(w http.ResponseWriter, r *http.Request) error {
+		return s.connectors.Commands.ServeRun(w, r, r.PathValue("run"))
+	})
+	onHost := func(fn func(context.Context, *http.Request) (api.HostConnector, error)) func(http.ResponseWriter, *http.Request) error {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			if err := s.commandsRefused(); err != nil {
+				return err
+			}
+			if hostos.InVM() {
+				return errors.New("this is approved on your computer, not in AgentBox's VM: in the app there, or with agentbox connector approve in a terminal there")
+			}
+			c, err := fn(r.Context(), r)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusOK, c)
+		}
+	}
+	h("GET "+api.HostConnectorsPath+"/{id}", onHost(func(ctx context.Context, r *http.Request) (api.HostConnector, error) {
+		return s.commandHost.Show(ctx, r.PathValue("id"))
+	}))
+	h("POST "+api.HostConnectorsPath+"/{id}/approve", onHost(func(ctx context.Context, r *http.Request) (api.HostConnector, error) {
+		var req api.ApproveHostConnectorRequest
+		if err := readJSON(r, &req); err != nil {
+			return api.HostConnector{}, err
+		}
+		return s.commandHost.Approve(ctx, r.PathValue("id"), req)
+	}))
+}
+
+// checkConnector starts a command's connector, so the user sees whether it
+// works, and why not. That it doesn't is in the answer, not an error.
+func (s *Server) checkConnector(w http.ResponseWriter, r *http.Request) error {
+	c, err := s.store.Connector(r.Context(), "", "", r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	if c.Command == nil {
+		return fmt.Errorf("%s is a remote server, and runs no command", c.Name)
+	}
+	failed := s.connectors.CheckCommand(r.Context(), c)
+	info, err := s.connectorInfo(r.Context(), c)
+	if err != nil {
+		return err
+	}
+	if failed != nil && info.Status == api.ConnectorConnected {
+		info.Status, info.Error = api.ConnectorError, failed.Error()
+	}
+	return writeJSON(w, http.StatusOK, info)
 }
 
 // connectorCallback is where a connector's sign-in sends the browser back
@@ -70,6 +193,8 @@ func (s *Server) connectorRoutes(h func(string, func(http.ResponseWriter, *http.
 	}
 	h("PUT /v1/projects/{project}/connectors/{name}/override", s.setConnectorOverride)
 	h("GET /v1/projects/{project}/connectors/{name}/tools", s.connectorTools)
+	h("POST /v1/connectors/{name}/check", s.checkConnector)
+	s.hostConnectorRoutes(h)
 	h("POST /v1/connectors/scan", s.scanConnectors)
 	h("POST /v1/connectors/import", s.importConnectors)
 }
@@ -98,6 +223,12 @@ func (s *Server) agentConnectorScope(r *http.Request) (string, string, error) {
 // AgentBox-wide ones it doesn't replace, as it has them; an agent's is
 // everything it is given: its project's that reach it, then its own.
 func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request, of func(*http.Request) (string, string, error)) error {
+	return s.listConnectorsFor(w, r, of, false)
+}
+
+// listConnectorsFor is listConnectors, for a project's chat without what a
+// connector runs: an argument can hold a token.
+func (s *Server) listConnectorsFor(w http.ResponseWriter, r *http.Request, of func(*http.Request) (string, string, error), chat bool) error {
 	project, agent, err := of(r)
 	if err != nil {
 		return err
@@ -119,6 +250,9 @@ func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request, of func(
 		info, err := s.connectorInfoIn(r.Context(), c, project)
 		if err != nil {
 			return err
+		}
+		if chat && info.Command != nil {
+			info.Command.Command, info.Command.Args = "", []string{}
 		}
 		out = append(out, info)
 	}
@@ -193,6 +327,9 @@ func (s *Server) overrideConnector(ctx context.Context, project, name string, on
 	if err != nil {
 		return err
 	}
+	if c.Command != nil {
+		s.connectors.CommandScopeChanged(ctx, name)
+	}
 	if info, err := s.connectorInfoIn(ctx, c, project); err == nil {
 		s.events.publish(api.EventConnector, info)
 	}
@@ -228,7 +365,12 @@ func (s *Server) setConnector(w http.ResponseWriter, r *http.Request, of func(*h
 	if err != nil {
 		return err
 	}
-	s.logf("connector %s set for %s (%s)", c.Name, scopeRef(project, agent), connectors.Redact(c.URL))
+	// Not the command: an argument can hold a token.
+	where := "a command on the user's computer"
+	if c.Command == nil {
+		where = connectors.Redact(c.URL)
+	}
+	s.logf("connector %s set for %s (%s)", c.Name, scopeRef(project, agent), where)
 	info, err := s.connectorInfo(r.Context(), c)
 	if err != nil {
 		return err
@@ -324,13 +466,13 @@ func (s *Server) connectorInfoIn(ctx context.Context, c state.Connector, project
 		refs = []string{c.Project + "/" + c.Agent}
 	case !c.Wide():
 		var err error
-		if refs, err = s.connectorReach(ctx, c.Project, c.Name); err != nil {
+		if refs, err = s.connectorReach(ctx, c.Project, c.Name, false); err != nil {
 			return api.Connector{}, err
 		}
 	case project != "":
 		if c.Enabled {
 			var err error
-			if refs, err = s.connectorReach(ctx, project, c.Name); err != nil {
+			if refs, err = s.connectorReach(ctx, project, c.Name, c.Command != nil); err != nil {
 				return api.Connector{}, err
 			}
 		}
@@ -348,7 +490,7 @@ func (s *Server) connectorInfoIn(ctx context.Context, c state.Connector, project
 			} else if !errors.Is(err, state.ErrNotFound) {
 				return api.Connector{}, err
 			}
-			in, err := s.connectorReach(ctx, p.Name, c.Name)
+			in, err := s.connectorReach(ctx, p.Name, c.Name, c.Command != nil)
 			if err != nil {
 				return api.Connector{}, err
 			}
@@ -367,15 +509,16 @@ func (s *Server) connectorInfoIn(ctx context.Context, c state.Connector, project
 
 // connectorReach is the agents of a project a connector of the project's, or
 // an AgentBox-wide one, reaches: those whose limit lets it through, with no
-// connector of their own by that name.
-func (s *Server) connectorReach(ctx context.Context, project, name string) ([]string, error) {
+// connector of their own by that name. One that runs a command reaches none
+// on a pool.
+func (s *Server) connectorReach(ctx context.Context, project, name string, command bool) ([]string, error) {
 	agents, err := s.store.Agents(ctx, project)
 	if err != nil {
 		return nil, err
 	}
 	var refs []string
 	for _, a := range agents {
-		if a.IsLead() || !a.GetsConnector(name) {
+		if a.IsLead() || !a.GetsConnector(name) || command && a.Placement != "" {
 			continue
 		}
 		if _, err := s.store.Connector(ctx, a.Project, a.Name, name); err == nil {
@@ -510,7 +653,7 @@ func (s *Server) selfConnectors(instance string) func(http.ResponseWriter, *http
 				continue
 			}
 			status, why := s.connectors.Status(r.Context(), c, a.Name)
-			out = append(out, api.SelfConnector{Name: c.Name, URL: c.URL, Status: status, Error: why})
+			out = append(out, api.SelfConnector{Name: c.Name, URL: c.URL, Local: c.Command != nil, Status: status, Error: why})
 		}
 		return writeJSON(w, http.StatusOK, out)
 	}
@@ -534,7 +677,7 @@ func (s *Server) selfConnectorMCP(instance string) http.HandlerFunc {
 		}
 		for _, c := range found {
 			if c.Name == name {
-				s.connectors.Proxy(w, r, c, a.Name)
+				s.connectors.Proxy(w, r, c, a.Project, a.Name)
 				return
 			}
 		}
@@ -556,7 +699,7 @@ func (s *Server) leadConnectors(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		status, why := s.connectors.Status(r.Context(), c, "")
-		out = append(out, api.SelfConnector{Name: c.Name, URL: c.URL, Status: status, Error: why})
+		out = append(out, api.SelfConnector{Name: c.Name, URL: c.URL, Local: c.Command != nil, Status: status, Error: why})
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
@@ -577,7 +720,7 @@ func (s *Server) leadConnectorMCP(project string) http.HandlerFunc {
 			connectors.RelayError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.connectors.Proxy(w, r, c, "")
+		s.connectors.Proxy(w, r, c, project, "")
 	}
 }
 

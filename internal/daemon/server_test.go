@@ -24,6 +24,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/connectors/connectorstest"
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
@@ -125,6 +126,7 @@ type testConfig struct {
 // TestMain sets what every test's daemon needs the same way, once, before any
 // test runs, so no test has to set the environment while another runs.
 func TestMain(m *testing.M) {
+	connectorstest.MaybeStdio()
 	firewall = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("no firewall in tests")
 	}
