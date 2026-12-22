@@ -5,12 +5,16 @@
 // give, a question, an error, work left in the background, an unread
 // answer — with the connection to drop and get back.
 //
-//   ?phone=list             the chat list (the default)
+//   ?phone=list             Home, every project (the default)
 //   ?phone=chat             agent-12's chat, its turn running live; its ⋯
 //                           pauses, stops, retires it and sets its goal
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
-//   ?phone=pulls            the project's open pull requests, to merge one
+//   ?phone=agents           the project's Agents tab, its agents by state
+//   ?phone=changes          agent-12's Changes tab: its files, each one's diff a tap away
+//   ?phone=pr               agent-12's PR tab: #482, to merge, and its files
+//   ?phone=notifications    the questions agents asked, behind Home's bell
+//   ?phone=pulls            the project's PRs tab: its open pull requests, to merge one
 //   ?phone=usage            usage: the VM's memory and CPU, the accounts' limits and tokens
 //   ?phone=diff             #482's files, its first file's diff open: a line too
 //                           wide for the phone scrolls inside the diff
@@ -210,8 +214,27 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
       agentOf('agent-17', PROJECT, { title: 'Markdown previews in the sidebar', outcome: 'done', chat: 'ready' }),
     );
   }
-  const lead = (project: string, chat: string): T.ProjectChat => ({ project, ref: `${project}/lead`, started: true, chat, baseRef: 'main' });
-  const leads: Record<string, T.ProjectChat> = { [PROJECT]: lead(PROJECT, 'running'), [OTHER]: lead(OTHER, 'ready'), _home: lead('_home', 'ready') };
+  const lead = (project: string, chat: string, last?: T.ChatLine): T.ProjectChat => ({ project, ref: `${project}/lead`, started: true, chat, baseRef: 'main', last });
+  const leads: Record<string, T.ProjectChat> = {
+    [PROJECT]: lead(PROJECT, 'running', { kind: 'user', text: 'Check what agent-12 is doing and merge it once CI passes.', at: at(41_000) }),
+    [OTHER]: lead(OTHER, 'ready', { kind: 'assistant', text: 'Two things: the flaky upload test (agent-07 stopped on it) and the calendar’s dark mode.', at: at(3_000_000) }),
+    'notes-app': lead('notes-app', 'ready', { kind: 'assistant', text: 'Search now finds words inside code blocks. It’s in #88, merged.', at: at(9_000_000) }),
+    blog: lead('blog', 'ready', { kind: 'user', text: 'Thanks, publish it on Monday.', at: at(90_000_000) }),
+    _home: lead('_home', 'ready', { kind: 'assistant', text: 'AgentBox: agent-31 is asking about the login redirect. Reminders app: the flaky upload test failed.', at: at(120_000) }),
+  };
+  // What each agent's branch has (the fleet), the questions waiting, the
+  // notifications they made and what is ready to review.
+  const fleet: Record<string, Partial<T.FleetAgent>> = {
+    'agent-12': { pr: pulls(PROJECT).pullRequests[0], changes: { files: 5, insertions: 412, deletions: 38 } as T.FleetAgent['changes'] },
+    'agent-09': { pr: pulls(PROJECT).pullRequests[1], changes: { files: 2, insertions: 23, deletions: 4 } as T.FleetAgent['changes'] },
+    'agent-04': { changes: { files: 3, insertions: 168, deletions: 84 } as T.FleetAgent['changes'] },
+  };
+  const questions = [{ id: 'q31', ref: `${PROJECT}/agent-31`, project: PROJECT, agent: 'agent-31', question: 'Should the redirect keep the query string? Keeping it is safer for deep links.', status: 'escalated', createdAt: at(400_000) }] as unknown as T.Question[];
+  const notifications: T.Notification[] = [
+    { id: 'n3', kind: 'question', project: PROJECT, agent: 'agent-31', ref: `${PROJECT}/agent-31`, title: 'Fix the login redirect', text: 'Should the redirect keep the query string? Keeping it is safer for deep links.', at: at(400_000) },
+    { id: 'n2', kind: 'question', project: OTHER, agent: 'agent-07', ref: `${OTHER}/agent-07`, title: 'Flaky upload test', text: 'The upload server closes the socket after 30 s. May I raise its timeout?', at: at(5_000_000) },
+    { id: 'n1', kind: 'question', project: 'notes-app', agent: 'agent-03', ref: 'notes-app/agent-03', title: 'Search in code blocks', text: 'Index the code blocks’ language too?', at: at(100_000_000), seen: true },
+  ];
 
   // The chats, as the daemon holds them.
   const rich = richChat();
@@ -351,6 +374,26 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
       if (!req.dryRun) a.state = 'stopped';
       return answer({ how: 'stop', dryRun: req.dryRun, retired: [{ ...who, unpushed: a.name === 'agent-12' }], skipped: [] } satisfies T.RetireResult);
     }
+    const query = new URLSearchParams(path.split('?')[1]);
+    if (method === 'GET' && route === '/v1/notifications') {
+      const items = notifications.filter((n) => !query.get('unseen') || !n.seen);
+      return answer({ items, total: items.length } satisfies T.NotificationPage);
+    }
+    const fleetOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)\/fleet$/.exec(route) : null;
+    if (fleetOf && !reviewing) return answer({ project: decodeURIComponent(fleetOf[1]), agents: agents.filter((a) => a.project === decodeURIComponent(fleetOf[1])).map((a) => ({ ...a, ...fleet[a.name] })) });
+    if (method === 'GET' && route === `/v1/projects/${PROJECT}/questions`) return answer(questions);
+    // agent-04 finished and waits for review.
+    if (!reviewing && method === 'GET' && (route === '/v1/review' || route === `/v1/projects/${PROJECT}/review`)) {
+      const a = agents.find((x) => x.name === 'agent-04')!;
+      const items = query.get('reviewed') ? [] : [{ ref: a.ref, project: a.project, agent: a.name, title: a.title, branch: a.branch, outcome: 'done', finishedAt: at(90_000), media: [] } as unknown as T.ReviewItem];
+      return answer({ items, total: items.length });
+    }
+    // An agent's changes (web/PhoneChanges.tsx): its files, then one's patch.
+    if (!reviewing && method === 'GET' && /^\/v1\/agents\/[^/]+\/[^/]+\/diff$/.test(route)) {
+      const file = query.get('path');
+      const text = file === null ? (pullFiles.files ?? []).map((f) => `${f.hasDiff ? `${f.additions}\t${f.deletions}` : '-\t-'}\t${f.path}\n`).join('') : `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n${patches[file] ?? ''}`;
+      return { status: 200, body: text, contentType: 'text/plain' };
+    }
     const ref = chatRef(route);
     if (method === 'GET' && ref && threads.has(ref)) return answer(threads.get(ref));
     if (method === 'POST' && route.endsWith('/chat/start')) return answer(session());
@@ -452,6 +495,9 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   else if (mode === 'agent09') location.hash = `#/a/${PROJECT}/agent-09`;
   else if (mode === 'lead' || mode === 'evidence') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'review') location.hash = `#/a/${PROJECT}/agent-15`;
+  else if (mode === 'agents') location.hash = `#/p/${PROJECT}/agents`;
+  else if (mode === 'changes' || mode === 'pr') location.hash = `#/a/${PROJECT}/agent-12/${mode}`;
+  else if (mode === 'notifications') location.hash = '#/n';
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
   else if (mode === 'usage') location.hash = '#/u';
   else if (mode === 'diff') {

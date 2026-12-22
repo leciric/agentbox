@@ -1470,8 +1470,9 @@ html[data-blurred] .ab-monitor * {
   opacity: 1;
 }
 /* A dialog is a sheet from the bottom, under the thumb, with buttons across
-   it; the full-window ones (fullWhenNarrow) and the switcher are left be. */
-:root[data-phone] [role="dialog"]:not([data-phone-switcher], .max-lg\:h-full) {
+   it; the full-window ones (fullWhenNarrow) and the phone's own sheets
+   (web/PhoneSheet.tsx) are left be. */
+:root[data-phone] [role="dialog"]:not([data-phone-sheet], .max-lg\:h-full) {
   top: auto;
   bottom: 0;
   left: 0;
@@ -1486,12 +1487,12 @@ html[data-blurred] .ab-monitor * {
   padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
   animation: var(--animate-sheet-up);
 }
-:root[data-phone] [role="dialog"]:not([data-phone-switcher], .max-lg\:h-full) .justify-end > button {
+:root[data-phone] [role="dialog"]:not([data-phone-sheet], .max-lg\:h-full) .justify-end > button {
   flex: 1;
   min-height: 3rem;
   font-size: 15px;
 }
-:root[data-phone] [role="dialog"]:not([data-phone-switcher]) > button:last-child {
+:root[data-phone] [role="dialog"]:not([data-phone-sheet]) > button:last-child {
   top: 0.5rem;
   right: 0.5rem;
   display: flex;

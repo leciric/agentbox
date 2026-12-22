@@ -1415,7 +1415,7 @@
   },
   {
     "id": "phone-list-360-dark",
-    "description": "The phone's chat list at 360px: live status lines, a running command, unread and urgent rows — dark",
+    "description": "The phone's Home at 360px: the projects in the sidebar's lists, what each asks or last said, and its counts — dark",
     "query": "phone=list&theme=dark",
     "width": 360,
     "height": 780
@@ -1426,6 +1426,41 @@
     "query": "phone=list&theme=dark",
     "width": 430,
     "height": 900
+  },
+  {
+    "id": "phone-agents-390-dark",
+    "description": "A project's Agents tab on a phone: by state, each with its question or what it does, its pull request and ⋯ — dark",
+    "query": "phone=agents&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-agents-360-light",
+    "description": "The same at 360px — light",
+    "query": "phone=agents&still=1&theme=light",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-changes-390-dark",
+    "description": "An agent's Changes tab on a phone: its files with their counts — dark",
+    "query": "phone=changes&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-pr-360-dark",
+    "description": "An agent's PR tab at 360px: the pull request, Merge and its files — dark",
+    "query": "phone=pr&still=1&theme=dark",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-notifications-390-dark",
+    "description": "The phone's notifications: new ones marked, an older one seen — dark",
+    "query": "phone=notifications&theme=dark",
+    "width": 390,
+    "height": 844
   },
   {
     "id": "phone-pulls-375-light",
@@ -1450,7 +1485,7 @@
   },
   {
     "id": "phone-list-360-light",
-    "description": "The phone's chat list at 360px: live status lines, a running command, unread and urgent rows — light",
+    "description": "The phone's Home at 360px: the projects in the sidebar's lists, what each asks or last said, and its counts — light",
     "query": "phone=list&theme=light",
     "width": 360,
     "height": 780
