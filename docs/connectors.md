@@ -7,6 +7,9 @@ streamable HTTP transport — that a project's agents, and its chat, get as tool
 in your own browser; AgentBox keeps the sign-in and adds it to every request an agent makes to the
 server. **No token is ever written into an agent's machine**, and an agent never sees one.
 
+On Linux, a connector can also be [a program on your computer](#a-program-on-your-computer), like
+Roblox Studio's MCP server.
+
 ## Adding one
 
 In the app, open a project's **Settings** tab, then **Connectors**, and pick Notion, Linear, Sentry
@@ -47,6 +50,49 @@ When the chat creates an agent it can give it only some of the project's connect
   token in `X-Figma-Token`.
 - **Nothing**, for a public server.
 
+## A program on your computer
+
+Some MCP servers are programs that have to run where your other programs do: Roblox Studio's, or
+one that drives an app you have open. AgentBox can run such a server (a *stdio* one) on your
+computer, outside its VM, and give it to agents as a connector.
+
+**This gives agents control of a program that runs as you**, with your files and your session.
+Add only programs you trust, and turn them on only in the projects that need them.
+
+1. In **Settings → Connectors** (AgentBox's, or a project's) pick **Program on your computer**, and
+   give its path, its arguments and any environment variables. Values are stored encrypted. Or
+   **Import from your AI tools** lists the ones Claude Code, Codex, Cursor and the others have, with
+   the exact command each runs.
+2. **Approve it on your computer.** AgentBox shows exactly what would run and runs nothing before
+   you approve it. After any change to the command, its arguments or its variables, you approve it
+   again. A phone or a browser can't approve one: it takes the app, or a terminal, on the computer.
+3. **Turn it on in a project**, in the project's Settings → Connectors. It is off everywhere until
+   you do, and there is no switch for every project at once.
+
+```bash
+agentbox connector add --global roblox --command ~/.local/bin/roblox-studio-mcp
+agentbox connector approve roblox          # in a terminal on your computer: shows it, and asks
+agentbox connector check roblox            # starts it, and says whether it works
+agentbox connector override pawly roblox on
+agentbox connector add --global files --command npx --arg -y --arg some-mcp-server --env API_KEY
+```
+
+No agent and no project chat has a tool to add, change, approve or turn on one of these.
+
+**When it runs.** It starts when an agent first uses it and stops a few minutes after the last chat
+that has it closes, or after half an hour with nothing asked of it. All the agents share one running
+copy. Each gets only its own answers, but anything the program itself remembers, such as a
+selection made with one of its tools, is shared.
+
+**When it doesn't work**, because Roblox Studio is closed, say, the agent is told why, with the last
+lines the program printed, and Settings → Connectors shows the same. Fix the cause and the agent's
+next call starts it again; its chat doesn't need restarting. **Try it** in Settings starts it at
+once. A program that keeps stopping is left alone for up to a minute between attempts.
+
+**Where it works.** On a Linux computer. A Mac, Windows and an AgentBox server refuse to add one, and
+agents that run on a pool aren't given it. After updating from a version without this, restart the
+VM once (`agentbox vm stop`, then `agentbox vm start`).
+
 ## When an agent asks for one
 
 An agent that needs a service it has no tools for can ask you for it. The request shows as a card in
@@ -66,5 +112,8 @@ works reaches its tools with its next session. Until then the agent can use it f
 - A server that refuses to let AgentBox register, but would take a client ID registered by hand,
   has no way to be given one.
 - Figma's remote server wasn't checked with a real personal access token.
+- A program on your computer runs in your home folder, with your session's basic variables and the
+  ones you give it: not with everything your shell's profile sets. Give a program that isn't found
+  its full path.
 - If something else on your machine already listens on port 7777, the browser sign-in can't come
   back to AgentBox: use a token connector, or free the port.

@@ -57,6 +57,7 @@ import { setLanguage, t } from '../shared/i18n/index.ts';
 
 import type { HubAccount } from '../preload';
 import './vmpower';
+import './hostconnectors';
 import { keepAwake } from './keepawake';
 import { watchHostPower } from './hostpower';
 import { AppTray } from './tray';

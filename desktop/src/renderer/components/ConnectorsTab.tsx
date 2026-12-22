@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ExternalLink, Globe, LoaderCircle, Lock, Plug, Plus, Unplug, X } from 'lucide-react';
+import { Download, ExternalLink, Globe, LoaderCircle, Lock, Pencil, Play, Plug, Plus, ShieldCheck, Terminal, Unplug, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -25,6 +25,7 @@ import {
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ApproveCommandDialog, ChangeCommandDialog, CommandError, CommandForm } from './ConnectorCommand';
 import { ConnectorImportDialog } from './ConnectorImportDialog';
 import { ConnectorRequestCards } from './ConnectorRequestCard';
 import { Badge } from './ui/badge';
@@ -57,6 +58,11 @@ export function ConnectorsTab({ target, embedded }: { target: string; embedded?:
   const [removing, setRemoving] = useState<T.Connector | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['connectors'] });
   const connect = useConnect(target);
+  // Commands waiting for the user's approval, one after another: one just
+  // added, or several an import added.
+  const [approving, setApproving] = useState<T.Connector[]>([]);
+  const [changing, setChanging] = useState<T.Connector | null>(null);
+  const approve = (list: T.Connector[]) => setApproving((waiting) => [...waiting, ...list]);
 
   const scope = wide ? A.ConnectorWide : forAgent ? 'agent' : 'project';
   const mine = connectors.data?.filter((c) => c.scope === scope) ?? [];
@@ -69,7 +75,7 @@ export function ConnectorsTab({ target, embedded }: { target: string; embedded?:
       <div className={cn('mx-auto grid gap-4', !embedded && 'max-w-4xl')}>
         {!wide && <ConnectorRequestCards project={project} agent={agent} />}
 
-        <Catalog target={target} scope={scope} have={connectors.data ?? []} onAdded={refresh} connect={connect.start} />
+        <Catalog target={target} scope={scope} have={connectors.data ?? []} onAdded={refresh} connect={connect.start} onCommands={approve} />
 
         {fromAgentBox.length > 0 && (
           <Card
@@ -79,7 +85,12 @@ export function ConnectorsTab({ target, embedded }: { target: string; embedded?:
           >
             <ul className="grid gap-2" aria-label={t('project.connectors.agentBoxAria')}>
               {fromAgentBox.map((c) => (
-                <ConnectorRow key={c.name} connector={c} control={<OverrideControl project={target} connector={c} />} />
+                <ConnectorRow
+                  key={c.name}
+                  connector={c}
+                  control={c.command ? <CommandSwitch project={target} connector={c} /> : <OverrideControl project={target} connector={c} />}
+                  onApprove={() => approve([c])}
+                />
               ))}
             </ul>
           </Card>
@@ -134,18 +145,34 @@ export function ConnectorsTab({ target, embedded }: { target: string; embedded?:
                 onConnect={() => connect.start(c.name)}
                 onReopen={connect.reopen(c.name)}
                 onRemove={() => setRemoving(c)}
+                onApprove={() => approve([c])}
+                onChange={() => setChanging(c)}
               />
             ))}
           </ul>
         </Card>
       </div>
 
+      {approving.length > 0 && <ApproveCommandDialog key={approving[0].command!.id} connector={approving[0]} onClose={() => setApproving((waiting) => waiting.slice(1))} />}
+      {changing && (
+        <ChangeCommandDialog
+          connector={changing}
+          onClose={() => setChanging(null)}
+          onChanged={(c) => {
+            setChanging(null);
+            void refresh();
+            if (c.status === A.ConnectorApproval) approve([c]);
+          }}
+        />
+      )}
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
         title={t('project.connectors.removeTitle', { name: removing?.name ?? '' })}
         description={
-          removing?.scope === A.ConnectorWide
+          removing?.command
+            ? t('project.connectors.command.removeDescription')
+            : removing?.scope === A.ConnectorWide
             ? t('project.connectors.removeDescriptionWide')
             : removing?.scope === 'project'
               ? t('project.connectors.removeDescriptionProject', { project: projectLabel(removing.project ?? '', projects.data) })
@@ -217,15 +244,17 @@ function Catalog({
   have,
   onAdded,
   connect,
+  onCommands,
 }: {
   target: string;
   scope: string;
   have: T.Connector[];
   onAdded: () => Promise<unknown>;
   connect: (name: string) => Promise<void>;
+  onCommands: (added: T.Connector[]) => void;
 }) {
   const t = useT();
-  const [picked, setPicked] = useState<ConnectorPreset | 'custom' | null>(null);
+  const [picked, setPicked] = useState<ConnectorPreset | 'custom' | 'command' | null>(null);
   const [importing, setImporting] = useState(false);
   // An AgentBox-wide one doesn't take a project's tile: the project can add
   // its own, which replaces it there.
@@ -268,10 +297,10 @@ function Catalog({
               id={p.label}
               label={p.label}
               detail={existing ? t('project.connectors.addedAs', { name: existing.name }) : p.blurb}
-              selected={picked !== 'custom' && picked?.id === p.id}
+              selected={typeof picked === 'object' && picked?.id === p.id}
               disabled={!!existing}
               mark={<PresetMark preset={p} />}
-              onClick={() => setPicked(picked !== 'custom' && picked?.id === p.id ? null : p)}
+              onClick={() => setPicked(typeof picked === 'object' && picked?.id === p.id ? null : p)}
             />
           );
         })}
@@ -283,8 +312,30 @@ function Catalog({
           mark={<Globe className="size-4" />}
           onClick={() => setPicked(picked === 'custom' ? null : 'custom')}
         />
+        {/* A program on this computer is added AgentBox-wide wherever it is
+            added from, and an agent alone can't have one. */}
+        {scope !== 'agent' && (
+          <Tile
+            id="Command"
+            label={t('project.connectors.command.tile')}
+            detail={t('project.connectors.command.tileDetail')}
+            selected={picked === 'command'}
+            mark={<Terminal className="size-4" />}
+            onClick={() => setPicked(picked === 'command' ? null : 'command')}
+          />
+        )}
       </div>
-      {picked && (
+      {picked === 'command' && (
+        <CommandForm
+          taken={have.filter(isWide).map((c) => c.name)}
+          onDone={async (connector) => {
+            setPicked(null);
+            await onAdded();
+            onCommands([connector]);
+          }}
+        />
+      )}
+      {picked && picked !== 'command' && (
         <ConnectorForm
           key={picked === 'custom' ? 'custom' : picked.id}
           target={target}
@@ -298,7 +349,7 @@ function Catalog({
           }}
         />
       )}
-      {importing && <ConnectorImportDialog project={scope === 'project' ? target : undefined} onClose={() => setImporting(false)} />}
+      {importing && <ConnectorImportDialog project={scope === 'project' ? target : undefined} onClose={() => setImporting(false)} onCommands={onCommands} />}
     </Card>
   );
 }
@@ -567,6 +618,8 @@ function ConnectorRow({
   onConnect,
   onReopen,
   onRemove,
+  onApprove,
+  onChange,
 }: {
   connector: T.Connector;
   target?: string;
@@ -575,6 +628,8 @@ function ConnectorRow({
   onConnect?: () => void;
   onReopen?: () => void;
   onRemove?: () => void;
+  onApprove?: () => void;
+  onChange?: () => void;
 }) {
   const t = useT();
   const queryClient = useQueryClient();
@@ -589,6 +644,14 @@ function ConnectorRow({
   });
   const oauth = c.auth === A.ConnectorOAuth;
   const waiting = c.status === A.ConnectorConnecting;
+  const command = c.command ? [c.command.command, ...c.command.args].join(' ') : undefined;
+  const check = useMutation({
+    mutationFn: () => api.checkConnector(c.name),
+    onSuccess: (now) => {
+      if (now.status === A.ConnectorConnected) toast.success(t('project.connectors.command.works', { name: now.name, count: now.command?.tools ?? 0 }));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['connectors'] }),
+  });
 
   return (
     <li
@@ -602,24 +665,39 @@ function ConnectorRow({
           {waiting && <LoaderCircle className="animate-spin" />}
           {status.label}
         </Badge>
-        {!c.enabled && <Badge>{t('project.connectors.off')}</Badge>}
+        {!c.enabled && !(command && target !== undefined) && <Badge>{t('project.connectors.off')}</Badge>}
         {isWide(c) && target === undefined && !control && <Badge variant="brand">{t('project.connectors.wideBadge')}</Badge>}
-        <span className="min-w-0 truncate font-mono text-caption text-subtle" title={c.url}>
-          {c.url}
+        <span className="min-w-0 truncate font-mono text-caption text-subtle" title={command ?? c.url}>
+          {command ?? c.url}
         </span>
         {control && <div className="ml-auto flex shrink-0 items-center">{control}</div>}
         {target !== undefined && (
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Tip label={c.enabled ? t('project.connectors.given') : t('project.connectors.leftOut')}>
-              <span className="flex items-center">
-                <Switch
-                  aria-label={t('project.connectors.giveSwitch', { name: c.name })}
-                  checked={c.enabled}
-                  disabled={change.isPending}
-                  onCheckedChange={(enabled) => change.mutate(() => api.setConnector(target, c.name, sameConnector(c, enabled)))}
-                />
-              </span>
-            </Tip>
+            {command !== undefined && c.status !== A.ConnectorApproval && (
+              <Button size="sm" variant="ghost" disabled={check.isPending} onClick={() => check.mutate()}>
+                {check.isPending ? <LoaderCircle className="animate-spin" /> : <Play />}
+                {t('project.connectors.command.try')}
+              </Button>
+            )}
+            {command !== undefined && onChange && (
+              <Tip label={t('project.connectors.command.change')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('project.connectors.command.changeTitle', { name: c.name })} onClick={onChange}>
+                  <Pencil />
+                </Button>
+              </Tip>
+            )}
+            {command === undefined && (
+              <Tip label={c.enabled ? t('project.connectors.given') : t('project.connectors.leftOut')}>
+                <span className="flex items-center">
+                  <Switch
+                    aria-label={t('project.connectors.giveSwitch', { name: c.name })}
+                    checked={c.enabled}
+                    disabled={change.isPending}
+                    onCheckedChange={(enabled) => change.mutate(() => api.setConnector(target, c.name, sameConnector(c, enabled)))}
+                  />
+                </span>
+              </Tip>
+            )}
             {oauth && waiting && onReopen && (
               <Button size="sm" variant="ghost" onClick={onReopen}>
                 <ExternalLink />
@@ -652,17 +730,71 @@ function ConnectorRow({
         {token && <span data-connector-token>{token}</span>}
         {c.issuer && <span className="min-w-0 truncate">{t('project.connectors.signedInWith', { host: hostOf(c.issuer) })}</span>}
         {c.connectedAt && c.status === A.ConnectorConnected && <span title={formatDateTime(c.connectedAt)}>{t('project.connectors.since', { when: timeAgo(c.connectedAt, now) })}</span>}
-        {c.auth === A.ConnectorNone && <span>{t('project.connectors.publicServer')}</span>}
-        <span>{whereItIs(c)}</span>
-        {c.overrides && Object.keys(c.overrides).length > 0 && (
+        {c.command && <span>{t('project.connectors.command.onComputer')}</span>}
+        {c.command && c.command.tools >= 0 && <span>{t('project.connectors.command.tools', { count: c.command.tools })}</span>}
+        {c.command && c.command.env.length > 0 && <span className="min-w-0 truncate">{t('project.connectors.command.given', { names: c.command.env.join(', ') })}</span>}
+        {!c.command && c.auth === A.ConnectorNone && <span>{t('project.connectors.publicServer')}</span>}
+        <span>{c.command && target === '' ? commandProjects(c) : whereItIs(c)}</span>
+        {!c.command && c.overrides && Object.keys(c.overrides).length > 0 && (
           <Tip label={Object.entries(c.overrides).map(([p, on]) => `${p}: ${on ? t('skills.on') : t('skills.off')}`).join(' · ')}>
             <span>{t('project.connectors.overridden', { count: Object.keys(c.overrides).length })}</span>
           </Tip>
         )}
       </div>
-      {c.status === A.ConnectorError && c.error && <p className="break-words text-caption text-rose-300">{c.error}</p>}
+      {c.command && c.status === A.ConnectorApproval && onApprove && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="min-w-0 flex-1 text-caption text-muted">{t('project.connectors.command.waitsForApproval')}</p>
+          <Button size="sm" variant="primary" onClick={onApprove}>
+            <ShieldCheck />
+            {t('project.connectors.command.review')}
+          </Button>
+        </div>
+      )}
+      {c.command && c.status === A.ConnectorError && c.error && <CommandError>{c.error}</CommandError>}
+      {check.error && <p className="break-words text-caption text-rose-300">{errorMessage(check.error)}</p>}
+      {!c.command && c.status === A.ConnectorError && c.error && <p className="break-words text-caption text-rose-300">{c.error}</p>}
       {change.error && <p className="break-words text-caption text-rose-300">{errorMessage(change.error)}</p>}
     </li>
+  );
+}
+
+// commandProjects says which projects a command's connector is on in: it is on
+// nowhere until one turns it on.
+function commandProjects(c: T.Connector): string {
+  const on = Object.entries(c.overrides ?? {}).filter(([, v]) => v).map(([p]) => p);
+  return on.length === 0 ? translate('project.connectors.command.onNowhere') : translate('project.connectors.command.onIn', { projects: on.join(', ') });
+}
+
+// CommandSwitch turns a command's connector on for one project, once the user
+// was told what that gives its agents.
+function CommandSwitch({ project, connector: c }: { project: string; connector: T.Connector }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const [asking, setAsking] = useState(false);
+  const set = async (on: boolean) => {
+    await api.setConnectorOverride(project, c.name, on ? 'on' : '');
+    await queryClient.invalidateQueries({ queryKey: ['connectors'] });
+  };
+  const off = useMutation({ mutationFn: () => set(false), onError: (err) => toast.error(errorMessage(err)) });
+  const label = projectLabel(project, projects.data);
+  return (
+    <>
+      <Switch
+        aria-label={t('project.connectors.command.switch', { name: c.name, project: label })}
+        checked={c.enabled}
+        disabled={off.isPending}
+        onCheckedChange={(on) => (on ? setAsking(true) : off.mutate())}
+      />
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={t('project.connectors.command.turnOnTitle', { name: c.name, project: label })}
+        description={t('project.connectors.command.turnOnDescription', { name: c.name })}
+        confirmLabel={t('project.connectors.command.turnOn')}
+        onConfirm={() => set(true)}
+      />
+    </>
   );
 }
 

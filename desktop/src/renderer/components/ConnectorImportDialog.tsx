@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, KeyRound, LoaderCircle, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, KeyRound, LoaderCircle, Plus, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -27,15 +27,21 @@ const toolNames: Record<string, string> = {
   copilot: 'GitHub Copilot CLI',
 };
 
+// idOf is what a candidate is picked by: its URL, a command's key, or, for one
+// that can't be imported, its name.
+const idOf = (c: T.ConnectorCandidate) => c.url || c.key || `${c.name}:${c.command ?? ''}`;
+
 // ConnectorImportDialog lists the MCP servers the user's own AI tools have
 // (the daemon reads their files: internal/connectors/found.go), lets them
 // tick the ones to import, and adds them where it was opened: AgentBox-wide
 // from AgentBox's Settings, or a project from its tab, which can send them
 // AgentBox-wide instead. Those that sign in with OAuth then open their
-// sign-in in the browser, as adding one by hand does. A header the tool's file
+// sign-in in the browser, as adding one by hand does. A command one of them
+// runs is never picked by itself: added AgentBox-wide and off, it goes to
+// onCommands for the user to approve on their computer. A header the tool's file
 // sends goes from that file into a secret without passing through here; one
 // it reads from the user's shell is typed in.
-export function ConnectorImportDialog({ project, onClose }: { project?: string; onClose: () => void }) {
+export function ConnectorImportDialog({ project, onClose, onCommands }: { project?: string; onClose: () => void; onCommands: (added: T.Connector[]) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -47,10 +53,12 @@ export function ConnectorImportDialog({ project, onClose }: { project?: string; 
   const importable = found.filter((c) => !c.problem && !c.existing);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [values, setValues] = useState<Record<string, string>>({});
+  // What a command needs is by its key and the variable's name.
+  const needsMore = (c: T.ConnectorCandidate) => (c.needs ?? []).some((n) => !values[`${idOf(c)}:${n}`]?.trim()) || (!!c.needsValue && !values[idOf(c)]?.trim());
   useEffect(() => {
     // What can be imported as it is starts picked; one that needs a value is
     // picked by typing it.
-    setPicked(new Set(found.filter((c) => !c.problem && !c.existing && !c.needsValue).map((c) => c.url!)));
+    setPicked(new Set(found.filter((c) => !c.problem && !c.existing && !c.needsValue && !c.key).map(idOf)));
   }, [found]);
 
   const toggle = (url: string) =>
@@ -60,21 +68,28 @@ export function ConnectorImportDialog({ project, onClose }: { project?: string; 
       else next.add(url);
       return next;
     });
-  const missing = found.some((c) => c.needsValue && picked.has(c.url!) && !values[c.url!]?.trim());
+  const missing = found.some((c) => picked.has(idOf(c)) && needsMore(c));
 
   const run = useMutation({
     mutationFn: () =>
       api.importConnectors({
         project: scope,
-        servers: found.filter((c) => picked.has(c.url!)).map((c) => ({ url: c.url!, ...(c.needsValue ? { value: values[c.url!]?.trim() } : {}) })),
+        servers: found
+          .filter((c) => picked.has(idOf(c)))
+          .map((c) => ({
+            url: c.url ?? '',
+            ...(c.key ? { key: c.key, values: Object.fromEntries((c.needs ?? []).map((n) => [n, values[`${idOf(c)}:${n}`]?.trim() ?? ''])) } : {}),
+            ...(c.needsValue ? { value: values[idOf(c)]?.trim() } : {}),
+          })),
       }),
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: ['connectors'] });
-      for (const f of res.failed) toast.error(t('project.connectors.importFailed', { name: f.name || f.url, error: f.error }));
+      for (const f of res.failed) toast.error(t('project.connectors.importFailed', { name: f.name || f.url || f.key || '', error: f.error }));
       if (res.added.length === 0) return;
       const oauth = res.added.filter((c) => c.auth === A.ConnectorOAuth);
       toast.success(t('project.connectors.imported', { count: res.added.length }), { description: oauth.length > 0 ? t('project.connectors.importedSignIn') : undefined });
       onClose();
+      onCommands(res.added.filter((c) => c.command));
       for (const c of oauth) {
         try {
           const started = await api.connectConnector(scope, c.name);
@@ -128,14 +143,14 @@ export function ConnectorImportDialog({ project, onClose }: { project?: string; 
             <ul className="grid gap-1.5" aria-label={t('project.connectors.importTitle')}>
               {found.map((c) => (
                 <CandidateRow
-                  key={c.url || `${c.name}:${c.command ?? ''}`}
+                  key={idOf(c)}
                   candidate={c}
-                  checked={!!c.url && picked.has(c.url)}
-                  value={values[c.url ?? ''] ?? ''}
-                  onToggle={() => toggle(c.url!)}
-                  onValue={(v) => {
-                    setValues((all) => ({ ...all, [c.url!]: v }));
-                    if (v.trim()) setPicked((p) => new Set(p).add(c.url!));
+                  checked={picked.has(idOf(c))}
+                  value={(variable) => values[variable ? `${idOf(c)}:${variable}` : idOf(c)] ?? ''}
+                  onToggle={() => toggle(idOf(c))}
+                  onValue={(v, variable) => {
+                    setValues((all) => ({ ...all, [variable ? `${idOf(c)}:${variable}` : idOf(c)]: v }));
+                    if (v.trim() && !variable) setPicked((p) => new Set(p).add(idOf(c)));
                   }}
                 />
               ))}
@@ -150,7 +165,7 @@ export function ConnectorImportDialog({ project, onClose }: { project?: string; 
             </p>
           ) : importable.length > 0 ? (
             <div className="flex items-center gap-3 text-ui">
-              <button className="text-brand-300 hover:underline" onClick={() => setPicked(new Set(importable.map((c) => c.url!)))}>
+              <button className="text-brand-300 hover:underline" onClick={() => setPicked(new Set(importable.filter((c) => !c.key).map(idOf)))}>
                 {t('project.connectors.importSelectAll')}
               </button>
               <button className="text-subtle hover:text-primary" onClick={() => setPicked(new Set())}>
@@ -183,9 +198,9 @@ function CandidateRow({
 }: {
   candidate: T.ConnectorCandidate;
   checked: boolean;
-  value: string;
+  value: (variable?: string) => string;
   onToggle: () => void;
-  onValue: (value: string) => void;
+  onValue: (value: string, variable?: string) => void;
 }) {
   const t = useT();
   const blocked = !!c.problem || !!c.existing;
@@ -196,9 +211,11 @@ function CandidateRow({
         ? t('project.connectors.importProblemSse')
         : c.problem === A.ConnectorProblemVariable
           ? t('project.connectors.importProblemVariable')
-          : c.problem
-            ? t('project.connectors.importProblemUrl')
-            : undefined;
+          : c.problem === A.ConnectorProblemCommand
+            ? t('project.connectors.importProblemCommand')
+            : c.problem
+              ? t('project.connectors.importProblemUrl')
+              : undefined;
   const tools = [...new Set(c.sources.map((s) => toolNames[s.tool] ?? s.tool))];
   const inProject = c.sources.find((s) => s.project);
 
@@ -230,11 +247,13 @@ function CandidateRow({
             ))}
             {c.existing && <Badge variant="brand">{t('project.connectors.importExisting', { name: c.existing })}</Badge>}
           </div>
-          {(c.url || c.command) && (
+          {c.url && (
             <span className="min-w-0 truncate font-mono text-caption text-subtle" title={c.url}>
-              {c.url || c.command}
+              {c.url}
             </span>
           )}
+          {/* The exact command, whole: it is what would run. */}
+          {!c.url && <span className="min-w-0 whitespace-pre-wrap break-all font-mono text-caption text-subtle">{c.line || c.command}</span>}
           {inProject && tools.length === 1 && (
             <span className="min-w-0 truncate text-caption text-faint" title={inProject.project}>
               {t('project.connectors.importInProject', { tool: toolNames[inProject.tool] ?? inProject.tool, project: inProject.project ?? '' })}
@@ -244,7 +263,32 @@ function CandidateRow({
             <p className="flex items-center gap-1.5 text-caption text-subtle">
               <AlertTriangle className="size-3.5 shrink-0" /> {problem}
             </p>
-          ) : c.existing ? null : c.needsValue ? (
+          ) : c.existing ? null : c.key ? (
+            <div className="grid gap-1.5">
+              <p className="flex items-center gap-1.5 text-caption text-muted">
+                <Terminal className="size-3.5 shrink-0" /> {t('project.connectors.command.importNote')}
+              </p>
+              {(c.variables ?? []).length > 0 && (
+                <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted">
+                  <KeyRound className="size-3.5 shrink-0" /> <span className="min-w-0 break-words">{t('project.connectors.command.importVariables', { names: (c.variables ?? []).join(', ') })}</span>
+                </p>
+              )}
+              {checked &&
+                (c.needs ?? []).map((variable) => (
+                  <Input
+                    key={variable}
+                    type="password"
+                    className="h-8 max-w-sm font-mono text-ui"
+                    placeholder={t('project.connectors.importValuePlaceholder', { variable })}
+                    aria-label={t('project.connectors.importValuePlaceholder', { variable })}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={value(variable)}
+                    onChange={(event) => onValue(event.target.value, variable)}
+                  />
+                ))}
+            </div>
+          ) : c.needsValue ? (
             <div className="grid gap-1.5">
               <p className="flex items-center gap-1.5 text-caption text-muted">
                 <KeyRound className="size-3.5 shrink-0" /> {t('project.connectors.importNeedsValue', { header: c.header ?? '', variable: c.variable ?? '' })}
@@ -256,7 +300,7 @@ function CandidateRow({
                 aria-label={t('project.connectors.importValuePlaceholder', { variable: c.variable ?? '' })}
                 autoComplete="off"
                 spellCheck={false}
-                value={value}
+                value={value()}
                 onChange={(event) => onValue(event.target.value)}
               />
             </div>

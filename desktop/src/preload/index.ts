@@ -363,6 +363,12 @@ const bridge = {
     remakeWithKrunkit: (): Promise<void> => ipcRenderer.invoke('vm:krunkit'),
     onKrunkitOutput: (fn: (text: string) => void) => listen('vm:krunkit-output', fn),
   },
+  // What a connector's command would run on this computer, as the computer has
+  // it, and the user's approval of exactly that (main/hostconnectors.ts).
+  hostConnector: {
+    show: (id: string): Promise<T.HostConnector> => ipcRenderer.invoke('connector:host', id),
+    approve: (id: string, shown: T.ApproveHostConnectorRequest): Promise<T.HostConnector> => ipcRenderer.invoke('connector:approve', id, shown),
+  },
   // Hubs this app is connected to, their environments and devices.
   hubs: {
     list: (): Promise<HubAccount[]> => ipcRenderer.invoke('hubs:list'),
