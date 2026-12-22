@@ -261,7 +261,12 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 		return Exit{Failed: err.Error()}
 	}
 	if err := cmd.Start(); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// Not a script's interpreter, which reads the same.
+		if _, gone := os.Stat(a.Path); errors.Is(gone, os.ErrNotExist) {
+			// Its approval was of that program: the user looks again.
+			if err := errors.Join(h.revoke(s.ID), h.hello()); err != nil {
+				h.logf("connector %s: forgetting its approval: %v", a.Name, err)
+			}
 			return Exit{Unapproved: true, Failed: fmt.Sprintf("%s isn't on your computer any more: approve the connector again to look for it", a.Path)}
 		}
 		return Exit{Failed: err.Error()}

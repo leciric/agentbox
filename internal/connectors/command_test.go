@@ -669,6 +669,26 @@ func TestCommandChangedNeedsApprovingAgain(t *testing.T) {
 	}
 }
 
+// A program that is no longer there needs approving again, wherever it is now.
+func TestCommandWhoseProgramIsGone(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, CommandTimes{})
+	prog := filepath.Join(r.dir, "prog")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.Set(t.Context(), "", "", "studio", api.SetConnectorRequest{Command: &api.SetConnectorCommand{Command: prog}}); err != nil {
+		t.Fatal(err)
+	}
+	r.approve()
+	if err := os.Remove(prog); err != nil {
+		t.Fatal(err)
+	}
+	a := r.chat("pawly", "agent-1")
+	a.wantError(a.call("echo", "", 0), "isn't on your computer any more")
+	r.until("it to need approving again", func() bool { status, _ := r.status(); return status == api.ConnectorApproval })
+}
+
 func TestCommandConnectorsAreOffAndAgentBoxWide(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, CommandTimes{})

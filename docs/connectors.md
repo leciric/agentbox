@@ -115,5 +115,7 @@ works reaches its tools with its next session. Until then the agent can use it f
 - A program on your computer runs in your home folder, with your session's basic variables and the
   ones you give it: not with everything your shell's profile sets. Give a program that isn't found
   its full path.
+- An export, and the sync between your computers, leave these programs out: add and approve them on
+  each computer.
 - If something else on your machine already listens on port 7777, the browser sign-in can't come
   back to AgentBox: use a token connector, or free the port.

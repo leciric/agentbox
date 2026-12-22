@@ -224,6 +224,30 @@ func same(local, imported any) bool {
 // column; it may drop the row by returning false.
 type rowRewrite func(row map[string]any) bool
 
+// commandRow says whether a row of an archive is of a connector that runs a
+// command on the user's computer, or would touch the one of that name here:
+// only the user adds, changes or turns on one of those, on that computer.
+func commandRow(ctx context.Context, tx execer, table string, row map[string]any) (bool, error) {
+	var name any
+	switch table {
+	case "connectors":
+		if row["command"] != nil || row["command_env"] != nil {
+			return true, nil
+		}
+		if row["project"] != "" {
+			return false, nil
+		}
+		name = row["name"]
+	case "connector_projects":
+		name = row["connector"]
+	default:
+		return false, nil
+	}
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM connectors WHERE project = '' AND name = ? AND command IS NOT NULL`, name).Scan(&n)
+	return n > 0, err
+}
+
 // merge writes a table's imported rows that this instance doesn't have.
 func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c *Counts) error {
 	cols, err := columns(ctx, tx, t.Table)
@@ -269,6 +293,12 @@ func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c
 			row[name] = maskText(t.Table, name, t.Key, v)
 		}
 		if rewrite != nil && !rewrite(row) {
+			continue
+		}
+		if command, err := commandRow(ctx, tx, t.Table, row); err != nil {
+			return err
+		} else if command {
+			c.Skipped++
 			continue
 		}
 		vals := make([]any, len(names))
