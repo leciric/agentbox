@@ -115,14 +115,14 @@ type bundleFile struct {
 // it, so the three keep the tarball's layout under gpuDir.
 var chvBundle = bundle{
 	name:    "cloud-hypervisor",
-	version: "v53.0 (AgentBox build bc3e70f239d7)",
-	url:     "https://github.com/leciric/agentbox/releases/download/chv-53.0-bc3e70f239d7/chv-53.0-bc3e70f239d7-x86_64.tar.gz",
-	sha256:  "928e8a3eecd23e57e6ff7d0ee0f3c0ffd4d65ef023d4402eb748e6f405f25875",
+	version: "v54.2 (AgentBox build 2d9e5e988088)",
+	url:     "https://github.com/leciric/agentbox/releases/download/chv-54.2-2d9e5e988088/chv-54.2-2d9e5e988088-x86_64.tar.gz",
+	sha256:  "328d5d04683818b0e73041406c470a9fdc8cb2c4cc05be8a4b8da2aafc6dfe29",
 	files: []bundleFile{
 		// We don't need ch-remote: the supervisor talks to Cloud
 		// Hypervisor's REST API over its socket itself.
-		{member: "bin/cloud-hypervisor", name: "cloud-hypervisor", sha256: "010a1b969da846bcda2ceaa6c835971200c0c459a5e073fbf299d0ce1be438e8", exec: true},
-		{member: "bin/crosvm", name: gpuDir + "/bin/crosvm", sha256: "e632d3721d94d4bf8b359ac89ec77f08de9cb0ae027950eb858f0ff475028315", exec: true},
+		{member: "bin/cloud-hypervisor", name: "cloud-hypervisor", sha256: "4a009de7d497a15040d335b88a2d556da625fd76432654d082340987b4ebb21b", exec: true},
+		{member: "bin/crosvm", name: gpuDir + "/bin/crosvm", sha256: "877979642af2bf1e765b6cd034b2d75d9468e2e84894a921fa79b5d88e92d9ab", exec: true},
 		{member: "libexec/virgl_render_server", name: gpuDir + "/libexec/virgl_render_server", sha256: "fd82fe769454b0c7d0fe0477ce78e78bf1d3cc10eacdf5e8c97db26e56b58246", exec: true},
 		{member: "lib/libvirglrenderer.so.1.10.0", name: gpuDir + "/lib/libvirglrenderer.so.1", sha256: "e7ba0059daeb04cc5468a162d7e4b57fa8c20833eb018dbf1b4bc5ae6340b7f2"},
 	},
