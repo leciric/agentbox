@@ -39,9 +39,9 @@ A secret with neither reaches no agent.
 A global secret (--global) goes to every agent of every project. A project's
 secrets go to every agent of the project, including the ones you make later.
 An agent's own secrets go to that agent alone. When two scopes have a secret
-of the same name, the narrower one wins: agent > project > global. A project's
-secret can also be shared with other projects, in its Settings: their agents get
-it over a global one, and under their project's own.
+of the same name, the narrower one wins: agent > project > shared > global. A
+shared secret is another project's, shared with this one in that project's
+Settings.
 
 The value is read from stdin, or asked for without echoing it. It is never
 taken as an argument: that would leave it in your shell history and in ps.`,

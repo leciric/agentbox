@@ -1823,6 +1823,18 @@ impl ChatView {
                 t(match p.approval.as_str() {
                     "project" => "chat.permission.projectApproval",
                     "agent" => "chat.permission.agentApproval",
+                    // Managed by the lead turned on and nothing else: the
+                    // value goes nowhere new (approvalHeading).
+                    "secret"
+                        if p.secret.as_ref().is_some_and(|s| {
+                            s.before.is_some()
+                                && s.before == s.delivery
+                                && s.lead_managed
+                                && !s.lead_managed_before
+                        }) =>
+                    {
+                        "chat.permission.secretManagedApproval"
+                    }
                     "secret" => "chat.permission.secretApproval",
                     _ => "chat.permission.approval",
                 })
