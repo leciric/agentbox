@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign as rsa, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parsePolicy, readPolicy, type Policy } from './policy.ts';
-import { binaryRequired, checkEvery, due, judge, mayForce, updateRequired, type Running } from './rules.ts';
+import { binaryRequired, checkEvery, due, judge, letGo, mayForce, updateRequired, type Running } from './rules.ts';
 import { verified } from './signature.ts';
 
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -145,4 +145,11 @@ test('coming back to the app asks again after a while, and at once while held ba
   assert.equal(due(1, 0, true), true);
   // The clock went back.
   assert.equal(due(0, checkEvery, false), true);
+});
+
+test('an update that couldn’t be had lets the user in, but not past a new APK', () => {
+  const required = { kind: 'binary' as const, url: apk.url };
+  assert.equal(letGo(required), required);
+  assert.equal(letGo({ kind: 'update' as const }), undefined);
+  assert.equal(letGo(undefined), undefined);
 });

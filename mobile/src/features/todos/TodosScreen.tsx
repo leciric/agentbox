@@ -18,7 +18,7 @@ import { ProjectIcon } from '../../ui/icons.tsx';
 import { confirmThen } from '../../ui/confirm.ts';
 import { Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
-import { useHold } from '../updates/hold.ts';
+import { useTextHold } from '../updates/hold.ts';
 import { inOrder, moved, withAdded, withDone, without } from './todoList.ts';
 
 export function TodosScreen() {
@@ -32,7 +32,7 @@ export function TodosScreen() {
   const p = useQuery({ queryKey: ['projects'], queryFn: api.projects }).data?.find((x) => x.name === project);
   const [refreshing, setRefreshing] = useState(false);
   const [text, setText] = useState('');
-  useHold(!!text);
+  useTextHold(text);
   const [reordering, setReordering] = useState(false);
   const list = todos.data ?? [];
   const done = list.filter((x) => x.done).length;

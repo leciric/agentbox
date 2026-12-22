@@ -115,6 +115,7 @@ export async function main(argv, { env = process.env, say = console.log, from = 
     case 'publish': {
       const git = from.git();
       if (!o.message) refuse('Say what changed: -m "…".');
+      if (!o.force && (o['notice-en'] !== undefined || o['notice-pt'] !== undefined)) refuse("--notice-en and --notice-pt are what a required update's screen says: add --force.");
       if (o.runtime) refuse("publish makes an update for this checkout's runtime version: --runtime doesn't apply.");
       if (git.dirty && name === 'production' && !o['allow-dirty']) refuse('There are uncommitted changes: commit them, or add --allow-dirty.');
       if (!o['dry-run']) from.install();

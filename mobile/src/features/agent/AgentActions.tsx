@@ -137,7 +137,7 @@ function GoalForm({ agent, name, back, close }: Props) {
   const t = useT();
   const keep = useKeepGoal(agent);
   const [draft, setDraft] = useState<GoalDraft>(() => draftOf(liveGoal(agent)));
-  useHold(true);
+  useHold(true, true);
   const set = <K extends keyof GoalDraft>(key: K, v: GoalDraft[K]) => setDraft((d) => ({ ...d, [key]: v }));
   const spec = specOf(draft);
   const commands = draft.commands.split('\n').filter((c) => c.trim());

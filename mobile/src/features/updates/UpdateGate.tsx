@@ -4,14 +4,14 @@
 // can't draw itself can still be replaced (app/_layout.tsx).
 import { useIsMutating } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '../../lib/i18n.tsx';
 import { Logo } from '../../ui/Logo.tsx';
 import { Download, RotateCw, X } from '../../ui/lucide.tsx';
 import { Button } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
-import { useHold } from './hold.ts';
+import { useHold, useTyping } from './hold.ts';
 import { check, restart, startUpdates, useUpdates, type Required } from './updates.ts';
 
 // The check starts with the screens; or without them, if they never come: a
@@ -34,6 +34,18 @@ export function UpdateGate() {
 }
 
 const shownFor = 20_000;
+// Below a screen's header and the field some have right under it (the search
+// of projects, a new to-do).
+const belowFields = 122;
+
+function useKeyboard(): boolean {
+  const [up, setUp] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const subs = [Keyboard.addListener('keyboardDidShow', () => setUp(true)), Keyboard.addListener('keyboardDidHide', () => setUp(false))];
+    return () => subs.forEach((s) => s.remove());
+  }, []);
+  return up;
+}
 
 function UpdatePill() {
   const t = useT();
@@ -41,18 +53,22 @@ function UpdatePill() {
   const { ready, unmet, phase, required } = useUpdates();
   const [closed, setClosed] = useState<string>();
   const what = ready?.id ?? (unmet ? 'unmet' : undefined);
+  // It never covers what is being typed: it waits, and then has its time.
+  const keyboard = useKeyboard();
+  const typing = useTyping();
+  const hidden = keyboard || typing;
   // Left alone, it goes by itself rather than cover what is under it:
   // Settings keeps the offer, and the next start takes it.
   useEffect(() => {
-    if (!what || required || phase === 'restarting') return;
+    if (!what || required || hidden || phase === 'restarting') return;
     const timer = setTimeout(() => setClosed(what), shownFor);
     return () => clearTimeout(timer);
-  }, [what, required, phase]);
-  if (!what || required || closed === what) return null;
+  }, [what, required, hidden, phase]);
+  if (!what || required || hidden || closed === what) return null;
   const waiting = phase === 'restarting';
   const working = phase !== 'idle';
   return (
-    <View pointerEvents="box-none" style={[styles.place, { top: insets.top + 64 }]}>
+    <View pointerEvents="box-none" style={[styles.place, { top: insets.top + belowFields }]}>
       <View style={styles.pill} accessibilityLiveRegion="polite" testID="update-pill">
         <Text style={styles.pillText}>{t(waiting ? 'mobile.updates.waiting' : ready ? 'mobile.updates.ready' : 'mobile.updates.unmet')}</Text>
         {working ? (

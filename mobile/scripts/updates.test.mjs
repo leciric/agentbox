@@ -252,6 +252,7 @@ test('an update no published APK takes is said, and can’t be forced', async ()
 test('it doesn’t sign what it can’t vouch for', async () => {
   await refuses('status --channel preview', /not the one of/, { AGENTBOX_MOBILE_UPDATES_KEY: `${dir}/other.key` });
   await refuses('status --channel preview', /Can't read the signing key/, { AGENTBOX_MOBILE_UPDATES_KEY: `${dir}/none.key` });
+  await refuses('publish --channel preview -m x --notice-en y', /add --force/);
   await refuses('status', /--channel/);
   await refuses('status --channel preview', /CLOUDFLARE_API_TOKEN/, { CLOUDFLARE_API_TOKEN: '' });
   checkoutNow.git = () => ({ commit: 'c'.repeat(40), dirty: true });

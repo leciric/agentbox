@@ -12,6 +12,7 @@ import { useT } from '../../lib/i18n.tsx';
 import { ChevronRight, LogIn, LogOut, Monitor, RotateCw, Server } from '../../ui/lucide.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
+import { useTextHold } from '../updates/hold.ts';
 
 // current: the computer the phone is on (Settings lists it above), left out.
 export function ConnectMachines({ current }: { current?: string } = {}) {
@@ -28,6 +29,7 @@ function SignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [hub, setHub] = useState('');
+  useTextHold(hub);
   const [hubs, setHubs] = useState<string[]>([]);
   useEffect(() => {
     void knownServices().then((list) => setHubs(list.filter((s) => s !== defaultService)));

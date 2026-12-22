@@ -21,7 +21,7 @@ import { free } from './hold.ts';
 import { keep, kept } from './kept.ts';
 import { canRestart, disown, reloadScreen } from './leave.ts';
 import { readPolicy, type Policy } from './policy.ts';
-import { binaryRequired, due, forcedPatience, judge, mayForce, updateRequired, type Offer, type Running } from './rules.ts';
+import { binaryRequired, due, forcedPatience, judge, letGo, mayForce, updateRequired, type Offer, type Running } from './rules.ts';
 import type { Signed } from './signature.ts';
 
 export type Required = { kind: 'binary'; url: string; version?: string; size?: number; message?: Policy['message'] } | { kind: 'update'; message?: Policy['message'] };
@@ -132,7 +132,7 @@ export function check(byHand = false): Promise<void> {
     .catch((err) => {
       // Nothing here may keep the user out.
       problem('check', err);
-      set({ phase: 'idle', required: undefined });
+      set({ phase: 'idle', required: letGo(state.required) });
     })
     .finally(() => {
       going = undefined;
@@ -217,7 +217,7 @@ async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy 
       set({ required: { kind: 'update', message: policy?.message } });
       patience = setTimeout(() => {
         waiting = false;
-        set({ required: undefined, unmet: true });
+        set({ required: letGo(state.required), unmet: true });
       }, forcedPatience);
     });
   }
@@ -236,7 +236,7 @@ async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy 
     if (next.kind !== 'update' || judge(next, running, policy, kept().newest) !== 'take') {
       if (next.kind === 'update') await disown(next.id);
       problem('refused');
-      return set({ phase: 'idle', ready: undefined, required: undefined, unmet: needed });
+      return set({ phase: 'idle', ready: undefined, required: letGo(state.required), unmet: needed });
     }
     await keep({ newest: newer(kept().newest, next.createdAt) });
     set({ phase: 'idle', ready: { id: next.id } });
@@ -245,7 +245,7 @@ async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy 
     if (waiting) await restart(next.id);
   } catch (err) {
     problem('download', Updates.latestContext.downloadError ?? err);
-    set({ phase: 'idle', required: undefined, unmet: needed });
+    set({ phase: 'idle', required: letGo(state.required), unmet: needed });
   } finally {
     waiting = false;
     clearTimeout(patience);
@@ -271,7 +271,7 @@ export async function restart(forced?: string): Promise<void> {
     throw new Error('the app did not restart');
   } catch (err) {
     problem('restart', err);
-    set({ phase: 'idle', required: undefined });
+    set({ phase: 'idle', required: letGo(state.required) });
   }
 }
 

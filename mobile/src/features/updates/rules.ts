@@ -72,6 +72,10 @@ export function judge(offer: Offer, running: Running, policy: Policy | undefined
 export const mayForce = (required: MinimumUpdate | undefined, offered: { id: string; createdAt: string } | undefined, tried: string | undefined): boolean =>
   !!required && !!offered && Date.parse(offered.createdAt) >= Date.parse(required.createdAt) && offered.id !== tried;
 
+// letGo is what is still required once an update over the air couldn't be
+// had: nothing of it, but a new APK all the same, which it says nothing about.
+export const letGo = <R extends { kind: 'binary' | 'update' }>(required: R | undefined): R | undefined => (required?.kind === 'binary' ? required : undefined);
+
 // How long "Updating…" may hold the app before it lets the user in and goes
 // on in the background.
 export const forcedPatience = 60_000;

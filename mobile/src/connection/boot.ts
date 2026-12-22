@@ -68,7 +68,10 @@ export async function startBoot(): Promise<Boot> {
       record = { starts: 0 };
       await save();
       await leaveUpdate();
-      // Still here: it couldn't. The screen that waits for the user, then.
+      // Still here: it couldn't (iOS). The screen that waits for the user,
+      // then, now and at the next start.
+      record = next.record;
+      await save();
       boot = { ...boot, mode: 'safe' };
     }
     watch();

@@ -16,7 +16,7 @@ import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Button } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
-import { useHold } from '../updates/hold.ts';
+import { useTextHold } from '../updates/hold.ts';
 
 const fail = (err: unknown) => Alert.alert(err instanceof Error ? err.message : String(err));
 
@@ -137,7 +137,7 @@ export function QuestionCard({ question }: { question: T.Question }) {
   const t = useT();
   const session = useSession();
   const [text, setText] = useState('');
-  useHold(!!text);
+  useTextHold(text);
   const answer = useMutation({ mutationFn: () => api.answerQuestion(question.project, question.id, text.trim()), onError: fail, onSuccess: () => setText('') });
   return (
     <View style={[styles.card, styles.waiting]}>
