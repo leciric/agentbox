@@ -28,6 +28,8 @@ export interface SenderDeps {
   took: (m: Outgoing, item: T.ChatItem) => boolean;
   // changed hears the messages each time one changes.
   changed: (all: readonly Outgoing[]) => void;
+  // newID names a message.
+  newID: () => string;
   // unsure is what a message that may have arrived says.
   unsure: () => string;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -66,7 +68,7 @@ export class Sender {
 
   // retry sends one that failed again, by the user's word.
   retry(id: string): void {
-    this.change(id, (m) => ({ ...m, state: 'waiting', tried: undefined, error: undefined }));
+    this.change(id, (m) => ({ ...m, ...(m.refused ? { id: this.deps.newID() } : {}), state: 'waiting', tried: undefined, error: undefined, refused: undefined }));
     this.sendWaiting(true);
   }
 

@@ -38,6 +38,7 @@ function world(held: Outgoing[] = []) {
     failure: (err) => err as Failure,
     took: () => w.chatHeld,
     changed: () => {},
+    newID: () => 'fresh',
     unsure: () => 'maybe',
     setTimer: (fn, ms) => w.timers.push({ fn, ms }),
     clearTimer: () => (w.timers = []),
@@ -161,4 +162,14 @@ test('one that waits for a word lets the ones after it go', async () => {
   w.sender.sendWaiting();
   await tick();
   assert.deepEqual([w.sent, states(w)], [['b'], ['a:failed']]);
+});
+
+test('one refused and sent again is a new message, one that may have arrived the same', async () => {
+  const w = world();
+  w.next = [{ status: 400, left: true, error: 'lost' }];
+  w.sender.add(msg('a'));
+  await tick();
+  w.sender.retry('a');
+  await tick();
+  assert.deepEqual(w.sent, ['a', 'fresh']);
 });

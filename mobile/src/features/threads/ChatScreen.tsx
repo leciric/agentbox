@@ -31,7 +31,7 @@ import { Markdown } from './Markdown.tsx';
 import { stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
 import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
-import { showChat } from './lastChat.ts';
+import { hideChat, showChat } from './lastChat.ts';
 import { unsaved, type Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
 
@@ -128,7 +128,10 @@ export function ChatScreen() {
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
   // On focus: a chat opened over this one, and left, gives its place back.
-  useFocusEffect(useCallback(() => showChat(chatRef), [chatRef]));
+  // Until the screen goes, not only while in front: its media or changes, over
+  // it, are still this chat's.
+  useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
+  useEffect(() => () => hideChat(chatRef), [chatRef]);
   const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
 
   const outbox = useOutbox();

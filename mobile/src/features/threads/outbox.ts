@@ -15,6 +15,8 @@ import { arrived, decodeOutbox, encodeOutbox, type Outgoing } from './outboxRule
 import { Sender } from './sender.ts';
 import { chatKey, withItem } from './thread.ts';
 
+const newID = () => bytesToHex(Crypto.getRandomBytes(16));
+
 let sender: Sender | undefined;
 let drafts: Record<string, string> = {};
 let cache: ComputerCache | undefined;
@@ -60,6 +62,7 @@ export function openOutbox(computer: string | undefined, queryClient: QueryClien
       save(true);
       for (const fn of listeners) fn();
     },
+    newID,
     unsure: () => t('mobile.chat.maybeSent'),
   });
   sender = mine;
@@ -78,7 +81,7 @@ export function openOutbox(computer: string | undefined, queryClient: QueryClien
   mine.sendWaiting();
 }
 
-export const send = (m: Omit<Outgoing, 'id' | 'at' | 'state'>): void => sender?.add({ ...m, id: bytesToHex(Crypto.getRandomBytes(16)), at: Date.now(), state: 'waiting' });
+export const send = (m: Omit<Outgoing, 'id' | 'at' | 'state'>): void => sender?.add({ ...m, id: newID(), at: Date.now(), state: 'waiting' });
 export const retry = (id: string): void => sender?.retry(id);
 export const cancel = (id: string): void => sender?.cancel(id);
 

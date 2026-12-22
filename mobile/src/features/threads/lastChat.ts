@@ -23,9 +23,9 @@ export const reopens = (last: LastChat | undefined, path: string, now: number): 
 // since a project's chat may show another of its sessions than its link's.
 let shown: string | undefined;
 export const shownChat = (): string | undefined => shown;
-export function showChat(ref: string): () => void {
+export function showChat(ref: string): void {
   shown = ref;
-  return () => {
-    if (shown === ref) shown = undefined;
-  };
+}
+export function hideChat(ref: string): void {
+  if (shown === ref) shown = undefined;
 }

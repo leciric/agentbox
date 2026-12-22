@@ -27,6 +27,8 @@ export interface Outgoing {
   // It went out without an answer: it may have arrived.
   tried?: boolean;
   error?: string;
+  // AgentBox answered that it won't take it: sent again, it is a new message.
+  refused?: boolean;
 }
 
 // nextToSend is what goes out now: the oldest of each chat, one at a time in
@@ -60,7 +62,7 @@ export const unanswered = (status: number) => status === 0 || status === 502 || 
 // too old to tell it from a second one (sendOnce); then the user decides.
 // AgentBox refused it: it says why, and waits for the user.
 export function afterFailure(m: Outgoing, o: Outcome, sendOnce: boolean, unsure: string): Outgoing {
-  if (!unanswered(o.status)) return { ...m, state: 'failed', error: o.error };
+  if (!unanswered(o.status)) return { ...m, state: 'failed', error: o.error, refused: true };
   if (!o.left) return { ...m, state: 'waiting' };
   return sendOnce ? { ...m, state: 'waiting', tried: true } : { ...m, state: 'failed', tried: true, error: unsure };
 }
@@ -105,13 +107,16 @@ export const encodeOutbox = (all: readonly Outgoing[], drafts: Readonly<Record<s
   drafts: Object.fromEntries(Object.entries(drafts).filter(([, text]) => text)),
 });
 
+// attached are the attachments that make sense, of those kept.
+const attached = <F extends { data: string }>(v: F[] | undefined): F[] | undefined => (Array.isArray(v) ? v.filter((f) => typeof f?.data === 'string') : undefined);
+
 // decodeOutbox reads them back at start. One that was being sent when the app
 // ended may have arrived: it waits, or fails when that can't be told apart.
 export function decodeOutbox(v: unknown): { all: Outgoing[]; drafts: Record<string, string> } {
   const o = (typeof v === 'object' && v !== null ? v : {}) as { all?: unknown; drafts?: unknown };
   const all = (Array.isArray(o.all) ? (o.all as Partial<Outgoing>[]) : []).flatMap((m): Outgoing[] => {
     if (!m || typeof m.id !== 'string' || typeof m.ref !== 'string' || typeof m.text !== 'string' || typeof m.at !== 'number') return [];
-    const base = { ...(m as Outgoing), images: Array.isArray(m.images) ? m.images : undefined, files: Array.isArray(m.files) ? m.files : undefined };
+    const base = { ...(m as Outgoing), images: attached(m.images), files: attached(m.files) };
     if (m.state === 'sent') return [];
     if (m.state === 'sending') return [{ ...base, state: 'waiting', tried: true }];
     return [{ ...base, state: m.state === 'failed' ? 'failed' : 'waiting' }];

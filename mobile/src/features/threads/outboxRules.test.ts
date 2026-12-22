@@ -62,3 +62,9 @@ test('one sent and not seen in its chat yet is not sent again, nor kept', () => 
   assert.deepEqual(nextToSend([msg('a', { state: 'sent' }), msg('b')]).map((m) => m.id), ['b']);
   assert.deepEqual(encodeOutbox([msg('a', { state: 'sent' })], {}).all, []);
 });
+
+test('attachments kept with nonsense in them neither come back nor stop the chat', () => {
+  const [m] = decodeOutbox({ all: [{ ...msg('a'), files: [{}, null, { data: 'x', name: 'f' }], images: 3 }] }).all;
+  assert.deepEqual([m.files, m.images], [[{ data: 'x', name: 'f' }], undefined]);
+  assert.equal(unsaved([m]).size, 0);
+});
