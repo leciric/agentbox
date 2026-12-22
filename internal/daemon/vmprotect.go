@@ -26,6 +26,11 @@ func (s *Server) protectVM() {
 	} else if did != "" {
 		s.logf("disk scheduler: %s", did)
 	}
+	if did, err := agent.LimitReadAhead(); err != nil {
+		s.logf("disk read-ahead: %v; agents short of memory read more of the disk than they need", err)
+	} else if did != "" {
+		s.logf("disk read-ahead: %s", did)
+	}
 	if did, err := agent.RecursiveProt(); err != nil {
 		s.logf("memory protection: %v; only the units given their own are protected", err)
 	} else if did != "" {
