@@ -51,10 +51,15 @@ export const registry = new ConnectionRegistry(store, helloDeps, {
   session: (c, s) => {
     const credential = `phone:${s.phone.id}`;
     const had = phoneOf(c, credential);
-    if (had && JSON.stringify(had) === JSON.stringify(s.phone)) return;
-    void store.update(c.key, (now) => ({ ...now, extra: { ...now.extra, phones: { ...(now.extra?.phones as object | undefined), [credential]: s.phone } } }));
+    const sendOnce = s.sendOnce === true;
+    if (had && JSON.stringify(had) === JSON.stringify(s.phone) && c.extra?.sendOnce === sendOnce) return;
+    void store.update(c.key, (now) => ({ ...now, extra: { ...now.extra, sendOnce, phones: { ...(now.extra?.phones as object | undefined), [credential]: s.phone } } }));
   },
   unauthorized: (c) => onUnauthorized(c),
+  // Somebody is looking at a phone's screen: a drop is tried again almost at
+  // once, and a computer that comes back is found within seconds. Android
+  // stops the timers of an app in the background, so this costs nothing there.
+  supervisor: { baseBackoff: 250, maxBackoff: 5_000 },
 });
 
 // undefined until loaded, null when no computer is open.
@@ -82,6 +87,21 @@ export async function setActive(key: string | null): Promise<void> {
   emit();
 }
 
+// whenLoaded runs fn once the saved computers are read: before that an empty
+// list says nothing.
+let loaded = false;
+const onLoaded: (() => void)[] = [];
+export function whenLoaded(fn: () => void): void {
+  if (loaded) fn();
+  else onLoaded.push(fn);
+}
+
+// noComputer opens none for now, without forgetting which was.
+export function noComputer(): void {
+  active = null;
+  emit();
+}
+
 const parse = <V>(raw: string | null): V | null => {
   try {
     return raw ? (JSON.parse(raw) as V) : null;
@@ -94,7 +114,8 @@ const parse = <V>(raw: string | null): V | null => {
 // version kept the first time.
 export async function loadComputers(): Promise<void> {
   await store.load();
-  let key = await kv.get(activeKeyName);
+  const stored = await kv.get(activeKeyName);
+  let key = stored;
   const old = parse<OldSession>(await kv.get(oldSessionKey));
   if (old || (store.list().length === 0 && (await kv.get(oldMachinesKey)))) {
     const m = migrate(old, parse<Record<string, OldMachineSession>>(await kv.get(oldMachinesKey)) ?? {});
@@ -111,7 +132,9 @@ export async function loadComputers(): Promise<void> {
     await kv.remove(oldSessionKey);
   }
   active = key && store.get(key) ? store.get(key)!.key : null;
-  if (active) await kv.set(activeKeyName, active);
+  if (active && active !== stored) await kv.set(activeKeyName, active);
+  loaded = true;
+  for (const fn of onLoaded.splice(0)) fn();
   emit();
 }
 

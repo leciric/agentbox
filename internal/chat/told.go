@@ -24,7 +24,7 @@ const maxToldLine = 300
 // agent to; attached counts the pictures and files that went with it. It
 // starts no turn, and doesn't wait for a running one. author is who wrote it,
 // when someone on a paired AgentBox did.
-func (m *Manager) Told(a state.Agent, to, text string, attached int, author *api.Person) (api.ChatItem, error) {
+func (m *Manager) Told(a state.Agent, id, to, text string, attached int, author *api.Person) (api.ChatItem, error) {
 	text = strings.TrimSpace(text)
 	if to == "" || (text == "" && attached == 0) {
 		return api.ChatItem{}, errors.New("nothing was told")
@@ -34,6 +34,10 @@ func (m *Manager) Told(a state.Agent, to, text string, attached int, author *api
 		return api.ChatItem{}, err
 	}
 	defer c.mu.Unlock()
+	if had, ok, err := c.sentBefore(id); ok || err != nil {
+		return had, err
+	}
+	defer c.nameNext(id)()
 	it := c.add("notice", c.lastTurn())
 	it.Text, it.To, it.Author = text, to, author
 	if text == "" {

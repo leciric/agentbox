@@ -31,7 +31,7 @@ export function advance(thread: T.ChatThread, events: ChatEvent[]): T.ChatThread
 // keeps (P.chatEvent).
 export type ChatEvent = T.ChatEvent & { same?: { options?: boolean; commands?: boolean } };
 
-export function applyEvent(thread: T.ChatThread, ev: ChatEvent): T.ChatThread {
+export function applyEvent(thread: Held, ev: ChatEvent): Held {
   const next = { ...thread, seq: ev.seq };
   if (ev.cleared) {
     next.items = [];
@@ -42,6 +42,9 @@ export function applyEvent(thread: T.ChatThread, ev: ChatEvent): T.ChatThread {
     // An item older than everything held is on a page not read yet.
     if (i < 0 && thread.older && thread.items[0] && Date.parse(ev.item.createdAt) < Date.parse(thread.items[0].createdAt)) return next;
     next.items = i < 0 ? [...thread.items, ev.item] : thread.items.with(i, ev.item);
+    // Events come without a hole: one just sent is now known to follow what is held.
+    const { id } = ev.item;
+    if (thread.sent?.includes(id)) next.sent = thread.sent.filter((s) => s !== id);
   } else if (ev.append) {
     const i = indexOf(thread.items, ev.append.id);
     // A thought is read lean, as a line the timeline doesn't show: its text
@@ -66,18 +69,90 @@ export function prependPage(thread: T.ChatThread, page: T.ChatThread): T.ChatThr
   return { ...thread, items: [...page.items.filter((it) => !held.has(it.id)), ...thread.items], older: page.older };
 }
 
+// Held is a thread as the phone holds it: sent are the messages put at its
+// end by their answers, before a page or an event had them.
+export type Held = T.ChatThread & { sent?: string[] };
+
+// gapKind is the phone's own item between two stretches of a chat it holds
+// with messages missing between them: more happened while it was away than a
+// page holds. The timeline shows it as a row that reads them (fillGap).
+export const gapKind = 'gap';
+
+export const gapOf = (thread: T.ChatThread | undefined): number => (thread ? thread.items.findIndex((it) => it.kind === gapKind) : -1);
+
+const gapBefore = (it: T.ChatItem): T.ChatItem => ({ id: `${gapKind}:${it.id}`, turn: '', kind: gapKind, createdAt: it.createdAt, updatedAt: it.createdAt });
+
 // mergeLatest puts the chat's latest page, just read, in place of the same
 // stretch of the thread held, keeping the older pages held before it: what
 // reading a chat again after a missed event or a reconnect costs is one page,
 // however far back you had scrolled. A page that doesn't reach back to what's
-// held (more happened meanwhile than a page holds) replaces it, and older
-// pages are read again as you scroll up to them.
-export function mergeLatest(held: T.ChatThread | undefined, page: T.ChatThread): T.ChatThread {
-  if (!held || !page.older || page.items.length === 0) return page;
-  const first = page.items[0].id;
-  const i = held.items.findIndex((it) => it.id === first);
-  if (i < 0) return page;
-  return { ...page, items: [...held.items.slice(0, i), ...page.items], older: held.older };
+// held (more happened meanwhile than a page holds) goes after it, with a gap
+// between them: what you were reading stays where it was. Only one gap is
+// kept: what is before an older one goes, and is read again as you scroll up.
+//
+// What is held may end with a message just sent (withItem), newer than all
+// that was missed: it says nothing of how far back the page reaches.
+export function mergeLatest(held: Held | undefined, page: T.ChatThread): T.ChatThread {
+  if (!held || page.items.length === 0) return page;
+  const first = page.items[0];
+  const inPage = new Set(page.items.map((it) => it.id));
+  // One the page was read just before: it stays, this once. The next page
+  // has it, unless the chat went back past it.
+  const end = Date.parse(page.items.at(-1)!.createdAt);
+  const sent = held.items.filter((it) => held.sent?.includes(it.id) && !inPage.has(it.id) && Date.parse(it.createdAt) >= end);
+  const items = sent.length > 0 ? [...page.items, ...sent] : page.items;
+  // The whole chat.
+  if (!page.older) return sent.length > 0 ? { ...page, items } : page;
+  // One just sent at the page's start doesn't say what is before it was read.
+  const i = held.sent?.includes(first.id) ? -1 : held.items.findIndex((it) => it.id === first.id);
+  if (i >= 0) return { ...page, items: [...held.items.slice(0, i), ...items], older: held.older };
+  // What was held before the page, back to the last gap or, when the page
+  // covers all that is after it, before that one. Nothing, when the chat went
+  // back to an earlier message.
+  const before = (list: T.ChatItem[]) => list.filter((it) => it.kind !== gapKind && !inPage.has(it.id) && Date.parse(it.createdAt) < Date.parse(first.createdAt));
+  const gap = gapOf(held);
+  const near = before(held.items.slice(gap + 1));
+  if (near.length > 0) return { ...page, items: [...near, gapBefore(first), ...items], older: gap >= 0 ? true : held.older };
+  const far = gap >= 0 ? before(held.items.slice(0, gap)) : [];
+  if (far.length > 0) return { ...page, items: [...far, gapBefore(first), ...items], older: held.older };
+  return { ...page, items };
+}
+
+// joinGap puts the page read before a gap in it: the gap closes when the page
+// reaches what was held before it, or when the chat has nothing older, and
+// moves up to the page's start otherwise.
+export function joinGap(thread: T.ChatThread, page: T.ChatThread): T.ChatThread {
+  const gap = gapOf(thread);
+  if (gap < 0) return thread;
+  const before = thread.items.slice(0, gap);
+  const after = thread.items.slice(gap + 1);
+  const held = new Set(after.map((it) => it.id));
+  const found = page.items.filter((it) => !held.has(it.id));
+  const first = found[0];
+  if (!first) return { ...thread, items: [...before, ...after] };
+  const i = before.findIndex((it) => it.id === first.id);
+  if (i >= 0) return { ...thread, items: [...before.slice(0, i), ...found, ...after] };
+  // Nothing older than the page: what was held before it is gone from the chat.
+  if (!page.older) return { ...thread, items: [...found, ...after], older: false };
+  const reached = before.findIndex((it) => found.some((f) => f.id === it.id));
+  if (reached >= 0) return { ...thread, items: [...before.slice(0, reached), ...found, ...after] };
+  return { ...thread, items: [...before, gapBefore(first), ...found, ...after] };
+}
+
+// behind says a chat went on after the thread held was read: its latest
+// number, read once the stream was open, is past the thread's, which the
+// events since have not brought there.
+export const behind = (held: T.ChatThread, latest: number): boolean => latest > held.seq;
+
+// withItem is the thread with an item AgentBox just answered a message sent
+// with, which its event may bring first: the message shows at once, and the
+// chat needn't be read again for it.
+// One older than the thread's end is a message sent again that had arrived
+// long ago: it has its place further up, not at the end.
+export function withItem(thread: Held, item: T.ChatItem): Held {
+  const last = thread.items.at(-1);
+  if (thread.items.some((it) => it.id === item.id) || (last && Date.parse(item.createdAt) < Date.parse(last.createdAt))) return thread;
+  return { ...thread, items: [...thread.items, item], sent: [...(thread.sent ?? []), item.id] };
 }
 
 // The latest events of each chat, as they came: a thread read while they
@@ -142,11 +217,18 @@ export const applyChatEvent = (queryClient: QueryClient, ev: ChatEvent): void =>
 // them when it opened again, since anything may have changed while it was
 // away; when it is the first since the app connected, only those not read in
 // the last few seconds and the chats under way, whose events since they were
-// read would be missing. Before, the first stream read again everything the
-// screen had just read, the chat's page twice over a slow link.
+// read would be missing. One being read right now is as new as the stream:
+// reading it again would only start it over, twice the bytes over a slow
+// link. Before, that read everything the screen had just asked for twice.
+// since is when the stream was asked for: the chat on screen was read then,
+// beside it, and is looked at on its own (confirmOpenChats).
 const freshFor = 10_000;
-export function reread(first: boolean, now = Date.now()) {
-  return (q: { queryKey: readonly unknown[]; state: { dataUpdatedAt: number; data: unknown } }): boolean => {
+export function reread(first: boolean, now = Date.now(), since = Infinity) {
+  return (q: { queryKey: readonly unknown[]; state: { dataUpdatedAt: number; data: unknown; fetchStatus?: string } }): boolean => {
+    // After a drop, a list on its way may have been asked before the stream
+    // heard anything: it is asked again.
+    if (q.state.fetchStatus === 'fetching') return !first && q.queryKey[0] !== 'chat';
+    if (q.queryKey[0] === 'chat' && q.state.dataUpdatedAt >= since) return false;
     if (!first || now - q.state.dataUpdatedAt > freshFor) return true;
     const thread = q.queryKey[0] === 'chat' ? (q.state.data as T.ChatThread | undefined) : undefined;
     return !!thread && thread.session.state !== 'ready' && thread.session.state !== 'off';

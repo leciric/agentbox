@@ -68,7 +68,8 @@ function StatusMark({ session: s, unread }: { session: T.LeadSession; unread: bo
 }
 
 const styles = StyleSheet.create({
-  scroll: { flexGrow: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.lineStrong },
+  // Its own height, however long the chat under it is.
+  scroll: { flexGrow: 0, flexShrink: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.lineStrong },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 200, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandSoft },

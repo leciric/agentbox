@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"agentbox/internal/agent"
@@ -36,8 +37,22 @@ func (s *Server) tellAgent(ctx context.Context, a state.Agent, text string, imag
 	return s.tellAgentMessage(ctx, a, api.ChatMessageRequest{Text: text, Images: images})
 }
 
+// errMessageLost answers a message sent again that its chat took and lost.
+var errMessageLost = errors.New("AgentBox restarted before the AI tool had this message: send it again")
+
 // tellAgentMessage is tellAgent for a message with files as well as pictures.
 func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error) {
+	// Sent again, and here already: its machine isn't started for it, which
+	// may have been stopped since. One still held for its machine goes on
+	// below, where the machine is seen to and the message isn't held twice.
+	had, ok, err := s.chat.Sent(a, msg.ID)
+	if ok && had.Delivery == api.ChatAsideLost {
+		// It arrived, and AgentBox stopped before the tool had it.
+		return told{}, errMessageLost
+	}
+	if err != nil || (ok && had.Delivery != api.ChatAsideStarting && had.Delivery != api.ChatAsideWaking) {
+		return told{item: had}, err
+	}
 	s.wakeIdle(a.Ref())
 	if !a.IsLead() && (a.Status == state.AgentCreating || a.Status == state.AgentQueued) {
 		// Its machine is still being made, and its AI tool can't start in it:

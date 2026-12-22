@@ -136,7 +136,7 @@ export function TodosScreen() {
           </View>
         )}
         {todos.isPending && <ActivityIndicator color={colors.muted} />}
-        {todos.error && <Note tone="error">{todos.error.message}</Note>}
+        {todos.error && !todos.data && <Note tone="error">{todos.error.message}</Note>}
         {todos.data && list.length === 0 && <Text style={styles.empty}>{t('mobile.todos.empty')}</Text>}
         {list.length > 0 && (
           <View style={styles.list}>

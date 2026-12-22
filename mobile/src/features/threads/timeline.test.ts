@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { stableRows, timelineRows } from './timeline.ts';
+import { stableRows, timelineRows, leadingOwn } from './timeline.ts';
 
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: '', updatedAt: '', ...more });
 const tool = (id: string, status: string): T.ChatItem => item(id, 'tool', { tool: { callId: id, title: 'x', kind: 'read', status } });
@@ -86,4 +86,13 @@ test('rows that did not change stay the same objects, so only changed rows draw 
   assert.equal(after[0], before[0]);
   assert.equal(after[1], before[1]);
   assert.notEqual(after[2], before[2]);
+});
+
+test('the messages on their way and just answered lead the rows, until the chat has them', () => {
+  const rows = [{ kind: 'sending', id: 's2' }, { kind: 'user', id: 's1' }, { kind: 'assistant', id: 'a1' }, { kind: 'user', id: 'u1' }];
+  const held = (sent?: string[]) => ({ agent: 'web/lead', seq: 1, session: {}, items: [], sent }) as never;
+  assert.equal(leadingOwn(rows, held(['s1'])), 2);
+  assert.equal(leadingOwn(rows, held()), 1);
+  assert.equal(leadingOwn(rows.slice(2), held(['s1'])), 0);
+  assert.equal(leadingOwn([], undefined), 0);
 });

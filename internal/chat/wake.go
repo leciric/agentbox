@@ -44,10 +44,14 @@ func (m *Manager) hold(a state.Agent, msg api.ChatMessageRequest, delivery strin
 		return api.ChatItem{}, err
 	}
 	defer c.mu.Unlock()
+	if had, ok, err := c.sentBefore(msg.ID); ok || err != nil {
+		return had, err
+	}
 	sent, err := c.saveAttached(msg)
 	if err != nil {
 		return api.ChatItem{}, err
 	}
+	defer c.nameNext(msg.ID)()
 	switch {
 	case c.compaction != nil:
 		return clone(*c.hold(text, sent, command)), nil

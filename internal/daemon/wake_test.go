@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -372,5 +373,40 @@ func TestTellingAStoppedPoolAgentStartsItsMachine(t *testing.T) {
 	}
 	if res.woke != "started" {
 		t.Errorf("telling a stopped pool agent: woke %q, want its machine started", res.woke)
+	}
+}
+
+// A phone that lost the answer sends its message again. One its chat has
+// doesn't start a machine stopped since; one the chat lost isn't called
+// delivered.
+func TestAMessageSentAgainDoesNotStartItsMachine(t *testing.T) {
+	t.Parallel()
+	w := newWakeTest(t)
+	ctx := context.Background()
+	const arrived, lost = "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100"
+	now := time.Now()
+	var rows []state.ChatItem
+	for i, it := range []api.ChatItem{
+		{ID: arrived, Turn: arrived, Kind: "user", Text: "Fix the login", Result: &api.ChatTurnResult{}, CreatedAt: now, UpdatedAt: now},
+		{ID: lost, Turn: arrived, Kind: "aside", Text: "And the logout", Delivery: api.ChatAsideLost, CreatedAt: now, UpdatedAt: now},
+	} {
+		data, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, state.ChatItem{ID: it.ID, Position: int64(i + 1), Data: data})
+	}
+	if err := w.srv.store.SaveChatItems(ctx, w.agent.Project, w.agent.Name, rows); err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.srv.tellAgentMessage(ctx, w.agent, api.ChatMessageRequest{ID: arrived, Text: "Fix the login"})
+	if err != nil || got.item.ID != arrived || got.woke != "" {
+		t.Errorf("sent again = %+v, %v; want the item the chat has", got, err)
+	}
+	if _, err := w.srv.tellAgentMessage(ctx, w.agent, api.ChatMessageRequest{ID: lost, Text: "And the logout"}); !errors.Is(err, errMessageLost) {
+		t.Errorf("a lost message sent again: %v, want errMessageLost", err)
+	}
+	if at := w.order(t, "incus start ab-hello-stack-agent-01"); at[0] >= 0 {
+		t.Error("the stopped machine was started for a message that had arrived")
 	}
 }

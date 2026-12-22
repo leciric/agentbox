@@ -222,3 +222,28 @@ test('stop ends everything scheduled', async () => {
   assert.deepEqual(s.current, { phase: 'idle' });
   assert.deepEqual(clock.pending(), []);
 });
+
+test('one credential refused says nothing of another whose route is silent for a moment', async () => {
+  const paired = { ...lan, credential: 'phone:p1' };
+  const signedIn = { ...connect, credential: 'phone:p2' };
+  const unpaired: Preflight = { result: 'unauthorized', error: 'unpaired' };
+  const { clock, s, w, c } = supervise([paired, signedIn], { [lan.url]: unpaired });
+  c.credentials['phone:p2'] = { token: 'tok2', phone: 'p2' };
+  s.start();
+  await clock.advance(1);
+  assert.equal(s.current.phase, 'backoff');
+  w.answers[connect.url] = ready;
+  await clock.advance(5_000);
+  assert.equal(using(s), connect.url);
+  // The one in use refused, the other may still do.
+  w.answers[connect.url] = unpaired;
+  w.answers[lan.url] = ready;
+  s.wakeup('retry');
+  await clock.advance(1_000);
+  assert.equal(using(s), lan.url);
+  // Both refused: the computer no longer knows this client.
+  w.answers[lan.url] = unpaired;
+  s.wakeup('retry');
+  await clock.advance(1_000);
+  assert.deepEqual([s.current.phase, 'reason' in s.current && s.current.reason], ['waiting', 'unauthorized']);
+});

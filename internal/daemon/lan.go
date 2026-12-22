@@ -656,7 +656,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 			p, ok := s.lanPhoneOf(w, r, addr)
 			if ok {
 				c, _ := s.lanComputer(r.Context())
-				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p), Computer: c})
+				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p), Computer: c, SendOnce: true})
 			}
 		case r.URL.Path == "/lan/hello" && r.Method == http.MethodGet:
 			s.lanHello(w, r, addr)
@@ -791,7 +791,7 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	http.SetCookie(w, &http.Cookie{Name: lanCookie, Value: token, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: via.secure(r), SameSite: http.SameSiteStrictMode})
 	s.logf("phones: paired %s (%s) from %s", p.Name, p.ID, addr)
 	s.publishLAN(r.Context())
-	out := api.LANSession{Phone: lanPhone(p)}
+	out := api.LANSession{Phone: lanPhone(p), SendOnce: true}
 	if req.Bearer {
 		out.Token = token
 	}

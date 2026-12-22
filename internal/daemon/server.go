@@ -139,6 +139,8 @@ type Server struct {
 	// as (gitidentity.go).
 	identityMu       sync.Mutex
 	identityLearning map[string]bool
+	// repoFacts are the projects' repositories as the list shows them.
+	repoFacts repoFactsCache
 	// computerIDMu makes the computer's ID once (computer.go).
 	computerIDMu sync.Mutex
 	// lostResumed is when each agent's lost turn was last resumed by itself

@@ -4,18 +4,19 @@
 // you scroll up to them. After t3code's features/threads/ThreadDetailScreen.tsx
 // and ThreadFeed.tsx (which uses LegendList; FlatList is enough here).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
-import { api, chatImagePath, isLead, mediaSource, sessionOf, sessionRef } from '../../connection/api.ts';
+import { api, chatImagePath, isLead, sessionOf, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
+import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { AgentActionsButton } from '../agent/AgentActions.tsx';
 import { mediaRoute } from '../media/media.ts';
@@ -27,9 +28,12 @@ import { Composer } from './Composer.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
-import { stableRows, timelineRows, type Row } from './timeline.ts';
-import { loadOlder, useThread } from './useThread.ts';
-import { chatLoad } from './thread.ts';
+import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
+import { fillGap, loadOlder, useThread } from './useThread.ts';
+import { cancel, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
+import { hideChat, showChat } from './lastChat.ts';
+import type { Outgoing } from './outboxRules.ts';
+import { chatLoad, gapOf } from './thread.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -52,7 +56,18 @@ export function ChatScreen() {
   const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project), enabled: lead });
   const [chosen, setChosen] = useState(() => (parts[1] && parts[1] !== T.LeadName ? sessionOf(parts.join('/')) : undefined));
   const list = sessions.data ?? [];
-  const shown = list.find((s) => s.id === chosen) ?? [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+  // Until the sessions are read, the project's own answer says which was
+  // active last, held from the first screen: a round trip less.
+  const latest = queryClient.getQueryData<T.ProjectChat>(['projectChat', project]);
+  const shown = list.find((s) => s.id === chosen) ?? latestSession(list) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
+  // The one shown first stays, the one kept from before included: another that
+  // became active meanwhile doesn't take its place when the sessions are read.
+  const shownID = shown?.id;
+  // A session chosen that a list from before doesn't have is waited for.
+  const listed = sessions.isFetchedAfterMount && !sessions.isFetching && !sessions.isError;
+  useEffect(() => {
+    if (shownID) setChosen((was) => (was && !listed ? was : shownID));
+  }, [shownID, listed]);
   // The session on screen is read, on the desktop too.
   const shownLast = shown?.last?.at;
   useEffect(() => {
@@ -93,6 +108,11 @@ export function ChatScreen() {
   // asks for it again only after Retry: before, the history just stopped
   // there, each scroll asking again unseen over a tunnel that dropped it.
   const [olderError, setOlderError] = useState<string>();
+  // One that failed for want of a connection is asked for again once there is one.
+  const route = session?.route?.url;
+  useEffect(() => {
+    if (route) setOlderError(undefined);
+  }, [route]);
   const older = async (retry = false) => {
     if (!ref || !thread.data?.older || loadingOlder || (olderError && !retry)) return;
     setLoadingOlder(true);
@@ -101,13 +121,51 @@ export function ChatScreen() {
       .catch((err: unknown) => setOlderError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoadingOlder(false));
   };
+  // More happened while the phone was away than a page holds: at the chat's
+  // end what is between is read by itself, out of sight.
+  const [atEnd, setAtEnd] = useState(true);
+  const gap = thread.data?.items[gapOf(thread.data)]?.id;
+  useEffect(() => {
+    if (ref && gap && atEnd) void fillGap(queryClient, ref).catch(() => undefined);
+  }, [queryClient, ref, gap, atEnd]);
+  // Held here rather than in its row, which is another as the gap moves.
+  const { mutate: fill, reset: forgetFill, isPending: filling, error: fillError } = useMutation({ mutationFn: (chat: string) => fillGap(queryClient, chat, 10) });
+  useEffect(() => forgetFill(), [ref, forgetFill]);
   const needs = lead ? [sessions, info] : [agents];
   const load = chatLoad(thread, needs);
   const retry = () => {
     for (const q of [...needs, thread]) if (q.error) void q.refetch();
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
-  const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
+  // On focus: a chat opened over this one, and left, gives its place back.
+  // Until the screen goes, not only while in front: its media or changes, over
+  // it, are still this chat's.
+  useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
+  useEffect(() => () => hideChat(chatRef), [chatRef]);
+  const renderRow = useCallback(
+    ({ item: row }: { item: ShownRow }) => {
+      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} />;
+      if (row.kind === 'gap') return <GapRow busy={filling} error={fillError} onFill={() => fill(chatRef)} />;
+      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />;
+    },
+    [chatRef, tools, t, filling, fillError, fill],
+  );
+
+  const outbox = useOutbox();
+  const unkept = useUnsaved();
+  // On their way, after everything the chat has. Each is a row under its
+  // message's ID, which is the chat's once it arrives: the same row then, so
+  // what you read further up stays where it is.
+  const shownRows = useMemo((): ShownRow[] => {
+    const held = new Set(thread.data?.items.map((it) => it.id));
+    const sending = outbox.filter((m) => m.ref === chatRef && !held.has(m.id));
+    return sending.length > 0 ? [...sending.reverse().map((m) => ({ kind: 'sending' as const, id: m.id, message: m, unkept: unkept.has(m.id) })), ...rows] : rows;
+  }, [outbox, unkept, rows, thread.data, chatRef]);
+  // The list keeps its place by watching one row, and what is missed in a drop
+  // comes in behind the messages sent meanwhile: it watches the first after
+  // them. It can only watch one that is always drawn (initialNumToRender).
+  const own = leadingOwn(shownRows, thread.data);
+  const keepPlace = useMemo(() => ({ minIndexForVisible: Math.min(own, firstRows - 1), autoscrollToTopThreshold: nearEnd }), [own]);
 
   const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
   return (
@@ -150,12 +208,21 @@ export function ChatScreen() {
       ) : (
         <FlatList
           inverted
-          data={rows}
+          data={shownRows}
           keyExtractor={(row) => row.id}
           renderItem={renderRow}
           contentContainerStyle={styles.list}
           onEndReached={() => void older()}
           onEndReachedThreshold={0.3}
+          // What is on screen comes first, the rest of the page after it.
+          initialNumToRender={firstRows}
+          // Messages that come while you read further up don't move what you read.
+          maintainVisibleContentPosition={keepPlace}
+          onScroll={(ev) => {
+            // The same value draws nothing again.
+            setAtEnd(ev.nativeEvent.contentOffset.y < nearEnd);
+          }}
+          scrollEventThrottle={100}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
@@ -218,12 +285,29 @@ export function ChatScreen() {
           chat={thread.data?.session}
           tool={lead ? '' : (agent?.ai ?? '')}
           project={lead ? project : undefined}
-          start={lead && info.data && !info.data.started ? () => api.startChat(chatRef).then(() => queryClient.invalidateQueries({ queryKey: ['projectChat', project] })) : undefined}
+          starts={lead && !!info.data && !info.data.started}
         />
       )}
     </View>
   );
 }
+
+// Within a few lines of the end, new messages scroll into view.
+const nearEnd = 80;
+const firstRows = 6;
+
+const latestSession = (list: T.LeadSession[]): T.LeadSession | undefined => [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+
+// sessionFrom is as much of a session as its chat needs to be read, before
+// the sessions are: the one chosen, or the project's most recently active.
+function sessionFrom(project: string, latest: T.ProjectChat | undefined, chosen: string | undefined): T.LeadSession | undefined {
+  const ref = chosen ? sessionRef(project, chosen) : latest?.started ? latest.ref : undefined;
+  const id = ref && sessionOf(ref);
+  return ref && id ? ({ project, id, ref, topic: '', chat: latest?.ref === ref ? latest.chat : '', activeAt: '', createdAt: '' } as T.LeadSession) : undefined;
+}
+
+// ShownRow is a row of the chat, or a message on its way to it.
+type ShownRow = Row | { kind: 'sending'; id: string; message: Outgoing; unkept: boolean };
 
 // RowView is a row drawn again only when it changed (stableRows); a
 // permission's card also when the tool it asks about did.
@@ -250,7 +334,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
           {row.item.to ? <Text style={[styles.toldTag, author && styles.toldTagAuthor]}>→ {row.item.to}</Text> : null}
           <View style={[styles.userBubble, author && [styles.authorBubble, { borderLeftColor: `${personHue(author)}b3` }]]}>
             {row.item.images?.map((img) => (
-              <Image key={img.id} source={mediaSource(chatImagePath(chatRef, img.id))} style={styles.image} contentFit="cover" />
+              <RemoteImage key={img.id} path={chatImagePath(chatRef, img.id)} style={styles.image} contentFit="cover" />
             ))}
             {row.item.text ? (
               <Text selectable style={styles.userText}>
@@ -285,7 +369,64 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
       return <Text style={styles.note}>{row.item.text}</Text>;
     case 'status':
       return <StatusRow item={row.item} chatRef={chatRef} />;
+    case 'gap':
+      return null; // GapRow, drawn by the list
   }
+}
+
+// GapRow stands for the messages between two stretches of the chat that
+// aren't read yet. It reads them when tapped: whoever sees it is reading
+// there, and rows that come by themselves would push the text away. At the
+// chat's end they are read unasked (ChatScreen).
+function GapRow({ busy, error, onFill }: { busy: boolean; error: Error | null; onFill: () => void }) {
+  const t = useT();
+  return (
+    <View style={styles.gap}>
+      <Text style={styles.note}>{error ? t('mobile.chat.olderFailed', { error: error.message }) : t('mobile.chat.gap')}</Text>
+      <Button label={t(error ? 'mobile.crash.retry' : 'mobile.chat.gapLoad')} kind="secondary" busy={busy} onPress={onFill} />
+    </View>
+  );
+}
+
+// SendingRow is a message on its way (outbox.ts): sent as soon as there is a
+// connection, and taken back until then; one that failed says why.
+// unkept is one the phone couldn't keep: closing the app loses it.
+function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean }) {
+  const t = useT();
+  const failed = m.state === 'failed';
+  const action = (label: string, onPress: () => void) => (
+    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
+      <Text style={styles.sendingAction}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={styles.userRow} testID="sending">
+      {m.to ? <Text style={styles.toldTag}>→ {m.to}</Text> : null}
+      <View style={[styles.userBubble, styles.sendingBubble]}>
+        {m.images?.map((img, i) => (
+          <Image key={i} source={{ uri: `data:${img.mimeType};base64,${img.data}` }} style={styles.image} contentFit="cover" />
+        ))}
+        {/* Pictures for a tool that can't read them go as files. */}
+        {m.files?.map((f, i) =>
+          f.mimeType?.startsWith('image/') ? (
+            <Image key={`f${i}`} source={{ uri: `data:${f.mimeType};base64,${f.data}` }} style={styles.image} contentFit="cover" accessibilityLabel={f.name} />
+          ) : (
+            <Text key={`f${i}`} style={styles.userText}>
+              {f.name}
+            </Text>
+          ),
+        )}
+        {m.text ? <Text style={styles.userText}>{m.text}</Text> : null}
+      </View>
+      {m.state !== 'sent' && (<View style={styles.sendingFoot}>
+        <Text style={failed ? styles.sendingFailed : styles.sendingText}>
+          {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : unkept ? 'mobile.chat.waitingUnkept' : 'mobile.chat.waitingToSend')}
+        </Text>
+        {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
+        {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}
+      </View>)}
+    </View>
+  );
 }
 
 // StatusRow is a status question and AgentBox's answer to it (the side
@@ -413,7 +554,7 @@ function StepDetail({ chatRef, id }: { chatRef: string; id: string }) {
   const t = useT();
   const q = useQuery({ queryKey: ['chatItem', chatRef, id], queryFn: () => api.chatItem(chatRef, id), staleTime: 30_000 });
   if (q.isPending) return <ActivityIndicator color={colors.muted} style={{ marginVertical: 6 }} />;
-  if (q.error) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
+  if (q.error && !q.data) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
   const text = stepText(q.data);
   return (
     <Text selectable style={[styles.stepDetail, mono]}>
@@ -446,7 +587,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   list: { paddingHorizontal: 14, paddingVertical: 12 },
-  flip: { transform: [{ scaleY: -1 }] },
+  // As an inverted list turns its rows back: on Android it is turned both ways.
+  flip: { transform: [Platform.OS === 'android' ? { scale: -1 } : { scaleY: -1 }] },
   empty: { color: colors.subtle, fontSize: 14, textAlign: 'center', padding: 24 },
   userRow: { alignItems: 'flex-end', marginVertical: 8 },
   authorRow: { alignItems: 'flex-start' },
@@ -455,6 +597,12 @@ const styles = StyleSheet.create({
   userBubble: { maxWidth: '85%', backgroundColor: colors.brandSoft, borderRadius: 18, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 9, gap: 6 },
   // Another person's message: a plain surface with their colour down its edge.
   authorBubble: { backgroundColor: colors.surface, borderLeftWidth: 2, borderTopLeftRadius: 6, borderBottomLeftRadius: 6, borderBottomRightRadius: 18 },
+  gap: { marginVertical: 14, gap: 4, alignItems: 'center' },
+  sendingBubble: { opacity: 0.65 },
+  sendingFoot: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 12, marginTop: 4, marginRight: 4, maxWidth: '85%' },
+  sendingText: { color: colors.subtle, fontSize: 12 },
+  sendingFailed: { color: colors.rose, fontSize: 12, flexShrink: 1 },
+  sendingAction: { color: colors.secondary, fontSize: 12, fontWeight: '600', textDecorationLine: 'underline' },
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },

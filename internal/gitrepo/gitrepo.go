@@ -124,10 +124,21 @@ func (r Repo) HasCommits() bool {
 // CurrentBranch returns the branch checked out in the main checkout, or
 // "HEAD" when it is detached.
 func (r Repo) CurrentBranch() string {
-	if branch, err := run(r.Root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		return branch
+	branch, _ := r.Branch()
+	return branch
+}
+
+// Branch is CurrentBranch, and the error of git failing to say, which a
+// detached HEAD isn't.
+func (r Repo) Branch() (string, error) {
+	branch, err := run(r.Root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err == nil {
+		return branch, nil
 	}
-	return "HEAD"
+	if NotFound(err) {
+		err = nil
+	}
+	return "HEAD", err
 }
 
 // ResolveCommit returns the commit a branch, tag or revision points to.

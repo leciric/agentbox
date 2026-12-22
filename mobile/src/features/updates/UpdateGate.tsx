@@ -11,6 +11,8 @@ import { Logo } from '../../ui/Logo.tsx';
 import { Download, RotateCw, X } from '../../ui/lucide.tsx';
 import { Button } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
+import { useOutbox } from '../threads/outbox.ts';
+import { sendingNow } from '../threads/outboxRules.ts';
 import { useHold, useTyping } from './hold.ts';
 import { check, restart, startUpdates, useUpdates, type Required } from './updates.ts';
 
@@ -21,8 +23,10 @@ setTimeout(startUpdates, 5_000);
 export function UpdateGate() {
   const { required } = useUpdates();
   useEffect(startUpdates, []);
-  // Messages, pictures, answers and merges on their way to the computer.
+  // Pictures, answers and merges on their way to the computer.
   useHold(useIsMutating() > 0);
+  // And a chat message being sent, which goes through the outbox instead.
+  useHold(sendingNow(useOutbox()));
   return (
     <>
       <UpdatePill />

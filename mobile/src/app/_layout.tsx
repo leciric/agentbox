@@ -14,22 +14,27 @@
 //   /changes/<project>     an agent's changes (?agent=) or a pull request's (?pr=),
 //                          and with ?path= one file's diff (features/changes)
 //   /settings              this phone: its scopes, unpairing (features/settings)
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { QueryClientProvider, useQuery, type QueryClient } from '@tanstack/react-query';
+import { Stack, usePathname, useRouter } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, RotateCw, Unplug } from '../ui/lucide.tsx';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { api } from '../connection/api.ts';
 import { bootState, recordCrash, startBoot } from '../connection/boot.ts';
+import { clientFor, openCache } from '../connection/client.ts';
 import { connect } from '../connection/events.ts';
 import { loadConnect } from '../connection/connectSession.ts';
 import { loadSession, refreshPhone, unpair, useSession } from '../connection/session.ts';
-import { usePushRegistration } from '../features/notifications/push.ts';
+import { chatPath } from '../features/home/HomeScreen.tsx';
+import { decodeLastChat, reopens, shownChat } from '../features/threads/lastChat.ts';
+import { prefetch } from '../features/threads/prefetch.ts';
+import { openedByNotification, usePushRegistration } from '../features/notifications/push.ts';
 import { UpdateGate } from '../features/updates/UpdateGate.tsx';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
-import { ConnectionBar } from '../ui/ConnectionBar.tsx';
+import { ConnectionWatch } from '../ui/ConnectionNotice.tsx';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { Button, Note } from '../ui/parts.tsx';
 import { colors, mono } from '../ui/theme.ts';
@@ -41,11 +46,14 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') document.body.styl
 // kept of the computer's data is cleared before anything is read (boot.ts).
 // The Connect account first: without a computer open, the pairing screen
 // lists its computers rather than asking to sign in.
+// The splash screen stays until they are read, rather than an empty screen.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 void startBoot().then(loadConnect).then(loadSession);
 
 // Paired: the events, the computer's language, the phone's scopes.
 function Paired({ queryClient }: { queryClient: QueryClient }) {
   useEffect(() => connect(queryClient), [queryClient]);
+  useEffect(() => prefetch(queryClient), [queryClient]);
   useEffect(() => {
     void refreshPhone();
   }, []);
@@ -54,7 +62,30 @@ function Paired({ queryClient }: { queryClient: QueryClient }) {
     if (language) setLanguage(language);
   }, [language]);
   usePushRegistration();
-  return <ConnectionBar />;
+  useLastChat();
+  return <ConnectionWatch />;
+}
+
+// useLastChat keeps which chat is on screen, and opens it again when Android
+// ended the app behind it (lastChat.ts).
+function useLastChat() {
+  const path = usePathname();
+  const router = useRouter();
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const again = reopens(decodeLastChat(openCache()?.small('chat')), path, Date.now());
+    // The hook above, which runs first, may have opened a notification's.
+    if (again && !openedByNotification()) router.push(chatPath(again));
+  }, [path, router]);
+  useEffect(() => {
+    const keep = () => openCache()?.saveSmall('chat', { ref: shownChat() ?? '', at: Date.now() });
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background') keep();
+    });
+    return () => sub.remove();
+  }, []);
 }
 
 export default function RootLayout() {
@@ -64,13 +95,13 @@ export default function RootLayout() {
   const [retried, setRetried] = useState(false);
   const safe = boot.mode === 'safe' && !retried;
   // One cache per computer, whatever route reaches it: nothing read from
-  // another, or before unpairing, is kept.
+  // another, or before unpairing, is shown. A drop, a route or a token that
+  // changes keeps it, and the screens with it (client.ts).
   const computer = session?.key;
-  const queryClient = useMemo(
-    () => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000, refetchOnWindowFocus: false } } }),
-    // oxlint-disable-next-line react/exhaustive-deps -- a new cache for each computer
-    [computer],
-  );
+  const queryClient = useMemo(() => clientFor(safe ? undefined : computer), [computer, safe]);
+  useEffect(() => {
+    if (session !== undefined) void SplashScreen.hideAsync().catch(() => {});
+  }, [session]);
   if (session === undefined) return <View style={styles.root} />;
   if (safe && session) {
     return (
@@ -89,12 +120,10 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <ErrorBoundary label="app" resetKey={computer} onError={recordCrash} fallback={(error, retry) => <Crashed error={`${error.name}: ${error.message}`} onRetry={retry} />}>
           {/* Every screen gives way to the keyboard here, at the top of the
-              window: a screen's own would measure itself from below the
-              connection bar, and stop short of the keyboard by its height.
+              window.
               Padding on Android too: edge to edge (Android 15 on), the window
               no longer shrinks for the keyboard (adjustResize). */}
           <KeyboardAvoidingView behavior="padding" style={[styles.root, Platform.OS === 'web' && styles.webColumn]}>
-            {session && <Paired key={session.key} queryClient={queryClient} />}
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'slide_from_right' }}>
               <Stack.Protected guard={!!session}>
                 <Stack.Screen name="index" />
@@ -114,6 +143,7 @@ export default function RootLayout() {
               </Stack.Protected>
               <Stack.Screen name="connect" />
             </Stack>
+            {session && <Paired key={session.key} queryClient={queryClient} />}
           </KeyboardAvoidingView>
         </ErrorBoundary>
         <UpdateGate />

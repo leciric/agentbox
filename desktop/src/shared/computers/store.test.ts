@@ -142,3 +142,16 @@ test('pairing again replaces the old credential on every route that used it', as
   assert.deepEqual(Object.keys(again.credentials), ['phone:p9']);
   assert.deepEqual(again.routes.map((r) => r.credential), ['phone:p9', 'phone:p9']);
 });
+
+test('a computer merged into its twin is found by its old key the moment it goes', async () => {
+  const store = new ComputerStore(memory());
+  await store.load();
+  const old = await store.add({ url: 'https://a.trycloudflare.com', credential: cred });
+  const twin = await store.add({ url: 'https://b.trycloudflare.com', credential: { token: 'tok2', phone: 'p2' }, id: 'comp-1' });
+  // What is kept of a computer goes when it does: this must never look so.
+  const seen: (string | undefined)[] = [];
+  store.subscribe(() => seen.push(store.get(old.key)?.key));
+  await store.proven(old.key, 'comp-1', 'studio');
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every((k) => k === twin.key), `seen ${seen.join()}`);
+});

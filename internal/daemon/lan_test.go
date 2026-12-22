@@ -881,7 +881,8 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 	// A client with no cookie jar: only the header says who it is.
 	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
 	auth := []string{"Authorization", "Bearer " + session.Token}
-	if code, body := app.do("GET", "/lan/session", "", auth...); code != http.StatusOK || !strings.Contains(body, session.Phone.ID) {
+	// It says too that a message may be sent again (ChatMessageRequest.ID).
+	if code, body := app.do("GET", "/lan/session", "", auth...); code != http.StatusOK || !strings.Contains(body, session.Phone.ID) || !strings.Contains(body, `"sendOnce":true`) {
 		t.Errorf("GET /lan/session with the token = %d %q", code, body)
 	}
 	if code, _ := app.do("GET", "/api/v1/projects", "", auth...); code != http.StatusOK {

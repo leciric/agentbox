@@ -587,6 +587,11 @@ type TellResult struct {
 }
 
 type ChatMessageRequest struct {
+	// ID, when set, becomes the message's ChatItem.ID: 16 to 64 lower-case hex
+	// digits the sender made up. Sent again with the same ID, as a phone does
+	// when it lost the connection before the answer came, the message isn't
+	// sent twice: the answer is the item the chat has.
+	ID     string            `json:"id,omitempty"`
 	Text   string            `json:"text"`
 	Images []ChatImageUpload `json:"images,omitempty"`
 	Files  []ChatFileUpload  `json:"files,omitempty"`

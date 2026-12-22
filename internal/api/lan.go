@@ -193,6 +193,9 @@ type LANSession struct {
 	// the routes it can be reached on right now, which clients keep as
 	// learned routes with the same token.
 	Computer *LANComputer `json:"computer,omitempty"`
+	// SendOnce says this AgentBox knows ChatMessageRequest.ID, so a phone may
+	// send again a message it doesn't know arrived.
+	SendOnce bool `json:"sendOnce,omitempty"`
 }
 
 // The kinds of route a client reaches a computer on, in the order it tries

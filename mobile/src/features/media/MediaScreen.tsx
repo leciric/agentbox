@@ -82,7 +82,7 @@ export function MediaScreen() {
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted} />}
         ListEmptyComponent={
-          media.isPending ? null : media.error ? (
+          media.isPending ? null : media.error && !media.data ? (
             <Note tone="error">{media.error instanceof Error ? media.error.message : String(media.error)}</Note>
           ) : (
             <View style={styles.empty}>

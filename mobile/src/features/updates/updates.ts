@@ -16,7 +16,7 @@ import * as Updates from 'expo-updates';
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 import { finishForRestart } from '../../connection/boot.ts';
-import { saveDrafts } from './drafts.ts';
+import { flushKept } from '../../connection/client.ts';
 import { free } from './hold.ts';
 import { keep, kept } from './kept.ts';
 import { canRestart, disown, reloadScreen } from './leave.ts';
@@ -263,7 +263,9 @@ export async function restart(forced?: string): Promise<void> {
     await free();
     // Before the restart, so that one that fails isn't made again.
     if (forced) await keep({ tried: forced });
-    await saveDrafts();
+    // What waits on a timer to be written would go with the app, and what
+    // can't be written too: then it doesn't restart.
+    if (!flushKept()) throw new Error('what you typed or sent could not be saved on the phone');
     await finishForRestart();
     await Updates.reloadAsync(reloadScreen);
     // The restart ends this. Should it not come, "Updating…" must not stay.

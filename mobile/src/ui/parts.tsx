@@ -7,7 +7,8 @@ import { ArrowLeft, type LucideIcon } from './lucide.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ChatStatus } from '../features/threads/activity.ts';
 import { useT } from '../lib/i18n.tsx';
-import { useBarShown } from './ConnectionBar.tsx';
+import { reconnectNow } from '../connection/events.ts';
+import { NoticeLine, useNotice, useNoticeText } from './ConnectionNotice.tsx';
 import { colors, mono, toneDot, toneText } from './theme.ts';
 
 // elapsed is how long since a moment: 12s, 3m 4s, 1h 2m.
@@ -70,30 +71,33 @@ export function StatusLine({ status, after, size = 12 }: { status: ChatStatus; a
   );
 }
 
-// useTopInset is the status bar's height, unless the connection bar above
-// the screen already keeps clear of it.
+// useTopInset is the status bar's height.
 export function useTopInset(): number {
-  const insets = useSafeAreaInsets();
-  return useBarShown() ? 0 : insets.top;
+  return useSafeAreaInsets().top;
 }
 
-// icon goes before the title: the chat's avatar, a project's icon.
+// icon goes before the title: the chat's avatar, a project's icon. While the
+// connection is away its notice takes the line under the title, whose status
+// is as old as the drop.
 export function ScreenHeader({ title, subtitle, status, icon, right }: { title: string; subtitle?: string; status?: ChatStatus; icon?: ReactNode; right?: ReactNode }) {
   const t = useT();
   const router = useRouter();
   const top = useTopInset();
+  const notice = useNotice();
+  const noticeText = useNoticeText();
+  const lost = notice === 'lost';
   return (
     <View style={[styles.header, { paddingTop: top + 6 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('web.phone.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} style={styles.back} hitSlop={10}>
         <ArrowLeft size={22} color={colors.secondary} />
       </Pressable>
       {icon}
-      <View style={styles.headerText}>
+      <Pressable onPress={reconnectNow} disabled={!lost} accessible={lost} accessibilityRole={lost ? 'button' : undefined} accessibilityLabel={lost ? `${title}, ${noticeText} ${t('web.phone.retryNow')}` : undefined} style={styles.headerText}>
         <Text numberOfLines={1} style={styles.headerTitle}>
           {title}
         </Text>
-        {status ? <StatusLine status={status} after={subtitle} size={11.5} /> : subtitle ? <Text numberOfLines={1} style={styles.headerSub}>{subtitle}</Text> : null}
-      </View>
+        {notice !== 'none' ? <NoticeLine /> : status ? <StatusLine status={status} after={subtitle} size={11.5} /> : subtitle ? <Text numberOfLines={1} style={styles.headerSub}>{subtitle}</Text> : null}
+      </Pressable>
       {right}
     </View>
   );
