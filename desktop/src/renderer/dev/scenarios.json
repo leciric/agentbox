@@ -3820,6 +3820,27 @@
     "height": 4200
   },
   {
+    "id": "app-away-work",
+    "description": "Work with \"On computers that are off\" on top: one waiting for review, a long title, Continue here on the synced ones, Remove on all",
+    "query": "app=work&away=1",
+    "width": 1280,
+    "height": 1000
+  },
+  {
+    "id": "app-away-work-narrow",
+    "description": "The same in a narrow window: the buttons go under each row",
+    "query": "app=work&away=1",
+    "width": 480,
+    "height": 1000
+  },
+  {
+    "id": "app-away-panel",
+    "description": "The project's panel with agents on computers that are off: not among the rows, counted beside Past agents",
+    "query": "app=project&away=1&remote=1",
+    "width": 1440,
+    "height": 2400
+  },
+  {
     "id": "review-flagged-dark",
     "description": "\"Ready to review\" on agent-17's carousel: it adds .claude/settings.json and changes a workflow, so the review warns, each file with its diff one click away — dark",
     "query": "app=project&theme=dark",

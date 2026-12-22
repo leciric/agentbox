@@ -499,6 +499,8 @@ type Server struct {
 	// mounts are the other Connect computers' agents and sessions shown in
 	// this one's projects (connectview.go).
 	mounts mounts
+	// reach is which other computers can be reached (reach.go).
+	reach reachState
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
@@ -1433,6 +1435,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/icon/candidates", s.projectIconCandidates)
 	h("GET /v1/projects/{project}/terminals", s.terminalTails)
 	h("GET /v1/projects/{project}/synced-agents", s.listSyncedAgents)
+	h("DELETE /v1/projects/{project}/remote-agents/{machine}/{agent}", s.removeRemoteAgent)
 	h("PUT /v1/projects/{project}/icon", s.setProjectIcon)
 	h("DELETE /v1/projects/{project}/icon", s.deleteProjectIcon)
 	h("GET /v1/projects/{project}/brief", s.brief)

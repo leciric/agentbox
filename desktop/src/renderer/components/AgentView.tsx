@@ -36,6 +36,7 @@ import { api, isLeadName, type AgentAction } from '../lib/api';
 import { composeIn } from '../lib/drafts';
 import { openInEditor, useEditor } from '../lib/editor';
 import { displayName, offline } from '../lib/agentName';
+import { useShownAgent } from '../lib/useShownAgent';
 import { OnComputerBadge } from './OnComputerBadge';
 import { useChatOpenAt } from '../lib/reveal';
 import { useAgentPr, useAgentReview, type Wake } from './v2/ReviewV2';
@@ -102,11 +103,10 @@ export function AgentView({
 }) {
   const t = useT();
   const queryClient = useQueryClient();
-  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   // A message of this chat the search palette opened.
   const [refProject, refName] = agentRef.split('/');
   const openAt = useChatOpenAt(refProject, refName);
-  const agent = agents.data?.find((a) => a.ref === agentRef);
+  const { agent } = useShownAgent(agentRef);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   // A pool's machine is a pod, with none of Incus's snapshots, GPU or Android.
   const pool = poolOf(agent?.placement);

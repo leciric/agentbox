@@ -340,10 +340,14 @@ export function connectEvents(queryClient: QueryClient): void {
         break;
       }
       case T.EventRemoteAgents: {
-        // One of the lead's agents on another machine moved: the fleet
-        // carries them (AgentRail's RemoteSection).
+        // One of the lead's agents on another machine moved, or its machine
+        // went off or came back: the fleet carries them, and what the agents
+        // of one that is off ask waits with them.
         const { project } = event.data as T.RemoteAgentsChange;
         void queryClient.invalidateQueries({ queryKey: ['fleet', project] });
+        void queryClient.invalidateQueries({ queryKey: ['questions', project] });
+        void queryClient.invalidateQueries({ queryKey: ['synced-agents', project] });
+        void queryClient.invalidateQueries({ queryKey: ['awayAgent'] });
         break;
       }
       case T.EventGroup: {

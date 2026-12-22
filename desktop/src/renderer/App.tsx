@@ -75,6 +75,7 @@ import { chatLabel } from "./lib/agentStatus";
 import { reviewHeadKey, questionsKey } from "./lib/inboxPages";
 import { mayNotify, type Kind } from "./lib/notifyPrefs";
 import { playReadySound, useReviewing } from "./lib/reviewAlert";
+import { useShownAgent } from "./lib/useShownAgent";
 import type { AgentPlaceName, ProjectPlaceName } from "./lib/tabs";
 import { requestReveal } from "./lib/reveal";
 import type { SearchTarget } from "./lib/search";
@@ -379,15 +380,19 @@ export function App({ initial }: { initial?: View } = {}) {
   }, []);
 
   // Leave an agent's view once the agent is gone, destroyed here or from the CLI.
+  // One whose computer went off stays open, as last synced.
+  const shownAgent = useShownAgent(view.kind === "agent" ? view.ref : undefined);
+  const agentShown = !!shownAgent.agent;
+  const agentGone = shownAgent.gone;
   useEffect(() => {
-    if (view.kind !== "agent" || !agents.data) return;
-    if (agents.data.some((a) => a.ref === view.ref)) {
+    if (view.kind !== "agent") return;
+    if (agentShown) {
       seen.current = view.ref;
-    } else if (seen.current === view.ref) {
+    } else if (agentGone && seen.current === view.ref) {
       seen.current = null;
       setView({ kind: "project", project: view.ref.split("/")[0] });
     }
-  }, [agents.data, view]);
+  }, [agentShown, agentGone, view]);
 
   // A media item opened from a notification, in a viewer over its agent's
   // Media tab, with where it came from; or from a search, over its agent's

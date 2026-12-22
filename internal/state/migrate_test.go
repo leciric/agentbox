@@ -223,3 +223,58 @@ func TestUpgradeDropsRetiredRemoteAgents(t *testing.T) {
 		t.Errorf("RemoteAgents = %+v, want only agent-11", got)
 	}
 }
+
+// Creates that failed on another computer, kept as agents there, are dropped
+// by the upgrade; an agent that failed isn't, nor one a create left behind.
+func TestUpgradeDropsFailedCreatesElsewhere(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	start := slices.Index(migrations, failedCreates)
+	if start < 0 {
+		t.Fatal("no migration drops the failed creates")
+	}
+	for i, m := range migrations[:start] {
+		if _, err := db.ExecContext(ctx, m); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", start)); err != nil {
+		t.Fatal(err)
+	}
+	const nothing = ` is not a commit in /home/u/riftbound. Nothing was created, so trying again is safe.`
+	for _, a := range []struct{ agent, title, branch, status, summary string }{
+		{"Fix #123 smoke failure (SafetyNet)", "Fix #123 smoke failure (SafetyNet)", "", RemoteFailed, `create_agent failed: "0123"` + nothing},
+		{"Lampwright third Oath", "Lampwright third Oath", "", RemoteFailed, `create_agent failed: "0123" is not a commit in /home/u/a/long/pa…`},
+		{"agent-20", "Failed", "agentbox/agent-20", RemoteFailed, "the tests don't pass"},
+		{"agent-21", "Asked for again", "agentbox/agent-21", RemoteFailed, "create_agent failed: agent-21 already exists. Nothing was created, so trying again is safe."},
+		{"agent-22", "Half made", "", RemoteFailed, "create_agent failed: boom. p/agent-22 still exists: retire it rather than create the agent again."},
+		{"agent-23", "Cut short", "", RemoteFailed, "create_agent failed: boom, at length…"},
+		{"agent-24", "No branch heard", "", RemoteFailed, "its AI tool failed"},
+	} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO remote_agents (project, machine_id, machine_name, agent, title, branch, status, summary, updated_at) VALUES ('p', 'connect:m', 'pc', ?, ?, ?, ?, ?, 1)`,
+			a.agent, a.title, a.branch, a.status, a.summary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	got, err := st.RemoteAgents(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Agent)
+	}
+	if want := []string{"agent-20", "agent-21", "agent-22", "agent-23", "agent-24"}; !slices.Equal(names, want) {
+		t.Errorf("kept %q, want %q", names, want)
+	}
+}

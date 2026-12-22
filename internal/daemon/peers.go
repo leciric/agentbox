@@ -615,8 +615,12 @@ func (s *Server) noteRemoteRetired(resp *http.Response, project string, m hubapi
 	}
 	ctx := context.WithoutCancel(resp.Request.Context())
 	changed := len(result.Retired) > 0
+	removed := s.removedAgents(ctx, project)
 	for _, a := range result.Retired {
 		if result.How == api.RetirePause || result.How == api.RetireStop {
+			if _, gone := removed[remoteKey(m.ID, a.Name)]; gone {
+				continue // stopping it is no news of it
+			}
 			// Back in seconds; told again if it works.
 			_ = s.store.SaveRemoteAgent(ctx, state.RemoteAgent{
 				Project: project, MachineID: m.ID, MachineName: m.Name, Agent: a.Name, Status: state.RemoteDone, Summary: "retired (" + result.How + ")", UpdatedAt: time.Now(),
@@ -850,6 +854,9 @@ type peerEvent struct {
 	// Question is the ID of the question an asking agent asked with ask,
 	// here: what its user answers it by (sharenotices.go).
 	Question string `json:"-"`
+	// Unmade says no agent was made: the notice is a failed create_agent's,
+	// Agent the name or title it was asked for.
+	Unmade bool `json:"unmade,omitempty"`
 }
 
 // peerEventIn takes a notice about one of the agents this machine's lead
@@ -865,17 +872,10 @@ func (s *Server) peerEventIn(w http.ResponseWriter, r *http.Request, peer hubapi
 	if ev.Agent == "" {
 		return errors.New("a notice about no agent")
 	}
-	if ev.Status == state.RemoteRetired {
-		// Destroyed there: forget it rather than list it for ever.
-		if err := s.store.RemoveRemoteAgent(r.Context(), ev.Project, peer.ID, ev.Agent); err != nil {
-			return err
-		}
-	} else if err := s.store.SaveRemoteAgent(r.Context(), state.RemoteAgent{
-		Project: ev.Project, MachineID: peer.ID, MachineName: peer.Name, Agent: ev.Agent,
-		Title: ev.Title, Branch: ev.Branch, Status: ev.Status, Summary: headWords(ev.Summary, 200), PRURL: ev.PRURL, UpdatedAt: time.Now(),
-	}); err != nil {
+	if err := s.saveRemoteEvent(r.Context(), peer.ID, peer.Name, ev); err != nil {
 		return err
 	}
+	s.noteReach(peer.ID, true) // it just called
 	s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: ev.Project})
 	if ev.Notice != "" {
 		s.tellSessionOf(r.Context(), ev.Project, ev.Session, remoteNotice(peer.Name, ev.Agent, ev.Notice), chat.NoticeOptions{Act: ev.Act})
@@ -1002,27 +1002,6 @@ func (o *outbox) drain(to string) {
 		o.mu.Unlock()
 		next()
 	}
-}
-
-// remoteAgents are a project's agents on other machines, for its fleet.
-func (s *Server) remoteAgents(ctx context.Context, project string) []api.RemoteAgent {
-	rows, err := s.store.RemoteAgents(ctx, project)
-	if err != nil {
-		s.logf("listing %s's agents on other machines: %v", project, err)
-		return nil
-	}
-	var out []api.RemoteAgent
-	asking, _ := sharePeerFrom(ctx)
-	for _, a := range rows {
-		peer, shared := strings.CutPrefix(a.MachineID, shareOriginPrefix)
-		out = append(out, api.RemoteAgent{
-			Machine: a.MachineName, MachineID: a.MachineID, Name: a.Agent, Title: a.Title, Branch: a.Branch,
-			Status: a.Status, Summary: a.Summary, PRURL: a.PRURL, UpdatedAt: a.UpdatedAt,
-			Shared: shared, Here: shared && asking.ID != "" && peer == asking.ID,
-			Synced: strings.HasPrefix(a.MachineID, syncConnectPrefix),
-		})
-	}
-	return out
 }
 
 // isPeerAgent reports whether another machine's lead made this agent.

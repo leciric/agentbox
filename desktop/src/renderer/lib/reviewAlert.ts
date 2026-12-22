@@ -14,10 +14,12 @@ export const readyKey = (item: Pick<T.ReviewItem, 'ref' | 'fingerprint'>) => `${
 // detectNewlyReady compares the list with the finishes already known. The
 // first list is the baseline: agents already waiting when the app starts are
 // not news. known is returned grown, never pruned, so an agent that drops
-// off and comes back with the same finish isn't announced twice.
+// off and comes back with the same finish isn't announced twice. Nor is one
+// back with its computer, which was off (returned): this window may have
+// opened meanwhile.
 export function detectNewlyReady(known: ReadonlySet<string> | null, items: readonly T.ReviewItem[]): { fresh: T.ReviewItem[]; known: Set<string> } {
   const next = new Set(known ?? []);
-  const fresh = known ? items.filter((i) => !known.has(readyKey(i))) : [];
+  const fresh = known ? items.filter((i) => !i.returned && !known.has(readyKey(i))) : [];
   for (const i of items) next.add(readyKey(i));
   return { fresh, known: next };
 }

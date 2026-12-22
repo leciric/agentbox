@@ -776,6 +776,11 @@ func (s *Server) syncWith(ctx context.Context, self string, p connect.Peer, sync
 			}
 		}
 	}
+	// Its answers say it is on; an error may be its own refusal, or nobody
+	// there, which is asked for when its agents are listed (reach.go).
+	if err == nil {
+		s.noteReach(syncConnectPrefix+p.ID, true)
+	}
 	if errors.Is(err, errResession) {
 		// Its session predates sync, or it ended it: forget it, and the
 		// next round opens another.
@@ -992,7 +997,21 @@ func (s *Server) syncApply(ctx context.Context, sp state.SyncProject, r state.Sy
 		defer s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: sp.Project})
 		if r.Deleted || a.HandedTo != "" || s.agentSuperseded(ctx, sp, a.ID, r.Owner) {
 			// Gone, or carried on by another computer (continuehere.go).
+			if err := s.store.ReviveRemoteAgent(ctx, sp.Project, machine, a.Name); err != nil {
+				return err
+			}
 			return s.store.RemoveRemoteAgent(ctx, sp.Project, machine, a.Name)
+		}
+		switch removed, err := s.store.RemovedRemoteAgent(ctx, sp.Project, machine, a.Name); {
+		case errors.Is(err, state.ErrNotFound):
+		case err != nil:
+			return err
+		case !hasNews(removed, a):
+			return nil // removed here, and nothing new since (remoteforget.go)
+		default:
+			if err := s.store.ReviveRemoteAgent(ctx, sp.Project, machine, a.Name); err != nil {
+				return err
+			}
 		}
 		return s.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: sp.Project, MachineID: machine, MachineName: names[r.Owner],
 			Agent: a.Name, Title: a.Title, Branch: a.Branch, Status: a.Activity, UpdatedAt: time.Now()})

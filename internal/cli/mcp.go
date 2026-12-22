@@ -1203,7 +1203,7 @@ func memoryHeld(h *api.MemoryHold) string {
 }
 
 func describeFleet(fleet api.Fleet) string {
-	if len(fleet.Agents) == 0 && len(fleet.Creating) == 0 && len(fleet.Remote) == 0 && len(fleet.Elsewhere) == 0 {
+	if len(fleet.Agents) == 0 && len(fleet.Creating) == 0 && len(fleet.Remote) == 0 && len(fleet.Elsewhere) == 0 && len(fleet.Away) == 0 {
 		return "This project has no agents yet. Create one with create_agent."
 	}
 	var b strings.Builder
@@ -1290,7 +1290,34 @@ func describeFleet(fleet api.Fleet) string {
 			b.WriteString("\n")
 		}
 	}
+	b.WriteString(describeAway(fleet.Away))
 	return b.String()
+}
+
+// awayNamed is how many agents of computers that are off list_agents names.
+const awayNamed = 6
+
+// describeAway is one line for the agents on computers that are off: there
+// is nothing to do with them until those are back, but carry one on here.
+func describeAway(away []api.RemoteAgent) string {
+	if len(away) == 0 {
+		return ""
+	}
+	names, synced := make([]string, 0, awayNamed+1), false
+	for i, a := range away {
+		synced = synced || a.Synced
+		if i < awayNamed {
+			names = append(names, a.Name+"@"+a.Machine)
+		}
+	}
+	if more := len(away) - awayNamed; more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
+	}
+	line := fmt.Sprintf("\n%d agent(s) on computers that are off or can't be reached, back when they are: %s.", len(away), strings.Join(names, ", "))
+	if synced {
+		line += " move_agent to \"local\", with the name before the @, continues a synced one here."
+	}
+	return line + "\n"
 }
 
 // describeAccounts names this machine's Claude Code accounts, so a chat can

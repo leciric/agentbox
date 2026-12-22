@@ -4,7 +4,7 @@
 // refs can't clash with this computer's, and says which computer in
 // `computer`. What the app shows is the plain name, with the computer as a
 // badge beside it.
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api.ts';
 
 // displayName is an agent's name without its computer's suffix.
 export function displayName(agent: Pick<T.Agent, 'name' | 'computer'>): string {
@@ -33,4 +33,25 @@ export function withoutMounted<A extends Pick<T.RemoteAgent, 'name' | 'machineId
     const m = /^connect:(.+)$/.exec(a.machineId);
     return !m || !refs.has(`${project}/${a.name}@${m[1]}`);
   });
+}
+
+// awayAgents are a fleet's agents on computers that are off, which no other
+// list has until those are back. One the daemon has yet to hear of (reach
+// "unknown", for a moment) is neither here nor there.
+export function awayAgents(fleet: Pick<T.Fleet, 'away'> | undefined): T.RemoteAgent[] {
+  return (fleet?.away ?? []).filter((a) => a.reach === T.ReachOffline);
+}
+
+// awayRef is the ref a remote agent opens by: a Connect computer's, which is
+// shown from its last synced state while that is off. Others open nothing.
+export function awayRef(project: string, a: Pick<T.RemoteAgent, 'name' | 'machineId'>): string | undefined {
+  const m = /^connect:(.+)$/.exec(a.machineId);
+  return m ? `${project}/${a.name}@${m[1]}` : undefined;
+}
+
+// asRemote is a mounted agent as its row among the remote ones, which is what
+// removing it from this computer takes.
+export function asRemote(agent: Pick<T.Agent, 'name' | 'title' | 'computer'>): Pick<T.RemoteAgent, 'machine' | 'machineId' | 'name' | 'title'> | undefined {
+  if (!agent.computer) return undefined;
+  return { machine: agent.computer.name || agent.computer.id, machineId: `connect:${agent.computer.id}`, name: displayName(agent), title: agent.title };
 }

@@ -7,7 +7,7 @@
 import { fixtureGraph } from './graph.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type { HostSetupStatus, VMMigration, VMPower, VMPowerAction, VMPowerState } from '../../preload';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api';
 import type { FreeRun } from '../components/ResourceControls';
 import { renderPolicy } from '../../shared/renderPolicy.ts';
 import { freeTargets } from '../lib/freeResources';
@@ -3876,14 +3876,28 @@ export function offlineMountedAgents(): T.Agent[] {
 export function remoteAgents(): T.RemoteAgent[] {
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   return [
-    { machine: 'Laptop', machineId: 'connect:m2laptop', name: 'agent-05', title: 'Sync fixtures', status: 'working', updatedAt: at(3), synced: true },
-    { machine: 'vps', machineId: 'env_2', name: 'agent-03', title: 'Reminders page', branch: 'agentbox/reminders', status: 'working', updatedAt: at(2) },
-    { machine: 'vps', machineId: 'env_2', name: 'agent-04', title: 'Paginate the API', status: 'asking', summary: 'Should the reminders page paginate, or load them all?', updatedAt: at(5) },
-    { machine: 'home-workstation-with-gpu', machineId: 'env_3', name: 'agent-01', title: 'Move every scheduled reminder to the new background queue without losing the ones already due', status: 'done', summary: 'Opened #412', prUrl: 'https://github.com/acme/hello/pull/412', updatedAt: at(40) },
-    { machine: 'vps', machineId: 'env_2', name: 'agent-02', title: 'CSV export', status: 'failed', summary: 'create_agent failed: the disk is full', updatedAt: at(90) },
+    { machine: 'Laptop', machineId: 'connect:m2laptop', name: 'agent-05', title: 'Sync fixtures', status: 'working', reach: T.ReachOnline, updatedAt: at(3), synced: true },
+    { machine: 'vps', machineId: 'env_2', name: 'agent-03', title: 'Reminders page', branch: 'agentbox/reminders', status: 'working', reach: T.ReachOnline, updatedAt: at(2) },
+    { machine: 'vps', machineId: 'env_2', name: 'agent-04', title: 'Paginate the API', status: 'asking', summary: 'Should the reminders page paginate, or load them all?', reach: T.ReachOnline, updatedAt: at(5) },
+    { machine: 'home-workstation-with-gpu', machineId: 'env_3', name: 'agent-01', title: 'Move every scheduled reminder to the new background queue without losing the ones already due', status: 'done', summary: 'Opened #412', prUrl: 'https://github.com/acme/hello/pull/412', reach: T.ReachOnline, updatedAt: at(40) },
+    { machine: 'vps', machineId: 'env_2', name: 'agent-02', title: 'CSV export', branch: 'agentbox/csv-export', status: 'failed', summary: 'The export tests time out', reach: T.ReachOnline, updatedAt: at(90) },
     // A paired AgentBox's computer (sharemachines.go): Bob's, and in Bob's
     // view of the project his own.
-    { machine: 'Bob', machineId: 'share:peer_1', name: 'agent-02', title: 'Dark mode', status: 'working', shared: true, here: true, updatedAt: at(1) },
+    { machine: 'Bob', machineId: 'share:peer_1', name: 'agent-02', title: 'Dark mode', status: 'working', shared: true, here: true, reach: T.ReachOnline, updatedAt: at(1) },
+  ];
+}
+
+// awayAgents are the fleet's agents on computers that are off (?away=1):
+// offlineComputer's, one of them waiting for review, one whose title is long,
+// one its project isn't synced for, and a hub machine's.
+export function awayAgents(): T.RemoteAgent[] {
+  const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const there = { machine: offlineComputer.name, machineId: `connect:${offlineComputer.id}`, reach: T.ReachOffline };
+  return [
+    { ...there, name: 'agent-131', title: 'Lampwright: third Oath card', branch: 'agentbox/agent-131', status: 'done', synced: true, review: true, updatedAt: at(5) },
+    { ...there, name: 'agent-117', title: 'Deck import from text, with the errors of every line that can’t be read shown beside it', branch: 'agentbox/agent-117', status: 'working', synced: true, updatedAt: at(6) },
+    { ...there, name: 'agent-120', title: 'Card search by keyword', branch: 'agentbox/agent-120', status: 'failed', updatedAt: at(30) },
+    { machine: 'vps', machineId: 'env_2', name: 'agent-03', title: 'Reminders page', branch: 'agentbox/reminders', status: 'asking', reach: T.ReachOffline, updatedAt: at(50) },
   ];
 }
 
@@ -3893,6 +3907,7 @@ export function syncedAgents(): T.SyncedAgent[] {
   const at = new Date(Date.now() - 3 * 60_000).toISOString();
   return [
     { id: 'agt_7f3a', name: 'agent-05', title: 'Sync fixtures', ai: 'claude', branch: 'agentbox/sync-fixtures', status: 'ready', activity: 'working', computer: 'm2laptop', computerName: 'Laptop', updatedAt: at, syncedAt: at, wip: '3e1f0c2d9a7b' },
+    { id: 'agt_131', name: 'agent-131', title: 'Lampwright: third Oath card', ai: 'claude', branch: 'agentbox/agent-131', status: 'ready', activity: 'done', computer: offlineComputer.id, computerName: offlineComputer.name, updatedAt: at, syncedAt: at, wip: '9b1f0c2d9a7b' },
   ];
 }
 

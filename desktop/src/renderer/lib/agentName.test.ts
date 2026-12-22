@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { displayName, offline, withoutMounted } from './agentName.ts';
+import { asRemote, awayAgents, awayRef, displayName, offline, withoutMounted } from './agentName.ts';
 
 const laptop = { id: 'm2', name: 'laptop', online: true };
 
@@ -26,4 +26,20 @@ test('remote agents that are mounted rows are not listed twice', () => {
     withoutMounted(remote, [{ ref: 'shop/agent-7@m2' }], 'shop').map((a) => `${a.name} ${a.machineId}`),
     ['agent-8 connect:m2', 'agent-7 hub:e1'],
   );
+});
+
+test('agents away are those of computers that are off, not of ones yet to be heard of', () => {
+  const a = (name: string, reach: string) => ({ machine: 'pc', machineId: 'connect:m2', name, status: 'done', reach, updatedAt: '' });
+  assert.deepEqual(awayAgents({ away: [a('agent-1', 'offline'), a('agent-2', 'unknown')] }).map((x) => x.name), ['agent-1']);
+  assert.deepEqual(awayAgents(undefined), []);
+});
+
+test('an agent away opens by its mounted ref, one of the hub’s by none', () => {
+  assert.equal(awayRef('shop', { name: 'agent-1', machineId: 'connect:m2' }), 'shop/agent-1@m2');
+  assert.equal(awayRef('shop', { name: 'agent-1', machineId: 'env_2' }), undefined);
+});
+
+test('a mounted agent is removed by its name there', () => {
+  assert.deepEqual(asRemote({ name: 'agent-7@m2', title: 'Dates', computer: laptop }), { machine: 'laptop', machineId: 'connect:m2', name: 'agent-7', title: 'Dates' });
+  assert.equal(asRemote({ name: 'agent-7', title: '' }), undefined);
 });

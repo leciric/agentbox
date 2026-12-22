@@ -25,6 +25,9 @@ const (
 	// there, by machine id (internal/daemon/connectpeers.go): both secret.
 	SettingConnectClientKey = "connect_client_key"
 	SettingConnectPeers     = "connect_peers"
+	// SettingRemoteReach is which of the other computers with agents here
+	// could be reached, as last settled (internal/daemon/reach.go).
+	SettingRemoteReach = "remote_reach"
 	// SettingConnectTransport is "hub" (hubapi.ConnectTransportHub) when the
 	// service is a self-hosted hub: the machine dials SettingConnectHub's
 	// tunnel endpoint with its tunnel token instead of running cloudflared,

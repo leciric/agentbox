@@ -234,7 +234,7 @@ func TestConnectComputersAgentsOpenHere(t *testing.T) {
 		}
 	})
 
-	t.Run("a computer that is off is listed offline, read-only", func(t *testing.T) {
+	t.Run("a computer that just went off is listed offline, read-only", func(t *testing.T) {
 		m.off.Store(true)
 		defer m.off.Store(false)
 		m.desk.srv.mountReached("mB", false)
@@ -535,6 +535,7 @@ func TestFailedCreateIsNoMountedAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	d.srv.noteReach(machine, true)
 	var names []string
 	for _, a := range d.srv.mountedAgents(ctx, "riftbound") {
 		names = append(names, a.Name)

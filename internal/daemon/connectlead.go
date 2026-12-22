@@ -263,7 +263,7 @@ func (s *Server) connectDo(ctx context.Context, p connect.Peer, method, path str
 		case resp.StatusCode/100 == 2 && !isJSON(resp) && resp.StatusCode != http.StatusNoContent:
 			// Its phone page: an AgentBox from before this.
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("%s runs an AgentBox (%s) that can't take agents from another computer's lead: update it", p.Name, orUnknown(p.Version))
+			return nil, errConnectAnswer{fmt.Errorf("%s runs an AgentBox (%s) that can't take agents from another computer's lead: update it", p.Name, orUnknown(p.Version))}
 		}
 		return resp, nil
 	}
@@ -299,9 +299,9 @@ func (s *Server) connectCall(ctx context.Context, p connect.Peer, method, path s
 	if resp.StatusCode/100 != 2 {
 		var e api.Error
 		if json.Unmarshal(got, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
+			return errConnectAnswer{errors.New(e.Error)}
 		}
-		return fmt.Errorf("%s answered %s", p.Name, resp.Status)
+		return errConnectAnswer{fmt.Errorf("%s answered %s", p.Name, resp.Status)}
 	}
 	if out != nil && len(got) > 0 {
 		return json.Unmarshal(got, out)

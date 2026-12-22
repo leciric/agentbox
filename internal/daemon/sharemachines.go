@@ -122,6 +122,7 @@ func (s *Server) shareMachineConnect(w http.ResponseWriter, r *http.Request, add
 	_, untrack := sh.track(p.ID, shareOpen{machine: true}, &cancel)
 	defer untrack()
 	s.logf("share: %s (%s) connected its computer from %s to take agents", p.Name, p.ID, addr)
+	s.noteReach(shareOriginPrefix+p.ID, true)
 	s.publishShare(ctx)
 	select {
 	case <-ctx.Done():
@@ -133,6 +134,7 @@ func (s *Server) shareMachineConnect(w http.ResponseWriter, r *http.Request, add
 	}
 	sh.mu.Unlock()
 	s.logf("share: %s's computer disconnected", p.Name)
+	s.noteReach(shareOriginPrefix+p.ID, s.shareMachine(p.ID) != nil)
 	s.publishShare(context.WithoutCancel(ctx))
 }
 
@@ -190,9 +192,8 @@ func (s *Server) shareAgentEventIn(w http.ResponseWriter, r *http.Request, addr 
 		writeLANError(w, http.StatusBadRequest, "a notice about no agent")
 		return
 	}
-	if err := s.store.SaveRemoteAgent(ctx, state.RemoteAgent{
-		Project: ev.Project, MachineID: shareOriginPrefix + p.ID, MachineName: p.Name, Agent: ev.Agent,
-		Title: ev.Title, Branch: ev.Branch, Status: ev.Status, Summary: headWords(ev.Summary, 200), PRURL: ev.PRURL, UpdatedAt: time.Now(),
+	if err := s.saveRemoteEvent(ctx, shareOriginPrefix+p.ID, p.Name, peerEvent{
+		Project: ev.Project, Agent: ev.Agent, Title: ev.Title, Branch: ev.Branch, Status: ev.Status, Summary: ev.Summary, PRURL: ev.PRURL, Unmade: ev.Unmade,
 	}); err != nil {
 		writeLANError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -792,7 +793,7 @@ func (s *Server) sendShareEvent(peerID, remoteID string, ev peerEvent) {
 	}
 	body, _ := json.Marshal(api.ShareAgentEvent{
 		Project: ev.Project, Agent: ev.Agent, Title: ev.Title, Branch: ev.Branch, Status: ev.Status,
-		Summary: ev.Summary, PRURL: ev.PRURL, Notice: ev.Notice, Act: ev.Act, Session: ev.Session,
+		Summary: ev.Summary, PRURL: ev.PRURL, Notice: ev.Notice, Act: ev.Act, Session: ev.Session, Unmade: ev.Unmade,
 	})
 	s.peerOutbox.send(peerID, func() {
 		var err error

@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronRight, Gauge, Menu as MenuIcon, Search as SearchIcon,
 import type { View } from '../App';
 import { api } from '../lib/api';
 import { displayName } from '../lib/agentName';
+import { useShownAgent } from '../lib/useShownAgent';
 import { BusyMarks } from './BusyMarks';
 import { useConnection } from '../lib/events';
 import type { MachineState } from '../lib/firstRun';
@@ -69,7 +70,7 @@ export function TopBar({
 
   // The project is named once, by its icon, in the top bar's breadcrumb.
   const crumbProject = (view.kind === 'project' || view.kind === 'agent') ? projects.data?.find((p) => p.name === (view.kind === 'project' ? view.project : view.ref.split('/')[0])) : undefined;
-  const crumbAgent = view.kind === 'agent' ? agents.data?.find((a) => a.ref === view.ref) : undefined;
+  const { agent: crumbAgent } = useShownAgent(view.kind === 'agent' ? view.ref : undefined);
   const crumbThen = view.kind === 'project' ? T.LeadName : view.kind === 'agent' ? crumbAgent?.title || (crumbAgent ? displayName(crumbAgent) : view.ref.split('/')[1]) : '';
 
   const crumbs: { label: string; mono?: boolean; view?: View }[] = [];
@@ -107,7 +108,7 @@ export function TopBar({
       break;
     case 'agent': {
       const [project, name] = view.ref.split('/');
-      const agent = agents.data?.find((a) => a.ref === view.ref);
+      const agent = crumbAgent;
       crumbs.push({ label: projectLabel(project, projects.data), view: { kind: 'project', project } }, { label: agent?.title || name, mono: !agent?.title });
     }
   }

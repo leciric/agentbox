@@ -1337,6 +1337,9 @@ var lanRefused = []struct {
 	{"The agents the user's other computers carry on, which only a computer carries on here (Continue here)", []string{
 		"GET /v1/projects/{project}/synced-agents",
 	}},
+	{"Removing an agent on another computer from this one's lists, which phones don't show", []string{
+		"DELETE /v1/projects/{project}/remote-agents/{machine}/{agent}",
+	}},
 	{"A Claude organization's skills, read with the computer's Claude account: the phone's composer offers the project's own skills", []string{
 		"GET /v1/org-skills",
 	}},

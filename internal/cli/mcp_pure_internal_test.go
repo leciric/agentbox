@@ -6,6 +6,7 @@ package cli
 // model reads this and nothing else.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,16 @@ func TestDescribePools(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("describePools lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestDescribeFleetSumsUpComputersThatAreOff(t *testing.T) {
+	var away []api.RemoteAgent
+	for i := range 8 {
+		away = append(away, api.RemoteAgent{Name: fmt.Sprintf("agent-%02d", i+1), Machine: "ab-desktop", Title: "A title", Synced: i == 0})
+	}
+	got := strings.TrimSpace(describeFleet(api.Fleet{Away: away}))
+	if strings.Contains(got, "\n") || !strings.Contains(got, "8 agent(s) on computers that are off") || !strings.Contains(got, "agent-06@ab-desktop, 2 more") || !strings.Contains(got, `move_agent to "local"`) {
+		t.Errorf("describeFleet = %q", got)
 	}
 }

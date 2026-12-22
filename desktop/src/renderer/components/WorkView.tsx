@@ -22,6 +22,7 @@ import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, 
 import { workStatus } from '../lib/agentCounts';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { cn, errorMessage } from '../lib/utils';
+import { AwayAgents } from './AwayAgents';
 import { MergeWhenGreenBadge } from './MergeWhenGreen';
 import { OnComputerBadge } from './OnComputerBadge';
 import { PrChip } from './PrChip';
@@ -79,6 +80,8 @@ export function WorkView({ project, filter: initial = '', projectFilter, onSelec
             {projectFilter}
           </div>
         </div>
+        {/* Not over what waits for review: theirs waits until they are back. */}
+        {initial !== 'review' && <AwayAgents project={project} onOpen={(ref) => onSelect({ kind: 'agent', ref, tab: 'chat' })} />}
         <WorkList key={`${project ?? ''}:${initial}`} project={project} initial={initial} scroller={scroller} onSelect={onSelect} />
       </div>
     </div>

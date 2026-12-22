@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
-import { AppWindow, ArrowRightLeft, CircleX, CodeXml, GitBranch, GitPullRequest, Info, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
+import { AppWindow, ArrowRightLeft, CircleX, CodeXml, GitBranch, GitPullRequest, Info, ListX, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import type { View } from '../App';
 import { canOpenDesktop, lifecycleActions, type LifecycleAction } from '../lib/agentActions';
-import { displayName, offline } from '../lib/agentName';
+import { asRemote, displayName, offline } from '../lib/agentName';
 import { onPool } from '../lib/placement';
 import { useServer } from './ServerOff';
 import { api, type AgentAction } from '../lib/api';
@@ -17,6 +17,7 @@ import { DesktopPeek, useDesk } from './v2/DesktopPeek';
 import { ErrorBoundary } from './ErrorBoundary';
 import { DestroyAgentDialog } from './DestroyAgentDialog';
 import { MoveAgentDialog } from './MoveAgentDialog';
+import { RemoveRemoteDialog } from './RemoveRemoteDialog';
 import { usePools } from './Placement';
 import { errorMessage } from '../lib/utils';
 import { openInEditor, useEditor } from '../lib/editor';
@@ -61,6 +62,7 @@ export function AgentContextMenu({
   const [destroying, setDestroying] = useState(false);
   const [showingInfo, setShowingInfo] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -98,6 +100,7 @@ export function AgentContextMenu({
   // that one's, and while it's offline nothing can change it.
   const mounted = !!agent.computer;
   const away = offline(agent);
+  const remote = asRemote(agent);
   const actions = away ? [] : lifecycleActions(agent.state, onPool(agent));
   // Somewhere else to continue: a pool for an agent here, this machine for
   // one on a pool. Only an agent that has its machine moves.
@@ -205,13 +208,16 @@ export function AgentContextMenu({
             {info}
             {copyBranch}
           </ContextMenuMore>
+          {(remote || !away) && <ContextMenuSeparator />}
+          {remote && (
+            <ContextMenuItem icon={ListX} onSelect={() => setRemoving(true)} data-menu-remove-remote>
+              {t('agent.removeRemote.menu')}
+            </ContextMenuItem>
+          )}
           {!away && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem icon={CircleX} destructive onSelect={counted(T.FeatureMenuDestroy, () => setDestroying(true))}>
-                {t('agent.view.destroy')}
-              </ContextMenuItem>
-            </>
+            <ContextMenuItem icon={CircleX} destructive onSelect={counted(T.FeatureMenuDestroy, () => setDestroying(true))}>
+              {t('agent.view.destroy')}
+            </ContextMenuItem>
           )}
         </ContextMenuContent>
       </ContextMenu>
@@ -222,6 +228,8 @@ export function AgentContextMenu({
         onOpenChange={setDestroying}
         onDestroyed={() => active && onSelect({ kind: 'project', project: agent.project })}
       />
+
+      {remote && <RemoveRemoteDialog project={agent.project} agent={remote} open={removing} onOpenChange={setRemoving} onRemoved={() => active && onSelect({ kind: 'project', project: agent.project })} />}
 
       {canMove && <MoveAgentDialog agent={agent} open={moving} onOpenChange={setMoving} />}
 
