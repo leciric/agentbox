@@ -766,7 +766,9 @@ type LeadSession struct {
 	Group string `json:"group,omitempty"`
 	// Computer is the other AgentBox Connect computer the session's chat
 	// runs on, in a project synced with it; absent for this computer's own.
-	// Its ID here is "<id there>@<computer id>".
+	// Its ID here is "<id there>@<computer id>". While that computer is off
+	// (Online false, past the grace period) it is listed only in the closed
+	// sessions; so is one closed here, which has ClosedAt.
 	Computer *OnComputer `json:"computer,omitempty"`
 }
 

@@ -105,7 +105,7 @@ export function ChatTab({
   autoStart?: boolean;
   onOpenAgent?: (ref: string) => void;
   openAt?: ChatOpenAt;
-  readOnly?: { onContinue: () => void; onDelete: () => void; onReopen?: () => void; reopenLabel?: string; note?: string; continueLabel?: string };
+  readOnly?: { onContinue?: () => void; onDelete?: () => void; onReopen?: () => void; reopenLabel?: string; note?: string; continueLabel?: string };
   // Something to show over the composer, such as the review card.
   // A function gets the wake button's state while the agent sleeps, to merge
   // it into its own bar.
@@ -441,11 +441,15 @@ export function ChatTab({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-line-strong bg-overlay px-4 py-2.5 shadow-pop backdrop-blur-xl" data-chat-read-only>
               {/* Delete is quiet and at the other end from Continue, so a
                   slip of the mouse doesn't lose an agent's history. */}
-              <Button size="sm" variant="ghost" className="shrink-0 text-subtle hover:text-rose-300" onClick={readOnly.onDelete} data-past-delete>
-                <Trash2 />
-                {t('common.delete')}
-              </Button>
-              <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
+              {readOnly.onDelete && (
+                <>
+                  <Button size="sm" variant="ghost" className="shrink-0 text-subtle hover:text-rose-300" onClick={readOnly.onDelete} data-past-delete>
+                    <Trash2 />
+                    {t('common.delete')}
+                  </Button>
+                  <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
+                </>
+              )}
               <Archive className="size-4 shrink-0 text-subtle" />
               <span className="min-w-0 flex-1 text-ui text-muted">{readOnly.note ?? t('pastAgents.readOnly')}</span>
               {readOnly.onReopen && (
@@ -454,10 +458,12 @@ export function ChatTab({
                   {readOnly.reopenLabel ?? t('sessions.reopen')}
                 </Button>
               )}
-              <Button size="sm" variant="primary" className="shrink-0" onClick={readOnly.onContinue} data-past-continue>
-                <Play />
-                {readOnly.continueLabel ?? t('pastAgents.continue')}
-              </Button>
+              {readOnly.onContinue && (
+                <Button size="sm" variant="primary" className="shrink-0" onClick={readOnly.onContinue} data-past-continue>
+                  <Play />
+                  {readOnly.continueLabel ?? t('pastAgents.continue')}
+                </Button>
+              )}
             </div>
           ) : (
             <>

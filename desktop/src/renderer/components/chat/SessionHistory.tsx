@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bot, CalendarDays, History } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, Bot, CalendarDays, CloudOff, History, Monitor } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
+import { offline } from '../../lib/agentName';
 import { useT } from '../../lib/i18n';
 import { inSession, useChatOpenAt } from '../../lib/reveal';
 import { pastState } from '../../lib/pastAgents';
@@ -76,6 +77,13 @@ export function SessionHistory({
   const openAt = useChatOpenAt(project);
   const [deleting, setDeleting] = useState<T.LeadSession>();
   const shown = closed.data?.find((s) => s.id === reading);
+  // Another computer's session being read as its computer comes back is a tab
+  // again: go on to it there.
+  const open = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project) });
+  const back = closed.data && !shown ? open.data?.find((s) => s.id === reading && s.computer) : undefined;
+  useEffect(() => {
+    if (back) onReopened(back);
+  }, [back, onReopened]);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['leadSessions', project] });
 
   const reopen = useMutation({
@@ -134,13 +142,20 @@ export function SessionHistory({
             onStart={() => {}}
             autoStart={false}
             openAt={inSession(openAt, shown.id)}
-            readOnly={{
-              note: t('sessions.readOnly'),
-              continueLabel: t('sessions.continue'),
-              onContinue: () => continueFrom.mutate(shown.id),
-              onReopen: () => reopen.mutate(shown.id),
-              onDelete: () => setDeleting(shown),
-            }}
+            // Another computer's session is read here, and reopened if it was
+            // closed here; while that computer is off, from its last sync.
+            offlineNote={offline(shown) ? t('chat.computerOffline', { computer: shown.computer!.name || shown.computer!.id }) : undefined}
+            readOnly={
+              shown.computer
+                ? { note: t('sessions.closedHereNote', { computer: shown.computer.name || shown.computer.id }), onReopen: () => reopen.mutate(shown.id) }
+                : {
+                    note: t('sessions.readOnly'),
+                    continueLabel: t('sessions.continue'),
+                    onContinue: () => continueFrom.mutate(shown.id),
+                    onReopen: () => reopen.mutate(shown.id),
+                    onDelete: () => setDeleting(shown),
+                  }
+            }
           />
         ) : closed.data.length === 0 ? (
           <EmptyState icon={History} title={t('sessions.historyEmpty')} />
@@ -195,6 +210,12 @@ function SessionMeta({ s }: { s: T.LeadSession }) {
         <CalendarDays className="size-3 shrink-0" />
         {t('sessions.activeAgo', { when: timeAgo(s.activeAt) })}
       </span>
+      {s.computer && (
+        <span className="flex min-w-0 items-center gap-1" data-history-computer={s.computer.id}>
+          {offline(s) ? <CloudOff className="size-3 shrink-0" /> : <Monitor className="size-3 shrink-0" />}
+          <span className="min-w-0 truncate">{t(offline(s) ? 'sessions.computerOff' : 'agent.onComputer', { computer: s.computer.name || s.computer.id })}</span>
+        </span>
+      )}
       {s.closedAt && <span title={new Date(s.closedAt).toLocaleString()}>{t(s.settled ? 'sessions.settledAgo' : 'sessions.closedAgo', { when: timeAgo(s.closedAt) })}</span>}
       {s.agents > 0 && (
         <span className="flex items-center gap-1">
