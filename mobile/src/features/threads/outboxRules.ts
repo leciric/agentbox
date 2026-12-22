@@ -64,9 +64,10 @@ export const unanswered = (status: number) => status === 0 || status === 502 || 
 // afterFailure is the message after a try that failed. Nothing answered: it
 // waits for the connection, unless it may have arrived and this AgentBox is
 // too old to tell it from a second one (sendOnce); then the user decides.
-// AgentBox refused it: it says why, and waits for the user.
+// AgentBox refused it: it says why, and waits for the user. One that may have
+// arrived before that keeps its ID, or sent again it could be there twice.
 export function afterFailure(m: Outgoing, o: Outcome, sendOnce: boolean, unsure: string): Outgoing {
-  if (!unanswered(o.status)) return { ...m, state: 'failed', error: o.error, refused: true };
+  if (!unanswered(o.status)) return { ...m, state: 'failed', error: o.error, refused: !m.tried };
   if (!o.left) return { ...m, state: 'waiting' };
   return sendOnce ? { ...m, state: 'waiting', tried: true } : { ...m, state: 'failed', tried: true, error: unsure };
 }

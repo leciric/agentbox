@@ -5,13 +5,14 @@
 import type { QueryClient } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type * as T from '../../shared/api.ts';
 import { t } from '../../shared/i18n.ts';
 import type { ComputerCache } from '../../cache/cache.ts';
 import { api, ApiError, Unsent } from '../../connection/api.ts';
 import { isOpen, sendsOnce, session, subscribe } from '../../connection/session.ts';
-import { arrived, decodeOutbox, encodeOutbox, type Outgoing } from './outboxRules.ts';
+import { forgetOldDrafts, oldDrafts } from '../updates/kept.ts';
+import { arrived, decodeOutbox, encodeOutbox, unsaved, type Outgoing } from './outboxRules.ts';
 import { Sender } from './sender.ts';
 import { chatKey, withItem } from './thread.ts';
 
@@ -26,10 +27,12 @@ const list = (): readonly Outgoing[] => sender?.list() ?? none;
 const listeners = new Set<() => void>();
 
 let saving: ReturnType<typeof setTimeout> | undefined;
+// written says the last save reached the phone's storage.
+let written = true;
 function save(now = false) {
   clearTimeout(saving);
   saving = undefined;
-  if (now) cache?.saveUnsent(encodeOutbox(list(), drafts));
+  if (now) written = cache?.saveUnsent(encodeOutbox(list(), drafts)) ?? true;
   else saving = setTimeout(() => save(true), 500);
 }
 
@@ -41,6 +44,7 @@ export function openOutbox(computer: string | undefined, queryClient: QueryClien
   unfollow?.();
   cache = kept;
   const held = decodeOutbox(kept?.unsent());
+  written = true;
   drafts = held.drafts;
   const mine = new Sender(held.all, {
     isOpen: () => isOpen(computer),
@@ -66,6 +70,13 @@ export function openOutbox(computer: string | undefined, queryClient: QueryClien
     unsure: () => t('mobile.chat.maybeSent'),
   });
   sender = mine;
+  // What an update of a version that kept drafts elsewhere left there.
+  const old = kept && oldDrafts();
+  if (old) {
+    drafts = { ...old, ...drafts };
+    save(true);
+    if (written) forgetOldDrafts();
+  }
   // A message whose answer was lost is found by its chat, read again.
   const off = queryClient.getQueryCache().subscribe((ev) => {
     if (mine.list().length === 0 || ev.type !== 'updated' || ev.action.type !== 'success' || ev.query.queryKey[0] !== 'chat') return;
@@ -118,6 +129,17 @@ export function moveDraft(from: string, to: string): void {
   setDraft(to, text);
   setDraft(from, '');
 }
-export const flushOutbox = (): void => {
-  if (saving) save(true);
-};
+// flushOutbox writes them now, and says whether all of it is on the phone.
+export function flushOutbox(): boolean {
+  if (saving || !written) save(true);
+  return written || (list().length === 0 && Object.keys(drafts).length === 0);
+}
+
+// useUnsaved are the messages that go if the app is closed: too big to keep,
+// or all of them while the phone's storage takes nothing.
+export function useUnsaved(): ReadonlySet<string> {
+  const all = useOutbox();
+  const ok = useSyncExternalStore(subscribeOutbox, wasWritten, wasWritten);
+  return useMemo(() => (ok ? unsaved(all) : new Set(all.map((m) => m.id))), [all, ok]);
+}
+const wasWritten = () => written;

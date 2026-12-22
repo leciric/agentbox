@@ -31,7 +31,7 @@ export function advance(thread: T.ChatThread, events: ChatEvent[]): T.ChatThread
 // keeps (P.chatEvent).
 export type ChatEvent = T.ChatEvent & { same?: { options?: boolean; commands?: boolean } };
 
-export function applyEvent(thread: T.ChatThread, ev: ChatEvent): T.ChatThread {
+export function applyEvent(thread: Held, ev: ChatEvent): Held {
   const next = { ...thread, seq: ev.seq };
   if (ev.cleared) {
     next.items = [];
@@ -42,6 +42,9 @@ export function applyEvent(thread: T.ChatThread, ev: ChatEvent): T.ChatThread {
     // An item older than everything held is on a page not read yet.
     if (i < 0 && thread.older && thread.items[0] && Date.parse(ev.item.createdAt) < Date.parse(thread.items[0].createdAt)) return next;
     next.items = i < 0 ? [...thread.items, ev.item] : thread.items.with(i, ev.item);
+    // Events come without a hole: one just sent is now known to follow what is held.
+    const { id } = ev.item;
+    if (thread.sent?.includes(id)) next.sent = thread.sent.filter((s) => s !== id);
   } else if (ev.append) {
     const i = indexOf(thread.items, ev.append.id);
     // A thought is read lean, as a line the timeline doesn't show: its text
@@ -100,7 +103,8 @@ export function mergeLatest(held: Held | undefined, page: T.ChatThread): T.ChatT
   const items = sent.length > 0 ? [...page.items, ...sent] : page.items;
   // The whole chat.
   if (!page.older) return sent.length > 0 ? { ...page, items } : page;
-  const i = held.items.findIndex((it) => it.id === first.id);
+  // One just sent at the page's start doesn't say what is before it was read.
+  const i = held.sent?.includes(first.id) ? -1 : held.items.findIndex((it) => it.id === first.id);
   if (i >= 0) return { ...page, items: [...held.items.slice(0, i), ...items], older: held.older };
   // What was held before the page, back to the last gap or, when the page
   // covers all that is after it, before that one. Nothing, when the chat went

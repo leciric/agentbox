@@ -263,12 +263,9 @@ export async function restart(forced?: string): Promise<void> {
     await free();
     // Before the restart, so that one that fails isn't made again.
     if (forced) await keep({ tried: forced });
-    // What waits on a timer to be written would go with the app.
-    try {
-      flushKept();
-    } catch {
-      // Not written: the restart goes on all the same.
-    }
+    // What waits on a timer to be written would go with the app, and what
+    // can't be written too: then it doesn't restart.
+    if (!flushKept()) throw new Error('what you typed or sent could not be saved on the phone');
     await finishForRestart();
     await Updates.reloadAsync(reloadScreen);
     // The restart ends this. Should it not come, "Updating…" must not stay.

@@ -173,3 +173,31 @@ test('one refused and sent again is a new message, one that may have arrived the
   await tick();
   assert.deepEqual(w.sent, ['a', 'fresh']);
 });
+
+test('one that may have arrived keeps its ID when it is refused later, and sent again', async () => {
+  const w = world();
+  w.next = [lost, { status: 403, left: true, error: 'no' }, { status: 403, left: true, error: 'no' }];
+  w.sender.add(msg('a'));
+  await tick();
+  w.sender.sendWaiting();
+  await tick();
+  assert.deepEqual(states(w), ['a:failed']);
+  // Refused twice: still the same message.
+  for (let i = 0; i < 2; i++) {
+    w.sender.retry('a');
+    await tick();
+  }
+  assert.deepEqual([w.sent, states(w)], [['a', 'a', 'a', 'a'], []]);
+});
+
+test('one its chat has lets the next go, its own answer still to come', async () => {
+  const w = world();
+  w.next = ['hang'];
+  w.sender.add(msg('a'));
+  w.sender.add(msg('b'));
+  await tick();
+  assert.deepEqual([w.sent, states(w)], [['a'], ['a:sending', 'b:waiting']]);
+  w.sender.drop(['a']);
+  await tick();
+  assert.deepEqual([w.sent, states(w)], [['a', 'b'], []]);
+});

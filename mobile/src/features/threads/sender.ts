@@ -66,9 +66,10 @@ export class Sender {
     this.sendWaiting(true);
   }
 
-  // retry sends one that failed again, by the user's word.
+  // retry sends one that failed again, by the user's word. That it may have
+  // arrived is remembered while AgentBox can tell it from a second one.
   retry(id: string): void {
-    this.change(id, (m) => ({ ...m, ...(m.refused ? { id: this.deps.newID() } : {}), state: 'waiting', tried: undefined, error: undefined, refused: undefined }));
+    this.change(id, (m) => ({ ...m, ...(m.refused ? { id: this.deps.newID() } : {}), state: 'waiting', tried: this.deps.sendOnce() ? m.tried : undefined, error: undefined, refused: undefined }));
     this.sendWaiting(true);
   }
 
@@ -77,9 +78,12 @@ export class Sender {
     this.drop(this.all.filter((m) => m.id === id && (m.state === 'waiting' || m.state === 'failed')).map((m) => m.id));
   }
 
-  // drop forgets those their chats have.
+  // drop forgets those their chats have, and the next of each goes: the answer
+  // to one already in its chat may be long in coming.
   drop(ids: readonly string[]): void {
-    if (ids.length > 0) this.set(this.all.filter((m) => !ids.includes(m.id)));
+    if (!this.all.some((m) => ids.includes(m.id))) return;
+    this.set(this.all.filter((m) => !ids.includes(m.id)));
+    this.sendWaiting();
   }
 
   // sendWaiting sends what waits, when there is a route; now also looks for one.

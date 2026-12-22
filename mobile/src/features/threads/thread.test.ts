@@ -264,3 +264,16 @@ test('a page that covers all after a gap, and not the gap, keeps what is before 
   const split = mergeLatest({ ...thread(run(1, 3)), older: true }, { ...thread(run(8, 9)), older: true });
   assert.deepEqual(idsOf(mergeLatest(split, { ...thread(run(6, 9), 9), older: true })), ['m1', 'm2', 'm3', 'gap:m6', 'm6', 'm7', 'm8', 'm9']);
 });
+
+test('a page that starts at a message just sent leaves a gap before it, unless events brought it', () => {
+  const sent = item('m10', 'user', { text: 'sent' });
+  const held = withItem({ ...thread(run(1, 3)), older: true }, sent);
+  const page = { ...thread([sent, ...run(11, 12)]), older: true };
+  const merged = mergeLatest(held, page);
+  assert.equal(gapOf(merged), 3);
+  assert.deepEqual(merged.items.map((it) => it.id).filter((id) => !id.startsWith('gap')), ['m1', 'm2', 'm3', 'm10', 'm11', 'm12']);
+  // Its event came next after what is held: nothing is missing.
+  const known = advance(held, [{ agent: held.agent, seq: held.seq + 1, item: sent } as Parameters<typeof advance>[1][number]]);
+  assert.notEqual(known, 'gap');
+  assert.equal(gapOf(mergeLatest(known as T.ChatThread, page)), -1);
+});

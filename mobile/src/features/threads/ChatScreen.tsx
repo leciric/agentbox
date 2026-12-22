@@ -30,9 +30,9 @@ import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
 import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
-import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
+import { cancel, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
 import { hideChat, showChat } from './lastChat.ts';
-import { unsaved, type Outgoing } from './outboxRules.ts';
+import type { Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
 
 export function ChatScreen() {
@@ -63,9 +63,11 @@ export function ChatScreen() {
   // The one shown first stays, the one kept from before included: another that
   // became active meanwhile doesn't take its place when the sessions are read.
   const shownID = shown?.id;
+  // A session chosen that a list from before doesn't have is waited for.
+  const listed = sessions.isFetchedAfterMount && !sessions.isFetching && !sessions.isError;
   useEffect(() => {
-    if (shownID) setChosen(shownID);
-  }, [shownID]);
+    if (shownID) setChosen((was) => (was && !listed ? was : shownID));
+  }, [shownID, listed]);
   // The session on screen is read, on the desktop too.
   const shownLast = shown?.last?.at;
   useEffect(() => {
@@ -126,6 +128,9 @@ export function ChatScreen() {
   useEffect(() => {
     if (ref && gap && atEnd) void fillGap(queryClient, ref).catch(() => undefined);
   }, [queryClient, ref, gap, atEnd]);
+  // Held here rather than in its row, which is another as the gap moves.
+  const { mutate: fill, reset: forgetFill, isPending: filling, error: fillError } = useMutation({ mutationFn: (chat: string) => fillGap(queryClient, chat, 10) });
+  useEffect(() => forgetFill(), [ref, forgetFill]);
   const needs = lead ? [sessions, info] : [agents];
   const load = chatLoad(thread, needs);
   const retry = () => {
@@ -137,10 +142,17 @@ export function ChatScreen() {
   // it, are still this chat's.
   useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
   useEffect(() => () => hideChat(chatRef), [chatRef]);
-  const renderRow = useCallback(({ item: row }: { item: ShownRow }) => row.kind === 'sending' ? <SendingRow message={row.message} unkept={row.unkept} /> : <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
+  const renderRow = useCallback(
+    ({ item: row }: { item: ShownRow }) => {
+      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} />;
+      if (row.kind === 'gap') return <GapRow busy={filling} error={fillError} onFill={() => fill(chatRef)} />;
+      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />;
+    },
+    [chatRef, tools, t, filling, fillError, fill],
+  );
 
   const outbox = useOutbox();
-  const unkept = useMemo(() => unsaved(outbox), [outbox]);
+  const unkept = useUnsaved();
   // On their way, after everything the chat has. Each is a row under its
   // message's ID, which is the chat's once it arrives: the same row then, so
   // what you read further up stays where it is.
@@ -358,7 +370,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
     case 'status':
       return <StatusRow item={row.item} chatRef={chatRef} />;
     case 'gap':
-      return <GapRow chatRef={chatRef} />;
+      return null; // GapRow, drawn by the list
   }
 }
 
@@ -366,21 +378,19 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
 // aren't read yet. It reads them when tapped: whoever sees it is reading
 // there, and rows that come by themselves would push the text away. At the
 // chat's end they are read unasked (ChatScreen).
-function GapRow({ chatRef }: { chatRef: string }) {
+function GapRow({ busy, error, onFill }: { busy: boolean; error: Error | null; onFill: () => void }) {
   const t = useT();
-  const queryClient = useQueryClient();
-  const fill = useMutation({ mutationFn: () => fillGap(queryClient, chatRef, 10) });
   return (
     <View style={styles.gap}>
-      <Text style={styles.note}>{fill.error ? t('mobile.chat.olderFailed', { error: fill.error.message }) : t('mobile.chat.gap')}</Text>
-      <Button label={t(fill.error ? 'mobile.crash.retry' : 'mobile.chat.gapLoad')} kind="secondary" busy={fill.isPending} onPress={() => fill.mutate()} />
+      <Text style={styles.note}>{error ? t('mobile.chat.olderFailed', { error: error.message }) : t('mobile.chat.gap')}</Text>
+      <Button label={t(error ? 'mobile.crash.retry' : 'mobile.chat.gapLoad')} kind="secondary" busy={busy} onPress={onFill} />
     </View>
   );
 }
 
 // SendingRow is a message on its way (outbox.ts): sent as soon as there is a
 // connection, and taken back until then; one that failed says why.
-// unkept is one too big to keep on the phone: closing the app loses it.
+// unkept is one the phone couldn't keep: closing the app loses it.
 function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean }) {
   const t = useT();
   const failed = m.state === 'failed';
