@@ -394,7 +394,7 @@ func TestAMessageSentAgainDoesNotStartItsMachine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows = append(rows, state.ChatItem{ID: it.ID, Position: int64(i + 1), Data: string(data)})
+		rows = append(rows, state.ChatItem{ID: it.ID, Position: int64(i + 1), Data: data})
 	}
 	if err := w.srv.store.SaveChatItems(ctx, w.agent.Project, w.agent.Name, rows); err != nil {
 		t.Fatal(err)
