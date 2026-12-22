@@ -57,7 +57,7 @@ npm run updates -- rollback --channel production
 ```
 
 which sends phones on this checkout's runtime version (or `--runtime`) back to what came in their APK.
-A phone on which an update crashes at start goes back by itself, and doesn't take that update again.
+A phone on which an update crashes at start goes back by itself to the version before it, and doesn't take that update again.
 
 ## A new APK
 
