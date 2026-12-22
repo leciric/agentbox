@@ -7,14 +7,14 @@ import { api, sessionOfRef } from '../lib/api';
 import { chatReadyRetry, forgetThread, loadErrorMessage } from '../lib/chat';
 import { t, useT } from '../lib/i18n';
 import { inSession, pendingReveal, requestReveal, useChatOpenAt, useReveal, type Reveal } from '../lib/reveal';
-import { afterClose, awake, chooseSession, keepSession, keptSession, markSessionSeen, neighbour, pickSession, sessionColor, showingSession, snoozedOf, sortTabs, useChosenSession, useKeptSession, withSession } from '../lib/sessions';
+import { afterClose, awake, chooseSession, keepSession, keptSession, type LeftTabs, markSessionSeen, neighbour, pickSession, sessionColor, showingSession, snoozedOf, sortTabs, useChosenSession, useKeptSession, whyLeft, withSession } from '../lib/sessions';
 import { jumpTo, moveBefore, rowSessions, tabRow, withGroup } from '../lib/tabGroups';
 import { requestSessionFocus } from '../lib/newTask';
 import { keysHint, sessionJump, sessionKeys, sessionShortcut } from '../lib/shortcuts';
 import { cn, errorMessage } from '../lib/utils';
 import { ChatTab } from './chat/ChatTab';
 import { SessionHeader } from './chat/SessionHeader';
-import { closedSessionsKey, SessionHistory, useClosedSessions } from './chat/SessionHistory';
+import { SessionHistory, useClosedSessions } from './chat/SessionHistory';
 import { SessionTabs } from './chat/SessionTabs';
 import { Button } from './ui/button';
 import { EmptyState } from './ui/card';
@@ -83,13 +83,30 @@ function useKeptOnScreen(project: string, all: readonly T.LeadSession[], chosen:
   const open = all.find((s) => s.id === chosen);
   if (open) last.current = open.computer ? open : undefined;
   const gone = !open && last.current && last.current.id === chosen ? last.current.id : undefined;
-  // The id whose history has been read again since it left the tabs.
-  const [read, setRead] = useState<string>();
+  // Why it left the tabs, asked again whenever what the history says of it
+  // changes; the answer before stands meanwhile.
+  const [left, setLeft] = useState<{ id: string; why: LeftTabs }>();
+  const past = history?.find((s) => s.id === gone);
+  const says = past ? `${past.closedAt} ${past.computer?.online}` : '';
   useEffect(() => {
-    if (!gone) return setRead(undefined);
-    void queryClient.invalidateQueries({ queryKey: closedSessionsKey(project) }).then(() => setRead(gone));
-  }, [gone, project, queryClient]);
-  const kept = keptSession(last.current, chosen, all, gone && read === gone ? history : undefined);
+    if (!gone) return setLeft(undefined);
+    let stale = false;
+    void whyLeft(
+      gone,
+      () => api.closedLeadSessions(project),
+      () => api.leadSessions(project),
+    ).then(
+      (why) => {
+        if (stale) return;
+        setLeft({ id: gone, why });
+        // Back: the open list here is behind.
+        if (why === 'back') void queryClient.invalidateQueries({ queryKey: ['leadSessions', project] });
+      },
+      () => {}, // no answer from the daemon: it stays as it was
+    );
+    return () => void (stale = true);
+  }, [gone, says, project, queryClient]);
+  const kept = keptSession(last.current, chosen, all, left && left.id === gone ? left.why : undefined);
   const latest = useRef(kept);
   latest.current = kept;
   const key = kept && `${kept.id} ${kept.computer?.online}`;

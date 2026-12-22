@@ -136,23 +136,37 @@ export function afterClose(sessions: readonly T.LeadSession[], id: string): T.Le
   return rest[Math.min(Math.max(i, 0), rest.length - 1)];
 }
 
+// LeftTabs is why another computer's session is no longer among the open
+// ones: closed, here or there; back among them after all; or, as the history
+// entry it is, of a computer that is off.
+export type LeftTabs = 'closed' | 'back' | T.LeadSession;
+
+// whyLeft asks where session id went. The history is read first and only then
+// the open ones: a computer coming back between the two has it in the second,
+// so it is never taken for closed because one list was read before the other.
+export async function whyLeft(
+  id: string,
+  history: () => Promise<readonly T.LeadSession[]>,
+  open: () => Promise<readonly T.LeadSession[]>,
+): Promise<LeftTabs> {
+  const past = (await history()).find((s) => s.id === id);
+  if (past) return past.closedAt || past.computer?.online !== false ? 'closed' : past;
+  return (await open()).some((s) => s.id === id) ? 'back' : 'closed';
+}
+
 // keptSession is the session to keep on screen though the open ones no longer
 // have it: last, the one shown, when it is another computer's (its tabs have
-// none while that computer is off) and still the one chosen. history is the
-// chat's, read since it left the tabs, and says why it did: kept when it is
-// there as that of a computer that is off, not when it was closed, here or
-// there. While history isn't read yet (undefined), it is kept as it was.
+// none while that computer is off) and still the one chosen. why is whyLeft's
+// answer: until there is one, and when it is back, it is kept as it was.
 export function keptSession(
   last: T.LeadSession | undefined,
   chosen: string | undefined,
   open: readonly T.LeadSession[],
-  history: readonly T.LeadSession[] | undefined,
+  why: LeftTabs | undefined,
 ): T.LeadSession | undefined {
-  if (!last?.computer || last.id !== chosen || open.some((s) => s.id === last.id)) return undefined;
-  if (!history) return last;
-  const past = history.find((s) => s.id === last.id);
-  if (!past?.computer || past.closedAt || past.computer.online) return undefined;
-  return { ...last, computer: past.computer, chat: past.chat, status: past.status, needsYou: 0, unread: false };
+  if (!last?.computer || last.id !== chosen || open.some((s) => s.id === last.id) || why === 'closed') return undefined;
+  if (!why || why === 'back') return last;
+  return { ...last, computer: why.computer, chat: why.chat, status: why.status, needsYou: 0, unread: false };
 }
 
 // The session keptSession keeps, by project, for what else follows the one on
