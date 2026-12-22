@@ -3,10 +3,10 @@
 // into one row per run that names what it did last, and the cards that wait
 // on you. A smaller cut of the desktop's timelineRows (renderer/lib/chat.ts).
 import type * as T from '../../shared/api.ts';
-import { isActive } from './thread.ts';
+import { gapKind, isActive } from './thread.ts';
 
 export type Row =
-  | { kind: 'user' | 'assistant' | 'error' | 'note' | 'status'; id: string; item: T.ChatItem }
+  | { kind: 'user' | 'assistant' | 'error' | 'note' | 'status' | 'gap'; id: string; item: T.ChatItem }
   | { kind: 'work'; id: string; items: T.ChatItem[]; live: boolean }
   | { kind: 'permission' | 'agentPermission'; id: string; item: T.ChatItem };
 
@@ -55,6 +55,9 @@ export function timelineRows(thread: T.ChatThread): Row[] {
           break;
         }
         if (it.text?.trim()) rows.push({ kind: 'note', id: it.id, item: it });
+        break;
+      case gapKind:
+        rows.push({ kind: 'gap', id: it.id, item: it });
         break;
       default:
         // A handoff, a message from another project's chat, a compaction:

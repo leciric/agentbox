@@ -10,11 +10,11 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, ListTodo, MessageCircleQuestion, Smartphone, Wifi } from '../../ui/lucide.tsx';
-import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as T from '../../shared/api.ts';
-import { api } from '../../connection/api.ts';
+import { api, background } from '../../connection/api.ts';
 import { useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { bootState } from '../../connection/boot.ts';
@@ -38,6 +38,9 @@ export const chatPath = (ref: string) => `/chat/${ref.split('/').map(encodeURICo
 
 const projectLabel = (p: T.Project) => p.displayName || p.name;
 
+const leadQuery = (name: string) => ({ queryKey: ['projectChat', name], queryFn: () => background(`projectChat:${name}`, () => api.projectChat(name)) });
+const questionsQuery = (name: string) => ({ queryKey: ['questions', name], queryFn: () => background(`questions:${name}`, () => api.questions(name)) });
+
 export function HomeScreen() {
   const t = useT();
   const router = useRouter();
@@ -50,20 +53,19 @@ export function HomeScreen() {
   const list = (projects.data ?? []).filter((p) => p.name !== T.HomeProject);
   const home = useQuery({ queryKey: ['projectChat', T.HomeProject], queryFn: () => api.projectChat(T.HomeProject) });
   const homeRef = home.data?.started ? home.data.ref : undefined;
-  const leads = useQueries({ queries: list.map((p) => ({ queryKey: ['projectChat', p.name], queryFn: () => api.projectChat(p.name) })) });
-  const questions = useQueries({ queries: list.map((p) => ({ queryKey: ['questions', p.name], queryFn: () => api.questions(p.name) })) });
-  const reviews = useQueries({ queries: list.map((p) => ({ queryKey: ['review', p.name], queryFn: () => api.readyToReview(p.name) })) });
-  // For the agents' pull request chips, as the desktop's rows have.
-  const pulls = useQueries({ queries: list.map((p) => ({ queryKey: ['pulls', p.name], queryFn: () => api.pulls(p.name) })) });
+  // The projects' own reads go behind whatever is opened meanwhile (lanes.ts).
+  const leads = useQueries({ queries: list.map((p) => leadQuery(p.name)) });
+  const questions = useQueries({ queries: list.map((p) => questionsQuery(p.name)) });
   // How many todos each project has open, for its Todos row.
   const todoCounts = useQuery({ queryKey: ['todoCounts'], queryFn: api.todoCounts });
-  const schedules = useQueries({ queries: list.map((p) => ({ queryKey: ['schedules', p.name], queryFn: () => api.schedules(p.name) })) });
   const unseen = useQuery({ queryKey: ['notifications', 'unseen'], queryFn: () => api.notifications(1, true) });
-  const refs = [...(homeRef ? [homeRef] : []), ...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)];
-  const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
-  const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
   const [query, setQuery] = useState('');
   const order = useProjectOrder();
+  // Each project's section reads what it shows as it comes near the screen
+  // (Section). Only the order by activity needs every agent's latest answer.
+  const refs = [...(homeRef ? [homeRef] : []), ...(order === 'recent' ? [...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)] : [])];
+  const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
+  const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
   // What the filter and the order need of each project; its section works the rest out.
   const entries = list.map((p, i) => {
     const lead = leads[i]?.data;
@@ -91,8 +93,6 @@ export function HomeScreen() {
     entries.filter((e) => matchesQuery(e.p, query)),
     order,
   );
-  // A row that failed renders again when what it shows is read again.
-  const updatedAt = Math.max(projects.dataUpdatedAt, agents.dataUpdatedAt);
   const recovered = bootState().mode === 'recovered';
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
@@ -141,52 +141,93 @@ export function HomeScreen() {
           </Pressable>
         </View>
       )}
-      <ScrollView
+      <FlatList
+        data={shown}
+        keyExtractor={({ p }) => p.name}
+        renderItem={({ item: { p } }) => <Section project={p} agents={agents.data ?? noAgents} todos={todoCounts.data?.open[p.name]} />}
+        // A few projects around the screen, not all of them at once: forty
+        // held up the app's first seconds, and whatever was tapped in them.
+        initialNumToRender={3}
+        maxToRenderPerBatch={2}
+        windowSize={5}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.muted} />}
-      >
-        <View style={styles.section}>
-          <Row
-            icon={<LeadAvatar mood={leadMood(home.data?.chat, false)} />}
-            title={t('chat.home.title')}
-            status={leadStatus(home.data?.chat, threadOf(homeRef))}
-            onPress={() => router.push(chatPath(T.HomeProject))}
-          />
-        </View>
-        {projects.isPending && <ActivityIndicator color={colors.muted} style={{ marginTop: 24 }} />}
-        {projects.error && <Text style={styles.error}>{projects.error.message}</Text>}
-        {projects.data && list.length === 0 && <Text style={styles.empty}>{t('web.phone.noProjects')}</Text>}
-        {projects.data && (
-          <View style={styles.section}>
-            <Row
-              icon={<Tile><Gauge size={20} color={colors.subtle} /></Tile>}
-              title={t('mobile.glance.usage')}
-              status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
-              plain
-              onPress={() => router.push('/usage')}
-            />
-            <Row
-              icon={<Tile><Bell size={20} color={colors.subtle} /></Tile>}
-              title={t('mobile.glance.notifications')}
-              status={{ text: unseen.data?.total ? t('mobile.glance.unseen', { count: unseen.data.total }) : t('mobile.glance.noNotifications'), tone: unseen.data?.total ? 'urgent' : 'muted', live: false }}
-              plain
-              onPress={() => router.push('/notifications')}
-            />
+        ListHeaderComponent={
+          <View style={styles.head}>
+            <View style={styles.section}>
+              <Row
+                icon={<LeadAvatar mood={leadMood(home.data?.chat, false)} />}
+                title={t('chat.home.title')}
+                status={leadStatus(home.data?.chat, threadOf(homeRef))}
+                onPress={() => router.push(chatPath(T.HomeProject))}
+              />
+            </View>
+            {projects.isPending && <ActivityIndicator color={colors.muted} style={{ marginTop: 24 }} />}
+            {projects.error && !projects.data && <Text style={styles.error}>{projects.error.message}</Text>}
+            {projects.data && list.length === 0 && <Text style={styles.empty}>{t('web.phone.noProjects')}</Text>}
+            {projects.data && (
+              <View style={styles.section}>
+                <Row
+                  icon={<Tile><Gauge size={20} color={colors.subtle} /></Tile>}
+                  title={t('mobile.glance.usage')}
+                  status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
+                  plain
+                  onPress={() => router.push('/usage')}
+                />
+                <Row
+                  icon={<Tile><Bell size={20} color={colors.subtle} /></Tile>}
+                  title={t('mobile.glance.notifications')}
+                  status={{ text: unseen.data?.total ? t('mobile.glance.unseen', { count: unseen.data.total }) : t('mobile.glance.noNotifications'), tone: unseen.data?.total ? 'urgent' : 'muted', live: false }}
+                  plain
+                  onPress={() => router.push('/notifications')}
+                />
+              </View>
+            )}
+            {list.length > 0 && shown.length === 0 && <Text style={styles.empty}>{t('mobile.home.noMatch', { query: query.trim() })}</Text>}
+            {recovered && <Note tone="warning">{t('mobile.crash.recovered')}</Note>}
           </View>
-        )}
-        {list.length > 0 && shown.length === 0 && <Text style={styles.empty}>{t('mobile.home.noMatch', { query: query.trim() })}</Text>}
-        {recovered && <Note tone="warning">{t('mobile.crash.recovered')}</Note>}
-        {shown.map(({ p, i }) => (
-          // A project that can't be shown is a line saying so; the rest show.
-          <ErrorBoundary key={p.name} label={`${t('mobile.error.row')} (${projectLabel(p)})`} resetKey={updatedAt}>
-            <ProjectSection project={p} lead={leads[i]?.data} agents={agents.data ?? []} questions={questions[i]?.data ?? []} toReview={reviews[i]?.data?.total ?? 0} reviewing={reviews[i]?.data?.items.map((r) => r.ref) ?? []} pulls={pulls[i]?.data?.pullRequests ?? []} schedules={schedules[i]?.data?.length ?? 0} todos={todoCounts.data?.open[p.name]} threadOf={threadOf} />
-          </ErrorBoundary>
-        ))}
-      </ScrollView>
+        }
+      />
     </View>
   );
 }
+
+const noAgents: T.Agent[] = [];
+
+// Section is a project's section with what it shows, read as it comes near
+// the screen, and drawn again only when that changes. A project that can't be
+// shown is a line saying so; the rest show.
+const Section = memo(function Section({ project: p, agents, todos }: { project: T.Project; agents: T.Agent[]; todos: number | undefined }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const lead = useQuery(leadQuery(p.name));
+  const questions = useQuery(questionsQuery(p.name));
+  const review = useQuery({ queryKey: ['review', p.name], queryFn: () => background(`review:${p.name}`, () => api.readyToReview(p.name)) });
+  // For the agents' pull request chips, as the desktop's rows have.
+  const pulls = useQuery({ queryKey: ['pulls', p.name], queryFn: () => background(`pulls:${p.name}`, () => api.pulls(p.name)) });
+  const schedules = useQuery({ queryKey: ['schedules', p.name], queryFn: () => background(`schedules:${p.name}`, () => api.schedules(p.name)) });
+  const refs = [...(lead.data?.started ? [lead.data.ref] : []), ...agents.filter((a) => a.project === p.name && readable(a)).map((a) => a.ref)];
+  const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
+  const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
+  return (
+    // A row that failed renders again when what it shows is read again.
+    <ErrorBoundary label={`${t('mobile.error.row')} (${projectLabel(p)})`} resetKey={Math.max(lead.dataUpdatedAt, questions.dataUpdatedAt)}>
+      <ProjectSection
+        project={p}
+        lead={lead.data}
+        agents={agents}
+        questions={questions.data ?? []}
+        toReview={review.data?.total ?? 0}
+        reviewing={review.data?.items.map((r) => r.ref) ?? []}
+        pulls={pulls.data?.pullRequests ?? []}
+        schedules={schedules.data?.length ?? 0}
+        todos={todos}
+        threadOf={threadOf}
+      />
+    </ErrorBoundary>
+  );
+});
 
 function ProjectSection({
   project: p,
@@ -395,6 +436,7 @@ const styles = StyleSheet.create({
   phoneChip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 170, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.raised },
   phoneChipText: { flexShrink: 1, color: colors.muted, fontSize: 12 },
   content: { paddingHorizontal: 10, paddingTop: 14, gap: 22 },
+  head: { gap: 22 },
   section: { gap: 2 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 6 },
   sectionTitle: { color: colors.faint, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.3, flexShrink: 1 },

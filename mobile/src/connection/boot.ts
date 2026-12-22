@@ -2,8 +2,8 @@
 // Each launch counts itself unfinished (bootRules.ts) until it has stayed up
 // a while or gone to the background. A launch that finds the last one
 // unfinished clears what the phone keeps of the computer's data — expo-image's
-// disk cache of screenshots, and any key in syncKeys — before it syncs, and
-// says so on the home screen; after two in a row it waits on a screen that
+// disk cache of screenshots, and the lists and chats kept (cache/disk.ts) —
+// before it reads them, and says so on the home screen; after two in a row it waits on a screen that
 // shows the error and offers to try again or unpair (app/_layout.tsx). The
 // pairing itself stays: it is how the phone reaches the computer at all.
 //
@@ -12,19 +12,14 @@
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
+import { clearFiles } from '../cache/disk.ts';
 import { begin, healthyAfterMs, parseBoot, type BootMode, type BootRecord } from './bootRules.ts';
 
 const key = 'agentbox.boot';
 
-// What the phone keeps of the computer's data, besides images, cleared after
-// a crash on start. The query cache lives in memory only, so it is empty;
-// a persisted cache added later belongs here.
-const syncKeys: string[] = [];
-
 const store = {
   get: async (k: string) => (Platform.OS === 'web' ? globalThis.localStorage?.getItem(k) ?? null : SecureStore.getItemAsync(k)),
   set: async (k: string, v: string) => (Platform.OS === 'web' ? globalThis.localStorage?.setItem(k, v) : SecureStore.setItemAsync(k, v)),
-  remove: async (k: string) => (Platform.OS === 'web' ? globalThis.localStorage?.removeItem(k) : SecureStore.deleteItemAsync(k)),
 };
 
 export interface Boot {
@@ -64,10 +59,10 @@ export async function startBoot(): Promise<Boot> {
 }
 
 async function clearSyncCache(): Promise<void> {
+  clearFiles();
   await Promise.all([
     Image.clearDiskCache().catch(() => false),
     Image.clearMemoryCache().catch(() => false),
-    ...syncKeys.map((k) => store.remove(k).catch(() => {})),
   ]);
 }
 

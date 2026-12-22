@@ -13,18 +13,18 @@
 // both of the "answer" scope.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Image } from 'expo-image';
 import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { pairUp, type Pair, type Side } from '../../shared/pairs.ts';
-import { api, mediaFilePath, mediaSource } from '../../connection/api.ts';
+import { api, mediaFilePath } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentAvatar, PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
+import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
 import { ChangesLink } from '../changes/ChangesLink.tsx';
 import { chatPath } from '../home/HomeScreen.tsx';
@@ -84,7 +84,7 @@ export function ReviewScreen() {
         {!mayMerge && <Note>{t('mobile.review.noMergeScope')}</Note>}
         {!mayAnswer && <Note>{t('mobile.review.noAnswerScope')}</Note>}
         {review.isPending && <ActivityIndicator color={colors.muted} />}
-        {review.error && <Note tone="error">{review.error.message}</Note>}
+        {review.error && !review.data && <Note tone="error">{review.error.message}</Note>}
         {review.data && !current && (
           <View style={styles.emptyBox}>
             <CircleCheck size={28} color={colors.faint} />
@@ -332,7 +332,7 @@ function PairView({ pair, onPlay }: { pair: Pair; onPlay: (m: T.MediaItem) => vo
         accessibilityLabel={`${pair.name}: ${t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}. ${t(m.kind === 'recording' ? 'mobile.media.play' : 'mobile.review.swipeToFlip')}`}
       >
         {m.kind === 'screenshot' ? (
-          <Image source={mediaSource(mediaFilePath(m.id))} style={[styles.pairImage, { aspectRatio: aspect }]} contentFit="contain" />
+          <RemoteImage path={mediaFilePath(m.id)} style={[styles.pairImage, { aspectRatio: aspect }]} contentFit="contain" />
         ) : (
           <Poster item={m} style={[styles.pairImage, { aspectRatio: aspect }]} />
         )}

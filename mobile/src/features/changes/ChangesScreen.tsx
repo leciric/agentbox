@@ -120,7 +120,7 @@ function FilesScreen({ source }: { source: Source }) {
         ListHeaderComponent={
           <View style={styles.listHead}>
             {query.isPending && <ActivityIndicator color={colors.muted} />}
-            {query.error && <Note tone="error">{t(failed, { error: query.error.message })}</Note>}
+            {query.error && !query.data && <Note tone="error">{t(failed, { error: query.error.message })}</Note>}
             {files && sum && (
               <Text style={styles.summary}>
                 {t('pulls.detail.files', { count: files.length })} <Text style={styles.added}>+{sum.added}</Text> <Text style={styles.removed}>−{sum.removed}</Text>
@@ -220,7 +220,7 @@ function FileDiffScreen({ source, path }: { source: Source; path: string }) {
           <View style={styles.pad}>
             <Note>{file.binary ? t('mobile.changes.binary') : t('pulls.detail.noDiff')}</Note>
           </View>
-        ) : diff.error ? (
+        ) : diff.error && diff.data === undefined ? (
           <View style={styles.pad}>
             <Note tone="error">{t(isPull(source) ? 'pulls.detail.diffFailed' : 'review.diffUnavailable', { error: diff.error.message })}</Note>
           </View>

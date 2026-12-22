@@ -1,0 +1,135 @@
+// What the phone keeps of one computer between launches: its lists, as one
+// file, its recently opened chats, a file each, and the messages on their way
+// (cacheRules.ts and outboxRules.ts say what and how much). Read and written
+// at once, on the JS thread: a chat is tens of kilobytes, read in a few
+// milliseconds, where waiting for it would show the chat empty first.
+//
+// Each computer has a folder of its own, named after its key's hash, so
+// unpairing is removing the folder. Nothing here throws: a file that can't be
+// read isn't there, one that can't be written isn't kept.
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import type * as T from '../shared/api.ts';
+import { decode, decodeChat, decodeIndex, decodeLists, encode, encodeLists, evict, limits, trimThread, whole, type Entry, type Kept, type KeptList, type Limits } from './cacheRules.ts';
+
+// Files is the storage, by path under the cache's own folder (disk.ts).
+export interface Files {
+  read: (path: string) => string | undefined;
+  write: (path: string, text: string) => boolean;
+  // remove removes a file, or a folder and all in it.
+  remove: (path: string) => void;
+  // list is the names in a folder, none when it isn't there.
+  list: (path: string) => string[];
+}
+
+const hashed = (s: string) => bytesToHex(sha256(utf8ToBytes(s))).slice(0, 32);
+export const folderOf = (computer: string) => hashed(computer);
+
+export class ComputerCache {
+  private readonly files: Files;
+  private readonly folder: string;
+  private readonly now: () => number;
+  private readonly max: Limits;
+  private entries: Map<string, Entry>;
+  // JSON of what was written last, by the data's identity: react-query keeps
+  // the same object while an answer is the same.
+  private json = new WeakMap<object, string>();
+  private closed = false;
+
+  constructor(files: Files, computer: string, now: () => number = Date.now, max: Limits = limits) {
+    this.files = files;
+    this.folder = folderOf(computer);
+    this.now = now;
+    this.max = max;
+    const entries = decodeIndex(files.read(`${this.folder}/index.json`));
+    this.entries = new Map(entries.map((e) => [e.ref, e]));
+    // Chats no index names would stay for good.
+    const named = new Set(entries.map((e) => this.nameOf(e.ref)));
+    for (const name of files.list(`${this.folder}/chats`)) if (!named.has(name)) files.remove(`${this.folder}/chats/${name}`);
+  }
+
+  private nameOf = (ref: string) => `${hashed(ref)}.json`;
+  private pathOf = (ref: string) => `${this.folder}/chats/${this.nameOf(ref)}`;
+
+  // close stops keeping anything: the computer is being forgotten.
+  close(): void {
+    this.closed = true;
+  }
+
+  private saveIndex() {
+    this.files.write(`${this.folder}/index.json`, encode('index', [...this.entries.values()], this.now()));
+  }
+
+  refs(): string[] {
+    return [...this.entries.keys()];
+  }
+
+  // readAt is when a chat kept was read (ms), 0 for one that isn't.
+  readAt(ref: string): number {
+    return this.entries.get(ref)?.at ?? 0;
+  }
+
+  chat(ref: string): Kept<T.ChatThread> | undefined {
+    const entry = this.entries.get(ref);
+    if (!entry) return undefined;
+    const kept = decodeChat(this.files.read(this.pathOf(ref)), ref);
+    if (!kept) {
+      this.dropChat(ref);
+      return undefined;
+    }
+    entry.used = this.now();
+    return kept;
+  }
+
+  // saveChat keeps a chat's latest page, making room for it. A chat only
+  // peeked at isn't worth keeping, and doesn't replace a page kept before.
+  saveChat(ref: string, thread: T.ChatThread, at = this.now()): void {
+    if (this.closed) return;
+    if (thread.items.length === 0) return this.dropChat(ref);
+    if (!whole(thread)) return;
+    const text = encode(`chat:${ref}`, trimThread(thread), at);
+    const next = new Map(this.entries).set(ref, { ref, bytes: text.length, used: this.now(), at });
+    const { keep, drop } = evict([...next.values()], this.max);
+    for (const e of drop) this.files.remove(this.pathOf(e.ref));
+    const fits = keep.some((e) => e.ref === ref) && this.files.write(this.pathOf(ref), text);
+    this.entries = new Map(keep.filter((e) => fits || e.ref !== ref).map((e) => [e.ref, e]));
+    this.saveIndex();
+  }
+
+  dropChat(ref: string): void {
+    if (this.closed || !this.entries.delete(ref)) return;
+    this.files.remove(this.pathOf(ref));
+    this.saveIndex();
+  }
+
+  lists(): KeptList[] {
+    return decodeLists(this.files.read(`${this.folder}/lists.json`));
+  }
+
+  saveLists(entries: readonly KeptList[]): void {
+    if (this.closed) return;
+    const json = (data: unknown): string => {
+      if (typeof data !== 'object' || data === null) return JSON.stringify(data);
+      let text = this.json.get(data);
+      if (text === undefined) this.json.set(data, (text = JSON.stringify(data)));
+      return text;
+    };
+    this.files.write(`${this.folder}/lists.json`, encodeLists(entries, this.now(), json, this.max));
+  }
+
+  // small is a small thing kept by name: undefined when it isn't there.
+  small(name: string): unknown {
+    return decode(this.files.read(`${this.folder}/${name}.json`), name)?.data;
+  }
+
+  saveSmall(name: string, data: unknown): void {
+    if (!this.closed) this.files.write(`${this.folder}/${name}.json`, encode(name, data, this.now()));
+  }
+}
+
+// sweep removes what is kept of every computer but these, the ones the phone
+// is paired with: however a computer was forgotten, its chats go with it.
+export function sweep(files: Files, computers: readonly string[]): void {
+  const paired = new Set(computers.map(folderOf));
+  for (const name of files.list('')) if (!paired.has(name)) files.remove(name);
+}

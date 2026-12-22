@@ -6329,6 +6329,8 @@ pub struct LANSession {
     pub token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<LANComputer>,
+    #[serde(rename = "sendOnce", skip_serializing_if = "is_empty")]
+    pub send_once: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7695,6 +7697,8 @@ pub struct ChatTurnResult {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatMessageRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub id: String,
     pub text: String,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub images: Vec<ChatImageUpload>,

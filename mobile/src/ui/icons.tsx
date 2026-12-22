@@ -12,7 +12,7 @@ import { useId, type ReactNode } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import type * as T from '../shared/api.ts';
-import { api } from '../connection/api.ts';
+import { api, background } from '../connection/api.ts';
 import type { Mood } from '../features/threads/activity.ts';
 import type { MonitorScreen } from '../shared/monitor.ts';
 import { colors, mono } from './theme.ts';
@@ -251,7 +251,7 @@ export function LeadAvatar({ mood, size = 40 }: { mood: Mood; size?: number }) {
 // ProjectIcon is a project's icon: the image or emoji chosen for it or found
 // in its repository, else its first letter, in a rounded square.
 export function ProjectIcon({ project, size = 20 }: { project: Pick<T.Project, 'name' | 'displayName' | 'iconVersion'>; size?: number }) {
-  const icon = useQuery({ queryKey: ['projectIcon', project.name, project.iconVersion ?? 0], queryFn: () => api.projectIcon(project.name), staleTime: Infinity, retry: false }).data;
+  const icon = useQuery({ queryKey: ['projectIcon', project.name, project.iconVersion ?? 0], queryFn: () => background(`icon:${project.name}`, () => api.projectIcon(project.name)), staleTime: Infinity, retry: false }).data;
   const box = [styles.project, { width: size, height: size, borderRadius: size * 0.25 }];
   if (icon?.image) return <Image source={{ uri: icon.image }} style={box} contentFit="contain" accessibilityIgnoresInvertColors />;
   return (

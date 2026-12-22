@@ -7,16 +7,16 @@
 // desktop's too: the daemon keeps them against the finish they're on, and
 // what's marked wrong goes back with Send back from either.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Image } from 'expo-image';
 import { Check, CircleAlert, X } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { Alert, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
-import { api, mediaFilePath, mediaSource } from '../../connection/api.ts';
+import { api, mediaFilePath } from '../../connection/api.ts';
 import { useT, type MessageKey } from '../../lib/i18n.tsx';
 import { Button } from '../../ui/parts.tsx';
 import { MediaViewer } from '../media/MediaViewer.tsx';
 import { Poster } from '../media/MediaTile.tsx';
+import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
 import { clamp, firstToMark, proofOf, standingOf, withMark, type Standing } from './claims.ts';
 
@@ -146,7 +146,7 @@ export function ClaimCards({ item, media, mayAnswer }: { item: T.ReviewItem; med
 function Proof({ m, style }: { m: T.MediaItem; style: object }) {
   const aspect = m.meta?.width && m.meta?.height ? m.meta.width / m.meta.height : 16 / 10;
   if (m.kind === 'recording') return <Poster item={m} style={[style, { aspectRatio: aspect }]} />;
-  return <Image source={mediaSource(mediaFilePath(m.id))} style={[style, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={m.name} />;
+  return <RemoteImage path={mediaFilePath(m.id)} style={[style, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={m.name} />;
 }
 
 const styles = StyleSheet.create({

@@ -61,15 +61,10 @@ func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
 func (s *Server) projectInfoWith(ctx context.Context, p state.Project, envFiles bool) api.Project {
 	info := s.projectSettings(ctx, p)
 	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
-	if repo, err := gitrepo.Open(p.Root); err == nil {
-		info.Branch = repo.CurrentBranch()
-		if has, err := repo.HasRemote(); err == nil {
-			info.NoRemote = !has
-			if gh, err := github.RepoOf(p.Root); has && err == nil {
-				info.GitHubRepo = gh.String()
-			}
-		}
-		if envFiles {
+	facts := s.repoFacts.read(p.Root)
+	info.Branch, info.NoRemote, info.GitHubRepo = facts.branch, facts.noRemote, facts.github
+	if envFiles {
+		if repo, err := gitrepo.Open(p.Root); err == nil {
 			if files, err := repo.EnvFiles(); err == nil && files != nil {
 				info.EnvFiles = files
 			}

@@ -232,12 +232,17 @@ export class ConnectionSupervisor {
       this.connected(c, a.route, a.ready);
       return;
     }
+    // Unauthorized is final (the client forgets the computer), so every
+    // credential must have been refused: one the computer dropped, a phone's
+    // QR pairing say, while the route of the other is silent for a moment
+    // says nothing of the other.
     const unauthorized = a.results.find((r) => r.preflight.result === 'unauthorized');
-    if (unauthorized) {
+    const refused = new Set(a.results.filter((r) => r.preflight.result === 'unauthorized').map((r) => r.route.credential));
+    if (unauthorized && usableRoutes(c).every((r) => refused.has(r.credential))) {
       this.set({ phase: 'waiting', reason: 'unauthorized', error: preflightError(unauthorized.preflight) });
       return;
     }
-    const first = a.results[0];
+    const first = a.results.find((r) => r.preflight.result !== 'unauthorized') ?? a.results[0];
     this.retryLater(first ? preflightError(first.preflight) : 'no route answered');
   }
 
@@ -304,7 +309,7 @@ export class ConnectionSupervisor {
       if (reason !== 'retry' || usableRoutes(c)[0]?.url !== s.route.url) void this.upgrade();
       return;
     }
-    if (p.result === 'unauthorized') {
+    if (p.result === 'unauthorized' && usableRoutes(c).every((r) => r.credential === s.route.credential)) {
       this.reset();
       this.set({ phase: 'waiting', reason: 'unauthorized', error: p.error });
       return;

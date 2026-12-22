@@ -633,6 +633,9 @@ func (m *Manager) SendMessage(a state.Agent, msg api.ChatMessageRequest) (api.Ch
 		return api.ChatItem{}, err
 	}
 	defer c.mu.Unlock()
+	if had, ok, err := c.sentBefore(msg.ID); ok || err != nil {
+		return had, err
+	}
 	if c.awaitingAdopt {
 		return api.ChatItem{}, errReattaching
 	}
@@ -640,6 +643,7 @@ func (m *Manager) SendMessage(a state.Agent, msg api.ChatMessageRequest) (api.Ch
 	if err != nil {
 		return api.ChatItem{}, err
 	}
+	defer c.nameNext(msg.ID)()
 	if c.compaction != nil {
 		return clone(*c.hold(text, sent, command)), nil
 	}
@@ -1644,6 +1648,9 @@ type conversation struct {
 	// listing is what an agent listing reads of it while mu is held
 	// (listing.go), kept at every flush.
 	listing atomic.Pointer[listing]
+	// nextID is the ID the next item added gets, "" for a new one: the one
+	// its sender gave the message (once.go).
+	nextID string
 
 	m     *Manager
 	agent state.Agent
@@ -3655,7 +3662,12 @@ func (c *conversation) updatePlan(entries []acp.PlanEntry) {
 func (c *conversation) add(kind, turn string) *api.ChatItem {
 	c.ensureLoaded()
 	now := time.Now()
-	it := &api.ChatItem{ID: newID(), Turn: turn, Kind: kind, CreatedAt: now, UpdatedAt: now}
+	id := c.nextID
+	c.nextID = ""
+	if id == "" {
+		id = newID()
+	}
+	it := &api.ChatItem{ID: id, Turn: turn, Kind: kind, CreatedAt: now, UpdatedAt: now}
 	c.items = append(c.items, it)
 	c.byID[it.ID] = it
 	c.touch(it)

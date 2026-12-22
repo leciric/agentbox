@@ -49,7 +49,7 @@ export function UsageScreen() {
         <Limits title={t('vm.tokens.claudeLimits')} limits={claude.data ?? []} />
         <Limits title={t('mobile.usage.codex')} limits={codex.data ?? []} />
         {noLimits && <Note>{t('mobile.usage.noLimits')}</Note>}
-        {(claude.error || codex.error) && <Note tone="error">{(claude.error ?? codex.error)?.message}</Note>}
+        {((claude.error && !claude.data) || (codex.error && !codex.data)) && <Note tone="error">{(claude.error ?? codex.error)?.message}</Note>}
 
         <View style={styles.periods}>
           {periods.map((p) => (
@@ -59,7 +59,7 @@ export function UsageScreen() {
           ))}
         </View>
         {report.isPending && <ActivityIndicator color={colors.muted} />}
-        {report.error && <Note tone="error">{report.error.message}</Note>}
+        {report.error && !report.data && <Note tone="error">{report.error.message}</Note>}
         {data && data.agents.length === 0 && <Note>{t('vm.tokens.nothingSpent', { period })}</Note>}
         {data && data.agents.length > 0 && (
           <View style={[{ gap: 18 }, report.isPlaceholderData && { opacity: 0.6 }]}>

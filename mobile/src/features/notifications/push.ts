@@ -109,6 +109,11 @@ export async function showHere(test: { title: string; body: string; data: Record
   await Notifications.scheduleNotificationAsync({ content: { title: test.title, body: test.body, data: test.data }, trigger: null });
 }
 
+// openedByNotification says a notification's tap opened a screen since the
+// app started: that one is what the user wants, not the chat they left.
+let opened = false;
+export const openedByNotification = (): boolean => opened;
+
 function useNativePush(): PushStatus {
   const path = usePathname();
   useEffect(() => {
@@ -134,7 +139,9 @@ function useNativePush(): PushStatus {
     if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
     const target = notificationTarget(response.notification.request.content.data);
     Notifications.clearLastNotificationResponse();
-    if (target) router.push(target as never);
+    if (!target) return;
+    opened = true;
+    router.push(target as never);
   }, [response]);
   return usePushStatus().status;
 }

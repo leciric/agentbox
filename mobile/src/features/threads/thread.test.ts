@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { agentStatus, leadStatus, liveStatus, rank, workLabel } from './activity.ts';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { advance, applyChatEvents, catchUp, chatKey, chatLoad, mergeLatest, prependPage, reread, resetChatEvents } from './thread.ts';
+import { advance, applyChatEvents, catchUp, chatKey, chatLoad, gapOf, joinGap, mergeLatest, prependPage, reread, resetChatEvents, withItem } from './thread.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 15, 12, 0, s)).toISOString();
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: at(Number(id.replace(/\D/g, '')) || 0), updatedAt: at(0), ...more });
@@ -111,9 +111,7 @@ test('reading a chat again puts its latest page in place, keeping older pages he
   assert.equal(merged.items[3].text, 'new');
   assert.equal(merged.seq, 9);
   assert.equal(merged.older, true);
-  // A page that doesn't reach it, or holds the whole chat, replaces it.
-  const far = { ...thread([item('u7', 'user')], 12), older: true };
-  assert.equal(mergeLatest(held, far), far);
+  // One that holds the whole chat replaces it.
   const whole = { ...thread([item('u3', 'user')], 12), older: false };
   assert.equal(mergeLatest(held, whole), whole);
   assert.equal(mergeLatest(undefined, page), page);
@@ -163,4 +161,63 @@ test('a stream that opens first reads again only what is stale or under way', ()
   assert.equal(first(q('chat', 1_000, thread([], 1, 'ready'))), false);
   assert.equal(first(q('chat', 1_000, thread([], 1, 'running'))), true);
   assert.equal(reread(false, 1_000_000)(q('projects', 1_000)), true);
+});
+
+const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => item(`m${from + i}`, 'user', { text: 'x' }));
+const idsOf = (t: T.ChatThread) => t.items.map((it) => it.id);
+
+test('a page that does not reach what is held leaves it on screen, with a gap between', () => {
+  const held = { ...thread(run(1, 3)), older: true };
+  const next = mergeLatest(held, { ...thread(run(8, 9), 9), older: true });
+  assert.deepEqual(idsOf(next), ['m1', 'm2', 'm3', 'gap:m8', 'm8', 'm9']);
+  assert.equal(next.seq, 9);
+  // Read again: the gap stays while the page is after it.
+  assert.deepEqual(idsOf(mergeLatest(next, { ...thread(run(8, 10), 10), older: true })), ['m1', 'm2', 'm3', 'gap:m8', 'm8', 'm9', 'm10']);
+  // A second gap: only the last is kept.
+  const twice = mergeLatest(next, { ...thread(run(20, 21), 21), older: true });
+  assert.deepEqual(idsOf(twice), ['m8', 'm9', 'gap:m20', 'm20', 'm21']);
+  assert.equal(twice.older, true);
+});
+
+test('a chat that went back, or was cleared, is what the page says', () => {
+  const held = { ...thread(run(10, 12)), older: true };
+  assert.deepEqual(idsOf(mergeLatest(held, { ...thread(run(4, 6)), older: true })), ['m4', 'm5', 'm6']);
+  assert.deepEqual(idsOf(mergeLatest(held, thread(run(20, 21)))), ['m20', 'm21']);
+});
+
+test('reading a gap moves it up a page, and closes it where the page meets what was held', () => {
+  const split = mergeLatest({ ...thread(run(1, 3)), older: true }, { ...thread(run(9, 10)), older: true });
+  const up = joinGap(split, { ...thread(run(6, 8)), older: true });
+  assert.deepEqual(idsOf(up), ['m1', 'm2', 'm3', 'gap:m6', 'm6', 'm7', 'm8', 'm9', 'm10']);
+  const met = joinGap(up, { ...thread(run(3, 5)), older: true });
+  assert.deepEqual(idsOf(met), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10']);
+  assert.equal(gapOf(met), -1);
+  // It may reach past all that was held, or find nothing before it.
+  assert.deepEqual(idsOf(joinGap(up, { ...thread(run(0, 5)), older: true })).slice(0, 4), ['m0', 'm1', 'm2', 'm3']);
+  assert.equal(gapOf(joinGap(up, thread([]))), -1);
+  assert.equal(joinGap(met, thread(run(1, 2))), met);
+});
+
+test('a message just sent shows once, whichever of its answer and its event comes first', () => {
+  const sent = item('m5', 'user', { text: 'hi' });
+  const th = withItem(thread(run(1, 2)), sent);
+  assert.deepEqual(idsOf(th), ['m1', 'm2', 'm5']);
+  assert.equal(withItem(th, sent), th);
+  const after = advance(th, [{ agent: 'web/lead', seq: 2, item: sent }]);
+  assert.notEqual(after, 'gap');
+  if (after !== 'gap') assert.deepEqual(idsOf(after), ['m1', 'm2', 'm5']);
+});
+
+test('what is being read as the stream opens is not read twice', () => {
+  const q = (fetchStatus: string) => ({ queryKey: ['projects'], state: { dataUpdatedAt: 0, data: undefined, fetchStatus } });
+  for (const first of [true, false]) {
+    assert.equal(reread(first, 1_000_000)(q('fetching')), false);
+    assert.equal(reread(first, 1_000_000)(q('idle')), true);
+  }
+});
+
+test('the chat on screen, read beside the stream, is not read again when it opens', () => {
+  const chat = (dataUpdatedAt: number) => ({ queryKey: ['chat', 'web/lead'], state: { dataUpdatedAt, data: thread([], 1, 'running'), fetchStatus: 'idle' } });
+  assert.equal(reread(false, 2_000, 1_000)(chat(1_500)), false);
+  assert.equal(reread(false, 2_000, 1_000)(chat(900)), true);
 });

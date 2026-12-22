@@ -75,7 +75,7 @@ export function PullsScreen() {
         </View>
         {!mayMerge && <Note>{t('mobile.review.noMergeScope')}</Note>}
         {pulls.isPending && <ActivityIndicator color={colors.muted} />}
-        {pulls.error && <Note tone="error">{pulls.error.message}</Note>}
+        {pulls.error && !pulls.data && <Note tone="error">{pulls.error.message}</Note>}
         {error && <Note tone="error">{t('mobile.pulls.unavailable', { error: error.message || error.kind })}</Note>}
         {pulls.data && list.length === 0 && (
           <View style={styles.emptyBox}>
@@ -244,7 +244,7 @@ function Checks({ project, pr }: { project: string; pr: T.PullRequest }) {
     <View style={styles.checks}>
       <Text style={styles.section}>{t('mobile.pulls.checks')}</Text>
       {detail.isPending && <Text style={styles.sub}>{t('mobile.pulls.checksLoading')}</Text>}
-      {detail.error && <Text style={[styles.sub, { color: colors.rose }]}>{detail.error.message}</Text>}
+      {detail.error && !detail.data && <Text style={[styles.sub, { color: colors.rose }]}>{detail.error.message}</Text>}
       {detail.data && runs.length === 0 && <Text style={styles.sub}>{t('mobile.pulls.noChecks')}</Text>}
       {runs.length > 0 && <Text style={styles.sub}>{t('mobile.pulls.checkCounts', counts)}</Text>}
       {sorted.map((run) => {

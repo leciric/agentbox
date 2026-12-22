@@ -43,7 +43,7 @@ export function PushSettings() {
   return (
     <View style={styles.root}>
       <StatusNote status={status} error={error} />
-      {push.error && <Note tone="error">{push.error.message}</Note>}
+      {push.error && !push.data && <Note tone="error">{push.error.message}</Note>}
       {p && (
         <>
           <Text style={styles.sub}>{t('mobile.push.kinds')}</Text>

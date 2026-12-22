@@ -1,81 +1,64 @@
-// ConnectionBar says the phone lost AgentBox and is getting it back, until it
-// is, as the web phone app's does: the first connection says nothing, and
-// getting back says so for a moment.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+// ConnectionBar says the phone lost AgentBox and is getting it back: a small
+// label over the screen, below its header, that moves nothing on it. A drop
+// that heals within a few seconds isn't shown (connection/noticeRules.ts):
+// everything on screen stays as it was meanwhile. After one that was, getting
+// back says so for a moment.
+import { useEffect, useReducer, useState } from 'react';
 import { Wifi, WifiOff } from './lucide.tsx';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reconnectNow, useConnection } from '../connection/events.ts';
+import { calm, heard, nextLook, noticeOf, woke } from '../connection/noticeRules.ts';
 import { useSession } from '../connection/session.ts';
 import { useT } from '../lib/i18n.tsx';
 import { colors } from './theme.ts';
 
-// Whether the bar shows, for the screen's header below it, which leaves the
-// status bar's inset to it meanwhile.
-let shown = false;
-const listeners = new Set<() => void>();
-function setShown(next: boolean) {
-  if (next === shown) return;
-  shown = next;
-  for (const fn of listeners) fn();
-}
-
-export function useBarShown(): boolean {
-  return useSyncExternalStore(
-    (fn) => {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    () => shown,
-    () => shown,
-  );
-}
-
 export function ConnectionBar() {
   const t = useT();
-  const connection = useConnection();
+  const connected = useConnection() === 'connected';
   const route = useSession()?.route;
   const insets = useSafeAreaInsets();
-  const [back, setBack] = useState(false);
-  const ever = useRef(false);
-  const wasLost = useRef(false);
+  const [state, setState] = useState(calm);
+  const [, look] = useReducer((n: number) => n + 1, 0);
+  const now = Date.now();
+  const notice = noticeOf(state, now);
+  useEffect(() => setState((s) => heard(s, connected, Date.now())), [connected]);
   useEffect(() => {
-    if (connection === 'connected') {
-      ever.current = true;
-      if (!wasLost.current) return;
-      wasLost.current = false;
-      setBack(true);
-      const timer = setTimeout(() => setBack(false), 2_000);
-      return () => clearTimeout(timer);
-    }
-    if (ever.current || connection === 'disconnected') {
-      wasLost.current = true;
-      setBack(false);
-    }
-  }, [connection]);
-  const lost = connection === 'disconnected' || (ever.current && connection === 'connecting');
-  useEffect(() => setShown(lost || back), [lost, back]);
-  if (!lost && !back) return null;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') setState((s) => woke(s, Date.now()));
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    const wait = nextLook(state, Date.now());
+    if (wait === undefined) return;
+    const timer = setTimeout(look, wait + 20);
+    return () => clearTimeout(timer);
+  }, [state]);
+  if (notice === 'none') return null;
+  const lost = notice === 'lost';
+  const color = lost ? colors.amber : colors.emerald;
+  const Icon = lost ? WifiOff : Wifi;
+  const text = lost ? t('web.phone.reconnecting') : route ? `${t('web.phone.backOnline')} · ${t(`computers.route.${route.kind}`)}` : t('web.phone.backOnline');
   return (
-    <View style={[styles.bar, { paddingTop: insets.top + 4 }, lost ? styles.lost : styles.back]} accessibilityRole="alert">
-      {lost ? <WifiOff size={14} color={colors.amber} /> : <Wifi size={14} color={colors.emerald} />}
-      <Text style={[styles.text, { color: lost ? colors.amber : colors.emerald }]} numberOfLines={1}>
-        {lost ? t('web.phone.reconnecting') : route ? `${t('web.phone.backOnline')} · ${t(`computers.route.${route.kind}`)}` : t('web.phone.backOnline')}
-      </Text>
-      {lost && <ActivityIndicator size="small" color={colors.amber} />}
-      {connection === 'disconnected' && (
-        <Pressable onPress={reconnectNow} accessibilityRole="button" accessibilityLabel={t('web.phone.retryNow')} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
-          <Text style={[styles.text, styles.retry]}>{t('web.phone.retryNow')}</Text>
-        </Pressable>
-      )}
+    <View pointerEvents="box-none" style={[styles.place, { top: insets.top + headerHeight }]}>
+      <Pressable onPress={lost ? reconnectNow : undefined} accessibilityRole={lost ? 'button' : 'alert'} accessibilityLabel={lost ? `${text} ${t('web.phone.retryNow')}` : text} accessibilityLiveRegion="polite" hitSlop={10} style={styles.pill} testID="connection-notice">
+        <Icon size={13} color={color} />
+        <Text style={[styles.text, { color }]} numberOfLines={1}>
+          {text}
+        </Text>
+        {lost && <Text style={[styles.text, styles.retry]}>{t('web.phone.retryNow')}</Text>}
+      </Pressable>
     </View>
   );
 }
 
+// How far below the status bar a screen's header ends (parts.tsx's ScreenHeader).
+const headerHeight = 62;
+
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingBottom: 6 },
-  lost: { backgroundColor: colors.amberSoft },
-  back: { backgroundColor: colors.emeraldSoft },
-  text: { flex: 1, fontSize: 12, fontWeight: '500' },
-  retry: { flex: 0, color: colors.amber, textDecorationLine: 'underline' },
+  place: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '90%', borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, backgroundColor: '#27272a', paddingHorizontal: 12, paddingVertical: 6, elevation: 4 },
+  text: { flexShrink: 1, fontSize: 12, fontWeight: '500' },
+  retry: { flexShrink: 0, color: colors.primary, textDecorationLine: 'underline' },
 });

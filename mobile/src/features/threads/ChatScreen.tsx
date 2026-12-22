@@ -10,12 +10,13 @@ import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe,
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
-import { api, chatImagePath, isLead, mediaSource, sessionOf, sessionRef } from '../../connection/api.ts';
+import { api, chatImagePath, isLead, sessionOf, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
+import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { AgentActionsButton } from '../agent/AgentActions.tsx';
 import { mediaRoute } from '../media/media.ts';
@@ -28,8 +29,10 @@ import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
 import { stableRows, timelineRows, type Row } from './timeline.ts';
-import { loadOlder, useThread } from './useThread.ts';
-import { chatLoad } from './thread.ts';
+import { fillGap, loadOlder, useThread } from './useThread.ts';
+import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
+import type { Outgoing } from './outboxRules.ts';
+import { chatLoad, gapOf } from './thread.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -52,7 +55,17 @@ export function ChatScreen() {
   const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project), enabled: lead });
   const [chosen, setChosen] = useState(() => (parts[1] && parts[1] !== T.LeadName ? sessionOf(parts.join('/')) : undefined));
   const list = sessions.data ?? [];
-  const shown = list.find((s) => s.id === chosen) ?? [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+  // Until the sessions are read, the project's own answer says which was
+  // active last, held from the first screen: a round trip less.
+  const latest = queryClient.getQueryData<T.ProjectChat>(['projectChat', project]);
+  const shown = list.find((s) => s.id === chosen) ?? latestSession(list) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
+  // The one shown first stays: another that becomes active meanwhile, as the
+  // sessions are read again after a drop, doesn't take its place.
+  const settledOn = sessions.data ? shown?.id : undefined;
+  useEffect(() => {
+    if (settledOn) setChosen((was) => (was && list.some((s) => s.id === was) ? was : settledOn));
+    // oxlint-disable-next-line react/exhaustive-deps -- list is what settledOn came from
+  }, [settledOn]);
   // The session on screen is read, on the desktop too.
   const shownLast = shown?.last?.at;
   useEffect(() => {
@@ -101,6 +114,13 @@ export function ChatScreen() {
       .catch((err: unknown) => setOlderError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoadingOlder(false));
   };
+  // More happened while the phone was away than a page holds: at the chat's
+  // end what is between is read by itself, out of sight.
+  const atEnd = useRef(true);
+  const gap = thread.data?.items[gapOf(thread.data)]?.id;
+  useEffect(() => {
+    if (ref && gap && atEnd.current) void fillGap(queryClient, ref).catch(() => undefined);
+  }, [queryClient, ref, gap]);
   const needs = lead ? [sessions, info] : [agents];
   const load = chatLoad(thread, needs);
   const retry = () => {
@@ -108,6 +128,9 @@ export function ChatScreen() {
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
   const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
+
+  const outbox = useOutbox();
+  const sending = outbox.filter((m) => m.ref === chatRef && !thread.data?.items.some((it) => it.id === m.id));
 
   const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
   return (
@@ -156,6 +179,14 @@ export function ChatScreen() {
           contentContainerStyle={styles.list}
           onEndReached={() => void older()}
           onEndReachedThreshold={0.3}
+          // What is on screen comes first, the rest of the page after it.
+          initialNumToRender={6}
+          // Messages that come while you read further up don't move what you read.
+          maintainVisibleContentPosition={keepPlace}
+          onScroll={(ev) => {
+            atEnd.current = ev.nativeEvent.contentOffset.y < nearEnd;
+          }}
+          scrollEventThrottle={100}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
@@ -169,6 +200,10 @@ export function ChatScreen() {
                   </Text>
                 </View>
               )}
+              {/* On their way, after everything the chat has: the newest last. */}
+              {sending.map((m) => (
+                <SendingRow key={m.id} message={m} />
+              ))}
               {waiting.map((q) => (
                 <ErrorBoundary key={q.id} label={t('mobile.error.row')} resetKey={q}>
                   <QuestionCard question={q} />
@@ -218,11 +253,25 @@ export function ChatScreen() {
           chat={thread.data?.session}
           tool={lead ? '' : (agent?.ai ?? '')}
           project={lead ? project : undefined}
-          start={lead && info.data && !info.data.started ? () => api.startChat(chatRef).then(() => queryClient.invalidateQueries({ queryKey: ['projectChat', project] })) : undefined}
+          starts={lead && !!info.data && !info.data.started}
         />
       )}
     </View>
   );
+}
+
+// Within a few lines of the end, new messages scroll into view.
+const nearEnd = 80;
+const keepPlace = { minIndexForVisible: 0, autoscrollToTopThreshold: nearEnd };
+
+const latestSession = (list: T.LeadSession[]): T.LeadSession | undefined => [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+
+// sessionFrom is as much of a session as its chat needs to be read, before
+// the sessions are: the one chosen, or the project's most recently active.
+function sessionFrom(project: string, latest: T.ProjectChat | undefined, chosen: string | undefined): T.LeadSession | undefined {
+  const ref = chosen ? sessionRef(project, chosen) : latest?.started ? latest.ref : undefined;
+  const id = ref && sessionOf(ref);
+  return ref && id ? ({ project, id, ref, topic: '', chat: latest?.ref === ref ? latest.chat : '', activeAt: '', createdAt: '' } as T.LeadSession) : undefined;
 }
 
 // RowView is a row drawn again only when it changed (stableRows); a
@@ -250,7 +299,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
           {row.item.to ? <Text style={[styles.toldTag, author && styles.toldTagAuthor]}>→ {row.item.to}</Text> : null}
           <View style={[styles.userBubble, author && [styles.authorBubble, { borderLeftColor: `${personHue(author)}b3` }]]}>
             {row.item.images?.map((img) => (
-              <Image key={img.id} source={mediaSource(chatImagePath(chatRef, img.id))} style={styles.image} contentFit="cover" />
+              <RemoteImage key={img.id} path={chatImagePath(chatRef, img.id)} style={styles.image} contentFit="cover" />
             ))}
             {row.item.text ? (
               <Text selectable style={styles.userText}>
@@ -285,7 +334,55 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
       return <Text style={styles.note}>{row.item.text}</Text>;
     case 'status':
       return <StatusRow item={row.item} chatRef={chatRef} />;
+    case 'gap':
+      return <GapRow chatRef={chatRef} />;
   }
+}
+
+// GapRow stands for the messages between two stretches of the chat that
+// aren't read yet. It reads them when tapped: whoever sees it is reading
+// there, and rows that come by themselves would push the text away. At the
+// chat's end they are read unasked (ChatScreen).
+function GapRow({ chatRef }: { chatRef: string }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const fill = useMutation({ mutationFn: () => fillGap(queryClient, chatRef, 10) });
+  return (
+    <View style={styles.gap}>
+      <Text style={styles.note}>{fill.error ? t('mobile.chat.olderFailed', { error: fill.error.message }) : t('mobile.chat.gap')}</Text>
+      <Button label={t(fill.error ? 'mobile.crash.retry' : 'mobile.chat.gapLoad')} kind="secondary" busy={fill.isPending} onPress={() => fill.mutate()} />
+    </View>
+  );
+}
+
+// SendingRow is a message on its way (outbox.ts): sent as soon as there is a
+// connection, and taken back until then; one that failed says why.
+function SendingRow({ message: m }: { message: Outgoing }) {
+  const t = useT();
+  const failed = m.state === 'failed';
+  const action = (label: string, onPress: () => void) => (
+    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
+      <Text style={styles.sendingAction}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={styles.userRow} testID="sending">
+      {m.to ? <Text style={styles.toldTag}>→ {m.to}</Text> : null}
+      <View style={[styles.userBubble, styles.sendingBubble]}>
+        {m.images?.map((img, i) => (
+          <Image key={i} source={{ uri: `data:${img.mimeType};base64,${img.data}` }} style={styles.image} contentFit="cover" />
+        ))}
+        {m.text ? <Text style={styles.userText}>{m.text}</Text> : null}
+      </View>
+      <View style={styles.sendingFoot}>
+        <Text style={failed ? styles.sendingFailed : styles.sendingText}>
+          {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : 'mobile.chat.waitingToSend')}
+        </Text>
+        {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
+        {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}
+      </View>
+    </View>
+  );
 }
 
 // StatusRow is a status question and AgentBox's answer to it (the side
@@ -413,7 +510,7 @@ function StepDetail({ chatRef, id }: { chatRef: string; id: string }) {
   const t = useT();
   const q = useQuery({ queryKey: ['chatItem', chatRef, id], queryFn: () => api.chatItem(chatRef, id), staleTime: 30_000 });
   if (q.isPending) return <ActivityIndicator color={colors.muted} style={{ marginVertical: 6 }} />;
-  if (q.error) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
+  if (q.error && !q.data) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
   const text = stepText(q.data);
   return (
     <Text selectable style={[styles.stepDetail, mono]}>
@@ -455,6 +552,12 @@ const styles = StyleSheet.create({
   userBubble: { maxWidth: '85%', backgroundColor: colors.brandSoft, borderRadius: 18, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 9, gap: 6 },
   // Another person's message: a plain surface with their colour down its edge.
   authorBubble: { backgroundColor: colors.surface, borderLeftWidth: 2, borderTopLeftRadius: 6, borderBottomLeftRadius: 6, borderBottomRightRadius: 18 },
+  gap: { marginVertical: 14, gap: 4, alignItems: 'center' },
+  sendingBubble: { opacity: 0.65 },
+  sendingFoot: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 12, marginTop: 4, marginRight: 4, maxWidth: '85%' },
+  sendingText: { color: colors.subtle, fontSize: 12 },
+  sendingFailed: { color: colors.rose, fontSize: 12, flexShrink: 1 },
+  sendingAction: { color: colors.secondary, fontSize: 12, fontWeight: '600', textDecorationLine: 'underline' },
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },

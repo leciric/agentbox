@@ -18,10 +18,12 @@ import EventSource from 'react-native-sse';
 import * as T from '../shared/api.ts';
 import { applyHere, hereKey } from '../features/people/here.ts';
 import { applyChatEvents, reread, resetChatEvents, type ChatEvent } from '../features/threads/thread.ts';
+import { readOpenChats } from '../features/threads/useThread.ts';
 import * as P from './parse.ts';
 import { reconnector, type Reconnector } from './reconnect.ts';
 import type { ConnectionState } from '../shared/computers.ts';
-import { forget, refreshPhone, session, supervisor } from './session.ts';
+import { abandon } from './api.ts';
+import { refreshPhone, session, supervisor } from './session.ts';
 
 export type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -76,6 +78,22 @@ function queueChatEvent(queryClient: QueryClient, ev: ChatEvent) {
   }, chatBatchMs);
 }
 
+// Lists an event says to read again, read once for all the events that came
+// together: a stream that opens starts with one for each agent, and each one
+// read the whole list again while the phone had none.
+const soonMs = 300;
+const soon = new Set<string>();
+let soonTimer: ReturnType<typeof setTimeout> | undefined;
+function readSoon(queryClient: QueryClient, key: string) {
+  soon.add(key);
+  soonTimer ??= setTimeout(() => {
+    const keys = [...soon];
+    soon.clear();
+    soonTimer = undefined;
+    for (const k of keys) void queryClient.invalidateQueries({ queryKey: [k] });
+  }, soonMs);
+}
+
 // apply is what an event does to the queries the screens read. What it puts
 // in them is made safe first (parse.ts), as the API's answers are.
 export function apply(queryClient: QueryClient, type: string, data: unknown): void {
@@ -91,11 +109,11 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
       const agents = queryClient.getQueryData<T.Agent[]>(['agents']);
       if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
         queryClient.setQueryData<T.Agent[]>(['agents'], agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state } : a)));
-      } else void queryClient.invalidateQueries({ queryKey: ['agents'] });
+      } else readSoon(queryClient, 'agents');
       break;
     }
     case T.EventProject:
-      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      readSoon(queryClient, 'projects');
       break;
     case T.EventLeadSessions:
     case T.EventSessionsSettled:
@@ -165,26 +183,27 @@ function follow() {
     headers: { Authorization: `Bearer ${s.token}` },
     // Never ends a long-lived stream on its own; followed again by us.
     pollingInterval: 0,
+    // The library waits half a second before it connects otherwise.
+    timeoutBeforeConnection: 0,
   });
   source = es;
+  // The chat on screen first, beside the stream rather than after it opened:
+  // a round trip less until it is up to date.
+  const since = Date.now();
+  readOpenChats(queryClient);
   es.addEventListener('open', () => {
     again?.opened();
     setState('connected');
     // What was sent while it was away: read it again.
-    void queryClient.invalidateQueries({ predicate: reread(!opened) });
+    void queryClient.invalidateQueries({ predicate: reread(!opened, Date.now(), since) });
     opened = true;
   });
-  es.addEventListener('error', (ev) => {
+  es.addEventListener('error', () => {
     if (source !== es) return;
     close();
     setState('disconnected');
-    // Unpaired on the computer: the pairing is gone for good, so back to
-    // pairing rather than reconnecting to no end, as a refused request does.
-    if ('xhrStatus' in ev && ev.xhrStatus === 401) {
-      again?.stopped();
-      void forget();
-      return;
-    }
+    // Unpaired on the computer (401) too: connecting again asks the computer
+    // itself, and only its word forgets the pairing (session.ts's refused).
     again?.failed();
   });
   for (const type of types) {
@@ -248,6 +267,9 @@ export function connect(queryClient: QueryClient): () => void {
       if (st.route.url !== followed || !source) r.follow();
       return;
     }
+    // What was asked over the connection that went is asked again over the
+    // next, rather than waited for.
+    abandon();
     if (st.phase === 'connecting') {
       if (!source) setState('connecting');
       return;

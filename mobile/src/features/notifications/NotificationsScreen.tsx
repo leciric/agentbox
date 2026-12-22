@@ -44,7 +44,7 @@ export function NotificationsScreen() {
         }
       >
         {page.isPending && <ActivityIndicator color={colors.muted} />}
-        {page.error && <Note tone="error">{page.error.message}</Note>}
+        {page.error && !page.data && <Note tone="error">{page.error.message}</Note>}
         {page.isSuccess && items.length === 0 && <Note>{t('mobile.glance.noNotifications')}</Note>}
         {byDay(items, (n) => n.at).map(([day, group]) => (
           <View key={day} style={{ gap: 2 }}>

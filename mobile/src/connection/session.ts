@@ -16,7 +16,7 @@ import type * as T from '../shared/api.ts';
 import { t } from '../shared/i18n.ts';
 import { dropSession, type MachineSession } from './connectSession.ts';
 import { usableRoutes, type Route } from '../shared/computers.ts';
-import { activeKey, loadComputers, phoneOf, registry, setActive, store, subscribeActive, whenUnauthorized } from './computers.ts';
+import { activeKey, loadComputers, noComputer, phoneOf, registry, setActive, store, subscribeActive, whenUnauthorized } from './computers.ts';
 import { isTailnet, parsePairingLink } from './pairing.ts';
 
 export interface Session {
@@ -51,8 +51,11 @@ function derive(): Session | null | undefined {
   const c = key ? store.get(key) : undefined;
   if (!c) return null;
   const sup = registry.supervisor(c.key);
-  const route = sup.route ?? usableRoutes(c)[0];
-  const cred = route && c.credentials[route.credential];
+  // A saved computer is this phone's for as long as it is saved: with no
+  // route usable right now it is one that can't be reached, never one that
+  // isn't paired, which would take every screen away.
+  const route = sup.route ?? usableRoutes(c)[0] ?? c.routes[0];
+  const cred = route && (c.credentials[route.credential] ?? Object.values(c.credentials)[0]);
   if (!route || !cred) return null;
   const phone = phoneOf(c, route.credential) ?? Object.values((c.extra?.phones as Record<string, T.LANPhone> | undefined) ?? {})[0] ?? { id: cred.phone, name: phoneName(), paired: '', scopes: [] };
   const next: Session = {
@@ -115,9 +118,14 @@ export async function loadSession(): Promise<void> {
   try {
     await loadComputers();
   } catch {
-    await setActive(null);
+    // Secure storage that can't be read now may be at the next start: which
+    // computer was open isn't forgotten for it.
+    noComputer();
   }
   update();
+  // Before anything is drawn: what is on the first screen is what the phone
+  // kept, and the connection is on its way meanwhile.
+  supervisor()?.start();
 }
 
 // phoneName is what AgentBox on the computer lists this phone as.
@@ -187,7 +195,10 @@ export const routeWait = 6_000;
 // phone left, or a pairing the computer forgot, whose every refusal counts
 // against the phone's address there). It fails at once, with why, when the
 // supervisor is waiting out a backoff or the network.
-export async function routed(wait = routeWait): Promise<Session> {
+//
+// patient waits through a backoff too, for a read whose connection dropped
+// under it: the next try is a moment away.
+export async function routed(wait = routeWait, patient = false): Promise<Session> {
   const sup = supervisor();
   const s = current;
   if (!s || !sup) throw new Error('not paired');
@@ -205,7 +216,7 @@ export async function routed(wait = routeWait): Promise<Session> {
       if (now?.route) return done(() => resolve(now));
       const st = sup.current;
       if (now !== undefined && !now) return done(() => reject(new Error('not paired')));
-      if (st.phase === 'backoff' || st.phase === 'waiting') return done(() => reject(unconnected(s.origin, st.error)));
+      if ((st.phase === 'backoff' && !patient) || st.phase === 'waiting') return done(() => reject(unconnected(s.origin, st.error)));
     };
     const off = subscribe(look);
     timer = setTimeout(() => done(() => reject(unconnected(s.origin, sup.current.phase === 'connecting' ? sup.current.error : undefined))), wait);
@@ -246,6 +257,22 @@ export async function forget(): Promise<void> {
   registry.release(c.key);
   await store.remove(c.key);
   if (c.connect) await dropSession(c.connect.machine);
+}
+
+// refused is a request the computer answered 401: it may have unpaired this
+// phone, or something on the way answered for it. The supervisor asks the
+// computer itself (its hello), and only its word forgets the pairing, and
+// with it everything kept of it (whenUnauthorized above).
+export function refused(token: string): void {
+  // One sent with a token replaced meanwhile says nothing of the new one.
+  if (current?.token === token) supervisor()?.wakeup('retry');
+}
+
+// sendsOnce says the open computer takes a message sent twice once
+// (LANSession.sendOnce), as it said when last connected.
+export function sendsOnce(): boolean {
+  const key = activeKey();
+  return !!key && store.get(key)?.extra?.sendOnce === true;
 }
 
 // unpair revokes this phone in AgentBox, then forgets it.

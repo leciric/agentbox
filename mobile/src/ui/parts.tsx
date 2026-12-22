@@ -7,7 +7,6 @@ import { ArrowLeft, type LucideIcon } from './lucide.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ChatStatus } from '../features/threads/activity.ts';
 import { useT } from '../lib/i18n.tsx';
-import { useBarShown } from './ConnectionBar.tsx';
 import { colors, mono, toneDot, toneText } from './theme.ts';
 
 // elapsed is how long since a moment: 12s, 3m 4s, 1h 2m.
@@ -70,11 +69,9 @@ export function StatusLine({ status, after, size = 12 }: { status: ChatStatus; a
   );
 }
 
-// useTopInset is the status bar's height, unless the connection bar above
-// the screen already keeps clear of it.
+// useTopInset is the status bar's height.
 export function useTopInset(): number {
-  const insets = useSafeAreaInsets();
-  return useBarShown() ? 0 : insets.top;
+  return useSafeAreaInsets().top;
 }
 
 // icon goes before the title: the chat's avatar, a project's icon.

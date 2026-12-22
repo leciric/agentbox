@@ -7,7 +7,6 @@
 // recording cut off before it finished has no index to play from, and says so
 // rather than spinning, as the desktop's Recording does.
 import { useEvent } from 'expo';
-import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { ChevronLeft, ChevronRight, CircleAlert, X } from '../../ui/lucide.tsx';
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
 import { mediaFilePath, mediaSource } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
+import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
 import { aspectOf, pageAt } from './media.ts';
 import { Poster } from './MediaTile.tsx';
@@ -102,14 +102,16 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
 function Body({ item, active }: { item: T.MediaItem; active: boolean }) {
   const aspect = aspectOf(item);
   if (item.kind === 'recording') return active ? <Player key={item.id} item={item} /> : <Poster item={item} style={[styles.media, { aspectRatio: aspect }]} />;
-  return <Image source={mediaSource(mediaFilePath(item.id))} style={[styles.media, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={item.name} />;
+  return <RemoteImage path={mediaFilePath(item.id)} style={[styles.media, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={item.name} />;
 }
 
 // Player plays a recording from the daemon, with the token a phone's request
 // carries (a phone build's player sends it; Expo's web build has none).
 function Player({ item }: { item: T.MediaItem }) {
   const t = useT();
-  const src = mediaSource(mediaFilePath(item.id));
+  // As it was when it opened: another source would start it over, and a drop
+  // or a change of route isn't one.
+  const [src] = useState(() => mediaSource(mediaFilePath(item.id)));
   const player = useVideoPlayer(src ? { uri: src.uri, headers: src.headers } : null, (p) => {
     p.loop = false;
     p.play();

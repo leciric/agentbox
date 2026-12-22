@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { ChevronDown } from '../../ui/lucide.tsx';
-import { useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
@@ -27,6 +27,7 @@ import { clipboardHasImage, Denied, fromCamera, fromClipboard, fromLibrary } fro
 import { aiLabel, choiceName, isRecommended, pickers, runnerChoices, setupText, valueName, type RunnerChoice } from './setup.ts';
 import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
+import { draftOf, send as sendMessage, setDraft } from './outbox.ts';
 import { useDictation } from './useDictation.ts';
 
 // The target each session's composer sends to, by its chat's ref.
@@ -52,7 +53,7 @@ export function Composer({
   chatRef,
   name,
   running,
-  start,
+  starts,
   chat,
   tool,
   project,
@@ -61,7 +62,8 @@ export function Composer({
   chatRef: string;
   name: string;
   running: boolean;
-  start?: () => Promise<unknown>;
+  // starts says the chat never ran: its first message starts it.
+  starts?: boolean;
   // chat is the session, when the chat has one: its menus and whether its
   // tool reads pictures.
   chat?: T.ChatSession;
@@ -76,8 +78,18 @@ export function Composer({
   const t = useT();
   const insets = useSafeAreaInsets();
   const session = useSession();
-  const queryClient = useQueryClient();
-  const [text, setText] = useState('');
+  const [text, setTyped] = useState(() => draftOf(chatRef));
+  // What is typed is kept with its chat: leaving it, or Android ending the
+  // app, doesn't lose it.
+  const setText = useCallback(
+    (next: string) => {
+      setTyped(next);
+      setDraft(chatRef, next);
+    },
+    [chatRef],
+  );
+  // Another session of the project's chat has a draft of its own.
+  useEffect(() => setTyped(draftOf(chatRef)), [chatRef]);
   // Ask / Tell / Auto for a message sent while the agent works (the side
   // responder): Ask is answered by AgentBox without interrupting it.
   const [intent, setIntent] = useState<Intent>('auto');
@@ -89,32 +101,20 @@ export function Composer({
   const target = liveTarget(useTarget(chatRef), choices);
   const at = lead ? atTarget(text, [...choices.own, ...choices.others].map((a) => a.name)) : undefined;
   const sendTo = at?.to ?? target;
-  const send = useMutation({
-    mutationFn: async (m: { text: string; images: PendingImage[]; to?: { to: string }; once?: boolean; intent?: Intent }) => {
-      const attached = { ...uploads(m.images, !chat?.noImages), ...m.to };
-      if (m.to) return api.sendMessage(chatRef, m.text, attached);
-      // A lead that never ran starts with its first message.
-      if (start) await start();
-      return api.sendMessage(chatRef, m.text, m.intent && m.intent !== 'auto' ? { ...attached, intent: m.intent } : attached);
-    },
-    onMutate: () => {
-      setText('');
-      setIntent('auto');
-      setImages([]);
-    },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: chatKey(chatRef) }),
-    onError: (err, m) => {
-      setText(m.to && m.once ? `@${m.to.to} ${m.text}` : m.text);
-      setImages(m.images);
-      Alert.alert(t('mobile.chat.couldntSend', { error: message(err) }));
-    },
-  });
+  // The message goes to the chat's outbox, which shows it at once, sends it
+  // when there is a connection and keeps it until the chat has it (outbox.ts).
+  const send = (m: { text: string; images: PendingImage[]; to?: string; intent?: Intent }) => {
+    sendMessage({ ref: chatRef, text: m.text, ...uploads(m.images, !chat?.noImages), to: m.to, intent: m.intent && m.intent !== 'auto' ? m.intent : undefined, start: starts && !m.to });
+    setText('');
+    setIntent('auto');
+    setImages([]);
+  };
   const dictation = useDictation(text, setText);
   const submit = () => {
-    if (!sendTo) return send.mutate({ text: text.trim(), images, intent: running ? intent : 'auto' });
+    if (!sendTo) return send({ text: text.trim(), images, intent: running ? intent : 'auto' });
     const body = at ? at.text : text.trim();
     if (!body && images.length === 0) return;
-    send.mutate({ text: body, images, to: { to: sendTo }, once: !!at });
+    send({ text: body, images, to: sendTo });
   };
   const option = (agent: T.Agent | undefined) => {
     const on = (agent?.name ?? undefined) === sendTo;
@@ -196,7 +196,7 @@ export function Composer({
       )}
       <Setup chatRef={chatRef} chat={chat} tool={tool} project={project} />
       <View style={styles.row}>
-        <AttachButton busy={attaching || send.isPending} left={room(images)} onPick={(from) => void attach(from)} />
+        <AttachButton busy={attaching} left={room(images)} onPick={(from) => void attach(from)} />
         <TextInput
           value={text}
           onChangeText={setText}
@@ -226,10 +226,10 @@ export function Composer({
             accessibilityRole="button"
             accessibilityLabel={t('mobile.chat.send')}
             onPress={submit}
-            disabled={empty || send.isPending || attaching}
+            disabled={empty || attaching}
             hitSlop={2}
-            accessibilityState={{ disabled: empty || send.isPending || attaching }}
-            style={[styles.send, (empty || send.isPending || attaching) && { opacity: 0.4 }]}
+            accessibilityState={{ disabled: empty || attaching }}
+            style={[styles.send, (empty || attaching) && { opacity: 0.4 }]}
           >
             <Text style={styles.arrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↑</Text>
           </Pressable>

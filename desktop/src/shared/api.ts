@@ -3791,6 +3791,7 @@ export interface LANSession {
   phone: LANPhone;
   token?: string;
   computer?: LANComputer;
+  sendOnce?: boolean;
 }
 
 export interface LANComputer {
@@ -4624,6 +4625,7 @@ export interface ChatTurnResult {
 }
 
 export interface ChatMessageRequest {
+  id?: string;
   text: string;
   images?: ChatImageUpload[];
   files?: ChatFileUpload[];

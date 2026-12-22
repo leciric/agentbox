@@ -49,7 +49,7 @@ export function SchedulesScreen() {
         }
       >
         {schedules.isPending && <ActivityIndicator color={colors.muted} />}
-        {schedules.error && <Note tone="error">{schedules.error.message}</Note>}
+        {schedules.error && !schedules.data && <Note tone="error">{schedules.error.message}</Note>}
         {schedules.isSuccess && list.length === 0 && <Note>{t('mobile.schedules.none')}</Note>}
         {list.map((s) => (
           <View key={s.id} style={[styles.card, s.paused && { opacity: 0.7 }]}>
