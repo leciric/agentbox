@@ -147,7 +147,7 @@ async function run(want: Config, byHand: boolean): Promise<void> {
   } catch (err) {
     problem('policy', err);
   }
-  await requireBinary(policy);
+  const noApk = !(await requireBinary(policy));
 
   let offer: Offer = { kind: 'none' };
   try {
@@ -157,38 +157,49 @@ async function run(want: Config, byHand: boolean): Promise<void> {
   }
   set({ lastChecked: Date.now() });
   const verdict = judge(offer, running, policy, kept().newest);
-  if (verdict === 'refused') problem('refused');
+  if (verdict === 'refused' && !state.problem) problem('refused');
 
   const min = updateRequired(policy, running);
   if (verdict !== 'take' || offer.kind === 'none') {
-    set({ phase: 'idle', unmet: !!min });
+    set({ phase: 'idle', unmet: !!min || noApk });
     if (min && !state.problem) problem('required');
     return;
   }
   // The new APK comes first: what is downloaded here waits for it.
-  const force = state.required?.kind !== 'binary' && offer.kind === 'update' && mayForce(min, offer, byHand ? undefined : kept().tried);
-  await download(offer, policy, force, !!min);
+  const force = !binaryRequired(policy, running) && offer.kind === 'update' && mayForce(min, offer, byHand ? undefined : kept().tried);
+  await download(offer, policy, force, !!min || noApk);
 }
 
+// What requireBinary last found, so that a screen that waited isn't put up
+// for a requirement lifted meanwhile.
+let binary: Required | undefined;
+
 // requireBinary puts up "Update required" for a new APK, once that APK is
-// known to be there to download.
-async function requireBinary(policy: Policy | undefined): Promise<void> {
+// known to be there to download. It is false when it isn't: the user goes on.
+async function requireBinary(policy: Policy | undefined): Promise<boolean> {
   const need = binaryRequired(policy, running);
-  if (!need) {
+  const now: Required | undefined = need && { kind: 'binary', ...need, message: policy?.message };
+  binary = now;
+  if (!now) {
     if (state.required?.kind === 'binary') set({ required: undefined });
-    return;
+    return true;
   }
-  if (running.platform === 'android' && state.required?.kind !== 'binary') {
+  if (running.platform === 'android') {
     try {
-      const res = await ask(need.url, { method: 'HEAD' });
+      const res = await ask(need!.url, { method: 'HEAD' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch (err) {
-      return problem('apk', err);
+      problem('apk', err);
+      set({ required: undefined });
+      return false;
     }
   }
-  // It covers the app, so not while something would be lost under it.
-  await free();
-  set({ required: { kind: 'binary', ...need, message: policy?.message } });
+  // It covers the app, so not while something would be lost under it. The
+  // check goes on meanwhile: text left typed may hold for as long as it likes.
+  void free().then(() => {
+    if (binary === now) set({ required: now });
+  });
+  return true;
 }
 
 async function download(offer: Exclude<Offer, { kind: 'none' }>, policy: Policy | undefined, force: boolean, needed: boolean): Promise<void> {
@@ -251,6 +262,9 @@ export async function restart(forced?: string): Promise<void> {
     await saveDrafts();
     await finishForRestart();
     await Updates.reloadAsync(reloadScreen);
+    // The restart ends this. Should it not come, "Updating…" must not stay.
+    await new Promise((done) => setTimeout(done, 15_000));
+    throw new Error('the app did not restart');
   } catch (err) {
     problem('restart', err);
     set({ phase: 'idle', required: undefined });
