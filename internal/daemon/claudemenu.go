@@ -52,15 +52,10 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 	if err != nil {
 		return err
 	}
-	seen, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsSeen)
+	seen, err := s.seenClaudeModels(ctx)
 	if err != nil {
 		return err
 	}
-	// The first read has nothing seen to compare with but the menu a chat
-	// remembered, before this read replaces it. With neither, this is a new
-	// installation, whose user has seen no menu and is told of no model.
-	before := state.ClaudeChoices(raw)
-	first := len(seen) == 0
 	choices, err := s.claudeModels(ctx)
 	if err != nil {
 		return err
@@ -69,11 +64,8 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 	if err != nil {
 		return err
 	}
-	if first {
-		seen = state.NewClaudeModels(nil, before)
-	}
 	fresh := []state.AddedClaudeModel{}
-	if !first || len(before) > 0 {
+	if len(seen) > 0 {
 		// What the user added is on their menu already, by the name they gave it.
 		fresh = state.NewClaudeModels(append(slices.Clone(seen), menu.Added...), choices)
 	}
@@ -107,6 +99,26 @@ func (s *Server) readClaudeMenu(ctx context.Context, version string) error {
 		s.events.publish(api.EventSettings, struct{}{})
 	}
 	return nil
+}
+
+// seenClaudeModels are the models the user's menus have had. Until the daemon
+// has read a menu they are the ones a chat remembered, kept from here on:
+// watchToolUpdates asks as the daemon starts, before a chat can restart on a
+// newer Claude Code and remember its menu instead. None at all is a new
+// installation, whose user has seen no menu and is told of no model.
+func (s *Server) seenClaudeModels(ctx context.Context) ([]state.AddedClaudeModel, error) {
+	seen, err := s.store.ClaudeModelList(ctx, state.SettingClaudeModelsSeen)
+	if err != nil || len(seen) > 0 {
+		return seen, err
+	}
+	raw, err := s.store.Setting(ctx, state.SettingClaudeModelChoices)
+	if err != nil {
+		return nil, err
+	}
+	if seen = state.NewClaudeModels(nil, state.ClaudeChoices(raw)); len(seen) == 0 {
+		return nil, nil
+	}
+	return seen, s.store.SetClaudeModelList(ctx, state.SettingClaudeModelsSeen, seen)
 }
 
 // claudeMenuChanged tells whoever shows the menu: the apps, the chats'
