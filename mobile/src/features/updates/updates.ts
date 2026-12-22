@@ -72,7 +72,9 @@ const set = (change: Partial<UpdatesState>) => {
   state = { ...state, ...change };
   for (const fn of listeners) fn();
 };
-const problem = (kind: Problem['kind'], err?: unknown) => set({ problem: { kind, detail: err === undefined ? undefined : err instanceof Error ? err.message : String(err), at: Date.now() } });
+// What expo-updates keeps of an error is an object with its message.
+const textOf = (err: unknown): string => (typeof (err as { message?: unknown } | null)?.message === 'string' ? (err as { message: string }).message : String(err));
+const problem = (kind: Problem['kind'], err?: unknown) => set({ problem: { kind, detail: err === undefined ? undefined : textOf(err), at: Date.now() } });
 
 export const useUpdates = (): UpdatesState =>
   useSyncExternalStore(
