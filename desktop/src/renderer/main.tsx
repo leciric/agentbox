@@ -17,6 +17,7 @@ import { recordMainLag, startAppTiming } from './lib/appTiming';
 import { userTimezone } from './lib/schedules';
 import { connectEvents } from './lib/events';
 import { applyLanguage, restoreLanguage, useLanguage } from './lib/i18n';
+import { slowDecorations } from './lib/decorations';
 import { restoreMode } from './lib/theme';
 
 // The window opens in the mode it was last in, before the first paint; the
@@ -31,6 +32,7 @@ const markBlurred = (blurred: boolean) => document.documentElement.toggleAttribu
 addEventListener('focus', () => markBlurred(false));
 addEventListener('blur', () => markBlurred(true));
 markBlurred(!document.hasFocus());
+slowDecorations();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } },
