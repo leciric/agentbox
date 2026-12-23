@@ -170,10 +170,7 @@ func TestTheVMsOwnDaemonMovesItsDataAndClearsLeftoverChats(t *testing.T) {
 // own: one is refused, whatever AGENTBOX_SOCKET says.
 func TestOneDaemonOwnsTheVM(t *testing.T) {
 	newFakeVM(t)
-	data := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(data, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	data := t.TempDir() // with no run/, as when AGENTBOX_SOCKET is elsewhere
 	s := &Server{cfg: Config{Paths: paths.Paths{Data: data}, Log: &syncBuffer{}}}
 	release, err := s.claimVM()
 	if err != nil || !hostos.OwnsVM() {

@@ -126,6 +126,10 @@ func (p poolData) moveOne(ctx context.Context, it poolItem) (aside string, err e
 		if err := os.MkdirAll(dst, 0o700); err != nil {
 			return "", err
 		}
+		// In use from here, as below.
+		if err := os.Remove(madeFile(dst)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
 		if err := os.Symlink(dst, src); err != nil {
 			return "", err
 		}

@@ -5,8 +5,9 @@
 // Claude Code and emptied the package caches.
 //
 // It is on in every test binary that links a package which could reach the
-// machine (hostos, paths, incus and what imports them), without the test
-// asking for it:
+// machine (hostos, paths, incus, hostsetup and what imports them), without the
+// test asking for it. A package that reaches it without one of those imports
+// this one itself:
 //
 //   - the variables AgentBox's front end sets in the VM (which machine this
 //     is, where the user's worktrees and media are, the daemon's socket) are

@@ -139,7 +139,12 @@ func (s *Server) claimVM() (release func(), err error) {
 		s.logf("this isn't the VM's own AgentBox daemon (%s): it leaves the VM's data, memory, disks and Incus settings alone", s.guest)
 		return func() {}, nil
 	}
-	unlock, err := lockDaemon(filepath.Join(s.cfg.Paths.Data, "run", "vm"), StopWait)
+	// Not made yet when AGENTBOX_SOCKET has the socket elsewhere.
+	lock := filepath.Join(s.cfg.Paths.Data, "run", "vm")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		return nil, err
+	}
+	unlock, err := lockDaemon(lock, StopWait)
 	if err != nil {
 		return nil, err
 	}
