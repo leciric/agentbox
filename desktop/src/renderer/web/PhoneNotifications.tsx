@@ -1,23 +1,23 @@
 // The phone's notifications (#/n), behind Home's bell: the questions agents
 // asked you, newest first, a page at a time. A tap opens the chat where it is
-// answered. Opening the list is having looked at it (notices.ts); on the
-// computer each stays as it was, which a phone may not change.
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+// answered. Opening the list marks them seen in the daemon, so on the computer
+// and on other phones too.
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOff } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api';
 import { NoticeArt } from '../components/Notifications';
 import { EmptyState } from '../components/ui/card';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { inboxPageSize, pageItems, questionsKey } from '../lib/inboxPages';
-import { byDay, noticeVerb } from '../lib/notifications';
+import { byDay, markSeen, noticeVerb } from '../lib/notifications';
 import { projectLabel } from '../lib/projectName';
 import { chooseSession } from '../lib/sessions';
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import type { Nav } from './nav';
-import { bellCount, isNew, markLooked, noticeRoute, useLooked } from './notices';
+import { addFresh, noticeRoute } from './notices';
 import { SheetButton } from './PhoneSheet';
 
 const pageQuery = (cursor: string, unseen: boolean) => {
@@ -36,28 +36,35 @@ function useNotices(unseen: boolean) {
   });
 }
 
-// useBell is how many the bell counts. The events keep the unseen ones
+// useBell is how many the bell counts: the questions nobody has seen. The events keep the unseen ones
 // current as they arrive (lib/events.ts).
 export function useBell(): number {
-  return bellCount(useNotices(true).data?.pages[0], useLooked());
+  return useNotices(true).data?.pages[0]?.total ?? 0;
 }
 
 export function PhoneNotifications({ header, onOpen }: { header: ReactNode; onOpen: Nav['open'] }) {
   const t = useT();
   const now = useNow(60_000);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const queryClient = useQueryClient();
   // One that arrives while the list is open is read into it.
-  const arrived = useNotices(true).data?.pages[0]?.items[0]?.id;
+  const unseen = useNotices(true).data?.pages[0];
+  const arrived = unseen?.items[0]?.id;
   const pages = useNotices(false);
   const { refetch } = pages;
-  // What was new as the list opened stays marked while it is.
-  const before = useLooked();
-  const [looked] = useState(before);
   useEffect(() => {
-    markLooked();
     if (arrived) void refetch();
   }, [arrived, refetch]);
   const items = pageItems(pages.data) as T.Notification[];
+  // What was new as the list opened stays marked while it is, once the
+  // daemon has it as seen.
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const read = pages.data;
+  useEffect(() => {
+    const list = pageItems(read) as T.Notification[];
+    setFresh((had) => addFresh(had, list));
+    if (list.some((n) => !n.seen)) void markSeen(queryClient, { kind: T.NotifyQuestion });
+  }, [read, queryClient]);
   return (
     <>
       {header}
@@ -69,7 +76,7 @@ export function PhoneNotifications({ header, onOpen }: { header: ReactNode; onOp
           <section key={day} className="pb-2">
             <h2 className="px-2.5 py-2 text-caption font-medium text-subtle">{day}</h2>
             {list.map((n) => {
-              const fresh = isNew(n, looked);
+              const isNew = fresh.has(n.id);
               return (
                 <button
                   key={n.id}
@@ -81,12 +88,12 @@ export function PhoneNotifications({ header, onOpen }: { header: ReactNode; onOp
                   }}
                   className="flex min-h-14 w-full min-w-0 items-start gap-3 rounded-2xl px-2.5 py-2.5 text-left active:bg-surface-raised"
                   data-phone-notice={n.kind}
-                  data-phone-notice-new={fresh || undefined}
+                  data-phone-notice-new={isNew || undefined}
                 >
                   <NoticeArt notice={n} />
                   <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
                     <span className="flex min-w-0 items-baseline gap-2">
-                      <span className={cn('min-w-0 flex-1 truncate text-body', fresh ? 'font-semibold text-title' : 'font-medium text-primary')}>
+                      <span className={cn('min-w-0 flex-1 truncate text-body', isNew ? 'font-semibold text-title' : 'font-medium text-primary')}>
                         {n.title || n.agent} {noticeVerb(n)}
                       </span>
                       <span className="shrink-0 text-caption tabular-nums text-faint">{timeAgo(n.at, now)}</span>
@@ -94,7 +101,7 @@ export function PhoneNotifications({ header, onOpen }: { header: ReactNode; onOp
                     {n.text && <span className="line-clamp-3 break-words text-ui text-secondary">{n.text}</span>}
                     <span className="truncate text-caption text-subtle">{[projectLabel(n.project, projects.data), n.title && n.agent].filter(Boolean).join(' · ')}</span>
                   </span>
-                  {fresh && <span role="img" aria-label={t('web.phone.unread')} className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-400" />}
+                  {isNew && <span role="img" aria-label={t('web.phone.unread')} className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-400" />}
                 </button>
               );
             })}

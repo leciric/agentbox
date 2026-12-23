@@ -8,7 +8,7 @@ import { chatReadyRetry, forgetThread, loadErrorMessage } from '../lib/chat';
 import { t, useT } from '../lib/i18n';
 import { inSession, pendingReveal, requestReveal, useChatOpenAt, useReveal, type Reveal } from '../lib/reveal';
 import { afterClose, awake, chooseSession, keepSession, keptSession, type LeftTabs, markSessionSeen, neighbour, pickSession, sessionColor, showingSession, snoozedOf, sortTabs, useChosenSession, useKeptSession, whyLeft, withSession } from '../lib/sessions';
-import { jumpTo, moveBefore, rowSessions, tabRow, withGroup } from '../lib/tabGroups';
+import { jumpTo, moveBefore, rowSessions, tabRow, withGroup } from '../../shared/tabGroups';
 import { requestSessionFocus } from '../lib/newTask';
 import { keysHint, sessionJump, sessionKeys, sessionShortcut } from '../lib/shortcuts';
 import { cn, errorMessage } from '../lib/utils';
@@ -183,7 +183,7 @@ export function SessionChatPanel({ project, card, phone, children }: { project: 
   const chosen = useChosenSession(project);
   // The tabs are the sessions not snoozed; the snoozed wait at the row's end.
   const all = sessions.data ?? [];
-  // The chat's tab groups (lib/tabGroups.ts), read again with the sessions.
+  // The chat's tab groups (shared/tabGroups.ts), read again with the sessions.
   const groupsQuery = useQuery({ queryKey: ['leadSessions', project, 'groups'], queryFn: () => api.leadSessionGroups(project), ...chatReadyRetry });
   const groups = groupsQuery.data ?? [];
   const closed = useClosedSessions(project);
@@ -408,7 +408,7 @@ export function SessionChatPanel({ project, card, phone, children }: { project: 
   const lastInGroup = useRef<Record<string, string>>({});
   if (current?.group) lastInGroup.current[current.group] = current.id;
   // Mod+1…9: the Nth thing in the row, as a browser's tab; a group goes to
-  // its session last shown (lib/tabGroups jumpTo).
+  // its session last shown (shared/tabGroups jumpTo).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const n = sessionJump(event);

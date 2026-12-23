@@ -14,9 +14,13 @@ import { isOpen, refused, routed, session, supervisor, unreachable, useSession, 
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  // said is that AgentBox itself answered, with its reason, rather than a
+  // server with no such route or something on the way.
+  readonly said: boolean;
+  constructor(message: string, status: number, said = false) {
     super(message);
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -155,12 +159,14 @@ async function attempt(of: string | undefined, method: string, path: string, bod
   if (res.status === 401) refused(s.token);
   if (!res.ok) {
     let message = text.trim();
+    let said = false;
     try {
-      message = (JSON.parse(text) as T.Error).error || message;
+      const { error } = JSON.parse(text) as T.Error;
+      if (error) [message, said] = [error, true];
     } catch {
       // not JSON
     }
-    throw new ApiError(message || `HTTP ${res.status}`, res.status);
+    throw new ApiError(message || `HTTP ${res.status}`, res.status, said);
   }
   return text;
 }
@@ -200,6 +206,12 @@ const leadBase = (ref: string) => {
   const session = sessionOf(ref);
   return session ? `${project(name)}/sessions/${encodeURIComponent(session)}` : project(name);
 };
+const sessionPath = (name: string, session: string) => `${project(name)}/sessions/${encodeURIComponent(session)}`;
+const oneSession = (v: unknown): T.LeadSession => {
+  const [s] = P.leadSessions([v]);
+  if (!s) throw new ApiError(t('mobile.emptyAnswer'), 0);
+  return s;
+};
 const chatBase = (ref: string) => (isLead(ref) ? `${leadBase(ref)}/chat` : `${agent(ref)}/chat`);
 
 export interface ChatPage {
@@ -223,6 +235,18 @@ export const api = {
   seeLeadSession: (name: string, session: string) =>
     call<unknown>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/seen`, {} satisfies T.SeeLeadSessionRequest),
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) => call<T.LeadSession>('POST', `${project(name)}/sessions`, req satisfies T.NewLeadSessionRequest),
+  // What the session's ⋯ does (features/threads/SessionSheet.tsx), all the
+  // "chat" scope's. A computer from before #1150 refuses them to any phone
+  // (features/threads/sessionRules.ts' refusalOf).
+  leadSessionGroups: (name: string) => call<unknown>('GET', `${project(name)}/session-groups`).then(P.leadSessionGroups),
+  closedLeadSessions: (name: string) => call<unknown>('GET', `${project(name)}/sessions?closed=true`).then(P.leadSessions),
+  patchLeadSession: (name: string, session: string, patch: T.LeadSessionPatch) => call<unknown>('PATCH', sessionPath(name, session), patch satisfies T.LeadSessionPatch).then(oneSession),
+  orderLeadSessions: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then(P.leadSessions),
+  newLeadSessionGroup: (name: string, req: T.NewLeadSessionGroup) => call<T.LeadSessionGroup>('POST', `${project(name)}/session-groups`, req satisfies T.NewLeadSessionGroup),
+  closeLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/close`).then(oneSession),
+  reopenLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/reopen`).then(oneSession),
+  // Without a time, it wakes.
+  snoozeLeadSession: (name: string, session: string, until?: Date) => call<unknown>('POST', `${sessionPath(name, session)}/snooze`, { until: until?.toISOString() } satisfies T.LeadSessionSnooze).then(oneSession),
   // A chat is read lean (?lean=1, chat.Lean in the daemon): its newest
   // items, without the tool outputs and diffs the timeline doesn't show,
   // which chatItem reads when a step is opened.
@@ -244,6 +268,15 @@ export const api = {
   // id is the message's own, which makes sending it again safe (outbox.ts).
   sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'id' | 'images' | 'files' | 'to' | 'intent'> = {}) =>
     call<unknown>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest, !!attached.id).then((v) => P.chatItemWhole(v)),
+  // A message still waiting for the AI tool can be edited or taken back;
+  // AgentBox answers 409 once the tool has it. An edit asked twice is the
+  // same edit; a second withdrawal is refused, the message being gone already.
+  editMessage: (ref: string, item: string, text: string) =>
+    call<unknown>('PATCH', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, { text } satisfies T.ChatMessageEdit, true).then(P.chatItemWhole),
+  withdrawMessage: (ref: string, item: string) => call<unknown>('DELETE', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, undefined, true).then(P.chatItemWhole),
+  // The project's skills: a phone may not read AgentBox's own list, nor a
+  // Claude organization's (internal/daemon/lan.go).
+  skills: (name: string) => call<unknown>('GET', `${project(name)}/skills`).then(P.skills),
   // The composer's pickers: the tool's own options (model, context window,
   // effort), and a lead's AI tool and account, from its next message.
   setChatOption: (ref: string, option: string, value: string) =>
@@ -256,6 +289,9 @@ export const api = {
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
   startAgent: (ref: string, paused: boolean) => call<void>('POST', `${agent(ref)}/${paused ? 'resume' : 'start'}`),
+  // Lets a queued agent start despite the files another is changing. It may
+  // still wait, for its project's number of agents running at once.
+  startQueued: (ref: string) => call<unknown>('POST', `${agent(ref)}/queue`, { ignoreOverlap: true } satisfies T.QueuedAgentRequest).then((v) => P.agents([v])[0] as T.Agent | undefined),
   // A phone with the "chat" scope may pause, stop, set a goal and retire one
   // named agent (lanWrites in internal/daemon/lan.go), not destroy it.
   agentAction: (ref: string, action: 'pause' | 'resume' | 'start' | 'stop') => call<T.Agent>('POST', `${agent(ref)}/${action}`),

@@ -227,6 +227,12 @@ export function arrivals(before: T.Artifacts | undefined, after: T.Artifacts | u
   return livePages(after, now).filter((a) => (was.get(a.id) ?? 0) < a.version && isNew(a));
 }
 
+// pageSandbox is the sandbox of the frame a page opens in. No
+// allow-same-origin: the page gets an opaque origin, and can't reach the app,
+// its storage or the daemon. The daemon's answer carries a sandboxing policy
+// too.
+export const pageSandbox = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals';
+
 // PageAt is a page of a project, for opening it from anywhere.
 export type PageAt = { project: string; page: T.Artifact };
 

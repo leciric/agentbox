@@ -107,25 +107,28 @@ func (c Client) do(ctx context.Context, args []string, call func(incusclient.Ins
 // skipped rather than built. The live listing of 26 instances went from
 // 8.5 MB allocated per call to 1.9 MB (BenchmarkInstances).
 func (c Client) get(ctx context.Context, args []string, path string, target any) error {
-	return c.do(ctx, args, func(s incusclient.InstanceServer) error {
-		// RawQuery adds neither /1.0 nor the project, as the getters do.
-		info, err := s.GetConnectionInfo()
-		if err != nil {
-			return err
-		}
-		u, err := url.Parse("/1.0" + path)
-		if err != nil {
-			return err
-		}
-		q := u.Query()
-		q.Set("project", info.Project)
-		u.RawQuery = q.Encode()
-		resp, _, err := s.RawQuery(http.MethodGet, u.String(), nil, "")
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(resp.Metadata, target)
-	})
+	return c.do(ctx, args, func(s incusclient.InstanceServer) error { return getFrom(s, path, target) })
+}
+
+// getFrom is get's one request, for what makes several of one operation.
+func getFrom(s incusclient.InstanceServer, path string, target any) error {
+	// RawQuery adds neither /1.0 nor the project, as the getters do.
+	info, err := s.GetConnectionInfo()
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse("/1.0" + path)
+	if err != nil {
+		return err
+	}
+	q := u.Query()
+	q.Set("project", info.Project)
+	u.RawQuery = q.Encode()
+	resp, _, err := s.RawQuery(http.MethodGet, u.String(), nil, "")
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(resp.Metadata, target)
 }
 
 // fail wraps err the way run does a failed incus command: its own message,

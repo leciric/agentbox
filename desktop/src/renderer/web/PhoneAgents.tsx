@@ -1,6 +1,6 @@
 // A project's agents on the phone, as the desktop's right-hand panel lists
 // them (components/v2/AgentList.tsx): by state, what needs you first, the
-// idle folded; each with its monitor acting its state out, what it asks or
+// idle folded, and the archived ones after them (PhoneArchived.tsx); each with its monitor acting its state out, what it asks or
 // does, and its pull request and changes. A tap opens the agent, its ⋯ what
 // can be done to it (PhoneAgentActions.tsx).
 import { useQuery } from '@tanstack/react-query';
@@ -19,6 +19,7 @@ import { cn } from '../lib/utils';
 import type { Nav } from './nav';
 import { AgentActionsButton } from './PhoneAgentActions';
 import { NewPill, StatusLine, type Chats } from './PhoneChats';
+import { ArchivedGroup } from './PhoneArchived';
 import { Fold } from './PhoneFold';
 import { checksTone } from './PhonePulls';
 
@@ -39,9 +40,9 @@ export function PhoneAgents({ project, chats, counts, control, onOpen }: { proje
   const fleetOf = new Map((fleet.data?.agents ?? []).map((a) => [a.ref, a]));
   // The question it waits on you for, in its words.
   const question = (ref: string) => (Array.isArray(questions) ? questions : []).find((q) => isAsking([q], ref))?.question;
-  if (groups.length === 0) return <p className="px-6 py-16 text-center text-sm text-subtle">{t(counts.loaded ? 'web.phone.noAgents' : 'common.loading')}</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 pt-1" data-phone-agents={project}>
+      {groups.length === 0 && <p className="px-6 py-16 text-center text-sm text-subtle">{t(counts.loaded ? 'web.phone.noAgents' : 'common.loading')}</p>}
       {groups.map(({ group, rows }) => {
         // Idle folds, unless there is nothing else to see.
         const folded = group === 'idle' && groups.length > 1 && !idleOpen;
@@ -59,6 +60,7 @@ export function PhoneAgents({ project, chats, counts, control, onOpen }: { proje
           </section>
         );
       })}
+      <ArchivedGroup project={project} onOpen={onOpen} />
     </div>
   );
 }

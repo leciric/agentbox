@@ -8,6 +8,7 @@ import { errorMessage } from '../../lib/utils';
 import { Tip } from '../ui/tooltip';
 import { formatDuration } from '../../lib/chat';
 import { Markdown } from './Markdown';
+import { Shine } from '../Shine';
 
 // StatusAnswer is a status question and AgentBox's answer to it (the side
 // responder, internal/chat/status.go): the question as you sent it, and under
@@ -38,7 +39,7 @@ export function StatusAnswer({ item, chatRef }: { item: T.ChatItem; chatRef: str
         {status.state === 'answering' ? (
           <div className="flex items-center gap-2 text-sm text-subtle">
             <LoaderCircle className="size-3.5 animate-spin" />
-            <span className="chat-shine">{t('chat.status.answering')}</span>
+            <Shine>{t('chat.status.answering')}</Shine>
           </div>
         ) : status.state === 'failed' ? (
           <div className="flex items-start gap-2 text-sm text-rose-200">

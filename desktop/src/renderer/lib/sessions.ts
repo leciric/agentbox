@@ -8,6 +8,10 @@
 // holds what it saw until the daemon's list says so too.
 import { useSyncExternalStore } from 'react';
 import type * as T from '../../shared/api';
+import { byActivity, needsYouCount, pickSession, sessionStatus } from '../../shared/sessions.ts';
+
+// What is pure of them is shared with the phone app.
+export * from '../../shared/sessions.ts';
 
 // sessionRef is api.ts's, which this can't import: the ref a session's chat is
 // known by.
@@ -56,22 +60,6 @@ const subscribe = (fn: () => void) => {
   return () => listeners.delete(fn);
 };
 
-// byActivity is the sessions, the most recently active first.
-export const byActivity = (sessions: readonly T.LeadSession[]): T.LeadSession[] =>
-  [...sessions].sort((a, b) => new Date(b.activeAt).getTime() - new Date(a.activeAt).getTime());
-
-// pickSession is the session a project's chat shows: the one chosen last, while
-// it exists, and otherwise the most recently active; undefined with none.
-export function pickSession(sessions: readonly T.LeadSession[], chosen: string | undefined): T.LeadSession | undefined {
-  return sessions.find((s) => s.id === chosen) ?? byActivity(sessions)[0];
-}
-
-// withSession is sessions with s in it, replacing the one with its id: a
-// session just made, before the list is read again.
-export function withSession(sessions: readonly T.LeadSession[], s: T.LeadSession): T.LeadSession[] {
-  return sessions.some((x) => x.id === s.id) ? sessions.map((x) => (x.id === s.id ? s : x)) : [...sessions, s];
-}
-
 // openSession is the session clicking a project opens: the one an agent's
 // question waits in (the oldest question's, when several wait), and otherwise
 // pickSession's. A question waits in its agent's session (Agent.leadSession),
@@ -105,35 +93,6 @@ export function neighbour(sessions: readonly T.LeadSession[], id: string | undef
   const i = sessions.findIndex((s) => s.id === id);
   if (i < 0) return sessions[0];
   return sessions[(i + step + sessions.length) % sessions.length];
-}
-
-// sortTabs is the open sessions in their tabs' order, as the daemon sorts them
-// (state.SortTabs): the pinned first, then each tab group's in the groups'
-// order, then the loose ones, each lot in the order it had. A session whose
-// group isn't in groups counts as loose.
-export function sortTabs(sessions: readonly T.LeadSession[], groups: readonly T.LeadSessionGroup[] = []): T.LeadSession[] {
-  const rank = new Map(groups.map((g, i) => [g.id, i + 1]));
-  const place = (s: T.LeadSession): number => (s.pinned ? 0 : (rank.get(s.group ?? '') ?? groups.length + 1));
-  return [...sessions].sort((a, b) => place(a) - place(b));
-}
-
-// moveTab is the tabs with id dragged to index to (of the tabs as they were),
-// kept on its side of the pinned ones and in its group: a pinned tab dropped
-// among the others goes last of the pinned, an unpinned one dropped among
-// them first after, and so with a group's.
-export function moveTab(sessions: readonly T.LeadSession[], id: string, to: number, groups: readonly T.LeadSessionGroup[] = []): T.LeadSession[] {
-  const from = sessions.findIndex((s) => s.id === id);
-  if (from < 0) return [...sessions];
-  const rest = sessions.filter((s) => s.id !== id);
-  const at = Math.max(0, Math.min(from < to ? to - 1 : to, rest.length));
-  return sortTabs([...rest.slice(0, at), sessions[from], ...rest.slice(at)], groups);
-}
-
-// afterClose is the session to show once id is closed: the one beside it.
-export function afterClose(sessions: readonly T.LeadSession[], id: string): T.LeadSession | undefined {
-  const i = sessions.findIndex((s) => s.id === id);
-  const rest = sessions.filter((s) => s.id !== id);
-  return rest[Math.min(Math.max(i, 0), rest.length - 1)];
 }
 
 // LeftTabs is why another computer's session is no longer among the open
@@ -195,34 +154,6 @@ export function sessionColor(sessions: readonly T.LeadSession[], s: T.LeadSessio
   return sessions.length >= 2 && s?.color ? s.color : undefined;
 }
 
-// isUnread says a session has a message newer than when it was last seen,
-// anywhere (seenAt, the daemon's) or here (seenHere). One never seen counts
-// from when it was opened, so a new session isn't unread for being new.
-export function isUnread(s: T.LeadSession, seenHere?: string): boolean {
-  if (!s.last) return false;
-  const times = [s.seenAt, seenHere].filter((x): x is string => !!x).map((x) => new Date(x).getTime());
-  const since = times.length ? Math.max(...times) : new Date(s.createdAt).getTime();
-  return new Date(s.last.at).getTime() > since;
-}
-
-export type SessionStatus = 'needsYou' | 'failed' | 'working' | 'idle';
-
-// sessionStatus is where a session stands (LeadSession.status, the daemon's
-// daemon/sessionstatus.go): something waits on you in it, its chat stopped
-// or stalled, its lead works, or none of these. A daemon too old to say is
-// read from its chat's state.
-export function sessionStatus(s: T.LeadSession): SessionStatus {
-  const known: readonly string[] = ['needsYou', 'failed', 'working', 'idle'] satisfies SessionStatus[];
-  if (s.status && known.includes(s.status)) return s.status as SessionStatus;
-  if (s.chat === 'waiting') return 'needsYou';
-  if (s.chat === 'error') return 'failed';
-  return isWorking(s) ? 'working' : 'idle';
-}
-
-// needsYouCount is how many things wait on you in s; at least 1 when an old
-// daemon only says its chat waits.
-export const needsYouCount = (s: T.LeadSession): number => (sessionStatus(s) === 'needsYou' ? Math.max(1, s.needsYou ?? 0) : 0);
-
 export interface SessionAlert {
   // needsYou: a permission request now waits in it (a question notifies on
   // its own); failed: its chat stopped or stalled; done: its lead's turn
@@ -261,9 +192,6 @@ export function topicFrom(text: string, max = 60): string | undefined {
   const space = cut.lastIndexOf(' ');
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, '')}…`;
 }
-
-// isWorking says a session's lead is in a turn.
-export const isWorking = (s: T.LeadSession) => s.chat === 'running' || s.chat === 'starting' || s.chat === 'waiting';
 
 // useChosenSession is the session id this computer last showed for project.
 export function useChosenSession(project: string): string | undefined {
@@ -327,39 +255,6 @@ export function resetSessionsForTest(s: Store): void {
   seenHere = {};
   kept = {};
   notify();
-}
-
-// isSnoozed says a session is hidden from the tabs as of now, until its
-// snoozedUntil (daemon/sessionsettle.go); one whose time has come is back,
-// whether or not the daemon has said so yet.
-export const isSnoozed = (s: T.LeadSession, now = Date.now()): boolean => !!s.snoozedUntil && new Date(s.snoozedUntil).getTime() > now;
-
-// awake is the sessions the tabs show: the open ones not snoozed.
-export const awake = (sessions: readonly T.LeadSession[], now = Date.now()): T.LeadSession[] => sessions.filter((s) => !isSnoozed(s, now));
-
-// snoozedOf is the snoozed sessions, the first to come back first.
-export const snoozedOf = (sessions: readonly T.LeadSession[], now = Date.now()): T.LeadSession[] =>
-  sessions.filter((s) => isSnoozed(s, now)).sort((a, b) => new Date(a.snoozedUntil!).getTime() - new Date(b.snoozedUntil!).getTime());
-
-// SnoozeChoice is one of the times the Snooze menu offers.
-export type SnoozeChoice = { key: 'hour' | 'evening' | 'tomorrow' | 'week'; until: Date };
-
-// snoozeChoices are the times the Snooze menu offers from now: in an hour,
-// this evening at 18:00 while that is more than an hour away, tomorrow at
-// 9:00, and next Monday at 9:00.
-export function snoozeChoices(now: Date): SnoozeChoice[] {
-  const at = (days: number, hour: number) => {
-    const d = new Date(now);
-    d.setDate(d.getDate() + days);
-    d.setHours(hour, 0, 0, 0);
-    return d;
-  };
-  const out: SnoozeChoice[] = [{ key: 'hour', until: new Date(now.getTime() + 3_600_000) }];
-  const evening = at(0, 18);
-  if (evening.getTime() - now.getTime() > 3_600_000) out.push({ key: 'evening', until: evening });
-  out.push({ key: 'tomorrow', until: at(1, 9) });
-  out.push({ key: 'week', until: at(((8 - now.getDay()) % 7) || 7, 9) });
-  return out;
 }
 
 // Sessions settling by themselves (T.EventSessionsSettled), from the event

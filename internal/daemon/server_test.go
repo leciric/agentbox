@@ -833,7 +833,8 @@ exit 0
 func TestReconcileUpdatesEveryReadyAgentsBinary(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	d := startTestDaemon(t, root, busyBinaryIncus)
+	log := &syncBuffer{}
+	d := startTestDaemon(t, root, busyBinaryIncus, testConfig{log: log, setup: func(s *Server) { s.cfg.Binary = filepath.Join(root, "agentbox") }})
 	ctx := context.Background()
 	addTestAgent(t, d)
 	for _, a := range []state.Agent{
@@ -845,9 +846,6 @@ func TestReconcileUpdatesEveryReadyAgentsBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var log bytes.Buffer
-	d.srv.cfg.Log = &log
-	d.srv.cfg.Binary = filepath.Join(root, "agentbox")
 	_ = os.Remove(filepath.Join(root, "incus.log"))
 
 	d.srv.reconcile(ctx)      // what the daemon does when it starts

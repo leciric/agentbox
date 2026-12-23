@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import { Archive, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
+import { Archive, Ban, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -32,6 +32,7 @@ import { TryStage } from './ReviewTry';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Kbd, Notice } from './ui/card';
@@ -682,6 +683,9 @@ function ReviewCarousel({
   const approveHint = t('review.approveHint', { agent: item.agent });
   const footerReason = !pr ? t('review.mergeBlocked.none') : blocked === 'merged' ? t('review.mergeBlocked.merged') : blocked === 'closed' ? t('review.mergeBlocked.closed') : mergeReason;
   const decides = awaiting && (!phone || phone.verdicts || phone.merge);
+  // Declining, on the phone, whose review this is: asked first, as it closes
+  // the pull request and deletes the agent.
+  const [declining, setDeclining] = useState(false);
   const pressPrimary = () => {
     if (!decides) return;
     if (primary === 'first') return go(tally.first);
@@ -876,7 +880,7 @@ function ReviewCarousel({
   const moreMenu = awaiting && decides && (
     <Menu open={moreOpen} onOpenChange={setMoreOpen}>
       <MenuTrigger asChild>
-        <MoreButton disabled={marking} />
+        <MoreButton disabled={marking} className={phone ? 'h-11' : 'h-9'} />
       </MenuTrigger>
       <MenuContent className="w-80" align="start">
         {pr && primary !== 'merge' && (!phone || phone.merge) && (
@@ -915,6 +919,14 @@ function ReviewCarousel({
             <span className="grid gap-0.5">
               {t('review.drop')}
               <span className="text-caption text-subtle">{t('review.dropHint')}</span>
+            </span>
+          </MenuItem>
+        )}
+        {phone?.merge && (
+          <MenuItem icon={Ban} onSelect={() => setDeclining(true)} data-review-decline>
+            <span className="grid gap-0.5">
+              {t('review.decline')}
+              <span className="text-caption text-subtle">{t('web.phone.declineHint')}</span>
             </span>
           </MenuItem>
         )}
@@ -1196,6 +1208,25 @@ function ReviewCarousel({
         </ReviewNotesContext.Provider>
       </DialogContent>
       {merge.dialog}
+      {phone?.merge && (
+        <ConfirmDialog
+          open={declining}
+          onOpenChange={setDeclining}
+          title={t('review.declineTitle', { agent: item.agent })}
+          description={pr?.state === 'open' ? t('web.phone.declineBodyPr', { number: pr.number }) : t('web.phone.declineBody')}
+          confirmLabel={t('review.declineConfirm')}
+          destructive
+          onConfirm={async () => {
+            await api.decline(item.ref, { fingerprint: item.fingerprint, confirmed: true });
+            dropFromList(queryClient, item.ref);
+            toast(t('review.declined', { agent: item.agent }));
+            refreshInbox(queryClient);
+            void queryClient.invalidateQueries({ queryKey: ['agents'] });
+            onNext();
+            phone.declined?.(item.ref);
+          }}
+        />
+      )}
     </>
   );
 }

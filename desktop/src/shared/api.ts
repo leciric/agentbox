@@ -3247,6 +3247,7 @@ export interface RequestChangesRequest {
 
 export interface DeclineRequest {
   fingerprint?: string;
+  confirmed?: boolean;
 }
 
 export interface DeclineResult {
@@ -4279,6 +4280,7 @@ export interface ChatOption {
   type: string;
   value: string;
   choices: ChatOptionChoice[];
+  default?: string;
 }
 
 export interface ChatOptionChoice {

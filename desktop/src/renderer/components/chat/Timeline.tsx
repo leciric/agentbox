@@ -9,8 +9,10 @@ import { api, isProjectChat } from '../../lib/api';
 import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/chat';
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
-import { chooseTarget } from '../../lib/messageTarget';
 import { formatDateTime, formatTime, useT, type MessageKey } from '../../lib/i18n';
+import { atTarget } from '../../../shared/messageTarget';
+import { composeIn, getDraft } from '../../lib/drafts';
+import { requestSessionFocus } from '../../lib/newTask';
 import { cn } from '../../lib/utils';
 import { fileLinkOf } from '../../lib/files';
 import { pickImageNumber, splitPicked } from '../../lib/picks';
@@ -38,6 +40,7 @@ import { Markdown } from './Markdown';
 import { MessageMenu } from './MessageMenu';
 import { TurnMarker } from './TurnMarker';
 import { AsideMessage } from './WaitingMessage';
+import { Shine } from '../Shine';
 import { ChatRefContext } from './chatRef';
 import { SubagentCard, WorkGroup } from './Work';
 import { BackgroundRow } from './BackgroundTasks';
@@ -209,7 +212,7 @@ const TimelineRow = memo(
             <span className="flex size-6 items-center justify-center text-subtle">
               <Brain className="size-4" strokeWidth={1.8} />
             </span>
-            <span className="chat-shine">{starting ?? t('chat.work.thinking')}</span>
+            <Shine>{starting ?? t('chat.work.thinking')}</Shine>
           </div>
         );
       case 'note':
@@ -390,7 +393,7 @@ function CompactionCard({ item }: { item: T.ChatItem }) {
       <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-line bg-surface-faint px-3.5 py-2.5 text-ui" role="status" data-chat-item="compaction" data-chat-compaction="running">
         <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-subtle" />
         <div className="min-w-0 leading-relaxed">
-          <p className="chat-shine">{t('chat.compaction.running')}</p>
+          <Shine className="block">{t('chat.compaction.running')}</Shine>
           {waiting > 0 && (
             <p className="break-words text-subtle">
               {t('chat.compaction.waiting', { count: waiting })}
@@ -562,8 +565,9 @@ function Mentions({ text }: { text: string }) {
 // picked in a browser (lib/picks.ts) as chips with their crops rather than
 // the text and pictures the AI tool reads, and what you wrote.
 // ToldMessage is a message you wrote in a project's chat to one of its agents
-// (lib/messageTarget.ts): your bubble, tagged with the agent it went to.
-// Clicking the tag points the composer at that agent again.
+// (shared/messageTarget.ts): your bubble, tagged with the agent it went to.
+// Clicking the tag starts another to it in the composer; one already started
+// there only gets the focus, its text and cursor left as they are.
 function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
   const t = useT();
   const to = item.to!;
@@ -571,7 +575,7 @@ function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
     <div className={cn('group flex flex-col gap-1 pb-4 pt-1', item.author ? 'items-start' : 'items-end')} data-chat-item="told" data-chat-to={to} data-chat-id={item.id} data-chat-author={item.author?.id}>
       {item.author && <AuthorName person={item.author} />}
       <Tip label={t('chat.target.toldTip', { name: to })}>
-        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => chooseTarget(chatRef, to)} data-chat-told-tag>
+        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => (atTarget(getDraft(chatRef), [to]) ? requestSessionFocus(chatRef) : composeIn(chatRef, `@${to} `))} data-chat-told-tag>
           <ArrowRight className="size-3" />
           {to}
         </button>

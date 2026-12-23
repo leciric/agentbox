@@ -2209,6 +2209,9 @@ func (s *Server) trimDisk(w http.ResponseWriter, r *http.Request) error {
 	if !hostos.InVM() {
 		return errors.New("only AgentBox's VM trims its disks: a host install's are its owner's")
 	}
+	if err := s.refuseGuest("trimming the VM's disks"); err != nil {
+		return err
+	}
 	s.kickPackageCache()
 	t := s.trim.trimOnce(context.WithoutCancel(r.Context()))
 	return writeJSON(w, http.StatusOK, api.DiskTrim{At: t.At, Bytes: t.Bytes, Error: t.Err})

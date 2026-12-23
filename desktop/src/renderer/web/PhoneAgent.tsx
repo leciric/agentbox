@@ -1,6 +1,7 @@
 // An agent on the phone: its header, with back and its ⋯, and, as tabs
 // (tabs.ts), what the desktop has beside its chat: what it changed, what it
-// kept to show its work, and its pull request once it has one. Under every
+// kept to show its work, the pages it made and its pull request, once it has
+// any. Under every
 // tab but the chat, whose composer carries it, is the card of a finished
 // agent, which opens the review: marking it reviewed, asking for changes and
 // merging are there, under the scopes this phone has (lib/phoneReview.ts).
@@ -12,6 +13,7 @@ import { AgentReviewCard, useAgentPr } from '../components/v2/ReviewV2';
 import { api } from '../lib/api';
 import { agentChatStatus } from '../lib/chatActivity';
 import { useT } from '../lib/i18n';
+import { useChatOpenAt } from '../lib/reveal';
 import { errorMessage } from '../lib/utils';
 import type { Nav } from './nav';
 import { AgentActionsButton } from './PhoneAgentActions';
@@ -19,6 +21,7 @@ import { AgentChanges } from './PhoneChanges';
 import { useMarkRead, useThread, type Chats } from './PhoneChats';
 import { Missing, ScreenHeader, type HeaderNav } from './PhoneHeader';
 import { MediaBrowser } from './PhoneMedia';
+import { PageList, useAgentPages } from './PhonePages';
 import type { Can } from './PhoneProject';
 import { AgentPull } from './PhonePulls';
 import { PhoneTabs } from './PhoneTabs';
@@ -46,6 +49,7 @@ function Agent({ agent, tab, chats, can, header, nav }: Props & { agent: T.Agent
   const t = useT();
   const thread = useThread(agent.ref);
   const pr = useAgentPr(agent);
+  const pages = useAgentPages(agent.ref).length;
   const name = agent.title || agent.name;
   return (
     <>
@@ -56,12 +60,14 @@ function Agent({ agent, tab, chats, can, header, nav }: Props & { agent: T.Agent
         header={header}
         action={can.control && <AgentActionsButton agent={agent} />}
       />
-      <PhoneTabs tabs={agentTabs(agent.ref, { chatNew: chats.of(agent.ref)?.unread, pr })} current={tab} label={t('web.phone.tabsOf', { name })} onTab={nav.swap} />
+      <PhoneTabs tabs={agentTabs(agent.ref, { chatNew: chats.of(agent.ref)?.unread, pr, pages })} current={tab} label={t('web.phone.tabsOf', { name })} onTab={nav.swap} />
       <div className="flex min-h-0 flex-1 flex-col" data-phone-agent-tab={tab}>
         {tab === 'changes' ? (
           <AgentChanges agent={agent} />
         ) : tab === 'evidence' ? (
-          <MediaBrowser project={agent.project} agent={agent.name} empty={t('panel.evidence.empty', { name })} />
+          <MediaBrowser project={agent.project} agent={agent.name} empty={t('panel.evidence.empty', { name })} change={can.control} />
+        ) : tab === 'pages' ? (
+          <PageList project={agent.project} agent={agent.ref} onOpen={nav.open} />
         ) : tab === 'pr' ? (
           pr ? <AgentPull project={agent.project} pr={pr} merge={can.merge} /> : <NoPull project={agent.project} />
         ) : (
@@ -76,13 +82,15 @@ function Agent({ agent, tab, chats, can, header, nav }: Props & { agent: T.Agent
 function Chat({ agent, thread }: { agent: T.Agent; thread: T.ChatThread | undefined }) {
   const t = useT();
   useMarkRead(agent.ref, thread);
+  // A message a search found (PhoneSearch.tsx).
+  const openAt = useChatOpenAt(agent.project, agent.name);
   const start = useMutation({
     mutationFn: () => api.agentAction(agent.ref, agent.state === 'paused' ? 'resume' : 'start'),
     onError: (err) => toast.error(t('web.phone.couldntStart', { agent: agent.ref }), { description: errorMessage(err) }),
   });
   // A finished agent's card over its composer, as on the desktop (App.tsx):
   // what it made, its pull request, and Review.
-  return <ChatTab agent={agent} starting={start.isPending} onStart={() => start.mutate()} aboveComposer={(wake) => <AgentReviewCard agent={agent} wake={wake} />} />;
+  return <ChatTab agent={agent} starting={start.isPending} onStart={() => start.mutate()} openAt={openAt} aboveComposer={(wake) => <AgentReviewCard agent={agent} wake={wake} />} />;
 }
 
 // NoPull is the PR tab's address for an agent that has none, or none yet read.

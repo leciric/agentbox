@@ -201,3 +201,47 @@ test('one its chat has lets the next go, its own answer still to come', async ()
   await tick();
   assert.deepEqual([w.sent, states(w)], [['a', 'b'], []]);
 });
+
+test('a message being edited waits, with those after it, and goes with its new text', async () => {
+  const w = world([msg('a'), msg('b'), msg('other', { ref: 'web/x' })]);
+  assert.equal(w.sender.hold('a'), true);
+  w.sender.sendWaiting(true);
+  await tick();
+  assert.deepEqual(w.sent, ['other']);
+  assert.equal(w.sender.edit('a', 'fixed'), true);
+  assert.equal(w.sender.list()[0].text, 'fixed');
+  await tick();
+  assert.deepEqual(w.sent, ['other', 'a', 'b']);
+  // On its way, or gone: there is nothing here to edit.
+  assert.equal(w.sender.edit('a', 'again'), false);
+});
+
+test('an edit given up lets the message go as it was', async () => {
+  const w = world([msg('a')]);
+  w.sender.hold('a');
+  w.sender.release('a');
+  await tick();
+  assert.deepEqual([w.sent, states(w)], [['a'], []]);
+});
+
+test('one being sent, or that may have arrived, is not edited', async () => {
+  const w = world([msg('b', { tried: true, ref: 'web/x' })]);
+  assert.equal(w.sender.hold('b'), false);
+  w.next = ['hang'];
+  w.sender.add(msg('a'));
+  await tick();
+  assert.equal(w.sender.hold('a'), false);
+  assert.equal(w.sender.edit('a', 'x'), false);
+});
+
+test('one AgentBox refused is sent again, as a new message, once edited', async () => {
+  const w = world();
+  w.next = [{ status: 400, left: true, error: 'too long' }];
+  w.sender.add(msg('a'));
+  await tick();
+  assert.deepEqual(states(w), ['a:failed']);
+  assert.equal(w.sender.hold('a'), true);
+  assert.equal(w.sender.edit('a', 'short'), true);
+  await tick();
+  assert.deepEqual([w.sent, states(w)], [['a', 'fresh'], []]);
+});

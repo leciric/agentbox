@@ -38,6 +38,32 @@ func TestImageCached(t *testing.T) {
 	}
 }
 
+// The two ways of measuring say the same of a disk image in many pieces, as a
+// VM's is.
+func TestImageCachedByMincoreAgrees(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk.raw")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	const pieces, piece, apart = 500, 64 << 10, 1 << 20
+	if err := f.Truncate(pieces * apart); err != nil {
+		t.Fatal(err)
+	}
+	for i := range int64(pieces) {
+		if _, err := f.WriteAt(make([]byte, piece), i*apart); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := imageCachedByMincore(f); got != pieces*piece {
+		t.Errorf("imageCachedByMincore = %d, want %d", got, pieces*piece)
+	}
+	if got := imageCached(path); got != pieces*piece {
+		t.Errorf("imageCached = %d, want %d", got, pieces*piece)
+	}
+}
+
 // The VM's memory is a memfd that several processes map: it counts once, by
 // what is allocated of it, touched by this process or not.
 func TestFootprint(t *testing.T) {
