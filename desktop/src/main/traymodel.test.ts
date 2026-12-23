@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../shared/api';
-import { macTitle, offline, oneLine, perProject, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
+import { macTitle, movesTray, offline, oneLine, perProject, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
 
 const agent = (project: string, name: string, over: Partial<T.Agent> = {}): T.Agent => ({ ref: `${project}/${name}`, project, name, title: '', state: 'running', ...over }) as T.Agent;
 const project = (name: string, displayName = ''): T.Project => ({ name, displayName }) as T.Project;
@@ -126,4 +126,14 @@ test('the menu has the actions, Pause all only with something to pause, the VM o
 test('labels stay on one line, cut with an ellipsis', () => {
   assert.equal(oneLine('a\n  b\tc'), 'a b c');
   assert.equal(oneLine('x'.repeat(100), 10), `${'x'.repeat(9)}…`);
+});
+
+test('what moved reads the tray again, and GitHub read with nothing new does not', () => {
+  assert.equal(movesTray({ type: 'agent', data: { ref: 'web/agent-1' } }), true);
+  assert.equal(movesTray({ type: 'review', data: 'web' }), true);
+  assert.equal(movesTray({ type: 'review' }), true);
+  assert.equal(movesTray({ type: 'pulls', data: { project: 'web' } }), true);
+  assert.equal(movesTray({ type: 'pulls', data: { project: 'web', unchanged: true } }), false);
+  assert.equal(movesTray({ type: 'usage', data: {} }), false);
+  assert.equal(movesTray(null), false);
 });

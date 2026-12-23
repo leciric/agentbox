@@ -51,6 +51,16 @@ export interface TrayStatus {
   projects: TrayProject[];
 }
 
+const moving = new Set(['agent', 'notification', 'notification.seen', 'question', 'review', 'pulls', 'project']);
+
+// movesTray reports whether an event can change what the tray shows. A read
+// of GitHub that found nothing new says so when it ends, and doesn't: the
+// tray's own reads start those, so reading again for one would never stop.
+export function movesTray(event: unknown): boolean {
+  const { type, data } = (event ?? {}) as { type?: unknown; data?: Partial<T.PullsChange> | null };
+  return typeof type === 'string' && moving.has(type) && !(type === 'pulls' && data?.unchanged);
+}
+
 // perProject is the most items a project lists before "N more".
 export const perProject = 6;
 const labelLength = 60;
