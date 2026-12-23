@@ -364,7 +364,7 @@ function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: strin
               </Text>
             ) : null}
           </View>
-          <WaitingFoot item={row.item} chatRef={chatRef} onEdit={onEdit} />
+          {row.item.delivery ? <WaitingFoot item={row.item} chatRef={chatRef} onEdit={onEdit} /> : null}
         </View>
       );
     }
