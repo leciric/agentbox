@@ -39,11 +39,14 @@ def record():
 
 line = re.compile(r' (\d+\.\d+): block_rq_(issue|complete): \S+ (\S+) .*?(\d+) \+ \d+ ')
 events = sorted((float(m[1]), m[2], m[3], int(m[4])) for m in map(line.search, record()) if m)
-issued, done = {}, []
+issued, done, ends = {}, [], []
 for t, what, kind, sector in events:
     if what == 'issue':
         issued[sector, kind] = t
-    elif (sector, kind) in issued:
+        continue
+    # One issued before the recording has no start, but the disk moved.
+    ends.append(t)
+    if (sector, kind) in issued:
         done.append((issued.pop((sector, kind)), t, kind))
 if not done:
     sys.exit('no requests: is anything using the disk?')
@@ -56,7 +59,6 @@ for name, ms in took.items():
     at = lambda q: ms[min(int(len(ms) * q), len(ms) - 1)]
     print(f'{name}: {len(ms)}, median {at(.5):.2f} ms, 90% under {at(.9):.1f}, 99% under {at(.99):.1f}, longest {ms[-1]:.0f}')
 
-ends = sorted(end for _, end, _ in done)
 stops = [(a, b) for a, b in zip(ends, ends[1:])
          if b - a > STOP and any(start < a and end >= b for start, end, _ in done)]
 print(f'times the whole disk stopped for over {STOP * 1e3:.0f} ms with requests waiting: {len(stops)} in {SECONDS} s'

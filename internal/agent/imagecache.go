@@ -50,7 +50,12 @@ const dockerDaemonJSON = "/etc/docker/daemon.json"
 // it's on, and back at Docker Hub alone when it's off. Best-effort, like
 // EnsureBrowser: an agent pulls its images either way.
 func (m *Manager) EnsureImageCache(ctx context.Context, a state.Agent) {
-	defer lockMachine(a.Instance)()
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		m.logf("%s's Docker isn't using the shared image cache: %v", a.Ref(), err)
+		return
+	}
+	defer unlock()
 	if err := m.applyImageCache(ctx, a); err != nil {
 		m.logf("%s's Docker isn't using the shared image cache: %v", a.Ref(), err)
 	}

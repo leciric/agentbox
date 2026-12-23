@@ -32,7 +32,11 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 	if m.AgentSocket == nil {
 		return nil
 	}
-	defer lockMachine(a.Instance)()
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
@@ -69,17 +73,23 @@ func (m *Manager) addAgentAPIDevice(ctx context.Context, a state.Agent) error {
 
 // machineLocks has a lock for each machine whose devices or agentbox binary
 // were set up since this process started.
-var machineLocks sync.Map // instance name → *sync.Mutex
+var machineLocks sync.Map // instance name → chan struct{}, full while held
 
 // lockMachine keeps two setups of one machine's devices or binary apart, and
 // returns what lets go of it: Start sets up the machine it started, while the
 // daemon does the same for every start it sees (its incuswatch.go). Both would
-// push the binary to the same file, or add the same device.
-func lockMachine(instance string) (unlock func()) {
-	l, _ := machineLocks.LoadOrStore(instance, new(sync.Mutex))
-	mu := l.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+// push the binary to the same file, or add the same device. It gives up when
+// ctx ends: a setup stuck in a machine must not hold the others past their own
+// time.
+func lockMachine(ctx context.Context, instance string) (unlock func(), err error) {
+	l, _ := machineLocks.LoadOrStore(instance, make(chan struct{}, 1))
+	held := l.(chan struct{})
+	select {
+	case held <- struct{}{}:
+		return func() { <-held }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for another setup of %s: %w", instance, ctx.Err())
+	}
 }
 
 // RestoreAgentAPISocket waits for a running agent to finish booting, and
@@ -94,7 +104,11 @@ func (m *Manager) RestoreAgentAPISocket(ctx context.Context, a state.Agent) erro
 		"timeout 120 systemctl is-system-running --wait >/dev/null 2>&1; true"); err != nil {
 		return err
 	}
-	defer lockMachine(a.Instance)()
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	hidden, err := m.socketHidden(ctx, a)
 	if err != nil || !hidden {
 		return err

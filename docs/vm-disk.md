@@ -61,7 +61,9 @@ measure with agents working:
 agentbox vm shell -- sudo -n python3 -I - < scripts/vm-disk-stalls.py
 ```
 
-Expect 99% of reads under some 20 ms and few whole-disk stops. Then:
+Measure with nothing else writing to the computer's disk: one run beside this repository's own tests
+counted 30 stops, and the two after them none. Expect 99% of reads under some 20 ms and few
+whole-disk stops. Then:
 
 - **The whole disk stops, at a regular pace**: something periodic holds a lock. Look at the states of
   Cloud Hypervisor's `_disk1_q*` threads on the host (`/proc/<pid>/task/*/stat` and `wchan`): `D` in

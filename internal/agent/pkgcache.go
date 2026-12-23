@@ -123,7 +123,12 @@ func (m *Manager) cargoCacheSetup(owner, group, home string) string {
 // them is left as it is. Best-effort, like EnsureImageCache: the agent's
 // package managers work either way, only slower.
 func (m *Manager) EnsurePackageCache(ctx context.Context, a state.Agent) {
-	defer lockMachine(a.Instance)()
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		m.logf("%s isn't using the shared package caches: %v", a.Ref(), err)
+		return
+	}
+	defer unlock()
 	if err := m.applyPackageCache(ctx, a); err != nil {
 		m.logf("%s isn't using the shared package caches: %v", a.Ref(), err)
 	}
