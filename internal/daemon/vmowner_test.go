@@ -88,7 +88,7 @@ func (vm fakeVM) checkDataUntouched(t *testing.T) {
 func TestASecondDaemonLeavesTheVMAlone(t *testing.T) {
 	vm := newFakeVM(t)
 	root := t.TempDir()
-	data := filepath.Join(root, "data")
+	data := testDataDir(t, root)
 	write(t, filepath.Join(data, "tools", "mine"), "mine")
 	var log syncBuffer
 	d := startTestDaemon(t, root, "exit 0\n", testConfig{log: &log, setup: func(s *Server) {
@@ -140,7 +140,7 @@ func TestTheVMsOwnDaemonMovesItsDataAndClearsLeftoverChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	data := filepath.Join(root, "data")
+	data := testDataDir(t, root)
 	installedAt(t, data)
 	write(t, filepath.Join(data, "tools", "claude"), "#!/bin/sh")
 	d := startTestDaemon(t, root, "exit 0\n", testConfig{setup: func(s *Server) {
