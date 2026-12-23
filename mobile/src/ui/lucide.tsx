@@ -17,6 +17,7 @@ function hidden(Icon: L.LucideIcon): L.LucideIcon {
   return Hidden as L.LucideIcon;
 }
 
+export const AlarmClock = hidden(L.AlarmClock);
 export const ArrowDown = hidden(L.ArrowDown);
 export const ArrowLeft = hidden(L.ArrowLeft);
 export const ArrowLeftRight = hidden(L.ArrowLeftRight);
@@ -45,23 +46,29 @@ export const GitMerge = hidden(L.GitMerge);
 export const GitPullRequest = hidden(L.GitPullRequest);
 export const GitPullRequestClosed = hidden(L.GitPullRequestClosed);
 export const GitPullRequestDraft = hidden(L.GitPullRequestDraft);
+export const FolderPlus = hidden(L.FolderPlus);
 export const Gauge = hidden(L.Gauge);
 export const Globe = hidden(L.Globe);
+export const Layers = hidden(L.Layers);
 export const ListTodo = hidden(L.ListTodo);
 export const LogIn = hidden(L.LogIn);
 export const LogOut = hidden(L.LogOut);
 export const MessageCircleQuestion = hidden(L.MessageCircleQuestion);
 export const MessageSquare = hidden(L.MessageSquare);
+export const History = hidden(L.History);
 export const Images = hidden(L.Images);
 export const Minus = hidden(L.Minus);
 export const Monitor = hidden(L.Monitor);
 export const Moon = hidden(L.Moon);
 export const MousePointer2 = hidden(L.MousePointer2);
 export const Pause = hidden(L.Pause);
+export const Pencil = hidden(L.Pencil);
 export const Pin = hidden(L.Pin);
+export const PinOff = hidden(L.PinOff);
 export const Play = hidden(L.Play);
 export const Plus = hidden(L.Plus);
 export const Download = hidden(L.Download);
+export const RotateCcw = hidden(L.RotateCcw);
 export const RotateCw = hidden(L.RotateCw);
 export const ScanQrCode = hidden(L.ScanQrCode);
 export const Search = hidden(L.Search);

@@ -1,8 +1,8 @@
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 
 // A phone moves a session's chip a place at a time, where the desktop drags
 // its tab: past the one beside it in its own lot (the pinned, its group's, or
-// the loose ones), as lib/tabGroups moveBefore keeps it there. past is the
+// the loose ones), as tabGroups.ts' moveBefore keeps it there. past is the
 // session it goes over, and before what onMove takes: the one it lands in
 // front of, or none for the end.
 export type Move = { past: T.LeadSession; before?: string };

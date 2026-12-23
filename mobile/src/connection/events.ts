@@ -118,6 +118,8 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
     case T.EventLeadSessions:
     case T.EventSessionsSettled:
       void queryClient.invalidateQueries({ queryKey: scoped('leadSessions', data) });
+      void queryClient.invalidateQueries({ queryKey: scoped('leadSessionGroups', data) });
+      void queryClient.invalidateQueries({ queryKey: scoped('closedLeadSessions', data) });
       void queryClient.invalidateQueries({ queryKey: scoped('sessionOutput', data) });
       break;
     case T.EventLeadSessionStatus: {

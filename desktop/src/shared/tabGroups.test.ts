@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 import { sortTabs } from './sessions.ts';
 import { dropAt, groupSum, jumpTo, moveBefore, moveGroupBefore, rowSessions, tabRow, withGroup, type DropBox } from './tabGroups.ts';
 

@@ -17,7 +17,7 @@ import { pagePageUrl, pageRequest, pageThumbUrl } from './pages';
 import { pastRequest } from './pastAgents';
 import { recapRequest } from './recap';
 import { SESSION_COLORS, sessionsSettled, sortTabs } from '../lib/sessions';
-import { withGroup } from '../lib/tabGroups';
+import { withGroup } from '../../shared/tabGroups';
 import { devEnvironments, devHubs, devServerInfo, devTarget, serverPlaced, serverRequest } from './server';
 
 export const PROJECT = 'agentbox';
@@ -4259,7 +4259,7 @@ function sessionsRequest(method: string, path: string, body: unknown) {
       project,
     );
     // Moved into a group or out of one, it goes last of its new lot, as the
-    // daemon puts it (lib/tabGroups withGroup).
+    // daemon puts it (shared/tabGroups withGroup).
     const next = group !== undefined && changed.find((x) => x.id === id)?.group !== (group || undefined) ? withGroup(changed, id, group, devGroups(project)) : changed;
     sessionsByProject.set(project, next);
     dropEmptyGroups(project);

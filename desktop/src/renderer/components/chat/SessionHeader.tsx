@@ -2,11 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { AlarmClock, Archive, Bot, FileDiff, GitBranch, LoaderCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
-import { language } from '../../../shared/i18n/index.ts';
 import { api } from '../../lib/api';
 import { displayName } from '../../lib/agentName';
 import { useT } from '../../lib/i18n';
-import { snoozeChoices } from '../../lib/sessions';
+import { snoozeChoices, wakeTime } from '../../lib/sessions';
 import { keepWheelVertical } from '../../lib/wheel';
 import { cn } from '../../lib/utils';
 import { PrChip } from '../PrChip';
@@ -27,11 +26,6 @@ export function useSessionOutput(project: string, session: string | undefined) {
     enabled: !!session,
     refetchInterval: 60_000,
   });
-}
-
-// wakeTime is when a snoozed session comes back, short: "Thu 09:00".
-export function wakeTime(iso: string): string {
-  return new Intl.DateTimeFormat(language(), { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
 // SessionHeader is the strip above a session's chat that ties it to what it

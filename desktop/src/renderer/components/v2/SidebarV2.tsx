@@ -80,8 +80,7 @@ import { usePeopleIn } from '../../lib/here';
 import { Avatars } from '../People';
 import { openRunning, useRunningRequest } from '../../lib/running';
 import { useRunningCount } from '../RunningProcesses';
-import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt } from '../../lib/sessions';
-import { wakeTime } from '../chat/SessionHeader';
+import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt, wakeTime } from '../../lib/sessions';
 import { useServer } from '../ServerOff';
 import { ComputerSwitcher, useShowComputers } from '../Computers';
 

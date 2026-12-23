@@ -1,84 +1,184 @@
-// The sessions of a project's chat, as a row of chips under its header: the
-// one shown, the others to switch to, each with where it stands before its
-// name (an amber count of what waits on you, a red mark when its chat stopped
-// or stalled, a spinner while its lead works, a dot when it said something
-// you haven't seen here or on the desktop), and
-// + to open a new one at once, untitled until its first turn names it. The
-// same sessions as the desktop's tabs (internal/state/leadsessions.go), in
-// their order, the pinned first, which only the desktop changes.
-import { Pin, Plus, TriangleAlert } from '../../ui/lucide.tsx';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+// The sessions of a project's chat, as a row of chips under its header, as
+// the paired phone's web page has them (desktop/src/renderer/web/
+// PhoneSessions.tsx) and in the desktop's order: the pinned, then the tab
+// groups, then the rest, each with where it stands before its name
+// (SessionMark.tsx). A group is one chip, whose sheet lists its sessions; the
+// session on screen, when it is one of them, is the chip after it, and a
+// group spread on the desktop is spread here too. + opens a new session at
+// once, untitled until its first turn names it, and the snoozed wait behind
+// the clock at the row's end.
+//
+// What the desktop does by dragging and right-clicking a tab is behind the ⋯
+// of the chip on screen (SessionSheet.tsx). The daemon takes those changes
+// from a phone with the "chat" scope; one without it (manage) chooses a
+// session to read, and sees none of them.
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
+import { groupSum, type RowItem } from '../../shared/sessions.ts';
+import { api } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
+import { AlarmClock, ChevronDown, Ellipsis, History, Plus } from '../../ui/lucide.tsx';
 import { colors } from '../../ui/theme.ts';
+import { ColorDot, SessionMark, SumMark } from './SessionMark.tsx';
+import { topicOf } from './sessionRules.ts';
+import { SessionSheet, type SheetView } from './SessionSheet.tsx';
 
-export function SessionBar({ sessions, current, canAdd, onChoose, onAdd }: { sessions: T.LeadSession[]; current?: string; canAdd: boolean; onChoose: (id: string) => void; onAdd: () => void }) {
+export interface SessionBarProps {
+  project: string;
+  // open is every open session, the snoozed ones too; row and sessions are
+  // those the row shows (sessionRules.ts' rowOf).
+  open: T.LeadSession[];
+  row: RowItem[];
+  sessions: T.LeadSession[];
+  groups: T.LeadSessionGroup[];
+  snoozed: T.LeadSession[];
+  current?: string;
+  manage: boolean;
+  adding: boolean;
+  onChoose: (id: string) => void;
+  onAdd: () => void;
+}
+
+export function SessionBar(props: SessionBarProps) {
+  const { project, row, sessions, snoozed, current, manage, onChoose } = props;
   const t = useT();
-  // An untitled session's topic is the daemon's placeholder, in English.
-  const topicOf = (s: T.LeadSession) => (s.untitled ? t('sessions.untitled') : s.topic);
-  if (sessions.length < 2 && !(sessions.length === 0 && canAdd)) {
-    return canAdd && sessions.length === 1 ? (
-      <View style={styles.bar}>
-        <Text style={[styles.chipText, styles.only]} numberOfLines={1}>{topicOf(sessions[0])}</Text>
-        <Pressable accessibilityLabel={t('sessions.new')} onPress={onAdd} style={styles.add}>
-          <Plus size={16} color={colors.muted} />
+  const [view, setView] = useState<SheetView>();
+  const here = sessions.some((s) => s.id === current);
+  // With a session on screen, the closed ones are in its ⋯.
+  const closed = useQuery({ queryKey: ['closedLeadSessions', project], queryFn: () => api.closedLeadSessions(project), enabled: manage && !here });
+
+  // The chip on screen is kept in view, as another is chosen and as the row
+  // changes around it.
+  const scroll = useRef<ScrollView>(null);
+  const seen = useRef({ x: 0, width: 0 });
+  const places = useRef(new Map<string, { x: number; width: number }>());
+  const reveal = useCallback(() => {
+    const at = current && places.current.get(current);
+    const { x, width } = seen.current;
+    if (!at || !width) return;
+    if (at.x < x + edge) scroll.current?.scrollTo({ x: Math.max(0, at.x - edge) });
+    else if (at.x + at.width > x + width - edge) scroll.current?.scrollTo({ x: at.x + at.width - width + edge });
+  }, [current]);
+  useEffect(reveal, [reveal]);
+
+  const session = (s: T.LeadSession) => {
+    const on = s.id === current;
+    return (
+      <View
+        key={s.id}
+        style={[styles.chip, on && styles.chipOn]}
+        onLayout={(ev) => {
+          const { x, width } = ev.nativeEvent.layout;
+          places.current.set(s.id, { x, width });
+          if (on) reveal();
+        }}
+      >
+        <Pressable accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => !on && onChoose(s.id)} hitSlop={slop} style={[styles.chipPress, on && manage && styles.beforeMore]} testID={`session-${s.id}`}>
+          <SessionMark session={s} unread={!on && !!s.unread} />
+          <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
+            {topicOf(s)}
+          </Text>
         </Pressable>
-      </View>
-    ) : null;
-  }
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scroll} contentContainerStyle={styles.bar} keyboardShouldPersistTaps="handled">
-      {sessions.map((s) => {
-        const on = s.id === current;
-        return (
-          <Pressable key={s.id} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onChoose(s.id)} style={[styles.chip, on && styles.chipOn]}>
-            <StatusMark session={s} unread={!on && !!s.unread} />
-            <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>{topicOf(s)}</Text>
+        {on && manage && (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('web.phone.agent.actions', { name: topicOf(s) })} onPress={() => setView({ kind: 'menu', session: s.id })} hitSlop={slop} style={styles.more} testID="session-actions">
+            <Ellipsis size={18} color={colors.secondary} />
           </Pressable>
-        );
-      })}
-      {canAdd ? (
-        <Pressable accessibilityLabel={t('sessions.new')} onPress={onAdd} style={styles.add}>
-          <Plus size={16} color={colors.muted} />
-          {sessions.length === 0 && <Text style={styles.chipText}>{t('sessions.new')}</Text>}
-        </Pressable>
-      ) : null}
-    </ScrollView>
+        )}
+      </View>
+    );
+  };
+
+  const chips = row.flatMap((it) => {
+    if (it.kind === 'tab') return [session(it.session)];
+    const { group: g, sessions: members } = it;
+    return [
+      <Pressable
+        key={`group ${g.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={t('sessions.group.label', { name: g.name || t('sessions.group.unnamed'), count: members.length })}
+        onPress={() => setView({ kind: 'members', group: g.id })}
+        hitSlop={slop}
+        style={[styles.chip, styles.group]}
+        testID={`session-group-${g.id}`}
+      >
+        <ColorDot color={g.color} />
+        {g.name ? (
+          <Text style={[styles.chipText, styles.groupName]} numberOfLines={1}>
+            {g.name}
+          </Text>
+        ) : null}
+        <Text style={styles.count}>{members.length}</Text>
+        <SumMark sum={groupSum(members, g.collapsed ? current : undefined, {})} />
+        <ChevronDown size={14} color={colors.subtle} />
+      </Pressable>,
+      ...(g.collapsed ? members.filter((s) => s.id === current) : members).map(session),
+    ];
+  });
+
+  // One session, and nothing to do to it: the header names it.
+  if (!manage && snoozed.length === 0 && row.length < 2 && row[0]?.kind !== 'group') return null;
+  return (
+    <>
+      <ScrollView
+        ref={scroll}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.scroll}
+        contentContainerStyle={styles.bar}
+        keyboardShouldPersistTaps="handled"
+        accessibilityLabel={t('sessions.label')}
+        onLayout={(ev) => {
+          seen.current.width = ev.nativeEvent.layout.width;
+          reveal();
+        }}
+        onScroll={(ev) => {
+          seen.current.x = ev.nativeEvent.contentOffset.x;
+        }}
+        scrollEventThrottle={50}
+      >
+        {chips}
+        {manage && (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.new')} disabled={props.adding} onPress={props.onAdd} hitSlop={slop} style={[styles.tool, props.adding && { opacity: 0.5 }]} testID="session-new">
+            <Plus size={16} color={colors.muted} />
+            {sessions.length === 0 && <Text style={styles.chipText}>{t('sessions.new')}</Text>}
+          </Pressable>
+        )}
+        {snoozed.length > 0 && (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.snoozed.count', { count: snoozed.length })} onPress={() => setView({ kind: 'snoozed' })} hitSlop={slop} style={styles.tool} testID="sessions-snoozed">
+            <AlarmClock size={16} color={colors.muted} />
+            <Text style={styles.count}>{snoozed.length}</Text>
+          </Pressable>
+        )}
+        {manage && !here && !!closed.data?.length && (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.historyCount', { count: closed.data.length })} onPress={() => setView({ kind: 'closed' })} hitSlop={slop} style={styles.tool} testID="sessions-closed">
+            <History size={16} color={colors.muted} />
+          </Pressable>
+        )}
+      </ScrollView>
+      <SessionSheet {...props} view={view} go={setView} />
+    </>
   );
 }
 
-// StatusMark is the desktop's SessionStatusMark (LeadSession.status), with an
-// older daemon's session read from its chat's state.
-function StatusMark({ session: s, unread }: { session: T.LeadSession; unread: boolean }) {
-  const t = useT();
-  const status = s.status || (s.chat === 'waiting' ? 'needsYou' : s.chat === 'error' ? 'failed' : s.chat === 'running' || s.chat === 'starting' ? 'working' : 'idle');
-  if (status === 'needsYou') {
-    const n = Math.max(1, s.needsYou ?? 0);
-    return (
-      <View accessibilityLabel={t('sessions.needsYou', { count: n })} style={styles.needs}>
-        <Text style={styles.needsText}>{n}</Text>
-      </View>
-    );
-  }
-  if (status === 'failed') return <TriangleAlert accessibilityLabel={t('sessions.failed')} size={13} color={colors.rose} />;
-  if (status === 'working') return <ActivityIndicator size="small" color={colors.brand300} style={styles.spin} />;
-  if (unread) return <View accessibilityLabel={t('sessions.unread')} style={styles.dot} />;
-  if (s.pinned) return <Pin size={12} color={colors.muted} accessibilityLabel={t('sessions.pinned')} />;
-  return null;
-}
+const edge = 12;
+// A chip is 36 high, and a fingertip's 44 to touch.
+const slop = { top: 4, bottom: 4 };
 
 const styles = StyleSheet.create({
   // Its own height, however long the chat under it is.
   scroll: { flexGrow: 0, flexShrink: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.lineStrong },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 200, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: edge, paddingVertical: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', height: 36, maxWidth: 230, borderRadius: 18, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandSoft },
-  chipText: { color: colors.muted, fontSize: 13 },
+  chipPress: { flexShrink: 1, height: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13 },
+  beforeMore: { paddingRight: 2 },
+  chipText: { flexShrink: 1, color: colors.muted, fontSize: 13 },
   chipTextOn: { color: colors.title, fontWeight: '600' },
-  only: { flex: 1 },
-  spin: { transform: [{ scale: 0.7 }] },
-  needs: { minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.amber },
-  needsText: { color: '#000', fontSize: 10, fontWeight: '700' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.brand400 },
-  add: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
+  more: { width: 40, height: 36, alignItems: 'center', justifyContent: 'center' },
+  group: { gap: 6, paddingHorizontal: 12, backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.faint },
+  groupName: { color: colors.secondary },
+  count: { color: colors.subtle, fontSize: 12, fontVariant: ['tabular-nums'] },
+  tool: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minWidth: 40, height: 36, borderRadius: 18, paddingHorizontal: 10 },
 });

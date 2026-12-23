@@ -74,9 +74,20 @@ export function leadSessions(v: unknown): T.LeadSession[] {
           needsYou: num(o.needsYou),
           agentsWorking: num(o.agentsWorking),
           unread: o.unread === true,
+          pinned: o.pinned === true,
+          group: optStr(o.group),
+          closedAt: optStr(o.closedAt),
+          snoozedUntil: optStr(o.snoozedUntil),
+          seenAt: optStr(o.seenAt),
+          computer: opt(o.computer, (c) => ({ id: str(c.id), name: str(c.name), online: c.online === true })),
         }
       : undefined,
   );
+}
+
+// leadSessionGroups is a project chat's tab groups, in their order.
+export function leadSessionGroups(v: unknown): T.LeadSessionGroup[] {
+  return list(v, (o) => (keyed(o, 'id') ? { ...(o as unknown as T.LeadSessionGroup), name: str(o.name), color: str(o.color), collapsed: o.collapsed === true, position: num(o.position) } : undefined));
 }
 
 // sessionOutput is what a session made: its agents, each with its pull

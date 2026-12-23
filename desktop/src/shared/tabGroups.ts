@@ -1,4 +1,4 @@
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 import { isUnread, moveTab, needsYouCount, sessionStatus, sortTabs } from './sessions.ts';
 
 // A chat's tab groups (components/chat/SessionTabs.tsx), kept by the daemon

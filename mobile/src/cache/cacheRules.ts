@@ -148,6 +148,7 @@ const lists: Record<string, (v: unknown) => unknown> = {
   agents: P.agents,
   projectChat: P.projectChat,
   leadSessions: P.leadSessions,
+  leadSessionGroups: P.leadSessionGroups,
   questions: P.questions,
   review: P.reviewPage,
   pulls: P.pulls,
