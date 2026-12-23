@@ -65,7 +65,7 @@ export function PhoneSchedulesScreen({ project, can, header, onOpen }: { project
               </SheetButton>
             </div>
           ) : (
-            <ScopeNote data-phone-create-off>{t('web.phone.createOff')}</ScopeNote>
+            <ScopeNote data-phone-create-off>{t('web.phone.changesOff')}</ScopeNote>
           )}
           {schedules.data.length === 0 && (
             <p className="flex flex-col items-center gap-2 px-6 py-10 text-center text-sm text-subtle">

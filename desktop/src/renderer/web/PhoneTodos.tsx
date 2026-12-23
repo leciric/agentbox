@@ -80,7 +80,7 @@ export function PhoneTodos({ project, can, onOpen }: { project: string; can: Can
   const at = (what: Opened['what']) => opened?.what === what;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-2" data-phone-todos={project}>
-      {can.todos ? <AddTodo project={project} /> : <ScopeNote data-phone-todos-off>{t('mobile.todos.noScope')}</ScopeNote>}
+      {can.todos ? <AddTodo project={project} /> : <ScopeNote data-phone-todos-off>{t('web.phone.changesOff')}</ScopeNote>}
       {!can.create && <ScopeNote data-phone-create-off>{t('web.phone.createOff')}</ScopeNote>}
       {open.length === 0 && <p className="px-3 py-10 text-center text-sm text-subtle">{t(done.length ? 'web.phone.todo.allDone' : 'mobile.todos.empty')}</p>}
       <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] pt-1">{open.map(row)}</ul>
