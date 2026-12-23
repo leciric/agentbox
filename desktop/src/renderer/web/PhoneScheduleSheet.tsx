@@ -65,7 +65,7 @@ function Form({ project, schedule, onSaved, onCancel }: Props & { onCancel: () =
       {form.mode === 'once' && <TextField label={t('schedules.field.at')} type="datetime-local" value={form.at} onChange={(e) => set('at', e.target.value)} required />}
       {form.mode === 'weekly' && (
         <>
-          <div role="group" aria-label={t('schedules.field.days')} className="grid grid-cols-7 gap-1">
+          <div role="group" aria-label={t('schedules.field.days')} className="grid grid-cols-7 gap-0.5">
             {[1, 2, 3, 4, 5, 6, 0].map((d) => {
               const on = form.days.includes(d);
               return (
