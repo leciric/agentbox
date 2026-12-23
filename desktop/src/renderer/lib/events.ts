@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { ConnectionState } from '../../preload';
 import * as T from '../../shared/api.ts';
 import { api, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
-import { questionsKey, withQuestion } from './inboxPages.ts';
+import { agentReviewPrefix, questionsKey, withQuestion } from './inboxPages.ts';
 import { applyMediaEvent, setMediaUnseen } from './mediaPages.ts';
 import { pastAgentsKey } from './pastAgents.ts';
 import { workKey } from './work.ts';
@@ -111,6 +111,22 @@ export function appendResourcePoint(h: T.AgentResourceHistory, point: T.AgentRes
 // graphEvents are the events that can change GET /v1/graph.
 const graphEvents = new Set<string>([T.EventAgent, T.EventProject, T.EventGroup, T.EventLeadSessions, T.EventRemoteAgents]);
 
+// reviewsMoved reads again what shows the work to review of project, or of
+// every one without it: the lists of all projects, and the project's own and
+// its agents'. Another project's are as they were, and reading each again is
+// dozens of git processes in the daemon.
+function reviewsMoved(queryClient: QueryClient, project?: string): void {
+  void queryClient.invalidateQueries({
+    queryKey: ['review'],
+    predicate: ({ queryKey: [, kind, name] }) => !project || kind !== 'project' || name === project,
+  });
+  void queryClient.invalidateQueries({
+    queryKey: [agentReviewPrefix],
+    predicate: ({ queryKey: [, ref] }) => !project || String(ref).split('/')[0] === project,
+  });
+  void queryClient.invalidateQueries({ queryKey: workKey });
+}
+
 export function connectEvents(queryClient: QueryClient): void {
   window.agentbox.onEvent((raw) => {
     const event = raw as T.Event;
@@ -189,9 +205,7 @@ export function connectEvents(queryClient: QueryClient): void {
         );
         // A finish puts the agent on "Ready to review".
         if (agentEvent.kind === T.AgentFinished) {
-          void queryClient.invalidateQueries({ queryKey: ['review'] });
-          void queryClient.invalidateQueries({ queryKey: ['agentReview'] });
-          void queryClient.invalidateQueries({ queryKey: workKey });
+          reviewsMoved(queryClient, agentEvent.project);
         }
         break;
       }
@@ -340,10 +354,7 @@ export function connectEvents(queryClient: QueryClient): void {
         if (!unchanged) {
           void queryClient.invalidateQueries({ queryKey: ['fleet', project] });
           // A pull request fixed brings its agent back to "Ready to review".
-          void queryClient.invalidateQueries({ queryKey: ['review'] });
-          void queryClient.invalidateQueries({ queryKey: ['agentReview'] });
-          void queryClient.invalidateQueries({ queryKey: workKey });
-          void queryClient.invalidateQueries({ queryKey: workKey });
+          reviewsMoved(queryClient, project);
         }
         break;
       }
@@ -366,11 +377,10 @@ export function connectEvents(queryClient: QueryClient): void {
         break;
       }
       case T.EventReview:
-        // A verdict, from this window or another.
-        void queryClient.invalidateQueries({ queryKey: ['review'] });
-        void queryClient.invalidateQueries({ queryKey: ['agentReview'] });
+        // A verdict, from this window or another. The event names its project,
+        // but for another computer's agents, which can be in any.
+        reviewsMoved(queryClient, typeof event.data === 'string' ? event.data : undefined);
         void queryClient.invalidateQueries({ queryKey: ['reviewed'] });
-        void queryClient.invalidateQueries({ queryKey: workKey });
         break;
       case T.EventAgent: {
         const change = event.data as T.AgentChange;

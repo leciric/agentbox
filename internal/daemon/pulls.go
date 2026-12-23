@@ -408,6 +408,13 @@ func (c *pullsCache) reposOf(project string) []string {
 	return out
 }
 
+// projectsOf is the projects a repository was read for.
+func (c *pullsCache) projectsOf(key string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.projects[key])
+}
+
 // editing locks a repository's label edits; the caller unlocks.
 func (c *pullsCache) editing(key string) *sync.Mutex {
 	c.mu.Lock()
@@ -643,7 +650,10 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 	// Something moved — a pull request opened, pushed to, its checks — so
 	// the watch looks now rather than when it next meant to.
 	s.prWatch.poke(project)
-	s.events.publish(api.EventPulls, api.PullsChange{Project: project, GitHub: key, FetchedAt: entry.at})
+	// Every project of the repository, as the app reads again only the ones named.
+	for _, name := range s.pulls.projectsOf(key) {
+		s.events.publish(api.EventPulls, api.PullsChange{Project: name, GitHub: key, FetchedAt: entry.at})
+	}
 }
 
 // pullsMoved says a project's pull requests have probably moved on GitHub —
