@@ -245,7 +245,8 @@ export const api = {
   sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'id' | 'images' | 'files' | 'to' | 'intent'> = {}) =>
     call<unknown>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest, !!attached.id).then((v) => P.chatItemWhole(v)),
   // A message still waiting for the AI tool can be edited or taken back;
-  // AgentBox answers 409 once the tool has it. Asked twice, either is the same.
+  // AgentBox answers 409 once the tool has it. An edit asked twice is the
+  // same edit; a second withdrawal is refused, the message being gone already.
   editMessage: (ref: string, item: string, text: string) =>
     call<unknown>('PATCH', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, { text } satisfies T.ChatMessageEdit, true).then(P.chatItemWhole),
   withdrawMessage: (ref: string, item: string) => call<unknown>('DELETE', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, undefined, true).then(P.chatItemWhole),

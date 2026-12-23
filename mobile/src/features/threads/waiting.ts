@@ -45,6 +45,10 @@ export function editState(e: Edit): { state: 'open' | 'done' | 'late'; kept: boo
   return { state: there || e.saving ? 'open' : 'late', kept };
 }
 
+// hasEdit says Save has something to do: the text changed, or the message
+// failed and saving sends it again, as it was if need be.
+export const hasEdit = (was: string, text: string, message?: Outgoing): boolean => text.trim() !== was.trim() || message?.state === 'failed';
+
 export interface Delivery {
   label: MessageKey;
   tone: 'muted' | 'warning' | 'error';

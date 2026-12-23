@@ -16,7 +16,7 @@ import { useHold } from '../updates/hold.ts';
 import { addToDraft, edit, hold, release } from './outbox.ts';
 import type { Outgoing } from './outboxRules.ts';
 import { chatKey, withChanged } from './thread.ts';
-import { editState } from './waiting.ts';
+import { editState, hasEdit } from './waiting.ts';
 
 // Editing is the message being edited: its chat, and its text as it was. here
 // says it is still on the phone.
@@ -55,13 +55,15 @@ export function EditSheet({ editing, item, message, onClose }: { editing: Editin
     if (state === 'done') onClose();
   }, [state, onClose]);
   const late = state === 'late';
+  // Taken back meanwhile, on the computer say, rather than taken by the tool.
+  const why = t(item?.delivery === 'withdrawn' ? 'chat.delivery.withdrawn' : 'chat.waiting.tooLate');
   const written = text.trim();
   const close = () => {
     if (late && kept) addToDraft(ref, written);
     onClose();
   };
   const submit = () => {
-    if (written === editing.text.trim()) return onClose();
+    if (!hasEdit(editing.text, text, message)) return onClose();
     if (!here) return save.mutate(written);
     // Gone from the phone this instant: the sheet draws again, late.
     if (edit(id, written)) onClose();
@@ -76,7 +78,7 @@ export function EditSheet({ editing, item, message, onClose }: { editing: Editin
           <Text style={styles.title}>{t('chat.waiting.editLabel')}</Text>
           <TextInput value={text} onChangeText={setText} selection={cursor} onSelectionChange={() => setCursor(undefined)} autoFocus multiline style={styles.input} accessibilityLabel={t('chat.waiting.editLabel')} />
           {late ? (
-            <Note tone="warning">{kept ? `${t('chat.waiting.tooLate')} ${t('mobile.chat.editKept')}` : t('chat.waiting.tooLate')}</Note>
+            <Note tone="warning">{kept ? `${why}${why.endsWith('.') ? '' : '.'} ${t('mobile.chat.editKept')}` : why}</Note>
           ) : save.error ? (
             <Note tone="error">{t('mobile.chat.editFailed', { error: save.error.message })}</Note>
           ) : null}

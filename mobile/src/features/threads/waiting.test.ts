@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import type { Outgoing } from './outboxRules.ts';
-import { canEdit, canEditHere, canWithdraw, deliveryOf, editState, waitsForFiles } from './waiting.ts';
+import { canEdit, canEditHere, canWithdraw, deliveryOf, editState, hasEdit, waitsForFiles } from './waiting.ts';
 
 const aside = (delivery: string, more: Partial<T.ChatItem> = {}) => ({ id: 'a1', turn: 'u1', kind: 'aside', text: 'one', delivery, ...more }) as T.ChatItem;
 const msg = (more: Partial<Outgoing> = {}): Outgoing => ({ id: 'm', ref: 'web/a', text: 'one', at: 1, state: 'waiting', ...more });
@@ -48,6 +48,13 @@ test('an edit on the phone is open while the message is there', () => {
   assert.equal(editState({ ...e, message: msg() }).state, 'open');
   assert.equal(editState({ ...e, message: msg({ state: 'sending' }) }).state, 'late');
   assert.equal(editState(e).state, 'late');
+});
+
+test('saving a failed message sends it again, changed or not', () => {
+  assert.equal(hasEdit('one', ' one ', msg({ state: 'failed', refused: true })), true);
+  assert.equal(hasEdit('one', ' one ', msg()), false);
+  assert.equal(hasEdit('one', 'one'), false);
+  assert.equal(hasEdit('one', 'two'), true);
 });
 
 test('a queued agent can be let past files only when it waits for them', () => {
