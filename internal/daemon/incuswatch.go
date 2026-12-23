@@ -208,6 +208,10 @@ func (s *Server) incusStatus() api.IncusStatus {
 // load enough to put it back into not answering (hungGrace).
 const settleParallel = 4
 
+// settleTimeout is how long setting up one start of a machine may take, its
+// boot included, so that one that hangs doesn't hold its place for good.
+const settleTimeout = 5 * time.Minute
+
 // settleMachines sets up every ready agent's machine that started since the
 // last look, and returns once it has. The daemon's own Start does most of the
 // same, but Incus starts machines too: with the VM, the agents that ran, one
@@ -220,7 +224,9 @@ func (s *Server) settleMachines(ctx context.Context) {
 	forEachLimited(due, len(due), func(d startedMachine) {
 		s.incus.settling <- struct{}{}
 		defer func() { <-s.incus.settling }()
-		err := s.settleMachine(ctx, d.agent)
+		settle, cancel := context.WithTimeout(ctx, settleTimeout)
+		defer cancel()
+		err := s.settleMachine(settle, d.agent)
 		w := s.incus
 		w.mu.Lock()
 		defer w.mu.Unlock()
