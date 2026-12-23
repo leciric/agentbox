@@ -175,13 +175,18 @@ type ownCommitsKey struct{ root, branch, base string }
 type ownCommitsRead struct {
 	of  string // the commits it was worked out from, which settle it
 	own []string
+	// byName is a branch git has to be asked for by name: one of the commits
+	// isn't in the repository.
+	byName bool
 }
 
 // branchCommits is gitrepo.BranchCommits for a's branch, not a git process
 // when nothing it depends on has moved since the last.
 func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs, not []string) (tip string, own []string, err error) {
-	tip = refs["refs/heads/"+branch]
-	if refs != nil && tip == "" {
+	if refs == nil || !refs.Current(root, branch) {
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	if tip = refs["refs/heads/"+branch]; tip == "" {
 		return "", nil, nil // the branch is gone
 	}
 	var hashes []string
@@ -200,14 +205,18 @@ func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs,
 	}
 	key, of := ownCommitsKey{root, branch, a.BaseCommit}, tip+" "+strings.Join(hashes, " ")
 	if last, ok := ownCommits.Load(key); ok && last.(ownCommitsRead).of == of {
-		return tip, last.(ownCommitsRead).own, nil
+		if last := last.(ownCommitsRead); !last.byName {
+			return tip, last.own, nil
+		}
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
 	}
 	if own, err = gitrepo.CommitsNotOn(root, tip, agentCommitsLimit, hashes...); err != nil {
 		// The commit it started from may not be here, and come later: by name,
 		// git leaves it out, and the answer isn't kept.
+		ownCommits.Store(key, ownCommitsRead{of: of, byName: true})
 		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
 	}
-	ownCommits.Store(key, ownCommitsRead{of, own})
+	ownCommits.Store(key, ownCommitsRead{of: of, own: own})
 	return tip, own, nil
 }
 

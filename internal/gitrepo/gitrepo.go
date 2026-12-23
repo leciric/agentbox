@@ -806,17 +806,32 @@ func (r Refs) Resolve(name string) string {
 	return ""
 }
 
+// Current reports whether refs have branch where its own file does. Git leaves
+// out the refs of a directory it can't list, or gives where they were when last
+// packed, and says nothing of it. A branch with no file is packed, or gone.
+func (r Refs) Current(root, branch string) bool {
+	b, err := os.ReadFile(filepath.Join(root, ".git", "refs", "heads", filepath.FromSlash(branch)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return err == nil && strings.TrimSpace(string(b)) == r["refs/heads/"+branch]
+}
+
 // Rewritten reports whether the repository's history isn't what its commits
 // say, and can change with no branch moving: it has replacement refs (git
-// replace), or root is a shallow clone, whose end a fetch can move.
+// replace) or grafts, or root is a shallow clone, whose end a fetch can move.
 func (r Refs) Rewritten(root string) bool {
 	for name := range r {
 		if strings.HasPrefix(name, "refs/replace/") {
 			return true
 		}
 	}
-	_, err := os.Stat(filepath.Join(root, ".git", "shallow"))
-	return !errors.Is(err, fs.ErrNotExist)
+	for _, name := range []string{"shallow", "info/grafts"} {
+		if _, err := os.Stat(filepath.Join(root, ".git", name)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // OnRemotes is where every remote has branch, sorted and each once.

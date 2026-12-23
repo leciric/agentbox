@@ -101,8 +101,26 @@ func TestAgentHeadsRunGitOnlyForWhatMoved(t *testing.T) {
 			t.Errorf("without its start commit, three's head = %+v", heads[2])
 		}
 	}
-	if _, kept := ownCommits.Load(ownCommitsKey{repo, "agentbox/three", agents[2].BaseCommit}); kept {
+	if kept, _ := ownCommits.Load(ownCommitsKey{repo, "agentbox/three", agents[2].BaseCommit}); !kept.(ownCommitsRead).byName {
 		t.Error("an answer without the start commit was kept")
+	}
+	if _, n := read("without its start, unmoved"); n != 2 {
+		t.Errorf("without its start commit, git ran %d times, want 2: the refs, and the branch by name", n)
+	}
+	// Refs git can't list, which it says nothing of: it leaves out a branch
+	// never packed, and gives an older commit for one that was.
+	testutil.Git(t, repo, "pack-refs", "--all")
+	testutil.Git(t, repo, "branch", "-f", "agentbox/still", "main")
+	testutil.Git(t, repo, "branch", "-f", "agentbox/one", "agentbox/two")
+	testutil.Git(t, repo, "branch", "agentbox/new", "agentbox/two")
+	agents = append(agents, state.Agent{Name: "new", Branch: "agentbox/new", BaseRef: "main", BaseCommit: base})
+	unlisted := filepath.Join(repo, ".git", "refs", "heads", "agentbox")
+	if err := os.Chmod(unlisted, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	read("refs that can't be listed")
+	if err := os.Chmod(unlisted, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	testutil.Git(t, repo, "branch", "-D", "agentbox/three")
 	if heads, _ := read("deleted"); heads[2].tip != "" || len(heads[2].own) != 0 {
