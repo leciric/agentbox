@@ -357,7 +357,7 @@ function ProjectSection({
       {rows.map(({ a, status }) => (
         <ErrorBoundary key={a.ref} label={`${t('mobile.error.row')} (${a.name})`} resetKey={status}>
           <Row
-            icon={<AgentMonitor ai={a.ai} screen={monitorScreen(moodSt(avatarMood(a, questions.some((q) => q.ref === a.ref && isWaiting(q))), reviewing.includes(a.ref)))} />}
+            icon={<AgentMonitor ai={a.ai} screen={monitorScreen(moodSt(avatarMood(a, asks.has(a.ref)), reviewing.includes(a.ref)))} />}
             title={a.title || a.name}
             subtitle={a.title ? a.name : undefined}
             status={status ?? { text: t('mobile.error.row'), tone: 'error', live: false }}
