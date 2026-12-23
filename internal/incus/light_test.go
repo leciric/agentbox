@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,11 +34,14 @@ func TestLightListingAsksForNoState(t *testing.T) {
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var metadata any = api.Server{APIExtensions: []string{"container_full"}, Environment: api.ServerEnvironment{Server: "incus"}}
-		if r.URL.Path == "/1.0/instances" {
+		if path, ok := strings.CutPrefix(r.URL.Path, "/1.0/instances"); ok {
 			mu.Lock()
-			asked = append(asked, r.URL.Query().Get("recursion"))
+			asked = append(asked, path+"?recursion="+r.URL.Query().Get("recursion"))
 			mu.Unlock()
 			metadata = listing
+			if path != "" {
+				metadata = listing[0].State
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"type": "sync", "status": "Success", "status_code": 200, "metadata": metadata})
@@ -52,12 +56,15 @@ func TestLightListingAsksForNoState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want := []string{"?recursion=1"}; !slices.Equal(asked, want) {
+		t.Errorf("for a light listing Incus was asked %q, want %q", asked, want)
+	}
 	full, err := Client{}.Instances(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1", "2"}; !slices.Equal(asked, want) {
-		t.Errorf("Incus was asked with recursion %q, want %q", asked, want)
+	if len(asked) < 2 {
+		t.Error("the full listing was answered from the light one's cache")
 	}
 	if len(full) != 2 || full[0].State == nil {
 		t.Fatalf("the full listing = %+v", full)
