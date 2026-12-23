@@ -3,12 +3,16 @@ import { approvalHeading } from '../../lib/approval';
 import { noteTyping } from '../../lib/here';
 import { displayName } from '../../lib/agentName';
 import {
+  ArrowRight,
   ArrowUp,
   Brain,
   Building2,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
+  CircleStop,
   Cpu,
   SlidersHorizontal,
   File,
@@ -59,10 +63,7 @@ import { droppedFiles, isElement, isFile, pastedFiles, prepareAttachment, room, 
 import { splitPicked, takePicks, useWaitingPicks, withPicks } from '../../lib/picks';
 import { sendMessage, unsentEvent, useSending } from '../../lib/sending';
 import { keptAway } from '../../lib/outbox';
-import { atTarget, cycleTarget, liveTarget, targetOrder, targetsOf } from '../../../shared/messageTarget';
-import { chooseTarget, useChosenTarget } from '../../lib/messageTarget';
-import { targetShortcut } from '../../lib/shortcuts';
-import { TargetChip } from './TargetChip';
+import { atTarget, targetsOf } from '../../../shared/messageTarget';
 import { RunOnChip } from './RunOnChip';
 import { chooseRunOn, sentRunOn, useChosenRunOn } from '../../lib/runOn';
 import { ModelByName } from '../ModelByName';
@@ -138,49 +139,20 @@ export function Composer({
   const ai = chatTool(agent, session);
   const tool = aiLabel(ai);
 
-  // Who the message goes to (shared/messageTarget.ts): in a project's chat,
-  // its lead or one of the project's agents, as the To: chip at the left of
-  // the composer says; "@agent-31 " at the start of a message for that
-  // message alone. A message to an agent starts no turn of the lead's.
+  // A message goes to the chat it is written in. In a project's chat, one that
+  // starts with "@agent-31 " goes to that agent instead (shared/messageTarget.ts),
+  // and starts no turn of the lead's.
   const leadChat = isProjectChat(agent.ref) && !isHomeChat(agent.ref);
-  const chatSession = sessionOfRef(agent.ref);
   const allAgents = useQuery({ queryKey: ['agents'], queryFn: api.agents, enabled: leadChat });
-  const targets = useMemo(() => targetsOf(leadChat ? (allAgents.data ?? []) : [], agent.project, chatSession), [leadChat, allAgents.data, agent.project, chatSession]);
-  const chosenTarget = useChosenTarget(agent.ref);
-  const target = liveTarget(chosenTarget, targets);
-  // An agent retired since it was chosen: back to the lead, for good.
-  useEffect(() => {
-    if (chosenTarget && allAgents.data && !target) chooseTarget(agent.ref, undefined);
-  }, [chosenTarget, allAgents.data, target, agent.ref]);
-  const targetNames = useMemo(() => [...targets.own, ...targets.others].map((a) => a.name), [targets]);
-  const at = leadChat ? atTarget(text, targetNames) : undefined;
-  const sendTo = at?.to ?? target;
+  const agentNames = useMemo(() => (leadChat ? targetsOf(allAgents.data ?? [], agent.project, undefined).others.map((a) => a.name) : []), [leadChat, allAgents.data, agent.project]);
+  const at = leadChat ? atTarget(text, agentNames) : undefined;
+  const sendTo = at?.to;
   // In a project another AgentBox shares with this one: where the agents its
   // lead makes for you run (RunOnChip), sent with each message to the lead.
   const projectList = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: leadChat });
   const sharedBy = leadChat ? projectList.data?.find((p) => p.name === agent.project)?.remote : undefined;
   const runOnInfo = useQuery({ queryKey: ['runOn', agent.project], queryFn: () => api.shareRunOn(agent.project), enabled: !!sharedBy, refetchInterval: 30_000 });
   const chosenRunOn = useChosenRunOn(agent.ref);
-  // Mod+. and Mod+Shift+. move the target on, from anywhere in the window
-  // while this chat is on screen.
-  const order = useMemo(() => targetOrder(targets), [targets]);
-  const cycling = useRef({ order, target });
-  cycling.current = { order, target };
-  useEffect(() => {
-    if (!leadChat) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      const step = targetShortcut(event);
-      if (!step) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const { order, target } = cycling.current;
-      chooseTarget(agent.ref, cycleTarget(order, target, step === 'next' ? 1 : -1));
-      area.current?.focus();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [leadChat, agent.ref]);
-
   // A project chat idle long enough for its prompt cache to be about to
   // expire asks before the next message re-sends it all. A message written
   // while it asks is held here until you choose; a turn running, or the card
@@ -491,7 +463,8 @@ export function Composer({
 
   // Sending while the tool works is the point of the placeholder below: the
   // message joins the running turn and the model decides what it's worth.
-  const canSend = !disabled && !signedOut && (text.trim() !== '' || images.length > 0) && !held;
+  const drafted = text.trim() !== '' || images.length > 0;
+  const canSend = !disabled && !signedOut && drafted && !held;
   // Enter or Send while signed out can't send: the banner pulses instead, so
   // the click isn't silent. The draft stays.
   const [nudged, setNudged] = useState(false);
@@ -506,10 +479,9 @@ export function Composer({
       return;
     }
     if (!canSend) return;
-    if (sendTo) {
-      const body = at ? at.text : text.trim();
-      if (body === '' && images.length === 0) return;
-      send({ text: body, images }, { to: sendTo });
+    if (at) {
+      if (at.text === '' && images.length === 0) return;
+      send({ text: at.text, images }, { to: at.to });
       return;
     }
     if (cacheCard) {
@@ -602,12 +574,6 @@ export function Composer({
         return;
       }
     }
-    // Esc in an empty composer points it back at the lead.
-    if (event.key === 'Escape' && text === '' && target) {
-      event.preventDefault();
-      chooseTarget(agent.ref, undefined);
-      return;
-    }
     // Up in an empty composer brings your last message back, to send again
     // or fix, as a shell's history does.
     if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && text === '' && lastMine) {
@@ -628,8 +594,6 @@ export function Composer({
       ? t('chat.composer.wakeToChat', { state: asleep.state, name: agent.name })
     : held
       ? t('chat.composer.held')
-      : sendTo
-      ? t('chat.composer.placeholderTo', { name: sendTo })
       : requests.length > 0
       ? t('chat.composer.answerRequest')
       : busy
@@ -893,21 +857,10 @@ export function Composer({
             className="block max-h-60 min-h-6 w-full resize-none bg-transparent text-sm leading-relaxed text-primary outline-none placeholder:text-subtle disabled:cursor-not-allowed"
           />
         </div>
-        {/* A container, so the options' labels fold to their icons by the
-            composer's own width (a narrow window, or a wide side panel) rather
-            than truncating to "H…" (SessionOptions). */}
+        {/* A container, so what the row says folds by the composer's own width
+            (a narrow window, or a wide side panel): what to attach and what
+            runs the chat at the left, sending at the right. */}
         <div className="@container/composer flex items-center gap-1 px-2 pb-2">
-          {leadChat && (
-            <TargetChip
-              targets={targets}
-              target={sendTo}
-              once={!!at}
-              onChoose={(name) => {
-                chooseTarget(agent.ref, name);
-                area.current?.focus();
-              }}
-            />
-          )}
           {sharedBy && !sendTo && (
             <RunOnChip
               owner={sharedBy.owner}
@@ -945,72 +898,87 @@ export function Composer({
               </button>
             </span>
           </Tip>
-          {dictation.mode !== 'off' && (
-            <Tip
-              label={
-                dictation.mode === 'insecure'
-                  ? t('chat.composer.micInsecure')
-                  : dictation.transcribing
-                    ? t('chat.composer.micTranscribing')
-                    : dictation.listening
-                      ? t('chat.composer.micStop')
-                      : dictation.mode === 'setup'
-                        ? t('chat.composer.micSetup')
-                        : t('chat.composer.micTip')
-              }
-            >
-              {/* The span takes the tap a disabled button won't, since a phone has no hover for the tip. */}
-              <span className="shrink-0" onClick={() => dictation.mode === 'insecure' && toast(t('chat.composer.micInsecure'))}>
-                <button
-                  type="button"
-                  aria-label={dictation.transcribing ? t('chat.composer.micTranscribing') : dictation.listening ? t('chat.composer.micStop') : t('chat.composer.mic')}
-                  aria-pressed={dictation.listening}
-                  aria-busy={dictation.transcribing}
-                  disabled={disabled || dictation.mode === 'insecure' || dictation.transcribing}
-                  onClick={dictation.toggle}
-                  // The ring grows with the voice while recording for the daemon.
-                  style={dictation.listening && dictation.mode === 'daemon' ? { boxShadow: `0 0 0 ${2 + Math.round(dictation.level * 8)}px color-mix(in srgb, var(--color-brand-500) 30%, transparent)` } : undefined}
-                  className={cn(
-                    'flex size-8 items-center justify-center rounded-full text-subtle transition hover:bg-surface-raised hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
-                    dictation.mode === 'insecure' && 'pointer-events-none',
-                    dictation.listening && 'bg-brand-500 text-on-brand hover:bg-brand-600 hover:text-on-brand',
-                    dictation.listening && dictation.mode !== 'daemon' && 'animate-pulse ring-4 ring-brand-500/30',
-                    dictation.transcribing && 'disabled:opacity-100',
-                  )}
-                >
-                  {dictation.transcribing ? <LoaderCircle className="size-4 animate-spin" /> : <Mic className="size-4" />}
-                </button>
-              </span>
-            </Tip>
-          )}
           <SessionOptions agent={agent} session={session} />
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {busy && !asleep && <IntentChoice value={intent} onChange={setIntent} tool={tool} />}
+            {sendTo && (
+              <span className="flex min-w-0 max-w-28 items-center gap-1 text-caption font-medium text-brand-200" title={t('chat.target.sendTo', { name: sendTo })} data-chat-to-agent={sendTo}>
+                <ArrowRight className="size-3 shrink-0" />
+                <span className="truncate">{sendTo}</span>
+              </span>
+            )}
             <ContextMeter session={session} />
-            {busy && (
+            {dictation.mode !== 'off' && (
+              <Tip
+                label={
+                  dictation.mode === 'insecure'
+                    ? t('chat.composer.micInsecure')
+                    : dictation.transcribing
+                      ? t('chat.composer.micTranscribing')
+                      : dictation.listening
+                        ? t('chat.composer.micStop')
+                        : dictation.mode === 'setup'
+                          ? t('chat.composer.micSetup')
+                          : t('chat.composer.micTip')
+                }
+              >
+                {/* The span takes the tap a disabled button won't, since a phone has no hover for the tip. */}
+                <span className="shrink-0" onClick={() => dictation.mode === 'insecure' && toast(t('chat.composer.micInsecure'))}>
+                  <button
+                    type="button"
+                    aria-label={dictation.transcribing ? t('chat.composer.micTranscribing') : dictation.listening ? t('chat.composer.micStop') : t('chat.composer.mic')}
+                    aria-pressed={dictation.listening}
+                    aria-busy={dictation.transcribing}
+                    disabled={disabled || dictation.mode === 'insecure' || dictation.transcribing}
+                    onClick={dictation.toggle}
+                    // The ring grows with the voice while recording for the daemon.
+                    style={dictation.listening && dictation.mode === 'daemon' ? { boxShadow: `0 0 0 ${2 + Math.round(dictation.level * 8)}px color-mix(in srgb, var(--color-brand-500) 30%, transparent)` } : undefined}
+                    className={cn(
+                      'flex size-8 items-center justify-center rounded-full text-subtle transition hover:bg-surface-raised hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
+                      dictation.mode === 'insecure' && 'pointer-events-none',
+                      dictation.listening && 'bg-brand-500 text-on-brand hover:bg-brand-600 hover:text-on-brand',
+                      dictation.listening && dictation.mode !== 'daemon' && 'animate-pulse ring-4 ring-brand-500/30',
+                      dictation.transcribing && 'disabled:opacity-100',
+                    )}
+                  >
+                    {dictation.transcribing ? <LoaderCircle className="size-4 animate-spin" /> : <Mic className="size-4" />}
+                  </button>
+                </span>
+              </Tip>
+            )}
+            {busy && !drafted ? (
               <Tip label={t('common.stop')}>
                 <button
                   aria-label={t('chat.composer.stopTurn')}
                   disabled={stop.isPending}
-                  onClick={() => stop.mutate()}
-                  className="flex size-8 items-center justify-center rounded-full bg-rose-500/90 text-white shadow-[0_8px_20px_-8px_rgb(244_63_94/0.7)] transition hover:scale-105 hover:bg-rose-500 disabled:opacity-60"
+                  // It takes Send's place as a message goes: the second click
+                  // of a double click on Send isn't a stop.
+                  onClick={(event) => event.detail < 2 && stop.mutate()}
+                  className="flex size-8 items-center justify-center rounded-lg bg-rose-500/90 text-white transition-colors hover:bg-rose-500 disabled:opacity-60"
                 >
                   <span className="size-2.5 rounded-[3px] bg-white" />
                 </button>
               </Tip>
+            ) : (
+              <div className="flex items-center">
+                {busy && <SendMenu intent={sendTo || asleep ? undefined : intent} onIntent={setIntent} tool={tool} onClosed={() => area.current?.focus()} onStop={() => stop.mutate()} stopping={stop.isPending} />}
+                <Tip label={signedOut ? t('chat.composer.signInFirst', { tool }) : sendTo ? t('chat.target.sendTo', { name: sendTo }) : busy ? t(sendTips[intent], { tool }) : t('chat.composer.send')}>
+                  <button
+                    aria-label={t('chat.composer.send')}
+                    // Signed out it stays clickable (dimmed), to say why it can't.
+                    disabled={!canSend && !signedOut}
+                    aria-disabled={!canSend || undefined}
+                    onClick={(event) => {
+                      submit();
+                      // Pressed from the keyboard, it goes as the message does.
+                      if (event.detail === 0) area.current?.focus();
+                    }}
+                    className={cn('flex size-8 items-center justify-center box-action rounded-lg bg-inverted text-on-inverted transition-colors hover:bg-brand-500 hover:text-on-brand disabled:opacity-30', signedOut && 'opacity-30')}
+                  >
+                    <ArrowUp className="size-4" strokeWidth={2.2} />
+                  </button>
+                </Tip>
+              </div>
             )}
-            <Tip label={signedOut ? t('chat.composer.signInFirst', { tool }) : sendTo ? t('chat.target.sendTo', { name: sendTo }) : busy ? t('chat.composer.sendWhileWorking', { tool }) : t('chat.composer.send')}>
-              <button
-                aria-label={t('chat.composer.send')}
-                // Signed out it stays clickable (dimmed), to say why it can't.
-                disabled={!canSend && !signedOut}
-                aria-disabled={!canSend || undefined}
-                onClick={submit}
-                className={cn('flex size-8 items-center justify-center box-action rounded-lg bg-inverted text-on-inverted transition-colors hover:bg-brand-500 hover:text-on-brand disabled:opacity-30', signedOut && 'opacity-30')}
-              >
-                <ArrowUp className="size-4" strokeWidth={2.2} />
-              </button>
-            </Tip>
           </div>
         </div>
       </div>
@@ -1026,25 +994,58 @@ const intents: { value: Intent; label: MessageKey; tip: MessageKey }[] = [
   { value: 'tell', label: 'chat.composer.intent.tell', tip: 'chat.composer.intent.tellTip' },
 ];
 
-// IntentChoice is Auto / Ask / Tell for a message sent mid-turn.
-function IntentChoice({ value, onChange, tool }: { value: Intent; onChange: (value: Intent) => void; tool: string }) {
+const sendTips: Record<Intent, MessageKey> = { auto: 'chat.composer.sendWhileWorking', ask: 'chat.composer.intent.askTip', tell: 'chat.composer.intent.tellTip' };
+
+// SendMenu is the small choice on Send while a turn runs and a message is
+// written: Auto, Ask or Tell, and the way to stop the turn, whose button Send
+// has taken the place of. With no intent (a message to another agent) it only
+// stops.
+function SendMenu({ intent, onIntent, tool, onStop, stopping, onClosed }: { intent?: Intent; onIntent: (value: Intent) => void; tool: string; onStop: () => void; stopping: boolean; onClosed: () => void }) {
   const t = useT();
+  const current = intents.find((it) => it.value === intent);
+  const label = current ? `${t('chat.composer.intent.label')}: ${t(current.label)}` : t('chat.composer.stopTurn');
   return (
-    <div role="radiogroup" aria-label={t('chat.composer.intent.label')} className="flex items-center rounded-full border border-line p-0.5 text-[11.5px]" data-chat-intent={value}>
-      {intents.map((it) => (
-        <Tip key={it.value} label={t(it.tip, { tool })}>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={value === it.value}
-            onClick={() => onChange(it.value)}
-            className={cn('rounded-full px-2 py-0.5 transition-colors', value === it.value ? 'bg-brand-500/25 text-primary' : 'text-subtle hover:text-tertiary')}
-          >
-            {t(it.label)}
-          </button>
-        </Tip>
-      ))}
-    </div>
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          className="flex h-8 items-center gap-1 rounded-lg px-1.5 text-caption text-subtle transition-colors hover:text-primary data-[state=open]:text-primary"
+          data-chat-intent={intent ?? 'none'}
+        >
+          {current && t(current.label)}
+          <ChevronDown className="size-3.5" />
+        </button>
+      </MenuTrigger>
+      <MenuContent
+        align="end"
+        side="top"
+        // Back to the message, which Enter then sends.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onClosed();
+        }}
+        className="w-72 max-w-[calc(100vw-1.5rem)]"
+      >
+        {current && (
+          <>
+            {intents.map((it) => (
+              <MenuItem key={it.value} role="menuitemradio" aria-checked={it.value === intent} onSelect={() => onIntent(it.value)} hint={it.value === intent ? <Check className="size-3.5 text-brand-300" /> : undefined} data-chat-intent-option={it.value}>
+                <span className="grid">
+                  <span>{t(it.label)}</span>
+                  <span className="text-caption text-subtle">{t(it.tip, { tool })}</span>
+                </span>
+              </MenuItem>
+            ))}
+            <MenuSeparator />
+          </>
+        )}
+        <MenuItem icon={CircleStop} disabled={stopping} onSelect={onStop} data-chat-stop-item>
+          {t('chat.composer.stopTurn')}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -1292,11 +1293,11 @@ function modeIcon(option: T.ChatOption): LucideIcon {
   return modeIcons[option.choices.find((c) => c.value === option.value)?.kind ?? ''] ?? Lock;
 }
 
-// SessionOptions are the tool's settings: its model, context window, reasoning
-// effort and permission mode, and anything else it offers in a menu. The
-// context window is AgentBox's own option, not the tool's (D91): the daemon
-// only sends it when the model has more than one window to choose from, and
-// sends it whether or not a session is running.
+// SessionOptions are the tool's settings, all in the setup chip's menu: its
+// model, context window, reasoning effort and permission mode, Plan, and
+// anything else it offers. The context window is AgentBox's own option, not
+// the tool's (D91): the daemon only sends it when the model has more than one
+// window to choose from, and sends it whether or not a session is running.
 function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSession }) {
   const t = useT();
   const set = useMutation({
@@ -1324,9 +1325,8 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
   const loading = session?.state === 'starting' && !options.some((o) => o.category === 'thought_level' || o.category === 'mode');
   const loadingMark = loading && (
     <Tip label={t('chat.options.loadingTip', { tool: aiLabel(agent.ai) })} side="top">
-      <span role="status" aria-label={t('chat.options.loading')} className="flex h-7 items-center gap-1.5 px-1.5 text-caption text-subtle">
+      <span role="status" aria-label={t('chat.options.loading')} className="flex h-7 items-center px-1.5 text-subtle">
         <LoaderCircle className="size-3.5 animate-spin" />
-        {t('common.settings')}
       </span>
     </Tip>
   );
@@ -1335,8 +1335,8 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
   const contextWindow = find('context_window');
   const effort = find('thought_level');
   const mode = find('mode');
-  // Plan is a toggle beside the mode, not one of its choices (internal/chat/plan.go):
-  // the chat plans, then runs on the mode chosen beside it.
+  // Plan is a toggle, not one of the mode's choices (internal/chat/plan.go):
+  // the chat plans, then runs on the mode chosen.
   const plan = options.find((o) => o.id === ChatOptionPlan && o.type === 'boolean');
   const others = options.filter((o) => o !== model && o !== contextWindow && o !== effort && o !== mode && o !== plan);
   const pick = (option: T.ChatOption) => (value: string) => value !== option.value && set.mutate({ id: option.id, value });
@@ -1355,30 +1355,35 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
         runner={switchable ? runner : undefined}
         model={model}
         contextWindow={contextWindow}
+        effort={effort}
+        // A mode with one choice, beside Plan, sets nothing.
+        mode={mode && (!plan || mode.choices.length > 1) ? mode : undefined}
+        plan={plan}
         others={others}
         contextSize={contextSize}
         pending={pending}
         pick={pick}
       />
-      {effort && <OptionMenu option={effort} icon={<Brain />} label={effort.value === 'default' ? t('chat.options.effort') : undefined} fold="@max-[36rem]/composer:hidden" onPick={pick(effort)} />}
-      {plan && <PlanToggle option={plan} onPick={pick(plan)} />}
-      {mode && (!plan || mode.choices.length > 1) && <OptionMenu option={mode} icon={(() => { const Icon = modeIcon(mode); return <Icon />; })()} fold="@max-[42rem]/composer:hidden" onPick={pick(mode)} />}
       {loadingMark}
     </div>
   );
 }
 
-// SetupChip is the composer's one chip for what runs the chat, read as a
-// sentence: "Claude Code · Opus · 200k", the tool, its model and its context
-// window (the v2 UX audit's finding 9: a bare tool icon, and a "200k" that
-// read like a model). Its menu has a submenu for each: the AI tool and
-// account (an agent's only its account: its tool is fixed), the model, the context
-// window, and the tool's other settings, which had a ⋯ of their own.
+// SetupChip is the composer's one control for what runs the chat: the tool and
+// its model, read as "Claude Code · Opus". Everything it is set to is in its
+// menu, a submenu each: the AI tool and account, the model, the context
+// window, the effort, the tool's other settings, and the permission mode, with
+// Plan's toggle last. What the chip adds to the tool and model is only what is
+// out of the ordinary: Plan on, a permission mode other than the chat's
+// default, and a setting the tool no longer offers.
 function SetupChip({
   agent,
   runner,
   model,
   contextWindow,
+  effort,
+  mode,
+  plan,
   others,
   contextSize,
   pending,
@@ -1388,49 +1393,127 @@ function SetupChip({
   runner?: Runner;
   model?: T.ChatOption;
   contextWindow?: T.ChatOption;
+  effort?: T.ChatOption;
+  mode?: T.ChatOption;
+  plan?: T.ChatOption;
   others: T.ChatOption[];
   contextSize?: number;
   pending: boolean;
   pick: (option: T.ChatOption) => (value: string) => void;
 }) {
   const t = useT();
-  // On a phone the tools and accounts are the menu's first rows rather than a
-  // submenu: a submenu opens beside the menu, and at a phone's width that is
-  // off the screen's edge.
   const phone = use(PhoneMode);
+  // A submenu opens beside its menu, which on a phone, or in a window as
+  // narrow, is off the screen's edge: there each opens in the menu's place,
+  // with a way back. page is the one open.
+  const [narrow, setNarrow] = useState(false);
+  const [page, setPage] = useState<string>();
+  const menu = useRef<HTMLDivElement>(null);
+  const turned = useRef(false);
+  useEffect(() => {
+    // The row picked is gone with its page: the arrows go on from the menu.
+    if (turned.current) menu.current?.focus();
+    turned.current = false;
+  }, [page]);
+  const turn = (to?: string) => {
+    turned.current = true;
+    setPage(to);
+  };
   const tool = runner?.tool ?? agent.ai;
   const toolName = aiLabel(tool);
   const current = model?.choices.find((c) => c.value === model.value);
   const missing = model && !pending ? unavailableValue(model.choices, model.value) : undefined;
   const modelName = model ? (missing ?? (current && choiceName(current)) ?? model.value) : undefined;
-  const windowChoice = contextWindow?.choices.find((c) => c.value === contextWindow.value);
-  const size = contextWindow ? (windowChoice ? choiceName(windowChoice) : contextWindow.value) : current ? modelHint(current, true, contextSize) : undefined;
-  const parts = [toolName, modelName, size].filter(Boolean).join(' · ');
-  const label = t('chat.setup.label', { setup: parts });
-  const nothing = !runner && !model && !contextWindow && others.length === 0;
+  const size = contextWindow ? valueName(contextWindow) : current ? modelHint(current, true, contextSize) : undefined;
+  const planning = plan?.value === 'true';
+  const marks = [
+    ...(planning ? [{ id: 'plan', Icon: PencilRuler, text: t('chat.options.plan'), tone: 'text-brand-200' }] : []),
+    ...(mode && mode.value !== mode.default ? [{ id: 'mode', Icon: modeIcon(mode), text: valueName(mode), tone: unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-primary' }] : []),
+    ...(effort && unavailableValue(effort.choices, effort.value) ? [{ id: 'effort', Icon: CircleAlert, text: valueName(effort), tone: 'text-amber-300' }] : []),
+  ];
+  const parts = [toolName, modelName, size, effort && `${effort.name}: ${valueName(effort)}`, mode && valueName(mode), planning && t('chat.options.plan')].filter(Boolean).join(' · ');
+  const label = t('chat.setup.labelAll', { setup: parts });
+  const nothing = !runner && !model && !contextWindow && !effort && !mode && !plan && others.length === 0;
   const chip = (
     <span className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-ui [&_svg]:size-4 [&_svg]:shrink-0', missing ? 'text-amber-300' : 'text-muted')}>
       {missing ? <CircleAlert className="text-amber-400" /> : <ToolMark ai={tool} />}
       {runner?.next && <NextTool next={runner.next} />}
       <span className="min-w-0 truncate" data-chat-setup-text>
-        {/* Short of room, the tool's mark stands for its name and the model
-            shows; shorter, the name and no model; on a phone, the mark alone. */}
-        <span className={cn(modelName && 'sm:@max-[46rem]/composer:hidden sm:@max-[30rem]/composer:inline', '@max-[28rem]/composer:!hidden')}>{toolName}</span>
-        {modelName && (
-          <>
-            <span className="max-sm:hidden @max-[46rem]/composer:hidden"> · </span>
-            <span className="max-sm:hidden @max-[30rem]/composer:hidden">{modelName}</span>
-          </>
-        )}
-        {size && <span className="max-sm:hidden @max-[40rem]/composer:hidden text-subtle"> · {size}</span>}
+        {/* Short of room, the tool's mark stands for its name. */}
+        <span className={cn(modelName && '@max-[34rem]/composer:hidden')}>
+          {toolName}
+          {modelName && ' · '}
+        </span>
+        {modelName}
       </span>
+      {marks.map(({ id, Icon, text, tone }) => (
+        <span key={id} className={cn('flex min-w-4 items-center gap-1', tone)} data-chat-mark={id}>
+          <Icon className="!size-3.5" />
+          <span className="truncate @max-[26rem]/composer:hidden">{text}</span>
+        </span>
+      ))}
       {!nothing && <ChevronDown className="!size-3.5 text-faint" />}
     </span>
   );
   // An agent's chat with nothing to set reads its tool, and opens nothing.
   if (nothing) return chip;
+
+  const items: { id: string; icon: ComponentType<{ className?: string }>; label: string; value?: string; className: string; content: ReactNode }[] = [];
+  if (runner) items.push({ id: 'tool', icon: toolIcon(tool), label: t('chat.setup.tool'), value: runner.account ? `${toolName} · ${runner.account}` : toolName, className: 'max-h-[28rem] w-80 overflow-y-auto', content: <RunnerItems runner={runner} /> });
+  if (model)
+    items.push({
+      id: 'model',
+      icon: Cpu,
+      label: model.name,
+      value: modelName,
+      className: 'max-h-96 w-72 overflow-y-auto',
+      content: (
+        <OptionChoices
+          option={model}
+          onPick={pick(model)}
+          contextSize={contextSize}
+          // With a context window of its own beside it, a "1M" on the model
+          // would contradict a chat compacting at 200k.
+          showSizes={!contextWindow}
+          treatMissingAsUnavailable={!pending}
+          // Only Claude Code has the launch-time channel a named model goes
+          // through (see PrepareChatModel). Codex and OpenCode keep their own
+          // menus: OpenCode's session/new advertises every model its providers
+          // can run, and set_config_option takes any of them.
+          allowNaming={agent.ai === 'claude'}
+        />
+      ),
+    });
+  const choices = (option: T.ChatOption, id: string, icon: LucideIcon) =>
+    items.push({ id, icon, label: option.name, value: valueName(option), className: 'max-h-96 w-72 overflow-y-auto', content: <OptionChoices option={option} onPick={pick(option)} /> });
+  if (contextWindow) choices(contextWindow, 'context', Gauge);
+  if (effort) choices(effort, effort.id, Brain);
+  for (const option of others) {
+    if (option.type !== 'boolean') {
+      choices(option, option.id, SlidersHorizontal);
+      continue;
+    }
+    const on = { value: 'true', name: t('common.on') };
+    const off = { value: 'false', name: t('common.off') };
+    items.push({
+      id: option.id,
+      icon: SlidersHorizontal,
+      label: option.name,
+      value: option.value === 'true' ? on.name : off.name,
+      className: 'w-60',
+      content: <OptionChoices option={{ ...option, choices: [on, off] }} onPick={pick(option)} />,
+    });
+  }
+  if (mode) choices(mode, mode.id, modeIcon(mode));
+  const open = items.find((it) => it.id === page);
   return (
-    <Menu>
+    <Menu
+      onOpenChange={(opening) => {
+        if (!opening) return;
+        setNarrow(phone || window.innerWidth < 640);
+        setPage(undefined);
+      }}
+    >
       <MenuTrigger asChild>
         <button
           type="button"
@@ -1443,60 +1526,68 @@ function SetupChip({
           {chip}
         </button>
       </MenuTrigger>
-      <MenuContent align="start" side="top" className={phone ? 'max-h-[75dvh] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto' : 'w-64'}>
-        {runner && phone && (
-          <div data-chat-setup-sub="tool">
-            <RunnerItems runner={runner} />
+      <MenuContent ref={menu} align="start" side="top" className={narrow ? 'max-h-[75dvh] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto' : 'w-72'}>
+        {open ? (
+          <div data-chat-setup-sub={open.id}>
+            <MenuItem
+              icon={ChevronLeft}
+              onSelect={(event) => {
+                event.preventDefault();
+                turn();
+              }}
+              data-chat-setup-back
+            >
+              {t('common.back')}
+            </MenuItem>
+            {open.content}
           </div>
-        )}
-        {runner && !phone && (
-          <MenuSub icon={toolIcon(tool)} label={t('chat.setup.tool')} value={runner.account ? `${toolName} · ${runner.account}` : toolName} className="max-h-[28rem] w-80 overflow-y-auto" data-chat-setup-sub="tool">
-            <RunnerItems runner={runner} />
-          </MenuSub>
-        )}
-        {!runner && <MenuLabel>{toolName}</MenuLabel>}
-        {model && (
-          <MenuSub icon={Cpu} label={model.name} value={modelName} className="max-h-96 w-72 overflow-y-auto" data-chat-setup-sub="model">
-            <OptionChoices
-              option={model}
-              onPick={pick(model)}
-              contextSize={contextSize}
-              // With a context window of its own beside it, a "1M" on the model
-              // would contradict a chat compacting at 200k.
-              showSizes={!contextWindow}
-              treatMissingAsUnavailable={!pending}
-              // Only Claude Code has the launch-time channel a named model goes
-              // through (see PrepareChatModel). Codex and OpenCode keep their own
-              // menus: OpenCode's session/new advertises every model its providers
-              // can run, and set_config_option takes any of them.
-              allowNaming={agent.ai === 'claude'}
-            />
-          </MenuSub>
-        )}
-        {contextWindow && (
-          <MenuSub icon={Gauge} label={contextWindow.name} value={size} className="max-h-96 w-72 overflow-y-auto" data-chat-setup-sub="context">
-            <OptionChoices option={contextWindow} onPick={pick(contextWindow)} />
-          </MenuSub>
-        )}
-        {others.map((option) => (
-          <MenuSub key={option.id} icon={SlidersHorizontal} label={option.name} value={option.type === 'boolean' ? t(option.value === 'true' ? 'common.on' : 'common.off') : choiceName(option.choices.find((c) => c.value === option.value) ?? { value: option.value, name: option.value })} className="w-60" data-chat-setup-sub={option.id}>
-            <MenuLabel>{option.name}</MenuLabel>
-            {(option.type === 'boolean'
-              ? [
-                  { value: 'true', name: t('common.on') },
-                  { value: 'false', name: t('common.off') },
-                ]
-              : option.choices
-            ).map((choice) => (
-              <MenuItem key={choice.value} onSelect={() => pick(option)(choice.value)} hint={choice.value === option.value ? <Check className="size-3.5 text-brand-300" /> : undefined}>
-                {choice.name}
+        ) : (
+          <>
+            {!runner && <MenuLabel>{toolName}</MenuLabel>}
+            {items.map((it) =>
+              narrow ? (
+                <MenuItem
+                  key={it.id}
+                  icon={it.icon}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    turn(it.id);
+                  }}
+                  hint={
+                    <span className="flex items-center gap-2">
+                      <span className="max-w-[10rem] truncate">{it.value}</span>
+                      <ChevronRight className="size-3.5 shrink-0" />
+                    </span>
+                  }
+                  data-chat-setup-row={it.id}
+                >
+                  {it.label}
+                </MenuItem>
+              ) : (
+                <MenuSub key={it.id} icon={it.icon} label={it.label} value={it.value} className={it.className} data-chat-setup-sub={it.id}>
+                  {it.content}
+                </MenuSub>
+              ),
+            )}
+            {plan && (
+              <MenuItem icon={PencilRuler} role="menuitemcheckbox" aria-checked={planning} onSelect={() => pick(plan)(planning ? 'false' : 'true')} hint={planning ? <Check className="size-3.5 text-brand-300" /> : undefined} data-chat-option={plan.id}>
+                <span className="grid">
+                  <span>{t('chat.options.plan')}</span>
+                  <span className="text-caption text-subtle">{t('chat.options.planHint')}</span>
+                </span>
               </MenuItem>
-            ))}
-          </MenuSub>
-        ))}
+            )}
+          </>
+        )}
       </MenuContent>
     </Menu>
   );
+}
+
+// valueName is what a setting is set to, as its menu calls it.
+function valueName(option: T.ChatOption): string {
+  const current = option.choices.find((c) => c.value === option.value);
+  return current ? choiceName(current) : option.value;
 }
 
 const toolIcon = (ai: string) => toolMarks[ai] ?? toolMarks.claude;
@@ -1519,75 +1610,6 @@ function ContextBadge({ hint }: { hint: string }) {
 function modelHint(choice: T.ChatOptionChoice, isCurrent: boolean, contextSize?: number): string | undefined {
   if (isCurrent && contextSize) return contextBadge(contextSize);
   return contextHint(choice);
-}
-
-// PlanToggle turns plan mode on and off. The permission mode beside it stays
-// what it is: with bypass permissions, planning asks nothing plan mode allows,
-// and the approved plan runs on bypass.
-function PlanToggle({ option, onPick }: { option: T.ChatOption; onPick: (value: string) => void }) {
-  const t = useT();
-  const on = option.value === 'true';
-  return (
-    <Tip label={on ? t('chat.options.planOnTip') : t('chat.options.planTip')} side="top">
-      <button
-        type="button"
-        aria-pressed={on}
-        aria-label={t('chat.options.plan')}
-        data-chat-option={option.id}
-        onClick={() => onPick(on ? 'false' : 'true')}
-        className={cn(
-          'flex h-7 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors [&_svg]:size-4 [&_svg]:shrink-0',
-          on ? 'bg-brand-500/15 text-brand-200 hover:bg-brand-500/25' : 'text-muted hover:bg-surface hover:text-primary',
-        )}
-      >
-        <PencilRuler />
-        <span className="max-sm:hidden @max-[36rem]/composer:hidden">{t('chat.options.plan')}</span>
-      </button>
-    </Tip>
-  );
-}
-
-// OptionMenu picks one of a setting's choices, the effort or the mode: the
-// rest are in SetupChip. On a phone, only its icon shows.
-// It never shrinks: below the width in `fold` (a container query on the
-// composer), its label hides and its icon, name and title stay.
-function OptionMenu({
-  option,
-  icon,
-  label,
-  fold,
-  onPick,
-}: {
-  option: T.ChatOption;
-  icon: ReactNode;
-  label?: string;
-  fold: string;
-  onPick: (value: string) => void;
-}) {
-  const current = option.choices.find((c) => c.value === option.value);
-  const missing = unavailableValue(option.choices, option.value);
-  return (
-    <Menu>
-      <MenuTrigger asChild>
-        <button
-          aria-label={option.name}
-          data-chat-option={option.id}
-          title={option.description || option.name}
-          className={cn(
-            'flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised data-[state=open]:text-primary [&_svg]:size-4 [&_svg]:shrink-0',
-            missing ? 'text-amber-300' : 'text-muted',
-          )}
-        >
-          {missing ? <CircleAlert className="text-amber-400" /> : icon}
-          <span className={cn('max-w-[10rem] truncate max-sm:hidden', fold)}>{label ?? (current && choiceName(current)) ?? option.value}</span>
-          <ChevronDown className="!size-3.5 text-faint" />
-        </button>
-      </MenuTrigger>
-      <MenuContent align="start" side="top" className="max-h-96 w-72 overflow-y-auto">
-        <OptionChoices option={option} onPick={onPick} />
-      </MenuContent>
-    </Menu>
-  );
 }
 
 // OptionChoices are a setting's choices as a menu's items, under its name,

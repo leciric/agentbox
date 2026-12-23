@@ -3466,6 +3466,7 @@ export const enUS = {
   'chat.options.loading': 'Loading settings',
   'chat.options.plan': 'Plan',
   'chat.options.planTip': 'Plan first: read and propose, change nothing until you approve. Keeps the permission mode beside it',
+  'chat.options.planHint': 'Propose first, and change nothing until you approve',
   'chat.options.planOnTip': 'Planning. Turn off to run on the permission mode beside it',
   'chat.options.effort': 'Effort',
   'chat.options.more': 'More settings',
@@ -6227,7 +6228,6 @@ export const enUS = {
   'chat.target.label': 'Send to: {target}',
   'chat.target.own': 'This session’s agents',
   'chat.target.others': 'Other agents',
-  'chat.target.tip': 'Who this message goes to. {next} next, {previous} previous, {lead} in an empty composer goes back to the lead, and "@agent-31 " at the start sends one message to that agent.',
   'chat.target.toldTip': 'Sent to {name}’s chat. The lead reads it at its next turn. Click to write to {name} again.',
   'chat.target.sendTo': 'Send to {name}',
   'chat.composer.placeholderTo': 'Message {name}…',
@@ -6236,6 +6236,7 @@ export const enUS = {
   'chat.composer.placeholderEmpty': 'Describe what you want done',
   'chat.composer.placeholderLead': 'Tell the lead what to build: it plans the work and starts agents',
   'chat.setup.label': '{setup}: change the AI tool, model or context window',
+  'chat.setup.labelAll': '{setup}: change the AI tool, model, effort or permissions',
   'chat.setup.tool': 'AI tool',
   'chat.composer.mentionHint': '@ a project sends its name and folder with your message, so the lead can ask it or work with it; @ an agent, its name; @ a file, its path.',
   // first run, Setup checklist, add project, phone, v2 (UX audit)

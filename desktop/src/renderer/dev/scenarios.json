@@ -2284,7 +2284,7 @@
   },
   {
     "id": "window-wide-v2-setup-chip-dark",
-    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus · 200k\"): AI tool, model and context window as submenus — dark",
+    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window, effort and permissions as submenus — dark",
     "query": "app=project&theme=dark",
     "width": 1920,
     "height": 1080,
@@ -3000,20 +3000,6 @@
     "query": "app=project&theme=light&sessions=1",
     "width": 1440,
     "height": 900
-  },
-  {
-    "id": "composer-target-v2-dark",
-    "description": "A project's chat whose session made three agents: the To: chip at its left, on the lead — dark",
-    "query": "app=project&theme=dark",
-    "width": 1440,
-    "height": 900
-  },
-  {
-    "id": "composer-target-narrow-light",
-    "description": "The same at 480×800 — light",
-    "query": "app=project&theme=light",
-    "width": 480,
-    "height": 800
   },
   {
     "id": "sessions-cache-card-dark",
@@ -4005,5 +3991,146 @@
     "width": 1280,
     "height": 800,
     "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "composer-wide-idle-dark",
+    "description": "At 1440×900, the project chat's composer, idle — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-wide-typing-dark",
+    "description": "At 1440×900, the project chat's composer, a message typed — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-wide-busy-dark",
+    "description": "At 1440×900, the project chat's composer, a turn running: Stop — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-wide-busy-typing-dark",
+    "description": "At 1440×900, the project chat's composer, a message typed while a turn runs: Auto on Send — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-narrow-idle-dark",
+    "description": "At 480×800, the project chat's composer, idle — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-narrow-typing-dark",
+    "description": "At 480×800, the project chat's composer, a message typed — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-narrow-busy-dark",
+    "description": "At 480×800, the project chat's composer, a turn running: Stop — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-narrow-busy-typing-dark",
+    "description": "At 480×800, the project chat's composer, a message typed while a turn runs: Auto on Send — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 480,
+    "height": 800,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-wide-states-light",
+    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: both shown on its one control — light",
+    "query": "app=project&composer=plan,ask&theme=light",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-narrow-states-dark",
+    "description": "At 480×800, the same two states as icons — dark",
+    "query": "app=project&composer=plan,ask&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-wide-menu-dark",
+    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort, permissions and Plan — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": "[data-chat-setup]"
+  },
+  {
+    "id": "composer-narrow-menu-page-dark",
+    "description": "At 480×800, the setup menu's permissions, in the menu's place — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800,
+    "click": [
+      "[data-chat-setup]",
+      "[data-chat-setup-row=\"mode\"]"
+    ]
+  },
+  {
+    "id": "composer-agent-plan-dark",
+    "description": "At 1440×900, agent-99's composer, planning — dark",
+    "query": "app=agent-99&composer=plan&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-phone-idle-dark",
+    "description": "The phone's chat at 360px, its composer idle — dark",
+    "query": "phone=lead&composer=idle&theme=dark",
+    "width": 360,
+    "height": 740
+  },
+  {
+    "id": "composer-phone-busy-dark",
+    "description": "The phone's chat at 360px, a message typed while a turn runs, Plan on — dark",
+    "query": "phone=lead&composer=busy,plan&theme=dark",
+    "width": 360,
+    "height": 740,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-phone-menu-dark",
+    "description": "The phone's composer at 360px, the effort in the setup menu's place — dark",
+    "query": "phone=lead&composer=idle&theme=dark",
+    "width": 360,
+    "height": 740,
+    "click": [
+      "[data-chat-setup]",
+      "[data-chat-setup-row=\"effort\"]"
+    ]
   }
 ]

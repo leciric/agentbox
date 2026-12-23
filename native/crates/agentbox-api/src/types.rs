@@ -7117,6 +7117,8 @@ pub struct ChatOption {
     pub value: String,
     #[serde(deserialize_with = "nullable")]
     pub choices: Vec<ChatOptionChoice>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub default: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -3467,6 +3467,7 @@ export const ptBR: Messages = {
   'chat.options.loading': 'Carregando configurações',
   'chat.options.plan': 'Planejar',
   'chat.options.planTip': 'Planejar antes: ler e propor, sem mudar nada até você aprovar. Mantém o modo de permissão ao lado',
+  'chat.options.planHint': 'Propõe primeiro e não muda nada até você aprovar',
   'chat.options.planOnTip': 'Planejando. Desligue para executar no modo de permissão ao lado',
   'chat.options.effort': 'Esforço',
   'chat.options.more': 'Mais configurações',
@@ -6226,7 +6227,6 @@ export const ptBR: Messages = {
   'chat.target.label': 'Enviar para: {target}',
   'chat.target.own': 'Agentes desta sessão',
   'chat.target.others': 'Outros agentes',
-  'chat.target.tip': 'Para quem vai esta mensagem. {next} próximo, {previous} anterior, {lead} com o campo vazio volta ao líder, e "@agent-31 " no início envia uma mensagem a esse agente.',
   'chat.target.toldTip': 'Enviada ao chat de {name}. O líder a lê no próximo turno. Clique para escrever a {name} de novo.',
   'chat.target.sendTo': 'Enviar para {name}',
   'chat.composer.placeholderTo': 'Mensagem para {name}…',
@@ -6235,6 +6235,7 @@ export const ptBR: Messages = {
   'chat.composer.placeholderEmpty': 'Descreva o que você quer feito',
   'chat.composer.placeholderLead': 'Diga ao lead o que construir: ele planeja o trabalho e inicia agentes',
   'chat.setup.label': '{setup}: trocar ferramenta de IA, modelo ou janela de contexto',
+  'chat.setup.labelAll': '{setup}: mudar a ferramenta de IA, o modelo, o esforço ou as permissões',
   'chat.setup.tool': 'Ferramenta de IA',
   'chat.composer.mentionHint': '@ em um projeto envia o nome e a pasta dele com sua mensagem, para o lead perguntar ou trabalhar com ele; @ em um agente, o nome dele; @ em um arquivo, o caminho dele.',
   // first run, Setup checklist, add project, phone, v2 (UX audit)

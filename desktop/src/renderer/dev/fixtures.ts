@@ -1395,17 +1395,32 @@ export function untrackedChat(): T.ChatThread {
 }
 
 // leadOptions are what Claude Code's adapter offers a lead's chat, for the
-// composer's setup chip ("Claude Code · Opus · 200k") and its effort and mode
-// menus.
+// composer's setup chip ("Claude Code · Opus") and the menus inside it.
 export function leadOptions(): T.ChatOption[] {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', value: 'opus', choices: [{ value: 'opus', name: 'Opus' }, { value: 'sonnet', name: 'Sonnet' }, { value: 'haiku', name: 'Haiku' }] },
     { id: 'context_window', name: 'Context window', category: 'context_window', type: 'select', value: '200k', choices: [{ value: '200k', name: '200k' }, { value: '1m', name: '1M' }] },
     { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', value: 'high', choices: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
-    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', value: 'bypassPermissions', choices: [{ value: 'default', name: 'Ask before edits', kind: 'standard' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'bypassPermissions', name: 'Bypass Permissions', kind: 'full_access' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', value: 'bypassPermissions', default: 'bypassPermissions', choices: [{ value: 'default', name: 'Ask before edits', kind: 'standard' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'bypassPermissions', name: 'Bypass Permissions', kind: 'full_access' }] },
     // AgentBox's own toggle beside the mode (internal/chat/plan.go).
     { id: 'plan', name: 'Plan', category: 'plan', type: 'boolean', value: 'true', choices: [] },
   ];
+}
+
+// composerChat is a thread whose composer is in the states ?composer= lists:
+// busy (a turn running, its context part used), plan, ask (a permission mode
+// other than the chat's default), told (a message sent to agent-98 ends it).
+// Without plan or ask, everything is as it is
+// by default.
+export function composerChat(thread: T.ChatThread, states: string[]): T.ChatThread {
+  const options = leadOptions().map((o) => (o.id === 'plan' ? { ...o, value: String(states.includes('plan')) } : o.id === 'mode' && states.includes('ask') ? { ...o, value: 'default' } : o));
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const told: T.ChatItem = { id: 'told-1', turn: '', kind: 'notice', to: 'agent-98', text: 'Use the new reminders table', createdAt: at, updatedAt: at };
+  return {
+    ...thread,
+    items: states.includes('told') ? [...thread.items, told] : thread.items,
+    session: { ...thread.session, options, contextUsed: 84_000, contextSize: 200_000, state: states.includes('busy') ? 'working' : 'ready', turnStartedAt: states.includes('busy') ? new Date(Date.now() - 90_000).toISOString() : undefined },
+  };
 }
 
 function leadPermissionCard(at: string, outcome = ''): T.ChatItem {
@@ -3514,6 +3529,8 @@ export function installDevBridge(): void {
     staleDaemon: async () => devState.staleDaemon ?? null,
     onStaleDaemon: () => () => {},
     restartStaleDaemon: async () => {},
+    // The mouse's side buttons and trackpad swipes, which only main sees.
+    nav: { onGo: () => () => undefined },
     info: async () => ({ socket: '/run/user/1000/agentbox.sock', version: devState.appVersion ?? 'preview', electron: '38.1.0', packaged: false, platform: 'darwin' }),
     stream: { open: async () => 0, write: () => {}, close: () => {}, onOpened: () => () => {}, onData: () => () => {}, onExited: () => () => {} },
     cli: { status: async () => devState.cli ?? {}, install: async () => ({}) },

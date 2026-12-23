@@ -4280,6 +4280,7 @@ export interface ChatOption {
   type: string;
   value: string;
   choices: ChatOptionChoice[];
+  default?: string;
 }
 
 export interface ChatOptionChoice {
