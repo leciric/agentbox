@@ -38,6 +38,7 @@ import { Markdown } from './Markdown';
 import { MessageMenu } from './MessageMenu';
 import { TurnMarker } from './TurnMarker';
 import { AsideMessage } from './WaitingMessage';
+import { Shine } from '../Shine';
 import { ChatRefContext } from './chatRef';
 import { SubagentCard, WorkGroup } from './Work';
 import { BackgroundRow } from './BackgroundTasks';
@@ -209,7 +210,7 @@ const TimelineRow = memo(
             <span className="flex size-6 items-center justify-center text-subtle">
               <Brain className="size-4" strokeWidth={1.8} />
             </span>
-            <span className="chat-shine">{starting ?? t('chat.work.thinking')}</span>
+            <Shine>{starting ?? t('chat.work.thinking')}</Shine>
           </div>
         );
       case 'note':
@@ -390,7 +391,7 @@ function CompactionCard({ item }: { item: T.ChatItem }) {
       <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-line bg-surface-faint px-3.5 py-2.5 text-ui" role="status" data-chat-item="compaction" data-chat-compaction="running">
         <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-subtle" />
         <div className="min-w-0 leading-relaxed">
-          <p className="chat-shine">{t('chat.compaction.running')}</p>
+          <Shine className="block">{t('chat.compaction.running')}</Shine>
           {waiting > 0 && (
             <p className="break-words text-subtle">
               {t('chat.compaction.waiting', { count: waiting })}
