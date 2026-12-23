@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -38,11 +39,12 @@ func (s *Server) autoApproveScope(ctx context.Context) (chat.AutoApproveScope, e
 	return scope, err
 }
 
-// setAutoApprove stores what req changes of it. The scope goes in before the
-// switch, so a request turning it on with a project left out never covers it.
+// setAutoApprove stores what req changes of it, all together or not at all: a
+// request turning it on with a project left out never covers that project.
 func (s *Server) setAutoApprove(ctx context.Context, req api.UpdateSettingsRequest) error {
+	values := map[string]string{}
 	if req.AutoApproveExcluded != nil {
-		names := slices.Clone(*req.AutoApproveExcluded)
+		names := append([]string{}, *req.AutoApproveExcluded...)
 		slices.Sort(names)
 		names = slices.Compact(names)
 		projects, err := s.store.Projects(ctx)
@@ -54,27 +56,27 @@ func (s *Server) setAutoApprove(ctx context.Context, req api.UpdateSettingsReque
 				return fmt.Errorf("autoApproveExcluded: there is no project %q", name)
 			}
 		}
-		if names == nil {
-			names = []string{}
-		}
-		if err := s.store.SetAutoApproveExcluded(ctx, names); err != nil {
+		raw, err := json.Marshal(names)
+		if err != nil {
 			return err
 		}
+		values[state.SettingAutoApproveExcluded] = string(raw)
 	}
-	for _, f := range []struct {
-		key string
-		on  *bool
-	}{
-		{state.SettingAutoApproveAgents, req.AutoApproveAgents},
-		{state.SettingAutoApproveLeads, req.AutoApproveLeads},
-		{state.SettingAutoApproveBypass, req.AutoApproveBypass},
+	for key, on := range map[string]*bool{
+		state.SettingAutoApproveAgents: req.AutoApproveAgents,
+		state.SettingAutoApproveLeads:  req.AutoApproveLeads,
+		state.SettingAutoApproveBypass: req.AutoApproveBypass,
 	} {
-		if f.on == nil {
+		if on == nil {
 			continue
 		}
-		if err := s.store.SetFlag(ctx, f.key, *f.on); err != nil {
-			return err
+		values[key] = "0"
+		if *on {
+			values[key] = "1"
 		}
 	}
-	return nil
+	if len(values) == 0 {
+		return nil
+	}
+	return s.store.SetSettings(ctx, values)
 }

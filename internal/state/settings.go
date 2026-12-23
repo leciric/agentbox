@@ -902,15 +902,6 @@ func (s *Store) AutoApproveExcluded(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// SetAutoApproveExcluded replaces them.
-func (s *Store) SetAutoApproveExcluded(ctx context.Context, names []string) error {
-	raw, err := json.Marshal(names)
-	if err != nil {
-		return err
-	}
-	return s.SetSetting(ctx, SettingAutoApproveExcluded, string(raw))
-}
-
 // Setting returns a setting's value, or "" when it was never set.
 func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	var value string

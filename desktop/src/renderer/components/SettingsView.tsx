@@ -1401,7 +1401,7 @@ function InstalledSettings({
               description: t("settings.autoApprove.description"),
               label: t("settings.entry.auto-approve-bypass.label"),
               keywords: t("settings.entry.auto-approve-bypass.keywords"),
-              modified: changed((s) => s.autoApproveBypass),
+              modified: changed((s) => s.autoApproveBypass || !s.autoApproveAgents || s.autoApproveLeads || s.autoApproveExcluded.length > 0),
               render: () => <AutoApproveSetting />,
             },
           ],
