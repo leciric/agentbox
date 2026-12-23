@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -151,6 +153,23 @@ func (js *jobs) list(ctx context.Context, limit int) ([]api.Job, error) {
 		}
 	}
 	return out, nil
+}
+
+// running returns the jobs of kind running on target now, newest first, from
+// memory: a job runs only in the daemon that started it. list reads the last
+// jobs from the store, each with its whole log.
+func (js *jobs) running(kind, target string) []api.Job {
+	js.mu.Lock()
+	all := slices.Collect(maps.Values(js.byID))
+	js.mu.Unlock()
+	var out []api.Job
+	for _, j := range all {
+		if info := j.snapshot(); info.Kind == kind && info.Target == target && info.Status == api.JobRunning {
+			out = append(out, info)
+		}
+	}
+	slices.SortFunc(out, func(a, b api.Job) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return out
 }
 
 // lookup returns a job's info and log, from memory or from the store.

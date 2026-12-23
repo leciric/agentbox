@@ -97,13 +97,7 @@ func (s *Server) fleet(w http.ResponseWriter, r *http.Request) error {
 
 	// An agent still being made has no row worth showing yet; its job does, so
 	// you can watch it appear.
-	if jobs, err := s.jobs.list(ctx, 30); err == nil {
-		for _, j := range jobs {
-			if j.Kind == "create" && j.Status == api.JobRunning && j.Target == project {
-				out.Creating = append(out.Creating, j)
-			}
-		}
-	}
+	out.Creating = s.jobs.running("create", project)
 	out.Remote, out.Away = s.remoteAgents(ctx, project)
 	if elsewhere, err := s.syncedElsewhere(ctx, project); err == nil {
 		for _, e := range elsewhere {
