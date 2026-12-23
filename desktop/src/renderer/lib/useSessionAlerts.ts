@@ -6,7 +6,7 @@
 // finished turn has a kind of its own, session. The dock or launcher icon
 // counts what waits on you across every session. A question passed on to you
 // notifies on its own (EventNotification), so it makes no session notice.
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -29,6 +29,30 @@ export function alertText(a: SessionAlert, projectName: string): { title: string
 // badgeCount is what waits on you in every session the app has read.
 export function badgeCount(lists: readonly (readonly T.LeadSession[] | undefined)[]): number {
   return lists.reduce((n, list) => n + (list ?? []).reduce((m, s) => m + needsYouCount(s), 0), 0);
+}
+
+// followBadge gives set the badge's count now and whenever it moves: it follows
+// every project's sessions list as the cache holds it. The cache tells of every
+// query of the app, each time one is fetched or watched, so what isn't a
+// sessions list is passed over before any counting.
+export function followBadge(queryClient: QueryClient, set: (n: number) => void): () => void {
+  const isList = (key: readonly unknown[]) => key[0] === 'leadSessions' && key.length === 2;
+  let last = -1;
+  const update = () => {
+    const lists = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ['leadSessions'], predicate: (q) => isList(q.queryKey) })
+      .map((q) => q.state.data as T.LeadSession[] | undefined);
+    const n = badgeCount(lists);
+    if (n !== last) {
+      last = n;
+      set(n);
+    }
+  };
+  update();
+  return queryClient.getQueryCache().subscribe((event) => {
+    if ((event.type === 'updated' || event.type === 'removed') && isList(event.query.queryKey)) update();
+  });
 }
 
 export function useSessionAlerts(open: (project: string, session: string) => void): void {
@@ -69,22 +93,5 @@ export function useSessionAlerts(open: (project: string, session: string) => voi
     [queryClient],
   );
 
-  // The badge follows every project's sessions list as the cache holds it.
-  useEffect(() => {
-    let last = -1;
-    const update = () => {
-      const lists = queryClient
-        .getQueryCache()
-        .findAll({ queryKey: ['leadSessions'] })
-        .filter((q) => q.queryKey.length === 2)
-        .map((q) => q.state.data as T.LeadSession[] | undefined);
-      const n = badgeCount(lists);
-      if (n !== last) {
-        last = n;
-        window.agentbox.badge?.(n);
-      }
-    };
-    update();
-    return queryClient.getQueryCache().subscribe(update);
-  }, [queryClient]);
+  useEffect(() => followBadge(queryClient, (n) => window.agentbox.badge?.(n)), [queryClient]);
 }
