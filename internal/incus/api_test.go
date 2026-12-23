@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ type fakeAPI struct {
 	etagFails  int    // how many instance updates are refused with "ETag doesn't match"
 	lastOp     api.Operation
 	changes    []string
+	states     []string // the instances whose state was asked for
 	lost       []string // containers whose storage Incus has lost track of
 	importDeps []string // what /internal/recover/import answers it couldn't take back, importing nothing
 }
@@ -154,7 +156,11 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		var all []api.InstanceFull
 		for _, name := range []string{"agent-01", "agent-02"} {
 			if inst, ok := f.instances[name]; ok {
-				all = append(all, *inst)
+				one := *inst
+				if r.URL.Query().Get("recursion") != "2" {
+					one.State = nil
+				}
+				all = append(all, one)
 			}
 		}
 		reply(w, all)
@@ -180,6 +186,13 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 				inst.Config, inst.Devices = put.Config, put.Devices
 			}
 			f.replyOp(w, r)
+		case len(parts) == 3 && parts[2] == "state" && r.Method == http.MethodGet:
+			f.states = append(f.states, inst.Name)
+			if inst.State == nil {
+				replyError(w, http.StatusInternalServerError, "no state")
+				return
+			}
+			reply(w, inst.State)
 		case len(parts) == 3 && parts[2] == "snapshots" && r.Method == http.MethodGet:
 			if r.URL.Query().Get("recursion") == "1" {
 				reply(w, inst.Snapshots)
@@ -583,5 +596,35 @@ func TestUpdateInstanceRetriesETagMismatch(t *testing.T) {
 	err := c.SetConfig(ctx, "agent-01", "limits.cpu=1")
 	if err == nil || !strings.Contains(err.Error(), "ETag doesn't match") {
 		t.Errorf("a write that is always refused should fail with the ETag error, got %v", err)
+	}
+}
+
+// A listing asks for the state of what isn't stopped, and only of that:
+// Incus runs a command for each instance whose state it gathers. One whose
+// state can't be told doesn't take the others with it.
+func TestInstancesAsksTheStateOfWhatRuns(t *testing.T) {
+	f := startFakeAPI(t)
+	invalidateListings()
+	state := &api.InstanceState{Processes: 7}
+	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-01", Status: "Running"}, State: state})
+	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-02", Status: "Stopped"}, State: &api.InstanceState{}})
+	list := func() []Instance {
+		t.Helper()
+		all, err := Client{}.Instances(Fresh(t.Context()))
+		if err != nil || len(all) != 2 {
+			t.Fatalf("Instances = %+v, %v", all, err)
+		}
+		return all
+	}
+	if all := list(); all[0].State == nil || all[0].State.Processes != 7 || all[1].State != nil {
+		t.Errorf("states = %+v and %+v, want the running one's alone", all[0].State, all[1].State)
+	}
+	if !slices.Equal(f.states, []string{"agent-01"}) {
+		t.Errorf("asked for the state of %v, want agent-01 alone", f.states)
+	}
+	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-01", Status: "Error"}})
+	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-02", Status: "Frozen"}, State: state})
+	if all := list(); all[0].Status != "Error" || all[0].State != nil || all[1].State == nil {
+		t.Errorf("a broken one and a frozen one = %+v", all)
 	}
 }

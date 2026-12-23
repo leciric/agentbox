@@ -28,6 +28,7 @@ import (
 
 	incusclient "github.com/lxc/incus/v7/client"
 	"github.com/lxc/incus/v7/shared/api"
+	"golang.org/x/sync/errgroup"
 
 	"agentbox/internal/trace"
 )
@@ -150,9 +151,10 @@ func (c Client) Ping(ctx context.Context) error {
 }
 
 type Instance struct {
-	Name   string         `json:"name"`
-	Status string         `json:"status"` // Running, Stopped, Frozen, ...
-	State  *InstanceState `json:"state"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // Running, Stopped, Frozen, ...
+	// State is nil for a stopped instance listed by Instances: it has none.
+	State *InstanceState `json:"state"`
 	// Config is what was set on the instance itself; ExpandedConfig adds what
 	// its profiles contribute, and so is what Incus actually applies. Both
 	// come back from `incus list --format json` at no extra cost.
@@ -203,8 +205,8 @@ func (i Instance) IPv4() string {
 	return ""
 }
 
-// Instances lists every instance with its state, in Incus' own order, as
-// `incus list --format json` does.
+// Instances lists every instance, with the state of those not stopped, in
+// Incus' own order, as `incus list --format json` does.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 	if c.Absent != "" {
 		// No Incus has no machines: what lists every runtime's (Placed)
@@ -233,12 +235,41 @@ func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 		}
 		return instances, nil
 	}
+	// Asked for all of it at once (recursion=2), Incus gathers the state of
+	// stopped instances too, which is empty, and runs `btrfs qgroup show` for
+	// each: with 3 of 48 running, 270 ms of CPU a listing, and 47 this way.
 	var instances []Instance
-	if err := c.get(ctx, args, "/instances?recursion=2", &instances); err != nil {
+	err := c.do(ctx, args, func(s incusclient.InstanceServer) error {
+		if err := getFrom(s, "/instances?recursion=1", &instances); err != nil {
+			return err
+		}
+		var g errgroup.Group
+		g.SetLimit(listStates)
+		for i := range instances {
+			inst := &instances[i]
+			if inst.Status == "Stopped" {
+				continue
+			}
+			g.Go(func() error {
+				var st InstanceState
+				// One that can't say its state (deleted since, or broken) is
+				// listed without it, rather than hiding all the others.
+				if err := getFrom(s, "/instances/"+url.PathEscape(inst.Name)+"/state", &st); err == nil {
+					inst.State = &st
+				}
+				return ctx.Err()
+			})
+		}
+		return g.Wait()
+	})
+	if err != nil {
 		return nil, err
 	}
 	return instances, nil
 }
+
+// listStates is how many instances' states a listing asks Incus for at once.
+const listStates = 8
 
 // Statuses is every instance's status (Running, Stopped, Frozen...), by
 // name: Instances without each one's state, which Incus has to gather from
