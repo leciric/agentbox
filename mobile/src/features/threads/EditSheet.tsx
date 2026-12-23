@@ -34,6 +34,8 @@ export function EditSheet({ editing, item, message, onClose }: { editing: Editin
   const queryClient = useQueryClient();
   const { ref, id, here } = editing;
   const [text, setText] = useState(editing.text);
+  // The cursor starts after the text, and is the user's from then on.
+  const [cursor, setCursor] = useState<{ start: number; end: number } | undefined>({ start: editing.text.length, end: editing.text.length });
   useHold(true, true);
   useEffect(() => {
     if (!here) return;
@@ -72,7 +74,7 @@ export function EditSheet({ editing, item, message, onClose }: { editing: Editin
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }]} testID="edit-message">
           <View style={styles.grip} />
           <Text style={styles.title}>{t('chat.waiting.editLabel')}</Text>
-          <TextInput value={text} onChangeText={setText} autoFocus multiline style={styles.input} accessibilityLabel={t('chat.waiting.editLabel')} />
+          <TextInput value={text} onChangeText={setText} selection={cursor} onSelectionChange={() => setCursor(undefined)} autoFocus multiline style={styles.input} accessibilityLabel={t('chat.waiting.editLabel')} />
           {late ? (
             <Note tone="warning">{kept ? `${t('chat.waiting.tooLate')} ${t('mobile.chat.editKept')}` : t('chat.waiting.tooLate')}</Note>
           ) : save.error ? (

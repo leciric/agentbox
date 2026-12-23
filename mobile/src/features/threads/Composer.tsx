@@ -107,6 +107,7 @@ export function Composer({
   }, [chatRef]);
   // An edit that came too late for its message is put here (EditSheet.tsx).
   useEffect(() => onDraft((ref) => ref === chatRef && setTyped(draftOf(chatRef))), [chatRef]);
+  const input = useRef<TextInput>(null);
   const [cursor, setCursor] = useState(0);
   const trigger = triggerAt(text, cursor);
   // Ask / Tell / Auto for a message sent while the agent works (the side
@@ -180,7 +181,18 @@ export function Composer({
   const bar = (
     <View>
       {dictation.notice ? <Text style={styles.notice}>{dictation.notice}</Text> : null}
-      {trigger && <SkillMenu project={chatRef.split('/')[0]} trigger={trigger} commands={chat?.commands} onPick={(item) => setText(withPicked(text, trigger, item))} />}
+      {trigger && (
+        <SkillMenu
+          project={chatRef.split('/')[0]}
+          trigger={trigger}
+          commands={chat?.commands}
+          onPick={(item) => {
+            setText(withPicked(text, trigger, item));
+            // A browser takes the focus to what was tapped.
+            input.current?.focus();
+          }}
+        />
+      )}
     <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
       {running && (
         <View style={styles.intents} accessibilityRole="radiogroup" accessibilityLabel={t('chat.composer.intent.label')}>
@@ -220,6 +232,7 @@ export function Composer({
       <View style={styles.row}>
         <AttachButton busy={attaching} left={room(images)} onPick={(from) => void attach(from)} />
         <TextInput
+          ref={input}
           value={text}
           onChangeText={setText}
           onSelectionChange={(ev) => setCursor(ev.nativeEvent.selection.end)}
