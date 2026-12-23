@@ -40,7 +40,9 @@ func TestAgentHeadsRunGitOnlyForWhatMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	testutil.WriteExecutable(t, filepath.Join(dir, "git"), []byte("#!/bin/sh\necho \"$*\" >>'"+calls+"'\nexec '"+real+"' \"$@\"\n"))
+	testutil.WriteExecutable(t, filepath.Join(dir, "git"), []byte("#!/bin/sh\necho \"$*\" >>\"$AGENTBOX_TEST_CALLS\"\nexec \"$AGENTBOX_TEST_GIT\" \"$@\"\n"))
+	t.Setenv("AGENTBOX_TEST_CALLS", calls)
+	t.Setenv("AGENTBOX_TEST_GIT", real)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// read is agentHeads' answer, checked against git asked by name, and how
@@ -58,7 +60,7 @@ func TestAgentHeadsRunGitOnlyForWhatMoved(t *testing.T) {
 			if tip == base && len(own) == 0 {
 				tip = ""
 			}
-			if got[i].tip != tip || len(got[i].own) != len(own) || len(own) > 0 && !reflect.DeepEqual(got[i].own, own) {
+			if got[i].failed || got[i].tip != tip || len(got[i].own) != len(own) || len(own) > 0 && !reflect.DeepEqual(got[i].own, own) {
 				t.Errorf("%s, %s's head = %+v, git says tip %q and %q", when, a.Name, got[i], tip, own)
 			}
 		}
@@ -82,8 +84,54 @@ func TestAgentHeadsRunGitOnlyForWhatMoved(t *testing.T) {
 	if heads, _ := read("merged"); len(heads[1].own) != 0 || len(heads[2].own) != 1 {
 		t.Errorf("after main took two's commit, heads = %+v", heads)
 	}
+	// What changes history with no branch moving: git is asked by name.
+	graft := testutil.Git(t, repo, "commit-tree", "-m", "grafted", "-p", base, "agentbox/three^{tree}")
+	three := testutil.Git(t, repo, "rev-parse", "agentbox/three")
+	testutil.Git(t, repo, "commit", "--quiet", "--allow-empty", "-m", "more")
+	testutil.Git(t, repo, "branch", "-f", "agentbox/three", "HEAD")
+	read("on top of main")
+	testutil.Git(t, repo, "replace", testutil.Git(t, repo, "rev-parse", "agentbox/three"), graft)
+	read("replaced")
+	testutil.Git(t, repo, "replace", "-d", testutil.Git(t, repo, "rev-parse", "agentbox/three"))
+	testutil.Git(t, repo, "branch", "-f", "agentbox/three", three)
+	// A start commit the repository hasn't, as of an agent moved here.
+	agents[2].BaseCommit = strings.Repeat("ab", 20)
+	for range 2 {
+		if heads, _ := read("without its start"); len(heads[2].own) != 1 {
+			t.Errorf("without its start commit, three's head = %+v", heads[2])
+		}
+	}
+	if _, kept := ownCommits.Load(ownCommitsKey{repo, "agentbox/three", agents[2].BaseCommit}); kept {
+		t.Error("an answer without the start commit was kept")
+	}
 	testutil.Git(t, repo, "branch", "-D", "agentbox/three")
 	if heads, _ := read("deleted"); heads[2].tip != "" || len(heads[2].own) != 0 {
 		t.Errorf("a deleted branch's head = %+v", heads[2])
+	}
+}
+
+// A base is taken for what git takes it for.
+func TestRefsResolveAsGitDoes(t *testing.T) {
+	t.Parallel()
+	testutil.GitEnv(t)
+	repo := testutil.FixtureRepo(t, "hello-stack")
+	for i, ref := range []string{"refs/heads/both", "refs/tags/both", "refs/tags/heads/main", "refs/remotes/origin/main", "refs/remotes/origin/HEAD", "refs/stash", "refs/heads/stash"} {
+		testutil.Git(t, repo, "commit", "--quiet", "--allow-empty", "-m", strings.Repeat("x", i+1))
+		testutil.Git(t, repo, "update-ref", ref, "HEAD")
+	}
+	testutil.Git(t, repo, "commit", "--quiet", "--allow-empty", "-m", "main")
+	refs, err := gitrepo.ReadRefs(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"main", "both", "heads/main", "tags/both", "refs/heads/both", "origin/main", "origin", "stash"} {
+		if got, want := refs.Resolve(name), testutil.Git(t, repo, "-c", "core.warnAmbiguousRefs=false", "rev-parse", name); got != want {
+			t.Errorf("%s resolves to %q, git says %s", name, got, want)
+		}
+	}
+	for _, name := range []string{"HEAD", "FETCH_HEAD", "no-such-branch", testutil.Git(t, repo, "rev-parse", "HEAD")} {
+		if got := refs.Resolve(name); got != "" {
+			t.Errorf("%s resolves to %q, want git to be asked", name, got)
+		}
 	}
 }

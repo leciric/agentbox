@@ -130,8 +130,10 @@ func agentHeads(root string, agents []state.Agent) []agentHead {
 	if len(jobs) == 0 {
 		return out
 	}
-	// Unread, each branch is asked for by name.
-	refs, _ := gitrepo.ReadRefs(root)
+	refs, err := gitrepo.ReadRefs(root)
+	if err != nil || refs.Rewritten(root) {
+		refs = nil // each branch is asked for by name
+	}
 	var g errgroup.Group
 	g.SetLimit(changesConcurrency)
 	for i, j := range jobs {
@@ -188,7 +190,7 @@ func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs,
 	}
 	if a.BaseRef != "" && a.BaseRef != branch {
 		base := refs.Resolve(a.BaseRef)
-		if base == "" || a.BaseRef == "HEAD" {
+		if base == "" {
 			tip = "" // git may know it by more than these refs
 		}
 		hashes = append(append(hashes, base), refs.OnRemotes(a.BaseRef)...)
@@ -201,7 +203,9 @@ func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs,
 		return tip, last.(ownCommitsRead).own, nil
 	}
 	if own, err = gitrepo.CommitsNotOn(root, tip, agentCommitsLimit, hashes...); err != nil {
-		return "", nil, err
+		// The commit it started from may not be here, and come later: by name,
+		// git leaves it out, and the answer isn't kept.
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
 	}
 	ownCommits.Store(key, ownCommitsRead{of, own})
 	return tip, own, nil
