@@ -268,6 +268,15 @@ export const api = {
   // id is the message's own, which makes sending it again safe (outbox.ts).
   sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'id' | 'images' | 'files' | 'to' | 'intent'> = {}) =>
     call<unknown>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest, !!attached.id).then((v) => P.chatItemWhole(v)),
+  // A message still waiting for the AI tool can be edited or taken back;
+  // AgentBox answers 409 once the tool has it. An edit asked twice is the
+  // same edit; a second withdrawal is refused, the message being gone already.
+  editMessage: (ref: string, item: string, text: string) =>
+    call<unknown>('PATCH', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, { text } satisfies T.ChatMessageEdit, true).then(P.chatItemWhole),
+  withdrawMessage: (ref: string, item: string) => call<unknown>('DELETE', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, undefined, true).then(P.chatItemWhole),
+  // The project's skills: a phone may not read AgentBox's own list, nor a
+  // Claude organization's (internal/daemon/lan.go).
+  skills: (name: string) => call<unknown>('GET', `${project(name)}/skills`).then(P.skills),
   // The composer's pickers: the tool's own options (model, context window,
   // effort), and a lead's AI tool and account, from its next message.
   setChatOption: (ref: string, option: string, value: string) =>
@@ -280,6 +289,9 @@ export const api = {
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
   startAgent: (ref: string, paused: boolean) => call<void>('POST', `${agent(ref)}/${paused ? 'resume' : 'start'}`),
+  // Lets a queued agent start despite the files another is changing. It may
+  // still wait, for its project's number of agents running at once.
+  startQueued: (ref: string) => call<unknown>('POST', `${agent(ref)}/queue`, { ignoreOverlap: true } satisfies T.QueuedAgentRequest).then((v) => P.agents([v])[0] as T.Agent | undefined),
   // A phone with the "chat" scope may pause, stop, set a goal and retire one
   // named agent (lanWrites in internal/daemon/lan.go), not destroy it.
   agentAction: (ref: string, action: 'pause' | 'resume' | 'start' | 'stop') => call<T.Agent>('POST', `${agent(ref)}/${action}`),

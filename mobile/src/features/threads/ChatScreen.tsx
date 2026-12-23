@@ -26,16 +26,20 @@ import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
 import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
 import { Composer } from './Composer.tsx';
+import { EditSheet, type Editing } from './EditSheet.tsx';
+import { QueuedBar } from './QueuedBar.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
 import { rowOf, topicOf } from './sessionRules.ts';
 import { Markdown } from './Markdown.tsx';
 import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
-import { cancel, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
+import { Action, WaitingFoot } from './WaitingFoot.tsx';
+import { cancel, hold, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
 import { hideChat, showChat } from './lastChat.ts';
 import type { Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
+import { canEditHere } from './waiting.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -149,13 +153,19 @@ export function ChatScreen() {
   // it, are still this chat's.
   useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
   useEffect(() => () => hideChat(chatRef), [chatRef]);
+  // Held here rather than in its row, which goes as the list scrolls and is
+  // another once the message arrives.
+  const [editing, setEditing] = useState<Editing>();
+  const editItem = useCallback((it: T.ChatItem) => setEditing({ ref: chatRef, id: it.id, text: it.text ?? '', here: false }), [chatRef]);
+  const doneEditing = useCallback(() => setEditing(undefined), []);
+  const mayChat = can(session, 'chat');
   const renderRow = useCallback(
     ({ item: row }: { item: ShownRow }) => {
-      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} />;
+      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} onEdit={mayChat ? setEditing : undefined} />;
       if (row.kind === 'gap') return <GapRow busy={filling} error={fillError} onFill={() => fill(chatRef)} />;
-      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />;
+      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} onEdit={editItem} />;
     },
-    [chatRef, tools, t, filling, fillError, fill],
+    [chatRef, tools, t, filling, fillError, fill, editItem, mayChat],
   );
 
   const outbox = useOutbox();
@@ -290,6 +300,7 @@ export function ChatScreen() {
         />
       )}
       {!home && !missing && (!lead || shown) && <ChatPeople project={project} on={{ session: lead ? shown?.id : undefined, agent: lead ? undefined : parts[1] }} />}
+      {agent?.state === 'queued' && <QueuedBar agent={agent} />}
       {asleep && (
         <View style={styles.asleep}>
           <Text style={styles.asleepText}>{t('mobile.chat.asleep', { name: agent?.name ?? '', state: asleep })}</Text>
@@ -306,6 +317,15 @@ export function ChatScreen() {
           tool={lead ? '' : (agent?.ai ?? '')}
           project={lead ? project : undefined}
           starts={lead && !!info.data && !info.data.started}
+        />
+      )}
+      {editing && (
+        <EditSheet
+          key={editing.id}
+          editing={editing}
+          item={editing.ref === chatRef ? thread.data?.items.findLast((it) => it.id === editing.id) : undefined}
+          message={outbox.find((m) => m.id === editing.id)}
+          onClose={doneEditing}
         />
       )}
     </View>
@@ -333,22 +353,24 @@ type ShownRow = Row | { kind: 'sending'; id: string; message: Outgoing; unkept: 
 // RowView is a row drawn again only when it changed (stableRows); a
 // permission's card also when the tool it asks about did.
 const RowView = memo(
-  function RowView({ row, chatRef, tools, label }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; label: string }) {
+  function RowView({ row, chatRef, tools, label, onEdit }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; label: string; onEdit: (item: T.ChatItem) => void }) {
     return (
       <ErrorBoundary label={label} resetKey={row}>
-        <TimelineRow row={row} chatRef={chatRef} tools={tools} />
+        <TimelineRow row={row} chatRef={chatRef} tools={tools} onEdit={onEdit} />
       </ErrorBoundary>
     );
   },
-  (a, b) => a.row === b.row && a.chatRef === b.chatRef && a.label === b.label && (a.row.kind !== 'permission' || a.tools === b.tools),
+  (a, b) => a.row === b.row && a.chatRef === b.chatRef && a.label === b.label && a.onEdit === b.onEdit && (a.row.kind !== 'permission' || a.tools === b.tools),
 );
 
-function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool> }) {
+function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; onEdit: (item: T.ChatItem) => void }) {
+  const t = useT();
   switch (row.kind) {
     case 'user': {
       // Someone else's message (from another AgentBox sharing the project) sits
       // on the other side, under their avatar and name, in their colour.
       const author = row.item.author;
+      if (row.item.delivery === 'withdrawn') return <Text style={styles.withdrawn}>{t('chat.delivery.withdrawn')}</Text>;
       return (
         <View style={[styles.userRow, author && styles.authorRow]}>
           {author && <AuthorName person={author} />}
@@ -363,6 +385,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
               </Text>
             ) : null}
           </View>
+          {row.item.delivery ? <WaitingFoot item={row.item} chatRef={chatRef} onEdit={onEdit} /> : null}
         </View>
       );
     }
@@ -411,15 +434,11 @@ function GapRow({ busy, error, onFill }: { busy: boolean; error: Error | null; o
 
 // SendingRow is a message on its way (outbox.ts): sent as soon as there is a
 // connection, and taken back until then; one that failed says why.
-// unkept is one the phone couldn't keep: closing the app loses it.
-function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean }) {
+// unkept is one the phone couldn't keep: closing the app loses it. One still
+// on the phone is edited here, held meanwhile (EditSheet.tsx).
+function SendingRow({ message: m, unkept, onEdit }: { message: Outgoing; unkept: boolean; onEdit?: (e: Editing) => void }) {
   const t = useT();
   const failed = m.state === 'failed';
-  const action = (label: string, onPress: () => void) => (
-    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
-      <Text style={styles.sendingAction}>{label}</Text>
-    </Pressable>
-  );
   return (
     <View style={styles.userRow} testID="sending">
       {m.to ? <Text style={styles.toldTag}>→ {m.to}</Text> : null}
@@ -443,8 +462,9 @@ function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean
         <Text style={failed ? styles.sendingFailed : styles.sendingText}>
           {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : unkept ? 'mobile.chat.waitingUnkept' : 'mobile.chat.waitingToSend')}
         </Text>
-        {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
-        {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}
+        {failed && <Action label={t('mobile.crash.retry')} onPress={() => sendAgain(m.id)} />}
+        {onEdit && canEditHere(m) && <Action label={t('chat.waiting.edit')} onPress={() => hold(m.id) && onEdit({ ref: m.ref, id: m.id, text: m.text, here: true })} />}
+        {m.state !== 'sending' && <Action label={t(failed ? 'mobile.chat.discard' : 'common.cancel')} onPress={() => cancel(m.id)} />}
       </View>)}
     </View>
   );
@@ -623,7 +643,7 @@ const styles = StyleSheet.create({
   sendingFoot: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 12, marginTop: 4, marginRight: 4, maxWidth: '85%' },
   sendingText: { color: colors.subtle, fontSize: 12 },
   sendingFailed: { color: colors.rose, fontSize: 12, flexShrink: 1 },
-  sendingAction: { color: colors.secondary, fontSize: 12, fontWeight: '600', textDecorationLine: 'underline' },
+  withdrawn: { color: colors.subtle, fontSize: 12, fontStyle: 'italic', textAlign: 'right', marginVertical: 8, marginRight: 4 },
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },

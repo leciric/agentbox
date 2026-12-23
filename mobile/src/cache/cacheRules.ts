@@ -153,6 +153,7 @@ const lists: Record<string, (v: unknown) => unknown> = {
   review: P.reviewPage,
   pulls: P.pulls,
   todoCounts: P.todoCounts,
+  skills: P.skills,
   schedules: withID,
   notifications: notificationPage,
   projectIcon,

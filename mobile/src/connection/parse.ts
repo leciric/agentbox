@@ -45,6 +45,8 @@ export function agent(o: Obj): T.Agent | undefined {
     background: strs(o.background),
     outcome: optStr(o.outcome),
     outcomeUntil: optStr(o.outcomeUntil),
+    queuePosition: optNum(o.queuePosition),
+    waiting: optStr(o.waiting),
   };
 }
 
@@ -398,5 +400,11 @@ export function chatEvent(v: unknown): (T.ChatEvent & { same?: { options?: boole
 // agentChange is an agent's change of state, or undefined.
 export function agentChange(v: unknown): T.AgentChange | undefined {
   if (!isObj(v) || !keyed(v, 'ref')) return undefined;
-  return { ...(v as unknown as T.AgentChange), ref: str(v.ref), state: str(v.state), removed: v.removed === true };
+  return { ...(v as unknown as T.AgentChange), ref: str(v.ref), state: str(v.state), removed: v.removed === true, queuePosition: optNum(v.queuePosition), waiting: optStr(v.waiting) };
+}
+
+// skills is what a project's chats may be told to use, as the composer lists
+// them.
+export function skills(v: unknown): T.Skill[] {
+  return list(v, (o) => (keyed(o, 'name') ? { ...(o as unknown as T.Skill), name: str(o.name), description: str(o.description), active: o.active === true, userInvocable: o.userInvocable === true } : undefined));
 }
