@@ -83,7 +83,13 @@ test('what the phone kept of the folds is read whatever it is, and a tap turns o
 });
 
 test('an agent that asks is counted once, beside its question', () => {
-  assert.equal(needYou(['web/a'], [{ ref: 'web/a' }]), 1);
-  assert.equal(needYou(['web/a', 'web/b'], [{ ref: 'web/a' }, { ref: 'web/a' }]), 3);
+  assert.equal(needYou(['web/a'], [ask('web/a', 'escalated')]), 1);
+  assert.equal(needYou(['web/a', 'web/b'], [ask('web/a', 'escalated'), ask('web/a', 'escalated')]), 3);
   assert.equal(needYou([], []), 0);
+});
+
+test('a credential request counts as its agent’s row says it needs you; a question its lead still answers does not', () => {
+  assert.equal(needYou([], [ask('web/a', 'pending', 'github')]), 1);
+  assert.equal(needYou(['web/a'], [ask('web/a', 'pending', 'secret'), ask('web/b', 'pending')]), 1);
+  assert.equal(needYou([], [ask('web/a', 'answered', 'github')]), 0);
 });

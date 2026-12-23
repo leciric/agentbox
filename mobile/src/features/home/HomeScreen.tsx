@@ -94,12 +94,11 @@ export function HomeScreen() {
     const leadRef = lead?.started ? lead.ref : undefined;
     const own = (agents.data ?? []).filter((a) => a.project === p.name);
     const urgent = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').map((a) => a.ref);
-    const waiting = (questions[i]?.data ?? []).filter(isWaiting);
     const working = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'live').length;
     // The lead's last line counts too: its peeked thread may end on your message.
     const leadLine = lead?.last?.kind === 'assistant' ? Date.parse(lead.last.at) || 0 : 0;
     const lastActivity = Math.max(leadLine, lastReply(threadOf(leadRef)), ...own.map((a) => lastReply(threadOf(a.ref))));
-    return { p, i, needYou: needYou(urgent, waiting), working, lastActivity };
+    return { p, i, needYou: needYou(urgent, questions[i]?.data ?? []), working, lastActivity };
   });
   // Android's progress notifications follow what this shows, once it is
   // read: a project with nothing going on has none.
@@ -327,7 +326,7 @@ function ProjectSection({
     .sort((x, y) => safeRank(x.a) - safeRank(y.a) || x.a.name.localeCompare(y.a.name));
   const waiting = questions.filter(isWaiting).length;
   const working = own.filter((o) => o.status?.tone === 'live').length;
-  const needing = needYou(own.filter((o) => o.status?.tone === 'urgent').map((o) => o.a.ref), questions.filter(isWaiting));
+  const needing = needYou(own.filter((o) => o.status?.tone === 'urgent').map((o) => o.a.ref), questions);
   // An agent whose question or credential request waits on the user says so,
   // whatever its chat does meanwhile.
   const asks = new Set(questions.filter(asksUser).map((q) => q.ref));
