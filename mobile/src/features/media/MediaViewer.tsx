@@ -15,7 +15,7 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
 import { mediaFilePath, useMediaSource, type MediaSource } from '../../connection/api.ts';
-import { useT } from '../../lib/i18n.tsx';
+import { formatDateTime, useT } from '../../lib/i18n.tsx';
 import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
 import { aspectOf, bodyOf, pageAt } from './media.ts';
@@ -154,10 +154,10 @@ function Playing({ src, aspect }: { src: MediaSource | undefined; aspect: number
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// when is the item's time as the phone's language writes it.
+// when is the item's time as the app's language writes it.
 function when(at: string): string {
   const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return Number.isNaN(d.getTime()) ? '' : formatDateTime(d);
 }
 
 const styles = StyleSheet.create({
