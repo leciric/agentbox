@@ -1482,8 +1482,8 @@ html[data-blurred] .ab-monitor * {
   left: 0;
   width: 100%;
   max-width: none;
-  /* Without transform: none beside it, which nothing needs: the build's CSS
-     optimizer would drop this one, leaving the dialog half off the screen. */
+  /* Alone: with a transform after it, Lightning CSS drops it from the built
+     page, and the dialog opens half off the screen (web/dialogs.test.ts). */
   translate: none;
   border-radius: 1.5rem 1.5rem 0 0;
   border-width: 1px 0 0;
