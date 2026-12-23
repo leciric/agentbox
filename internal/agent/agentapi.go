@@ -35,9 +35,6 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 	if err != nil {
 		return err
 	}
-	if err := m.ensureSecretProxyDevice(ctx, a, devices); err != nil {
-		return err
-	}
 	if _, ok := devices[agentAPIDevice]; ok {
 		if err := m.replugHiddenSocket(ctx, a, false); err != nil {
 			return err
