@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/incus"
 	"agentbox/internal/pressure"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
@@ -179,6 +180,10 @@ case "$1" in
   query) echo '{}' ;;
 esac`
 	testutil.WriteExecutable(t, f.srv.cfg.Incus.Bin, []byte(script)) // the daemon forks meanwhile: not os.WriteFile
+	// The daemon listed the machines as it started, and reuses that for a second.
+	if _, err := f.srv.cfg.Incus.Instances(incus.Fresh(ctx)); err != nil {
+		t.Fatal(err)
+	}
 	if !f.srv.bootWaits() {
 		t.Fatal("with the host below its floor a boot should wait")
 	}
