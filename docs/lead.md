@@ -87,8 +87,6 @@ its own chat.
   in the lead's chat as your message tagged "→ agent-31", which starts another when you click it.
   The lead isn't woken: it reads "User told agent-31: …" at the start of its next turn, so it
   stays in sync and spends nothing.
-- A message to **another session's** agent asks first, in place of the send: "agent-12 belongs
-  to “Prod incident”. Send anyway?"
 
 The phone app takes `@agent-31 ` too, and has a **To:** chip that keeps sending to the agent you
 choose. From the command line:
