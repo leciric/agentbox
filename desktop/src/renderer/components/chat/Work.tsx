@@ -220,6 +220,9 @@ function detailOf(it: T.ChatItem, root: string): ReactNode {
   if (it.kind === 'thought') {
     return it.text ? <p className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2 text-ui leading-relaxed text-subtle">{it.text}</p> : null;
   }
+  if (it.permission?.autoApproved && it.permission.detail) {
+    return <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-caption leading-relaxed text-muted">{it.permission.detail}</pre>;
+  }
   const tool = it.tool;
   if (!tool) return null;
   if (tool.diffs?.length) {

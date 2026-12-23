@@ -863,6 +863,7 @@ func New(cfg Config) (*Server, error) {
 		LeadWaiting:       s.leadWaiting,
 		IdleStop:          s.chatSleepAfter,
 		StayUp:            s.leadDueSoon,
+		AutoApprove:       s.autoApprove,
 		GoalOf:            s.chatGoalOf,
 		GoalChanged:       s.goalFromTool,
 		Version:           Version,

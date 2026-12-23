@@ -684,10 +684,14 @@ export function workSummary(items: T.ChatItem[]): string {
   let others = 0;
   let thoughts = 0;
   let answers = 0;
+  let autoApproved = 0;
   const edited = new Set<string>();
   for (const it of items) {
     if (it.kind === 'thought') thoughts++;
-    else if (it.kind === 'permission') answers++;
+    else if (it.kind === 'permission') {
+      if (it.permission?.autoApproved) autoApproved++;
+      else answers++;
+    }
     else {
       const tool = it.tool!;
       switch (tool.kind) {
@@ -720,6 +724,7 @@ export function workSummary(items: T.ChatItem[]): string {
     searches && t('chat.work.searched', { count: searches }),
     fetches && t('chat.work.fetched', { count: fetches }),
     others && t('chat.work.used', { count: others }),
+    autoApproved && t('chat.work.autoApproved', { count: autoApproved }),
   ].filter((part): part is string => !!part);
   const parts =
     actions.length > 0
@@ -739,7 +744,7 @@ export function entryLabel(it: T.ChatItem): string {
   if (it.kind === 'permission') {
     const perm = it.permission!;
     const option = perm.options.find((o) => o.id === perm.outcome);
-    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : 'allowed';
+    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : perm.autoApproved ? 'auto' : 'allowed';
     return t('chat.work.permission', { outcome, title: perm.title });
   }
   const tool = it.tool!;

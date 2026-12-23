@@ -3398,6 +3398,13 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
+	// A project added again under this name is a new one, so it isn't left out
+	// of automatic approval (SettingAutoApproveExcluded).
+	if _, err := tx.ExecContext(ctx, `UPDATE settings
+		SET value = (SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?)
+		WHERE key = ? AND json_valid(value)`, name, SettingAutoApproveExcluded); err != nil {
+		return err
+	}
 	// The hole it left in its list is closed up, so positions stay 1..n (D79).
 	if err := renumber(ctx, tx); err != nil {
 		return err

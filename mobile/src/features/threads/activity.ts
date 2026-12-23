@@ -27,7 +27,7 @@ export function workLabel(it: T.ChatItem): string {
   if (it.kind === 'permission' && it.permission) {
     const perm = it.permission;
     const option = perm.options.find((o) => o.id === perm.outcome);
-    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : 'allowed';
+    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : perm.autoApproved ? 'auto' : 'allowed';
     return t('chat.work.permission', { outcome, title: perm.title });
   }
   if (it.kind === 'subagent') return it.subagent?.task || it.subagent?.name || t('chat.activity.subagent');

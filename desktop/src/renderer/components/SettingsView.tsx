@@ -113,6 +113,7 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
 import { AutoCleanup, RestoreSnapshots } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
+import { AutoApproveSetting } from "./AutoApproveSetting";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
 import { ComputerSwitcher, computersGroups } from "./Computers";
@@ -1388,6 +1389,20 @@ function InstalledSettings({
               keywords: t("settings.entry.cockpit-mode.keywords"),
               modified: changed((s) => s.cockpitMode),
               render: () => <CockpitModeSetting />,
+            },
+          ],
+        },
+        {
+          id: "experimental-permissions",
+          title: t("settings.group.experimental-permissions.title"),
+          entries: [
+            {
+              id: "auto-approve-bypass",
+              description: t("settings.autoApprove.description"),
+              label: t("settings.entry.auto-approve-bypass.label"),
+              keywords: t("settings.entry.auto-approve-bypass.keywords"),
+              modified: changed((s) => s.autoApproveBypass),
+              render: () => <AutoApproveSetting />,
             },
           ],
         },

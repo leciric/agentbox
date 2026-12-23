@@ -2275,6 +2275,10 @@ let defaultsSettings = {
   adversarialReview: false,
   adversarialReviewRoute: 'lead',
   adversarialReviewModel: '',
+  autoApproveBypass: false,
+  autoApproveAgents: true,
+  autoApproveLeads: false,
+  autoApproveExcluded: [],
   // WSL's GPU, or ?gpu=none for a VM with none, or ?gpu=krunkit|running|restart|failed
   // for a Mac's krunkit VM whose GPU isn't ready; ?gpu=host for a Linux host's GPU the VM
   // gets at its next start, ?gpu=hostrestart for one turned on, waiting, ?gpu=nvidia for
@@ -2361,6 +2365,10 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
   if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
   if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;
+  if (req.autoApproveBypass !== undefined) next.autoApproveBypass = req.autoApproveBypass;
+  if (req.autoApproveAgents !== undefined) next.autoApproveAgents = req.autoApproveAgents;
+  if (req.autoApproveLeads !== undefined) next.autoApproveLeads = req.autoApproveLeads;
+  if (req.autoApproveExcluded !== undefined) next.autoApproveExcluded = req.autoApproveExcluded;
   if (req.defaultClaudeModel !== undefined) next.defaultClaudeModel = req.defaultClaudeModel;
   if (req.defaultLeadModel !== undefined) next.defaultLeadModel = req.defaultLeadModel;
   if (req.defaultLeadEffort !== undefined) next.defaultLeadEffort = req.defaultLeadEffort;
@@ -3169,7 +3177,7 @@ export function installDevBridge(): void {
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/github/repos' && firstRunRepos) return { status: 200, body: JSON.stringify(firstRunRepos), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/doctor' && firstRunDoctor) return { status: 200, body: JSON.stringify(firstRunDoctor), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview || defaultsSettings.autoApproveBypass)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);
       if (page) return page;
       const sessions = sessionsRequest(method, path, body);

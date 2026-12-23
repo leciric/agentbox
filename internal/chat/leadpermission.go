@@ -21,8 +21,12 @@ import (
 // answers one: only the user's click does.
 
 // permissionChanged reports a change to it, one of this agent's permission
-// requests as just published. The conversation is locked.
+// requests as just published. One AgentBox approved by itself never waited on
+// anybody, so nobody is told. The conversation is locked.
 func (c *conversation) permissionChanged(it *api.ChatItem) {
+	if it.Permission != nil && it.Permission.AutoApproved {
+		return
+	}
 	if c.agent.IsLead() && it.Permission != nil && it.Permission.Outcome == "" && c.m.LeadWaiting != nil {
 		c.m.LeadWaiting(c.agent)
 		return

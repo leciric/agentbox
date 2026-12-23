@@ -643,6 +643,9 @@ func (p *chatPrinter) item(it api.ChatItem) {
 					outcome = o.Name
 				}
 			}
+			if it.Permission.AutoApproved {
+				outcome += " (approved automatically)"
+			}
 			p.once(it.ID, "  ? "+it.Permission.Title+": "+outcome+"\n")
 		}
 	case "notice", "error":

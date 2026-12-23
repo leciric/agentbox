@@ -172,6 +172,11 @@ type Manager struct {
 	// (idle.go). applies is false for a chat that never sleeps; after 0 is
 	// sleeping turned off for now. Off the conversation's lock.
 	IdleStop func(a state.Agent) (after time.Duration, applies bool)
+	// AutoApprove, when set, says whether a's chat has Claude Code's own
+	// permission requests answered for it while it is on bypass permissions
+	// (autoapprove.go). Asked at every such request, so a change of the
+	// setting applies to the next one. Called under the conversation's lock.
+	AutoApprove func(a state.Agent) bool
 	// GoalOf is an agent's goal as the daemon keeps it, read once when its
 	// chat first needs it. Called under the conversation's lock.
 	GoalOf func(a state.Agent) (api.AgentGoal, bool)
@@ -3417,20 +3422,20 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 	if req.ToolCall.Title != nil {
 		title = *req.ToolCall.Title
 	}
+	var tool *api.ChatTool
 	if req.ToolCall.ToolCallID != "" {
 		// A subagent asks under its own session, and the tool call it asks
 		// about is one of its own; the question itself goes in the
 		// conversation, where somebody will see it.
 		if sa := h.ad.subagents[req.SessionID]; sa != nil && req.SessionID != h.ad.sessionID {
 			sa.updateTool(c, req.ToolCall)
-			if title == "" {
-				title = sa.tools[req.ToolCall.ToolCallID].Tool.Title
-			}
+			tool = sa.tools[req.ToolCall.ToolCallID].Tool
 		} else {
 			c.updateTool(req.ToolCall)
-			if title == "" {
-				title = c.tools[req.ToolCall.ToolCallID].Tool.Title
-			}
+			tool = c.tools[req.ToolCall.ToolCallID].Tool
+		}
+		if title == "" {
+			title = tool.Title
 		}
 	}
 	if option, ok := c.autoAllow(req.Options); ok {
@@ -3447,12 +3452,23 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 		c.flush(true)
 		return
 	}
+	perm := api.ChatPermission{CallID: req.ToolCall.ToolCallID, Title: title, Options: []api.ChatPermissionOption{}}
+	for _, o := range req.Options {
+		perm.Options = append(perm.Options, api.ChatPermissionOption{ID: o.OptionID, Name: o.Name, Kind: o.Kind})
+	}
+	toolName := req.ToolCall.Meta.ClaudeCode.ToolName
+	if tool != nil && tool.Name != "" {
+		toolName = tool.Name
+	}
+	if option, ok := c.autoApprove(toolName, req.Options); ok {
+		// Claude Code's own check, on bypass permissions (autoapprove.go).
+		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}, nil)
+		c.addAutoApproved(perm, tool, option)
+		return
+	}
 	c.closeOpen()
 	it := c.add("permission", c.turn.id)
-	it.Permission = &api.ChatPermission{CallID: req.ToolCall.ToolCallID, Title: title, Options: []api.ChatPermissionOption{}}
-	for _, o := range req.Options {
-		it.Permission.Options = append(it.Permission.Options, api.ChatPermissionOption{ID: o.OptionID, Name: o.Name, Kind: o.Kind})
-	}
+	it.Permission = &perm
 	if isPlanApproval(req.Options) {
 		c.markPlanApproval(it.Permission)
 	}
