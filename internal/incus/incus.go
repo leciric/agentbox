@@ -205,8 +205,8 @@ func (i Instance) IPv4() string {
 	return ""
 }
 
-// Instances lists every instance, with the state of those not stopped, in
-// Incus' own order, as `incus list --format json` does.
+// Instances lists every instance with its state, in Incus' own order, as
+// `incus list --format json` does.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 	if c.Absent != "" {
 		// No Incus has no machines: what lists every runtime's (Placed)
