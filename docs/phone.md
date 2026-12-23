@@ -33,7 +33,8 @@ Each paired phone has its own switches in **Settings → Computers**, under its 
 
 - **Read**: projects, chats, the review, pull requests with their checks and labels, and each
   project's todo list.
-- **Chat**: send messages, start, pause and stop an agent.
+- **Chat**: send messages, start, pause and stop an agent, and manage a chat's sessions: rename, pin,
+  move, group, snooze, close and reopen them. Deleting one stays on the computer.
 - **Answer questions**: agents' questions and permission requests; mark work reviewed or ask for
   changes.
 - **Keep todos**: add, check off, reorder and delete a project's todos. Starting a todo as an agent's

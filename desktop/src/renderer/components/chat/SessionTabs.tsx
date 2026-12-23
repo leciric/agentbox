@@ -15,6 +15,36 @@ import { AlarmClock, ChevronDown, ChevronRight, FolderPlus, History, Layers, Loa
 import { Tip } from '../ui/tooltip';
 import { OnComputerBadge } from '../OnComputerBadge';
 
+export type SessionTabsProps = {
+  sessions: T.LeadSession[];
+  groups?: T.LeadSessionGroup[];
+  current?: string;
+  adding: boolean;
+  closedCount: number;
+  // snoozed are the sessions hidden until a time (lib/sessions.ts isSnoozed),
+  // listed apart at the end of the row; onWake brings one back now.
+  snoozed?: T.LeadSession[];
+  onWake?: (id: string) => void;
+  onChoose: (id: string) => void;
+  onAdd: () => void;
+  onClose: (id: string) => void;
+  onHistory: () => void;
+  onRename: (id: string, topic: string) => void;
+  onPin: (id: string, pinned: boolean) => void;
+  // onMove drops id before another session, or after the last with none,
+  // in its own lot (lib/tabGroups moveBefore).
+  onMove: (id: string, before: string | undefined) => void;
+  // onGroup moves a session into a group, or with '' out of its own.
+  onGroup?: (id: string, group: string) => void;
+  // onNewGroup makes a group of sessions, answering it once made, when the
+  // row opens its editor.
+  onNewGroup?: (ids: string[], name?: string) => Promise<T.LeadSessionGroup | undefined>;
+  onUpdateGroup?: (id: string, patch: T.LeadSessionGroupPatch) => void;
+  onUngroup?: (id: string) => void;
+  onOrderGroups?: (ids: string[]) => void;
+  onAddToGroup?: (group: string) => void;
+};
+
 // SessionTabs is the row above a project's chat: one tab per session, with
 // where it stands before its name (SessionStatusMark: what waits on you, a
 // stop, a spinner while its lead works, or a dot when it has said something
@@ -59,35 +89,7 @@ export function SessionTabs({
   onUngroup,
   onOrderGroups,
   onAddToGroup,
-}: {
-  sessions: T.LeadSession[];
-  groups?: T.LeadSessionGroup[];
-  current?: string;
-  adding: boolean;
-  closedCount: number;
-  // snoozed are the sessions hidden until a time (lib/sessions.ts isSnoozed),
-  // listed apart at the end of the row; onWake brings one back now.
-  snoozed?: T.LeadSession[];
-  onWake?: (id: string) => void;
-  onChoose: (id: string) => void;
-  onAdd: () => void;
-  onClose: (id: string) => void;
-  onHistory: () => void;
-  onRename: (id: string, topic: string) => void;
-  onPin: (id: string, pinned: boolean) => void;
-  // onMove drops id before another session, or after the last with none,
-  // in its own lot (lib/tabGroups moveBefore).
-  onMove: (id: string, before: string | undefined) => void;
-  // onGroup moves a session into a group, or with '' out of its own.
-  onGroup?: (id: string, group: string) => void;
-  // onNewGroup makes a group of sessions, answering it once made, when the
-  // row opens its editor.
-  onNewGroup?: (ids: string[]) => Promise<T.LeadSessionGroup | undefined>;
-  onUpdateGroup?: (id: string, patch: T.LeadSessionGroupPatch) => void;
-  onUngroup?: (id: string) => void;
-  onOrderGroups?: (ids: string[]) => void;
-  onAddToGroup?: (group: string) => void;
-}) {
+}: SessionTabsProps) {
   const t = useT();
   const seen = useSeenAt();
   const [renaming, setRenaming] = useState<string>();
@@ -505,14 +507,14 @@ function useTight(row: React.RefObject<HTMLElement | null>, shape: string): numb
   return tight;
 }
 
-function GroupDot({ color }: { color: string }) {
+export function GroupDot({ color }: { color: string }) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `var(--ab-session-${color})` }} />;
 }
 
 // GroupSumMark draws a group's sum (lib/tabGroups groupSum) in the marks a
 // tab uses: the amber count and the warning both, as both are yours to act
 // on; a spinner or an unread dot only when neither shows.
-function GroupSumMark({ sum }: { sum: ReturnType<typeof groupSum> }) {
+export function GroupSumMark({ sum }: { sum: ReturnType<typeof groupSum> }) {
   const t = useT();
   return (
     <>

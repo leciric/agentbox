@@ -10,6 +10,7 @@
 //                           pauses, stops, retires it and sets its goal
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
+//                           (&tabgroups=1: eleven sessions, three tab groups)
 //   ?phone=agents           the project's Agents tab, its agents by state
 //   ?phone=changes          agent-12's Changes tab: its files, each one's diff a tap away
 //   ?phone=pr               agent-12's PR tab: #482, to merge, and its files

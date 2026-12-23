@@ -15,7 +15,7 @@ import { cn, errorMessage } from '../lib/utils';
 import { ChatTab } from './chat/ChatTab';
 import { SessionHeader } from './chat/SessionHeader';
 import { SessionHistory, useClosedSessions } from './chat/SessionHistory';
-import { SessionTabs } from './chat/SessionTabs';
+import { SessionTabs, type SessionTabsProps } from './chat/SessionTabs';
 import { Button } from './ui/button';
 import { EmptyState } from './ui/card';
 import { ReviewCount } from './v2/ReviewV2';
@@ -132,11 +132,11 @@ function useKeptOnScreen(project: string, all: readonly T.LeadSession[], chosen:
 // A new session asks for nothing: it opens untitled, on the tool, model, mode
 // and effort of the session shown, with its composer focused, and its first
 // turn names it (internal/daemon/sessionname.go).
-export function ProjectChatPanel({ project }: { project: T.Project }) {
+export function ProjectChatPanel({ project, phone }: { project: T.Project; phone?: PhoneSessions }) {
   const t = useT();
   const openAt = useChatOpenAt(project.name);
   return (
-    <SessionChatPanel project={project.name} card>
+    <SessionChatPanel project={project.name} card phone={phone}>
       {(info, current) => (
         // Above the composer: how many of its agents wait for review.
         <ChatTab
@@ -155,13 +155,26 @@ export function ProjectChatPanel({ project }: { project: T.Project }) {
   );
 }
 
+// PhoneSessions is a chat's sessions on a paired phone (web/PhoneSessions.tsx):
+// the row it draws in the tabs' place, on the same changes, and whether the
+// phone may make them (its "chat" scope).
+export type PhoneSessions = { manage: boolean; row: (props: PhoneSessionRowProps) => ReactNode };
+export type PhoneSessionRowProps = SessionTabsProps & {
+  project: string;
+  onSnooze: (id: string, until: Date) => void;
+  onReopen: (id: string) => void;
+  // onRead opens the history on one of its sessions.
+  onRead: (id: string) => void;
+};
+
 // SessionChatPanel is a chat in sessions, a project's or the Home chat's
 // (project T.HomeProject): the tabs above it, their keys, the empty state of a
 // chat with none open, and its history of closed sessions (SessionHistory),
 // in the chat's place while it is open. children draws the session shown,
 // once its chat has answered. card draws the box the chat is in (a project's
-// has no other). It takes no session colour: that is on the tabs.
-export function SessionChatPanel({ project, card, children }: { project: string; card?: boolean; children: (info: T.ProjectChat, current: T.LeadSession) => ReactNode }) {
+// has no other). It takes no session colour: that is on the tabs. phone is the
+// paired phone's, whose row and limits are its own.
+export function SessionChatPanel({ project, card, phone, children }: { project: string; card?: boolean; phone?: PhoneSessions; children: (info: T.ProjectChat, current: T.LeadSession) => ReactNode }) {
   const t = useT();
   const queryClient = useQueryClient();
   // A project just added can be asked about before the daemon has it: wait
@@ -322,8 +335,8 @@ export function SessionChatPanel({ project, card, children }: { project: string;
     queryClient.setQueryData<T.LeadSession[]>(['leadSessions', project], (had) => had && withGroup(had, id, group, groups));
     api.groupLeadSession(project, id, group).then(refresh, failed);
   };
-  const newGroup = (ids: string[]) =>
-    api.newLeadSessionGroup(project, { sessions: ids }).then(
+  const newGroup = (ids: string[], name?: string) =>
+    api.newLeadSessionGroup(project, { name, sessions: ids }).then(
       (g) => {
         queryClient.setQueryData<T.LeadSessionGroup[]>(groupsKey, (had) => [...(had ?? []), g]);
         queryClient.setQueryData<T.LeadSession[]>(['leadSessions', project], (had) => had?.map((s) => (ids.includes(s.id) ? { ...s, group: g.id } : s)));
@@ -447,6 +460,7 @@ export function SessionChatPanel({ project, card, children }: { project: string;
         key={historyAt}
         project={project}
         reading={historyAt}
+        phone={phone}
         onBack={() => {
           setHistory(false);
           setHistoryAt(undefined);
@@ -461,32 +475,35 @@ export function SessionChatPanel({ project, card, children }: { project: string;
   }
 
   const closedCount = closed.data?.length ?? 0;
-  const tabs = (
-    <SessionTabs
-      sessions={list}
-      groups={groups}
-      current={current?.id}
-      adding={add.isPending}
-      closedCount={closedCount}
-      snoozed={sleeping}
-      onWake={(id) => snooze.mutate({ id })}
-      onChoose={(id) => {
-        const s = list.find((x) => x.id === id);
-        if (s) showSession(project, s);
-      }}
-      onAdd={() => add.mutate(current?.id)}
-      onClose={(id) => close.mutate(id)}
-      onHistory={() => openHistory()}
-      onRename={(id, topic) => rename.mutate({ id, topic })}
-      onPin={(id, pinned) => pin.mutate({ id, pinned })}
-      onMove={(id, before) => reorder(moveBefore(list, id, before, groups))}
-      onGroup={regroup}
-      onNewGroup={newGroup}
-      onUpdateGroup={updateGroup}
-      onUngroup={ungroup}
-      onOrderGroups={orderGroups}
-      onAddToGroup={(group) => addToGroup.mutate(group)}
-    />
+  const tabProps: SessionTabsProps = {
+    sessions: list,
+    groups,
+    current: current?.id,
+    adding: add.isPending,
+    closedCount,
+    snoozed: sleeping,
+    onWake: (id) => snooze.mutate({ id }),
+    onChoose: (id) => {
+      const s = list.find((x) => x.id === id);
+      if (s) showSession(project, s);
+    },
+    onAdd: () => add.mutate(current?.id),
+    onClose: (id) => close.mutate(id),
+    onHistory: () => openHistory(),
+    onRename: (id, topic) => rename.mutate({ id, topic }),
+    onPin: (id, pinned) => pin.mutate({ id, pinned }),
+    onMove: (id, before) => reorder(moveBefore(list, id, before, groups)),
+    onGroup: regroup,
+    onNewGroup: newGroup,
+    onUpdateGroup: updateGroup,
+    onUngroup: ungroup,
+    onOrderGroups: orderGroups,
+    onAddToGroup: (group) => addToGroup.mutate(group),
+  };
+  const tabs = phone ? (
+    phone.row({ ...tabProps, project, onSnooze: (id, until) => snooze.mutate({ id, until }), onReopen: (id) => reopen.mutate(id), onRead: openHistory })
+  ) : (
+    <SessionTabs {...tabProps} />
   );
 
   if (!current) {
@@ -499,10 +516,12 @@ export function SessionChatPanel({ project, card, children }: { project: string;
           title={t('sessions.none')}
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <Button variant="primary" onClick={() => add.mutate(undefined)} disabled={add.isPending} data-session-new title={keysHint(sessionKeys.new)}>
-                <Plus className="size-4" />
-                {t('sessions.new')}
-              </Button>
+              {(!phone || phone.manage) && (
+                <Button variant="primary" onClick={() => add.mutate(undefined)} disabled={add.isPending} data-session-new title={keysHint(sessionKeys.new)}>
+                  <Plus className="size-4" />
+                  {t('sessions.new')}
+                </Button>
+              )}
               {closedCount > 0 && (
                 <Button variant="secondary" onClick={() => openHistory()} data-session-history-open>
                   <History className="size-4" />
@@ -543,7 +562,7 @@ export function SessionChatPanel({ project, card, children }: { project: string;
         {box(
           ready ? (
             <>
-              <SessionHeader project={project} session={current} onSnooze={(until) => snooze.mutate({ id: current.id, until })} />
+              <SessionHeader project={project} session={current} onSnooze={phone ? undefined : (until) => snooze.mutate({ id: current.id, until })} />
               {children(info, current)}
             </>
           ) : (
