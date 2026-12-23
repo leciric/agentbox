@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -912,6 +913,19 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
+	if f := lanFieldsOf(r.Method, path); f != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		var sent map[string]json.RawMessage
+		if err != nil || json.Unmarshal(body, &sent) != nil {
+			writeLANError(w, http.StatusBadRequest, f.what+" from a phone is a JSON object of at most 64 KB")
+			return
+		}
+		if why := f.refusal(sent); why != "" {
+			writeLANError(w, http.StatusForbidden, why)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	if m := lanGoalRoute.FindStringSubmatch(path); m != nil && r.Method == http.MethodPut {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		var spec api.GoalSpec
@@ -1044,6 +1058,54 @@ func lanGoalRefusal(spec api.GoalSpec, have *api.AgentGoal) string {
 	return ""
 }
 
+// lanFields is all a phone may say in the body of a request that creates an
+// agent or changes a schedule: what its sheets ask for. Everything else those
+// requests take (accounts, connectors, where it runs, its permissions, what
+// it starts from) is chosen on the computer, and one added later is refused
+// until it is listed here.
+type lanFields struct {
+	what   string
+	re     *regexp.Regexp // matched against "METHOD /path"
+	fields []string
+}
+
+var lanBodies = []lanFields{
+	{"a new agent", regexp.MustCompile(`^POST /v1/agents$`), []string{"project", "task", "title", "model"}},
+	{"starting a todo", regexp.MustCompile(`^POST /v1/projects/[^/]+/todos/[^/]+/start$`), []string{"task", "model"}},
+	// Not precheck: it is a shell command the daemon runs in the project's
+	// checkout, a terminal's power, as a goal's command check is
+	// (lanGoalRefusal). An edit that leaves it out keeps the one it has.
+	{"a schedule", regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules|PATCH /v1/projects/[^/]+/schedules/[^/]+)$`), []string{
+		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "paused",
+	}},
+}
+
+// lanFieldsOf is what a request's body may say, or nil when it isn't held to
+// a list.
+func lanFieldsOf(method, path string) *lanFields {
+	for i := range lanBodies {
+		if lanBodies[i].re.MatchString(method + " " + path) {
+			return &lanBodies[i]
+		}
+	}
+	return nil
+}
+
+// refusal says why a phone may not send a body with these fields, or "" when
+// it may. Names are matched exactly: the API would read "ClaudeAccount" as
+// claudeAccount.
+func (f lanFields) refusal(sent map[string]json.RawMessage) string {
+	for _, name := range slices.Sorted(maps.Keys(sent)) {
+		if name == "precheck" {
+			return "a phone can't give a schedule a command to run: set its precheck in the app on your computer"
+		}
+		if !slices.Contains(f.fields, name) {
+			return fmt.Sprintf("a phone can't set %q on %s: that works in the app on your computer", name, f.what)
+		}
+	}
+	return ""
+}
+
 // lanPhoneKey is in the context of a request a phone made: what it is
 // given leaves out what only the computer can use, such as paths on disk.
 type lanPhoneKey struct{}
@@ -1145,8 +1207,10 @@ var lanNever = []struct {
 	{"pairing and the phone, share, remote, Connect and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share|connect)(/|$)`)},
 	// Retiring one agent (POST /v1/projects/{project}/retire) isn't here: a
 	// phone may stop one named agent that way (lanRetireRefusal), which keeps
-	// its worktree and branch. Destroying one is here.
-	{"creating or removing projects and agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|POST /v1/agents|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
+	// its worktree and branch. Destroying one is here. Nor is creating one
+	// (POST /v1/agents): "agents" lets a phone, from the few fields its sheet
+	// has (lanBodies).
+	{"creating or removing projects, or forking, recreating or destroying agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
 	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
 	{"job logs", regexp.MustCompile(`^\S+ /v1/jobs/[^/]+/log(/|$)`)},
 }
@@ -1231,8 +1295,8 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^/v1/limits$`),
 	regexp.MustCompile(`^/v1/usage/(memory|cpu)$`),
 	// The phone's notification list and a project's schedules with their
-	// recent runs, read only: marking seen, and changing or running a
-	// schedule, stay the app's.
+	// recent runs: marking seen stays the app's, and changing or running a
+	// schedule is "agents" (lanWrites).
 	regexp.MustCompile(`^/v1/notifications$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/schedules(/runs)?$`),
 	// Whether dictation and read aloud are ready, and with what: the phone's
@@ -1307,9 +1371,14 @@ var lanWrites = []struct {
 	{state.PhoneScopeMerge, regexp.MustCompile(`^DELETE /v1/projects/[^/]+/pulls/[0-9]+/merge-when-green$`), "", false},
 	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/labels$`), "", false},
 	// A project's todo list: adding, changing (its text, checking it off),
-	// ordering and deleting todos. Starting one creates an agent, which
-	// stays the computer's (lanRefused).
+	// ordering and deleting todos. Starting one creates an agent, which is
+	// "agents", below.
 	{state.PhoneScopeTodos, regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PUT /v1/projects/[^/]+/todos/order|(PATCH|DELETE) /v1/projects/[^/]+/todos/[^/]+)$`), "", false},
+	// Creating an agent, from a task or a todo, and making, changing, running
+	// and deleting schedules, whose runs create agents: each only with the
+	// fields the phone's sheets have (lanBodies).
+	{state.PhoneScopeAgents, regexp.MustCompile(`^POST /v1/(agents|projects/[^/]+/todos/[^/]+/start)$`), "", false},
+	{state.PhoneScopeAgents, regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules(/[^/]+/run)?|(PATCH|DELETE) /v1/projects/[^/]+/schedules/[^/]+)$`), "", false},
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), "", false},
 	// Dictating into the composer and hearing a message read aloud: the
 	// phone records or plays, the daemon transcribes or speaks (speech.go).
@@ -1561,7 +1630,7 @@ var lanRefused = []struct {
 		"DELETE /v1/agents/{project}/{agent}/chat",
 		"POST /v1/agents/{project}/{agent}/chat/publish",
 	}},
-	{"Managing projects: their settings, base, notes, schedules, issues, pages, terminals and desktops, and groups of agents; and starting a to-do, which creates an agent (the phone keeps the list, lanWrites)", []string{
+	{"Managing projects: their settings, base, notes, issues, pages, terminals and desktops, and groups of agents", []string{
 		"POST /v1/projects/clone",
 		"GET /v1/projects/{project}",
 		"PATCH /v1/projects/{project}",
@@ -1572,16 +1641,11 @@ var lanRefused = []struct {
 		"PUT /v1/projects/{project}/icon",
 		"DELETE /v1/projects/{project}/icon",
 		"GET /v1/projects/{project}/brief",
-		"POST /v1/projects/{project}/schedules",
-		"PATCH /v1/projects/{project}/schedules/{id}",
-		"DELETE /v1/projects/{project}/schedules/{id}",
-		"POST /v1/projects/{project}/schedules/{id}/run",
 		"GET /v1/projects/{project}/hooks",
 		"POST /v1/projects/{project}/hooks",
 		"PATCH /v1/projects/{project}/hooks/{id}",
 		"DELETE /v1/projects/{project}/hooks/{id}",
 		"POST /v1/projects/{project}/hooks/{id}/test",
-		"POST /v1/projects/{project}/todos/{id}/start",
 		"GET /v1/projects/{project}/notes",
 		"PUT /v1/projects/{project}/notes",
 		"GET /v1/projects/{project}/artifacts/{id}",
@@ -1661,6 +1725,7 @@ var lanScopeVerb = map[string]string{
 	state.PhoneScopeAnswer: "answer agents' questions and permission requests, mark their work reviewed and ask them for changes",
 	state.PhoneScopeTodos:  "change the projects' todo lists",
 	state.PhoneScopeMerge:  "merge pull requests, or have them merged when green, and change their labels",
+	state.PhoneScopeAgents: "create agents or change schedules",
 }
 
 func lanRouteOf(method, path string) lanRoute {

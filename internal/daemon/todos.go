@@ -169,7 +169,8 @@ func (s *Server) reorderTodos(w http.ResponseWriter, r *http.Request) error {
 	return s.writeTodos(w, r.Context(), project)
 }
 
-// startTodo hands a todo to a new agent: its text is the agent's task, its
+// startTodo hands a todo to a new agent: its text is the agent's task
+// (unless the request words it otherwise, TodoStartRequest.Task), its
 // first line the agent's title. A todo already with an agent that is still
 // there, or whose agent is still being made, is refused; one whose agent
 // failed to start, or is gone, can be started again.
@@ -188,6 +189,12 @@ func (s *Server) startTodo(byLead bool) func(http.ResponseWriter, *http.Request)
 		if err != nil {
 			return err
 		}
+		task := t.Text
+		if strings.TrimSpace(req.Task) != "" {
+			if task, err = todoText(&req.Task); err != nil {
+				return err
+			}
+		}
 		if err := s.todoTaken(ctx, t, time.Now()); err != nil {
 			return err
 		}
@@ -200,7 +207,7 @@ func (s *Server) startTodo(byLead bool) func(http.ResponseWriter, *http.Request)
 		if !ok {
 			return fmt.Errorf("todo %s is being started already: %w", t.ID, state.ErrExists)
 		}
-		create := api.CreateAgentRequest{Project: t.Project, Title: titleFrom(t.Text), Task: t.Text, AI: req.AI, Model: req.Model, Effort: req.Effort}
+		create := api.CreateAgentRequest{Project: t.Project, Title: titleFrom(t.Text), Task: task, AI: req.AI, Model: req.Model, Effort: req.Effort}
 		job, err := s.createAgentJob(ctx, create, byLead)
 		if err != nil {
 			if rerr := s.store.ReleaseTodo(s.background(), t.Project, t.ID, claim, t.Job, t.Agent); rerr != nil {

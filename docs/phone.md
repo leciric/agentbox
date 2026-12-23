@@ -37,12 +37,15 @@ Each paired phone has its own switches in **Settings → Computers**, under its 
   move, group, snooze, close and reopen them. Deleting one stays on the computer.
 - **Answer questions**: agents' questions and permission requests; mark work reviewed or ask for
   changes.
-- **Keep todos**: add, check off, reorder and delete a project's todos. Starting a todo as an agent's
-  task stays on the computer.
+- **Keep todos**: add, check off, reorder and delete a project's todos. Starting one, which
+  creates an agent, takes the last switch below.
 - **Merge and label pull requests**: off until you turn it on. Merge a pull request, at once or when
   its checks pass, each merge confirmed on the phone too; and put labels on it or take them off.
+- **Create agents and change schedules**: off until you turn it on. Create an agent from a task or a
+  todo, choosing its model and nothing else about it; and add, edit, run, pause and delete a
+  project's schedules, except for a schedule's precheck command, which only the computer sets.
 
-A new phone gets everything but merging. A phone paired before **Keep todos** existed doesn't have
+A new phone gets everything but merging and creating agents. A phone paired before **Keep todos** existed doesn't have
 it until you turn it on.
 
 The phone connects to port 7780 (`agentbox phone on --port <port>` moves it). If a firewall runs on

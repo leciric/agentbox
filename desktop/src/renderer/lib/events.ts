@@ -224,6 +224,12 @@ export function connectEvents(queryClient: QueryClient): void {
         void queryClient.invalidateQueries({ queryKey: ['scheduleRuns', change.project] });
         break;
       }
+      case T.EventTodo: {
+        // A todo was added, changed, moved, deleted or handed to an agent.
+        const change = event.data as T.TodoChange;
+        void queryClient.invalidateQueries({ queryKey: ['todos', change.project] });
+        break;
+      }
       case T.EventQuestion: {
         // A question was asked, escalated or answered: the avatars wave while
         // one waits on you, and the credential cards show what it came to.

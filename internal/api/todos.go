@@ -53,6 +53,9 @@ type TodoOrder struct {
 // text; AI (its tool), Model and Effort are the project's defaults when left
 // out.
 type TodoStartRequest struct {
+	// Task, when set, is what the agent is told instead of the todo's text,
+	// which stays as it is.
+	Task   string  `json:"task,omitempty"`
 	AI     string  `json:"ai,omitempty"`
 	Model  *string `json:"model,omitempty"`
 	Effort *string `json:"effort,omitempty"`

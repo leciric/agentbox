@@ -7,10 +7,11 @@
 //   #/pr/<project>/<number>/files a pull request's diff, read only
 //   #/a/<project>/<agent>[/<tab>] an agent: its chat, or another of its tabs
 //   #/m/<project>                 its media
+//   #/sc/<project>                its schedules
 //   #/u[/<project>]               usage, every project's tokens or one's
 // Links from before a screen had tabs name none, and open the chat; so does a
 // tab this version doesn't know. A new tab is a word in one of the lists here.
-export const projectTabIds = ['agents'] as const;
+export const projectTabIds = ['agents', 'todos'] as const;
 export const agentTabIds = ['changes', 'evidence', 'pr'] as const;
 export type ProjectTab = (typeof projectTabIds)[number];
 export type AgentTab = (typeof agentTabIds)[number];
@@ -23,6 +24,7 @@ export type Route =
   | { kind: 'pulls'; project: string; pr?: number }
   | { kind: 'pullFiles'; project: string; pr: number }
   | { kind: 'media'; project: string }
+  | { kind: 'schedules'; project: string }
   | { kind: 'usage'; project?: string };
 
 const tabOf = <Tab extends string>(tabs: readonly Tab[], part: string | undefined): { tab?: Tab } => {
@@ -43,6 +45,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'p' && parts[1]) return { kind: 'project', project: parts[1], ...tabOf(projectTabIds, parts[2]) };
   if (parts[0] === 'a' && parts[1] && parts[2]) return { kind: 'agent', ref: `${parts[1]}/${parts[2]}`, ...tabOf(agentTabIds, parts[3]) };
   if (parts[0] === 'm' && parts[1]) return { kind: 'media', project: parts[1] };
+  if (parts[0] === 'sc' && parts[1]) return { kind: 'schedules', project: parts[1] };
   if (parts[0] === 'u') return { kind: 'usage', project: parts[1] || undefined };
   if (parts[0] === 'pr' && parts[1] && Number(parts[2]) > 0 && parts[3] === 'files') return { kind: 'pullFiles', project: parts[1], pr: Number(parts[2]) };
   if (parts[0] === 'pr' && parts[1]) return { kind: 'pulls', project: parts[1], pr: Number(parts[2]) || undefined };
@@ -66,6 +69,8 @@ export function routeHash(route: Route): string {
       return `#/pr/${encodeURIComponent(route.project)}/${route.pr}/files`;
     case 'media':
       return `#/m/${encodeURIComponent(route.project)}`;
+    case 'schedules':
+      return `#/sc/${encodeURIComponent(route.project)}`;
     case 'usage':
       return route.project ? `#/u/${encodeURIComponent(route.project)}` : '#/u';
   }
