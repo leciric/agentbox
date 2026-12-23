@@ -776,7 +776,7 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 	var best *api.PullRequest
 	branches, _ := agentBranches(a, nil) // what it could read; nil stays the safe answer
 	for _, branch := range branches {
-		h := agentHeadOf(p.Root, a, branch)
+		h := agentHeadOf(p.Root, a, branch, nil)
 		if h.tip == "" {
 			continue
 		}

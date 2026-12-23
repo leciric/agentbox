@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -770,6 +771,92 @@ func BranchCommits(root, branch string, limit int, not ...string) (tip string, o
 		return "", nil, nil
 	}
 	return tip, nil, err
+}
+
+// Refs is where every ref of a repository is, by full name
+// ("refs/heads/main").
+type Refs map[string]string
+
+// ReadRefs reads them all with one git call, a few milliseconds for thousands.
+func ReadRefs(root string) (Refs, error) {
+	out, err := run(root, "for-each-ref", "--format=%(objectname) %(refname)")
+	if err != nil {
+		return nil, err
+	}
+	refs := Refs{}
+	for line := range strings.Lines(out) {
+		if hash, name, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			refs[name] = hash
+		}
+	}
+	return refs, nil
+}
+
+// Resolve is what git takes name for, in git's order, or "" for one that refs
+// can't tell: HEAD and its like, a commit, or a branch that's gone.
+func (r Refs) Resolve(name string) string {
+	if strings.HasSuffix(name, "HEAD") {
+		return ""
+	}
+	for _, full := range []string{name, "refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
+		if hash := r[full]; hash != "" {
+			return hash
+		}
+	}
+	return ""
+}
+
+// Current reports whether refs have branch where its own file does. Git leaves
+// out the refs of a directory it can't list, or gives where they were when last
+// packed, and says nothing of it. A branch with no file is packed, or gone.
+func (r Refs) Current(root, branch string) bool {
+	b, err := os.ReadFile(filepath.Join(root, ".git", "refs", "heads", filepath.FromSlash(branch)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return err == nil && strings.TrimSpace(string(b)) == r["refs/heads/"+branch]
+}
+
+// Rewritten reports whether the repository's history isn't what its commits
+// say, and can change with no branch moving: it has replacement refs (git
+// replace) or grafts, or root is a shallow clone, whose end a fetch can move.
+func (r Refs) Rewritten(root string) bool {
+	for name := range r {
+		if strings.HasPrefix(name, "refs/replace/") {
+			return true
+		}
+	}
+	for _, name := range []string{"shallow", "info/grafts"} {
+		if _, err := os.Stat(filepath.Join(root, ".git", name)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// OnRemotes is where every remote has branch, sorted and each once.
+func (r Refs) OnRemotes(branch string) []string {
+	var out []string
+	for name, hash := range r {
+		if rest, ok := strings.CutPrefix(name, "refs/remotes/"); ok && strings.HasSuffix(rest, "/"+branch) {
+			out = append(out, hash)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// CommitsNotOn lists the commits reachable from tip but from none of not,
+// newest first and at most limit. All are commits by hash, so the answer for
+// the same ones doesn't change, unless history is Rewritten. One the
+// repository hasn't is an error.
+func CommitsNotOn(root, tip string, limit int, not ...string) ([]string, error) {
+	args := append([]string{"rev-list", fmt.Sprintf("--max-count=%d", limit), tip, "--not"}, not...)
+	out, err := run(root, args...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
 }
 
 // NumstatRevs is NumstatWorktree for rev, a commit of the repository at dir,
