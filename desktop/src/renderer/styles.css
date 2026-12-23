@@ -900,8 +900,11 @@ select:focus-visible,
 /* While the window is out of focus (main.tsx), what animates forever holds
    still: each one, however light, has the window drawn again at the display's
    refresh rate. An endless animation added elsewhere belongs on this list. */
-html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .animate-working, .skeleton, .chat-shine, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
+html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .skeleton, .chat-shine, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
 html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
+  animation-play-state: paused !important;
+}
+html[data-blurred] .animate-working {
   animation-play-state: paused !important;
 }
 
