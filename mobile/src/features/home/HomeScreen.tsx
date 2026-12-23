@@ -1,22 +1,23 @@
 // The Home chat first, the one across every project, whose sessions its
 // screen shows as chips. Then projects, each led by its chat, as UI v2 is:
 // the lead's row with its live state, then its agents in the rail's order
-// (what needs you first), the project's review, its pull requests and its
-// todos. Each row's line says what that chat is doing now
+// (what needs you first) and New agent, which the computer has to allow this
+// phone, the project's review, its pull requests and its todos. Each row's line says what that chat is doing now
 // (#303's states), from its latest turn only (peekThread). After t3code's
 // features/home/HomeScreen.tsx, a list of threads under a header. A search
 // field narrows the projects by name, and the order button beside it puts the
 // ones needing you, then the latest to answer, first (projectList.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, ListTodo, MessageCircleQuestion, Smartphone, Wifi } from '../../ui/lucide.tsx';
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, ListTodo, MessageCircleQuestion, Plus, Smartphone, Wifi } from '../../ui/lucide.tsx';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as T from '../../shared/api.ts';
 import { api, background } from '../../connection/api.ts';
 import { reconnectNow } from '../../connection/events.ts';
 import { useSession } from '../../connection/session.ts';
+import { chatPath } from '../../lib/chatPath.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { bootState } from '../../connection/boot.ts';
 import { NoticeLine, useNotice } from '../../ui/ConnectionNotice.tsx';
@@ -27,6 +28,8 @@ import { colors } from '../../ui/theme.ts';
 import { monitorScreen, moodSt } from '../../shared/monitor.ts';
 import { Avatars, usePeopleIn } from '../people/People.tsx';
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, rank, type ChatStatus } from '../threads/activity.ts';
+import { NewAgentSheet } from '../start/NewAgentSheet.tsx';
+import { useMayStart } from '../start/start.ts';
 import { settleProgress } from '../notifications/projectProgress.ts';
 import { chatKey } from '../threads/thread.ts';
 import { peekThread } from '../threads/useThread.ts';
@@ -36,7 +39,7 @@ import { rememberProjectOrder, useProjectOrder } from './projectOrder.ts';
 // The chats whose conversation can be read: a machine that is, or was, up.
 const readable = (a: T.Agent) => a.state === 'running' || a.state === 'stopped' || a.state === 'paused';
 
-export const chatPath = (ref: string) => `/chat/${ref.split('/').map(encodeURIComponent).join('/')}`;
+export { chatPath };
 
 const projectLabel = (p: T.Project) => p.displayName || p.name;
 
@@ -101,6 +104,11 @@ export function HomeScreen() {
     order,
   );
   const recovered = bootState().mode === 'recovered';
+  const mayStart = useMayStart();
+  // The project a new agent is being written for: here rather than in its
+  // section, which the list may drop as the keyboard opens.
+  const [startIn, setStartIn] = useState<string>();
+  const onNew = useCallback((name: string) => setStartIn(name), []);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
     setRefreshing(true);
@@ -162,7 +170,7 @@ export function HomeScreen() {
       <FlatList
         data={shown}
         keyExtractor={({ p }) => p.name}
-        renderItem={({ item: { p } }) => <Section project={p} agents={agents.data ?? noAgents} todos={todoCounts.data?.open[p.name]} />}
+        renderItem={({ item: { p } }) => <Section project={p} agents={agents.data ?? noAgents} todos={todoCounts.data?.open[p.name]} onNew={mayStart ? onNew : undefined} />}
         // A few projects around the screen, not all of them at once: forty
         // held up the app's first seconds, and whatever was tapped in them.
         initialNumToRender={3}
@@ -171,6 +179,8 @@ export function HomeScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.muted} />}
+        // Once, for every project's agents.
+        ListFooterComponent={!mayStart && list.length > 0 ? <Text style={styles.off}>{t('mobile.start.agentsOff')}</Text> : null}
         ListHeaderComponent={
           <View style={styles.head}>
             <View style={styles.section}>
@@ -207,6 +217,7 @@ export function HomeScreen() {
           </View>
         }
       />
+      <NewAgentSheet project={startIn} onClose={() => setStartIn(undefined)} />
     </View>
   );
 }
@@ -216,7 +227,7 @@ const noAgents: T.Agent[] = [];
 // Section is a project's section with what it shows, read as it comes near
 // the screen, and drawn again only when that changes. A project that can't be
 // shown is a line saying so; the rest show.
-const Section = memo(function Section({ project: p, agents, todos }: { project: T.Project; agents: T.Agent[]; todos: number | undefined }) {
+const Section = memo(function Section({ project: p, agents, todos, onNew }: { project: T.Project; agents: T.Agent[]; todos: number | undefined; onNew?: (project: string) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const lead = useQuery(leadQuery(p.name));
@@ -241,6 +252,7 @@ const Section = memo(function Section({ project: p, agents, todos }: { project: 
         pulls={pulls.data?.pullRequests ?? []}
         schedules={schedules.data?.length ?? 0}
         todos={todos}
+        onNew={onNew}
         threadOf={threadOf}
       />
     </ErrorBoundary>
@@ -257,6 +269,7 @@ function ProjectSection({
   pulls,
   todos,
   schedules,
+  onNew,
   threadOf,
 }: {
   project: T.Project;
@@ -269,6 +282,8 @@ function ProjectSection({
   // todos is how many are open, undefined until read.
   todos: number | undefined;
   schedules: number;
+  // onNew writes a task for a new agent, on a phone that may.
+  onNew?: (project: string) => void;
   threadOf: (ref: string | undefined) => T.ChatThread | undefined;
 }) {
   const t = useT();
@@ -316,6 +331,9 @@ function ProjectSection({
           />
         </ErrorBoundary>
       ))}
+      {onNew && (
+        <Row icon={<Tile><Plus size={20} color={colors.brand300} /></Tile>} title={t('web.phone.newAgent')} status={{ text: t('mobile.start.newAgentNote'), tone: 'muted', live: false }} plain onPress={() => onNew(p.name)} />
+      )}
       <Row
         icon={<Tile><CalendarClock size={20} color={colors.subtle} /></Tile>}
         title={t('mobile.glance.schedules')}
@@ -471,4 +489,5 @@ const styles = StyleSheet.create({
   badgeText: { color: colors.amber, fontSize: 11, fontWeight: '600' },
   error: { color: colors.rose, paddingHorizontal: 8 },
   empty: { color: colors.subtle, paddingHorizontal: 8, fontSize: 14 },
+  off: { color: colors.subtle, paddingHorizontal: 12, paddingTop: 16, fontSize: 13, lineHeight: 18 },
 });

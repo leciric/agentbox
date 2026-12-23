@@ -1,9 +1,10 @@
 // What the schedule editors do with a schedule (components/ScheduleDialog.tsx,
-// and the paired phone's web/PhoneScheduleSheet.tsx): the form a schedule or a
+// the paired phone's web/PhoneScheduleSheet.tsx, and the phone app's
+// features/schedules/ScheduleForm.tsx): the form a schedule or a
 // template starts it on, and the request its answers make. Pure, so it is
 // tested without a page.
-import type * as T from '../../shared/api.ts';
-import type { MessageKey } from '../../shared/i18n/en-US.ts';
+import type * as T from './api.ts';
+import type { MessageKey } from './i18n/en-US.ts';
 import { fromLocalInput, isScheduleEvent, localInput, parseWeekly, userTimezone, weeklyCron, type ScheduleEvent, type Template } from './schedules.ts';
 
 type Translate = (key: MessageKey) => string;

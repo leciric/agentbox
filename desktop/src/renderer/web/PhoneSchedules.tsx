@@ -12,7 +12,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
-import { runLabel, whenLabel } from '../lib/schedules';
+import { runLabel, whenLabel } from '../../shared/schedules';
 import { cn, errorMessage, timeAgo, timeUntil } from '../lib/utils';
 import type { Nav } from './nav';
 import { ScopeNote } from './PhoneFields';

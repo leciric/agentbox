@@ -202,3 +202,9 @@ test("a chat item read whole keeps its tool's output and diffs, made safe", () =
   assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
   assert.throws(() => P.chatItemWhole('<html>'));
 });
+
+test('a job told of by the event stream is kept when it can be told apart', () => {
+  assert.equal(P.job({ id: 'j1', status: 'failed', error: 'the disk is full' })?.error, 'the disk is full');
+  assert.equal(P.job({ id: 'j1', status: 'running', error: 3 })?.error, undefined);
+  for (const bad of [null, 'j1', {}, { id: 'j1' }, { status: 'running' }]) assert.equal(P.job(bad), undefined);
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api.ts';
+import type * as T from './api.ts';
 import { agentModels } from './agentModels.ts';
 
 const settings = {

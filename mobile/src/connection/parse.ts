@@ -335,6 +335,12 @@ export function mediaItem(o: Obj): T.MediaItem | undefined {
   return { ...(o as unknown as T.MediaItem), kind: str(o.kind), name: str(o.name), removed: o.removed === true };
 }
 
+// job is a job as the event stream tells of it; undefined when it names none.
+export function job(v: unknown): T.Job | undefined {
+  if (!isObj(v) || !str(v.id) || !str(v.status)) return undefined;
+  return { ...(v as unknown as T.Job), error: optStr(v.error) };
+}
+
 export function settings(v: unknown): T.Settings {
   const o = isObj(v) ? v : {};
   return { ...(o as unknown as T.Settings), language: str(o.language) };

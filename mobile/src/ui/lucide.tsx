@@ -59,6 +59,7 @@ export const Moon = hidden(L.Moon);
 export const MousePointer2 = hidden(L.MousePointer2);
 export const Pause = hidden(L.Pause);
 export const Pin = hidden(L.Pin);
+export const Pencil = hidden(L.Pencil);
 export const Play = hidden(L.Play);
 export const Plus = hidden(L.Plus);
 export const Download = hidden(L.Download);

@@ -1,13 +1,13 @@
 // Making a schedule on the phone, or editing one: the desktop dialog's form
-// (components/ScheduleDialog.tsx, lib/scheduleForm.ts) as a bottom sheet,
+// (components/ScheduleDialog.tsx, shared/scheduleForm.ts) as a bottom sheet,
 // without its precheck, a shell command only the computer sets.
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { initialForm, phoneScheduleRequest, scheduleModes, type Mode, type ScheduleForm, type Unit } from '../lib/scheduleForm';
-import { dayName, scheduleEvents, templates, type ScheduleEvent } from '../lib/schedules';
+import { initialForm, phoneScheduleRequest, scheduleModes, type Mode, type ScheduleForm, type Unit } from '../../shared/scheduleForm';
+import { dayName, scheduleEvents, templates, type ScheduleEvent } from '../../shared/schedules';
 import { cn } from '../lib/utils';
 import { AreaField, SelectField, SheetForm, TextField } from './PhoneFields';
 import { ModelField } from './PhoneNewAgent';
