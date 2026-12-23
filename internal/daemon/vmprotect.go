@@ -58,7 +58,7 @@ func (s *Server) protectVM() {
 // that mounts that disk, which may be after the daemon started, or again when
 // Incus restarts.
 func (s *Server) limitReadAhead() {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return
 	}
 	if did, err := agent.LimitReadAhead(); err != nil {
