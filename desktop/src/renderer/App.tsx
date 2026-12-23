@@ -1,9 +1,11 @@
+import { goBack, goForward, sameStructure, startHistory, visit } from "./lib/navHistory";
+import { keyDirection, mouseDirection, type NavDirection, type NavKey } from "./lib/navInput";
 import { startPresence, usePresence } from "./lib/presence";
 import { loadHere, setHere, startHere } from "./lib/here";
 import { useChosenSession } from "./lib/sessions";
 import { isLeadRef } from "./lib/pages";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { AgentView } from "./components/AgentView";
@@ -121,9 +123,54 @@ export type View =
 // initial is the view the window opens on: Home, or where this window was when
 // the app last closed, or what was opened in a new window (lib/windows.ts); in
 // the dev preview (dev/preview.tsx's ?app=), where a scenario points.
+// Two views are the same page unless more than an inner tab differs.
+const sameView = (a: View, b: View) => sameStructure(a, b, ["tab"]);
+
 export function App({ initial }: { initial?: View } = {}) {
   const t = useT();
   const [view, setView] = useState<View>(initial ?? { kind: "home" });
+  // This window's back and forward (lib/navHistory.ts): every page change goes
+  // in it, however it was made; going back or forward only moves between stacks.
+  const history = useRef(startHistory(view));
+  useEffect(() => {
+    history.current = visit(history.current, view, sameView);
+  }, [view]);
+  const go = useCallback((d: NavDirection) => {
+    const next = d === 'back' ? goBack(history.current) : goForward(history.current);
+    if (next === history.current) return;
+    history.current = next;
+    setView(next.present);
+  }, []);
+  useEffect(() => window.agentbox.nav.onGo(go), [go]);
+  useEffect(() => {
+    const platform = window.agentbox.platform;
+    const onUp = (e: MouseEvent) => {
+      const d = mouseDirection(e.button);
+      if (!d) return;
+      e.preventDefault();
+      go(d);
+    };
+    // Stop the side buttons' own default (Chromium's history) on press and click.
+    const swallow = (e: MouseEvent) => {
+      if (mouseDirection(e.button)) e.preventDefault();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const d = keyDirection(e as NavKey, platform);
+      if (!d) return;
+      e.preventDefault();
+      go(d);
+    };
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mousedown', swallow);
+    window.addEventListener('auxclick', swallow);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mousedown', swallow);
+      window.removeEventListener('auxclick', swallow);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [go]);
   // Each window remembers its page for the next launch (main/windows.ts).
   useEffect(() => reportRoute(view), [view]);
   // This window's presence lease (lib/presence.ts): the project or agent on
