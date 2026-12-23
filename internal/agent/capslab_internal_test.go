@@ -20,9 +20,9 @@ import (
 // up the way the daemon sets up an agent's machine (lxc.payload.<instance>,
 // with SetMemoryLimit at MemoryLimit's share of LAB_VM_MB and SetIOWeight),
 // while it times what the daemon and Incus do from outside it: a small
-// write+fsync, and LAB_PROBE when given (`incus list --format csv` in the VM).
+// write+fsync, and LAB_PROBE when given (`incus list --format csv`).
 // It checks the hog is killed at the agent's limit, and logs how the probes
-// fared. As root, in AgentBox's VM or an agent's machine:
+// fared. As root, in an agent's machine, never AgentBox's VM (testguard):
 //
 //	sudo env PATH=$PATH go test -tags pressurelab -run TestCapsLab -v ./internal/agent
 //

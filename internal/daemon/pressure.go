@@ -152,7 +152,9 @@ func readSample() func() (pressure.Sample, error) {
 // SQLite, Incus or sudo: refreshing the agents as what holds them changes,
 // and watching their memory limits and kills.
 func (s *Server) runPressure(ctx context.Context) {
-	s.thawLeftFrozen(ctx)
+	if s.guest == "" {
+		s.thawLeftFrozen(ctx)
+	}
 	go func() {
 		for {
 			select {
@@ -200,7 +202,7 @@ func (s *Server) runPressure(ctx context.Context) {
 // (vmprotect.go), which a daemon that couldn't move there lacks. Only the
 // executable's mappings (lockMemory): a locked heap can never be given back.
 func (s *Server) protectDaemon() {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return
 	}
 	pid := strconv.Itoa(os.Getpid())
@@ -535,6 +537,9 @@ func (s *Server) watchMemory(ctx context.Context) {
 				pooled = append(pooled, a)
 			}
 			continue
+		}
+		if s.guest != "" {
+			continue // the machines' cgroups are the VM's own daemon's
 		}
 		// One being made runs its machine too — the old home pushed in,
 		// caches filled, Docker set up — and several made at once, with no

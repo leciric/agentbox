@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"agentbox/internal/hostos"
 )
 
 // What keeps AgentBox itself responsive in its VM whatever the agents do:
@@ -254,11 +257,14 @@ func NewOOMScorer() *OOMScorer {
 const oomHelperScript = `exec 2>/dev/null; while read -r line; do for p in $line; do echo "$1" > /proc/"$p"/oom_score_adj; done; done`
 
 func startOOMHelper(adj int) (io.WriteCloser, error) {
-	args := []string{"setpriv", "--inh-caps=-sys_resource", "--bounding-set=-sys_resource", "sh", "-c", oomHelperScript, "sh", strconv.Itoa(adj)}
-	if os.Geteuid() != 0 {
-		args = append([]string{"sudo", "-n"}, args...)
+	if err := hostos.MachineWide(); err != nil {
+		return nil, err
 	}
+	args := []string{"setpriv", "--inh-caps=-sys_resource", "--bounding-set=-sys_resource", "sh", "-c", oomHelperScript, "sh", strconv.Itoa(adj)}
 	cmd := exec.Command(args[0], args[1:]...)
+	if os.Geteuid() != 0 {
+		cmd = hostos.Sudo(context.Background(), args...)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

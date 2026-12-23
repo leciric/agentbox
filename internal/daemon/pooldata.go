@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"agentbox/internal/hostos"
 	"agentbox/internal/pkgcache"
+	"agentbox/internal/testguard"
 )
 
 // AgentBox's data on the VM's pool disk. A Cloud Hypervisor VM has two disks:
@@ -30,13 +32,24 @@ import (
 // written down (a lead's Claude Code session, a chat image's) stays good,
 // and the data directory can still be moved as a whole.
 
-const (
+var (
 	// poolDevice is the agents' disk in a Cloud Hypervisor VM, by the serial
 	// the VM gives it (chv's PoolDevice). Lima, WSL and host installs have
 	// none, and keep everything where it was.
-	poolDevice = "/dev/disk/by-id/virtio-agentbox-pool"
-	// poolDataMount is where the agentbox-data subvolume is mounted.
-	poolDataMount = "/var/lib/agentbox"
+	poolDevice = testguard.Path(poolDevicePath)
+	// poolDataMount is where the agentbox-data subvolume is mounted. It is the
+	// installation's: only the VM's own daemon touches it (vmowner.go). Both
+	// are paths that aren't there in tests, which set their own.
+	poolDataMount = testguard.Path(poolDataPath)
+)
+
+// poolMounted reports whether the agents' disk's data is mounted; tests
+// replace it.
+var poolMounted = func() bool { return isMountpoint(poolDataMount) }
+
+const (
+	poolDevicePath = "/dev/disk/by-id/virtio-agentbox-pool"
+	poolDataPath   = "/var/lib/agentbox"
 	// poolDataSubvolume is the subvolume's name at the top of the pool's
 	// file system, beside Incus's own directories, which Incus leaves alone.
 	poolDataSubvolume = "agentbox-data"
@@ -91,7 +104,10 @@ func (p poolData) move(ctx context.Context) (aside []string, err error) {
 
 // moveOne moves one item. Each step leaves something the next start can carry
 // on from: the new copy is made whole under another name first, and the old
-// directory is renamed aside before the symlink takes its place.
+// directory is renamed aside before the symlink takes its place. What is
+// already at the new place is removed only when an earlier start of this same
+// move made it and nothing came to use it (madeFile); anything else there with
+// something in it is set aside, never deleted.
 func (p poolData) moveOne(ctx context.Context, it poolItem) (aside string, err error) {
 	src := filepath.Join(p.data, it.name)
 	dst := filepath.Join(p.mount, it.name)
@@ -133,7 +149,11 @@ func (p poolData) moveOne(ctx context.Context, it poolItem) (aside string, err e
 			_ = os.RemoveAll(tmp)
 			return "", err
 		}
-		if err := os.RemoveAll(dst); err != nil {
+		if err := p.clearPlace(dst, src); err != nil {
+			_ = os.RemoveAll(tmp)
+			return "", err
+		}
+		if err := os.WriteFile(madeFile(dst), []byte(src), 0o600); err != nil {
 			return "", err
 		}
 		if err := os.Rename(tmp, dst); err != nil {
@@ -152,13 +172,53 @@ func (p poolData) moveOne(ctx context.Context, it poolItem) (aside string, err e
 	if err := os.Rename(src, aside); err != nil {
 		return "", err
 	}
-	if err := os.Symlink(dst, src); err != nil {
+	// From here dst is in use: a later start mustn't take it for its own to
+	// replace.
+	err = os.Remove(madeFile(dst))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err == nil {
+		err = os.Symlink(dst, src)
+	}
+	if err != nil {
 		if back := os.Rename(aside, src); back != nil {
 			return "", fmt.Errorf("%w (and putting it back: %v)", err, back)
 		}
 		return "", err
 	}
 	return aside, nil
+}
+
+// madeFile says, beside dst, which directory a move copied it from, from
+// before it is there until the symlink to it is made: until then it is only a
+// copy, and the directory it came from is still the one in use.
+func madeFile(dst string) string {
+	return filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".made-from")
+}
+
+// clearPlace makes way for a new dst: an empty directory goes, and so does a
+// copy of src a start before this one made and never came to use. Anything
+// else is renamed beside it and logged: nothing says whose it is.
+func (p poolData) clearPlace(dst, src string) error {
+	if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if from, err := os.ReadFile(madeFile(dst)); err == nil && string(from) == src {
+		return os.RemoveAll(dst)
+	}
+	// Removes a directory only when it's empty.
+	if syscall.Rmdir(dst) == nil {
+		return nil
+	}
+	kept := dst + ".kept-" + time.Now().UTC().Format("20060102-150405.000000")
+	if err := os.Rename(dst, kept); err != nil {
+		return fmt.Errorf("%s has something in it that isn't this move's, and setting it aside failed: %w", dst, err)
+	}
+	p.logf("%s had something in it that isn't from %s: kept as %s, nothing deleted; remove it if you don't need it", dst, src, kept)
+	return nil
 }
 
 // cpDir copies with cp -a, which keeps what Go's copy wouldn't: symlinks,
@@ -178,8 +238,8 @@ func cpDir(ctx context.Context, src, dst string) error {
 // exits 3, and is left for the next start. $1 and $2 are the owner's uid
 // and gid.
 const mountPoolDataScript = `set -eu
-dev=` + poolDevice + `
-mnt=` + poolDataMount + `
+dev=` + poolDevicePath + `
+mnt=` + poolDataPath + `
 [ -b "$dev" ] || exit 3
 [ "$(blkid -s TYPE -o value "$dev")" = btrfs ] || exit 3
 if ! mountpoint -q "$mnt"; then
@@ -221,21 +281,22 @@ func StartingSince(data string) (what string, at time.Time) {
 
 // moveDataToPool puts AgentBox's data on the agents' disk in a Cloud
 // Hypervisor VM, before the daemon listens, while nothing uses it. It returns
-// the old copies, for dropMovedData.
+// the old copies, for dropMovedData. The disk is the installation's: only its
+// own daemon mounts it or puts anything there.
 func (s *Server) moveDataToPool(ctx context.Context) (aside []string) {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return nil
 	}
 	if _, err := os.Stat(poolDevice); err != nil {
 		return nil
 	}
-	if !isMountpoint(poolDataMount) {
+	if !poolMounted() {
 		uid, gid := s.cfg.User.UID, s.cfg.User.GID
 		if uid == 0 {
 			uid, gid = os.Getuid(), os.Getgid()
 		}
 		mctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		out, err := exec.CommandContext(mctx, "sudo", "-n", "sh", "-c", mountPoolDataScript, "sh", strconv.Itoa(uid), strconv.Itoa(gid)).CombinedOutput()
+		out, err := hostos.Sudo(mctx, "sh", "-c", mountPoolDataScript, "sh", strconv.Itoa(uid), strconv.Itoa(gid)).CombinedOutput()
 		cancel()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 3 {
