@@ -315,6 +315,8 @@ type Server struct {
 	// worktreeTrash says a destroyed agent's worktree is in the trash
 	// (emptyWorktreeTrash).
 	worktreeTrash chan struct{}
+	// reviewReads shares a project's review reads (projectReviewItems).
+	reviewReads sharedReads[[]api.ReviewItem]
 	// nodeModules is agents' node_modules on the VM's disk (nodemodules.go),
 	// and sharedWorktrees whether each worktrees directory is in a shared
 	// folder, found once a directory.

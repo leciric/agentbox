@@ -128,3 +128,12 @@ func TestProxiedHosts(t *testing.T) {
 		t.Errorf("proxiedHosts = %v", got)
 	}
 }
+
+// A fork, a project base and an agent made from one are copies of a machine:
+// with its way to the secret proxy, they would use its agent's secrets.
+func TestACopyLeavesTheSecretTunnelBehind(t *testing.T) {
+	t.Parallel()
+	if !agentDevice(secretProxyDevice) {
+		t.Errorf("a copy of a machine keeps %s, which reaches one agent's socket", secretProxyDevice)
+	}
+}
