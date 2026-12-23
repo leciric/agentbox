@@ -50,30 +50,32 @@ export function SessionBar(props: SessionBarProps) {
   const closed = useQuery({ queryKey: ['closedLeadSessions', project], queryFn: () => api.closedLeadSessions(project), enabled: manage && !here });
 
   // The chip on screen is kept in view, as another is chosen and as the row
-  // changes around it.
+  // changes around it. It is measured then: where it was laid out isn't said
+  // again on the web when only the chips before it change.
   const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
+  const chip = useRef<View>(null);
   const seen = useRef({ x: 0, width: 0 });
-  const places = useRef(new Map<string, { x: number; width: number }>());
   const reveal = useCallback(() => {
-    const at = current && places.current.get(current);
-    const { x, width } = seen.current;
-    if (!at || !width) return;
-    if (at.x < x + edge) scroll.current?.scrollTo({ x: Math.max(0, at.x - edge) });
-    else if (at.x + at.width > x + width - edge) scroll.current?.scrollTo({ x: at.x + at.width - width + edge });
-  }, [current]);
-  useEffect(reveal, [reveal]);
+    if (!chip.current || !content.current) return;
+    chip.current.measureLayout(content.current, (left, _top, width) => {
+      const { x, width: view } = seen.current;
+      if (!view) return;
+      if (left < x + edge) scroll.current?.scrollTo({ x: Math.max(0, left - edge) });
+      else if (left + width > x + view - edge) scroll.current?.scrollTo({ x: left + width - view + edge });
+    });
+  }, []);
+  const order = row.map((it) => (it.kind === 'tab' ? it.session.id : `${it.group.id}:${it.sessions.map((s) => s.id).join()}`)).join(' ');
+  useEffect(reveal, [reveal, current, order]);
 
   const session = (s: T.LeadSession) => {
     const on = s.id === current;
     return (
       <View
         key={s.id}
+        ref={on ? chip : undefined}
         style={[styles.chip, on && styles.chipOn]}
-        onLayout={(ev) => {
-          const { x, width } = ev.nativeEvent.layout;
-          places.current.set(s.id, { x, width });
-          if (on) reveal();
-        }}
+        collapsable={false}
       >
         <Pressable accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => !on && onChoose(s.id)} hitSlop={slop} style={[styles.chipPress, on && manage && styles.beforeMore]} testID={`session-${s.id}`}>
           <SessionMark session={s} unread={!on && !!s.unread} />
@@ -126,7 +128,6 @@ export function SessionBar(props: SessionBarProps) {
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.scroll}
-        contentContainerStyle={styles.bar}
         keyboardShouldPersistTaps="handled"
         accessibilityLabel={t('sessions.label')}
         onLayout={(ev) => {
@@ -138,24 +139,26 @@ export function SessionBar(props: SessionBarProps) {
         }}
         scrollEventThrottle={50}
       >
-        {chips}
-        {manage && (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.new')} disabled={props.adding} onPress={props.onAdd} hitSlop={slop} style={[styles.tool, props.adding && { opacity: 0.5 }]} testID="session-new">
-            <Plus size={16} color={colors.muted} />
-            {sessions.length === 0 && <Text style={styles.chipText}>{t('sessions.new')}</Text>}
-          </Pressable>
-        )}
-        {snoozed.length > 0 && (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.snoozed.count', { count: snoozed.length })} onPress={() => setView({ kind: 'snoozed' })} hitSlop={slop} style={styles.tool} testID="sessions-snoozed">
-            <AlarmClock size={16} color={colors.muted} />
-            <Text style={styles.count}>{snoozed.length}</Text>
-          </Pressable>
-        )}
-        {manage && !here && !!closed.data?.length && (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.historyCount', { count: closed.data.length })} onPress={() => setView({ kind: 'closed' })} hitSlop={slop} style={styles.tool} testID="sessions-closed">
-            <History size={16} color={colors.muted} />
-          </Pressable>
-        )}
+        <View ref={content} style={styles.bar} onLayout={reveal}>
+          {chips}
+          {manage && (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.new')} disabled={props.adding} onPress={props.onAdd} hitSlop={slop} style={[styles.tool, props.adding && { opacity: 0.5 }]} testID="session-new">
+              <Plus size={16} color={colors.muted} />
+              {sessions.length === 0 && <Text style={styles.chipText}>{t('sessions.new')}</Text>}
+            </Pressable>
+          )}
+          {snoozed.length > 0 && (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.snoozed.count', { count: snoozed.length })} onPress={() => setView({ kind: 'snoozed' })} hitSlop={slop} style={styles.tool} testID="sessions-snoozed">
+              <AlarmClock size={16} color={colors.muted} />
+              <Text style={styles.count}>{snoozed.length}</Text>
+            </Pressable>
+          )}
+          {manage && !here && !!closed.data?.length && (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('sessions.historyCount', { count: closed.data.length })} onPress={() => setView({ kind: 'closed' })} hitSlop={slop} style={styles.tool} testID="sessions-closed">
+              <History size={16} color={colors.muted} />
+            </Pressable>
+          )}
+        </View>
       </ScrollView>
       <SessionSheet {...props} view={view} go={setView} />
     </>
