@@ -309,6 +309,20 @@ func TestPhoneSearches(t *testing.T) {
 	if got := kindsOf("q=hatch&kinds=agents"); !slices.Equal(got, []string{api.SearchAgents}) {
 		t.Errorf("a phone's search of agents found %v", got)
 	}
+	// A project is found, without where it is on the disk, which the app is told.
+	p, err := store.Project(ctx, a.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := wantCode(t, ask, http.StatusOK, "GET", "/v1/search?q="+a.Project, ""); !strings.Contains(out, `"kind":"projects"`) || strings.Contains(out, p.Root) {
+		t.Errorf("a phone's search of a project = %s", out)
+	}
+	if res, err := d.client.Search(ctx, a.Project, 5); err != nil || len(res.Groups) == 0 || res.Groups[0].Hits[0].Detail != p.Root {
+		t.Errorf("the computer's search of a project = %+v, %v; want its folder", res, err)
+	}
+	if got := kindsOf("kinds=projects&q=" + url.QueryEscape(filepath.Dir(p.Root))); len(got) != 0 {
+		t.Errorf("a phone found %v by a folder on the disk", got)
+	}
 	// An agent's task is read from the project's memory: the app's search
 	// finds it there, a phone's doesn't.
 	if got := kindsOf("q=zebra"); len(got) != 0 {

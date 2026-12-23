@@ -172,7 +172,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// In the order the app shows them.
-	if err := add(api.SearchProjects, func() ([]searchFound, error) { return searchProjects(projects, words), nil }); err != nil {
+	if err := add(api.SearchProjects, func() ([]searchFound, error) { return searchProjects(phoneProjects(ctx, projects), words), nil }); err != nil {
 		return err
 	}
 	if err := add(api.SearchSessions, func() ([]searchFound, error) { return s.searchSessions(ctx, known, agents, filter, q, words) }); err != nil {

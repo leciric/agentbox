@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"agentbox/internal/api"
+	"agentbox/internal/state"
 )
 
 // What a paired phone's screens may ask of a route that takes or tells more
@@ -136,6 +137,19 @@ func phoneSearch(ctx context.Context, f *searchFilter) {
 			f.kinds[k] = true
 		}
 	}
+}
+
+// phoneProjects are the projects a search looks through: for a phone, without
+// where each is on the computer's disk, neither to tell it nor to match it.
+func phoneProjects(ctx context.Context, projects []state.Project) []state.Project {
+	if !fromPhone(ctx) {
+		return projects
+	}
+	out := slices.Clone(projects)
+	for i := range out {
+		out[i].Root = ""
+	}
+	return out
 }
 
 // phoneArchived leaves out of past agents, for a phone, what its screens
