@@ -50,13 +50,15 @@ var lanScreenLimits = []struct {
 	{re: regexp.MustCompile(`^PATCH /v1/media/[^/]+$`), body: onlyFields("a phone only stars a media item", "favorite")},
 	{re: regexp.MustCompile(`^DELETE /v1/media/[^/]+$`)},
 	{re: regexp.MustCompile(`^POST /v1/restart-hold/resume$`), body: onlyFields("Resume all takes nothing")},
+	// Only every question at once, as its list does when it opens: an id could
+	// be a media item's notification, whose mark is the computer's to clear.
 	{re: regexp.MustCompile(`^POST /v1/notifications/seen$`), body: func(body []byte) string {
-		const why = "a phone marks its list of questions seen, by kind or id: the rest of the inbox is the app's on your computer"
-		if refused := onlyFields(why, "ids", "kind")(body); refused != "" {
+		const why = "a phone marks its list of questions seen, all at once: the rest of the inbox is the app's on your computer"
+		if refused := onlyFields(why, "kind")(body); refused != "" {
 			return refused
 		}
 		var req api.SeeNotificationsRequest
-		if json.Unmarshal(body, &req) != nil || req.Kind != "" && req.Kind != api.NotifyQuestion {
+		if json.Unmarshal(body, &req) != nil || req.Kind != api.NotifyQuestion {
 			return why
 		}
 		return ""

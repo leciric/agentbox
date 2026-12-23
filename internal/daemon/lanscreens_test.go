@@ -114,7 +114,10 @@ func TestLANScreenRefusal(t *testing.T) {
 		{"POST", "/v1/archived-agents/p/a/restore", ``, true},
 		{"POST", "/v1/archived-agents/p/a/restore", `{"x":1}`, false},
 		{"POST", "/v1/notifications/seen", `{"kind":"question"}`, true},
-		{"POST", "/v1/notifications/seen", `{"ids":["n1"]}`, true},
+		{"POST", "/v1/notifications/seen", `{"ids":["n1"]}`, false},
+		{"POST", "/v1/notifications/seen", `{"kind":"question","ids":["n1"]}`, false},
+		{"POST", "/v1/notifications/seen", `{}`, false},
+		{"POST", "/v1/notifications/seen", ``, false},
 		{"POST", "/v1/notifications/seen", `{"all":true}`, false},
 		{"POST", "/v1/notifications/seen", `{"allMedia":true}`, false},
 		{"POST", "/v1/notifications/seen", `{"media":["m1"]}`, false},
@@ -371,6 +374,15 @@ func TestPhoneMarksQuestionsSeen(t *testing.T) {
 	ctx := context.Background()
 	a := addTestAgent(t, d)
 	d.srv.notify(ctx, api.Notification{Kind: api.NotifyQuestion, Project: a.Project, Agent: a.Name, Text: "Which colour?", At: time.Now()})
+	// A new screenshot's mark, on the computer's Media view, isn't the phone's.
+	if err := d.srv.store.AddMedia(ctx, state.Media{ID: "shot", Project: a.Project, Agent: a.Name, Kind: "screenshot", Name: "cart", Source: "agent", Meta: "{}", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.notifyMedia(ctx, a, api.MediaItem{ID: "shot", Kind: "screenshot", Name: "cart", CreatedAt: time.Now()})
+	marked, err := d.srv.store.UnseenMedia(ctx)
+	if err != nil || len(marked) != 1 {
+		t.Fatalf("unseen media at first = %v, %v; want the one", marked, err)
+	}
 	ask := phoneWith(t, d, state.PhoneScopeRead)
 	unseen := func() int {
 		t.Helper()
@@ -387,6 +399,10 @@ func TestPhoneMarksQuestionsSeen(t *testing.T) {
 	wantCode(t, ask, http.StatusOK, "POST", "/v1/notifications/seen", `{"kind":"question"}`)
 	if n := unseen(); n != 0 {
 		t.Errorf("%d unseen after the phone's list was opened, want none", n)
+	}
+	wantCode(t, ask, http.StatusForbidden, "POST", "/v1/notifications/seen", `{"media":["shot"]}`)
+	if marked, err := d.srv.store.UnseenMedia(ctx); err != nil || len(marked) != 1 {
+		t.Errorf("unseen media after the phone's list was opened = %v, %v; want it still marked", marked, err)
 	}
 }
 
