@@ -41,8 +41,9 @@ func TestImageCached(t *testing.T) {
 // The VM's memory is a memfd that several processes map: it counts once, by
 // what is allocated of it, touched by this process or not.
 func TestFootprint(t *testing.T) {
-	if got := rssAnon("Name:\tx\nRssAnon:\t    1904 kB\nRssFile:\t 1128 kB\n"); got != 1904<<10 {
-		t.Errorf("rssAnon = %d", got)
+	status := "Name:\tx\nRssAnon:\t    1904 kB\nRssFile:\t 1128 kB\nRssShmem:\t       8 kB\n"
+	if anon, shared := statusBytes(status, "RssAnon:"), statusBytes(status, "RssShmem:"); anon != 1904<<10 || shared != 8<<10 {
+		t.Errorf("statusBytes = %d and %d", anon, shared)
 	}
 	me := []int{os.Getpid(), os.Getpid()}
 	before := footprint(me)
@@ -53,17 +54,28 @@ func TestFootprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := os.NewFile(uintptr(fd), "ch_ram")
-	defer func() { _ = f.Close() }()
+	defer func() { _ = unix.Close(fd) }()
 	const size = 256 << 20
-	if err := f.Truncate(2 * size); err != nil {
+	if err := unix.Ftruncate(fd, 2*size); err != nil {
 		t.Fatal(err)
 	}
-	if err := unix.Fallocate(fd, 0, 0, size); err != nil {
+	mem, err := unix.Mmap(fd, 0, 2*size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer func() { _ = unix.Munmap(mem) }()
+	for i := 0; i < size; i += 4096 {
+		mem[i] = 1
 	}
 	// The rest is the test's own memory moving, counted for both pids.
 	if grew := footprint(me) - before; grew < size-(32<<20) || grew > size+(64<<20) {
-		t.Errorf("a memfd with 256 MiB allocated added %d MiB", grew>>20)
+		t.Errorf("a memfd with 256 MiB in memory, mapped by both, added %d MiB", grew>>20)
+	}
+	// What isn't resident isn't held: swapped out, as here by hand.
+	if err := unix.Madvise(mem[:size], unix.MADV_DONTNEED); err != nil {
+		t.Fatal(err)
+	}
+	if left := footprint(me) - before; left > 96<<20 {
+		t.Errorf("%d MiB still count once none of it is resident", left>>20)
 	}
 }

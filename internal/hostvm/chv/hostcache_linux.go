@@ -109,9 +109,11 @@ func diskReadBytes(pid int) (uint64, bool) {
 }
 
 // footprint is what the processes pids hold of the host's memory together:
-// their anonymous memory, and the memfds they have open, each once. The VM's
-// memory is a few memfds that Cloud Hypervisor, virtiofsd, passt and crosvm
-// all map, so adding up their resident sizes counts it up to four times.
+// each one's anonymous memory, and the VM's, once. The VM's memory is a few
+// memfds that Cloud Hypervisor, virtiofsd, passt and crosvm all map, so adding
+// up their resident sizes counts it up to four times: it is the most shared
+// memory any of them has resident, which is Cloud Hypervisor's. What the host
+// swapped out isn't in it, as it would be in the memfds' own sizes.
 //
 // It never reads their smaps_rollup, which has the same numbers: that walks
 // the page tables of the VM's whole memory with Cloud Hypervisor's mmap_lock
@@ -119,38 +121,23 @@ func diskReadBytes(pid int) (uint64, bool) {
 // buffer for a request, wait for that lock. On 2026-12-23 that stopped every
 // disk of the VM twice a second.
 func footprint(pids []int) int64 {
-	type file struct{ dev, ino uint64 }
-	seen := map[file]bool{}
-	var total int64
+	var anon, shared int64
 	for _, pid := range pids {
-		dir := "/proc/" + strconv.Itoa(pid)
-		if b, err := os.ReadFile(dir + "/status"); err == nil {
-			total += rssAnon(string(b))
+		b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+		if err != nil {
+			continue
 		}
-		// Not every one lets its files be looked at (passt); Cloud
-		// Hypervisor, which has the VM's memory, does.
-		fds, _ := os.ReadDir(dir + "/fd")
-		for _, fd := range fds {
-			path := dir + "/fd/" + fd.Name()
-			if to, err := os.Readlink(path); err != nil || !strings.HasPrefix(to, "/memfd:") {
-				continue
-			}
-			var st unix.Stat_t
-			if unix.Stat(path, &st) != nil || seen[file{st.Dev, st.Ino}] {
-				continue
-			}
-			seen[file{st.Dev, st.Ino}] = true
-			total += st.Blocks * 512
-		}
+		anon += statusBytes(string(b), "RssAnon:")
+		shared = max(shared, statusBytes(string(b), "RssShmem:"))
 	}
-	return total
+	return anon + shared
 }
 
-// rssAnon is the anonymous memory a /proc/<pid>/status says is resident.
-func rssAnon(status string) int64 {
+// statusBytes is one of the sizes a /proc/<pid>/status gives, by its name.
+func statusBytes(status, name string) int64 {
 	for line := range strings.Lines(status) {
-		if v, ok := strings.CutPrefix(line, "RssAnon:"); ok {
-			kb, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
+		if v, ok := strings.CutPrefix(line, name); ok {
+			kb, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
 			return kb << 10
 		}
 	}

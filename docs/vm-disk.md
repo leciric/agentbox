@@ -31,8 +31,8 @@ The two sides are different minutes of real work, with as much CPU used after as
 memory pressure: the VM had just restarted.
 
 - `machine.resident()` is for the loop: two counters from `/proc/<pid>/status`.
-- `machine.footprint()` is for the status: anonymous memory, plus what is allocated of the memfds
-  that hold the VM's memory (`fstat`), each once. Neither walks anything.
+- `machine.footprint()` is for the status: each process's anonymous memory, plus the VM's memory once,
+  from the same file. Neither walks anything.
 
 ## What else keeps the disk fast
 

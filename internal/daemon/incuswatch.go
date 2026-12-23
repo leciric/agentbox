@@ -220,6 +220,7 @@ const settleTimeout = 5 * time.Minute
 // agents whose turn hadn't come. So it looks at each answer of Incus, and
 // tells one start of a machine from the next by when it was.
 func (s *Server) settleMachines(ctx context.Context) {
+	s.limitReadAhead()
 	due := s.startedMachines(ctx)
 	forEachLimited(due, len(due), func(d startedMachine) {
 		s.incus.settling <- struct{}{}
