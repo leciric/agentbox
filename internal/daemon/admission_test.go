@@ -179,6 +179,10 @@ case "$1" in
   query) echo '{}' ;;
 esac`
 	testutil.WriteExecutable(t, f.srv.cfg.Incus.Bin, []byte(script)) // the daemon forks meanwhile: not os.WriteFile
+	// A listing from before is reused for a second, and hasn't the machine.
+	if _, err := f.srv.cfg.Incus.ProbeInstances(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if !f.srv.bootWaits() {
 		t.Fatal("with the host below its floor a boot should wait")
 	}
