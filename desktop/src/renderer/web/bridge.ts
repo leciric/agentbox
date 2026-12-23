@@ -11,9 +11,10 @@
 // What needs your own machine (installing the command-line tool, its folder
 // picker, opening local folders) isn't available either way.
 import type { ApiResponse, Bridge, CliStatus, ConnectionState, EnvironmentTarget, HostSetupStatus, HubAccount, HubEnvironment } from '../../preload';
-import * as T from '../../shared/api.ts';
+import type * as T from '../../shared/api.ts';
 import { maxErrorReportsPerRun } from '../../shared/errors.ts';
 import { t, type MessageKey } from '../../shared/i18n/index.ts';
+import { eventTypes } from './eventTypes.ts';
 import { reconnector } from './reconnect.ts';
 import { webStreams } from './streams.ts';
 
@@ -138,8 +139,7 @@ function followEvents() {
       // not an event we understand
     }
   };
-  const types = [T.EventJob, T.EventJobLog, T.EventAgent, T.EventUsage, T.EventProject, T.EventMedia, T.EventPulls, T.EventTheme, T.EventUpdate, T.EventLAN, T.EventChat, T.EventChatCache, T.EventLeadSessions, T.EventQuestion, T.EventAgentEvent, T.EventTodo, T.EventSchedule];
-  for (const type of types) es.addEventListener(type, deliver as EventListener);
+  for (const type of eventTypes) es.addEventListener(type, deliver as EventListener);
 }
 
 function listen<F>(set: Set<F>, fn: F): () => void {
