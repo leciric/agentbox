@@ -87,6 +87,10 @@
 //                           whose driver is updating or failed to update
 //   ?vm=resize              Settings' panel for the VM's CPUs and memory, whose
 //                           resize streams made-up output
+//   ?composer=idle          the project's chat, agent-99's and the phone's with
+//                           every setting on their composer and a microphone; or
+//                           busy, plan and ask (a permission mode other than the
+//                           default), as busy,plan
 //   ?chat=awaiting          agent-41's chat: its turn ended on a CI watch still
 //                           running, so its header and its rail row say Awaiting
 //   ?chat=untracked         agent-97's (OpenCode) chat, whose header warns that
@@ -488,7 +492,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -1391,6 +1395,14 @@ if (leadTool) {
       { tool: 'gemini', name: 'Gemini CLI', ready: true, installed: true },
     ],
   });
+}
+const composer = params.get('composer')?.split(',');
+if (composer) {
+  const chatOf = api.chat;
+  api.chat = async (ref, page) => composerChat(await chatOf(ref, page), composer);
+  for (const ref of [`${PROJECT}/lead`, `${PROJECT}/agent-99`]) queryClient.setQueryData<T.ChatThread>(['chat', ref], (thread) => thread && composerChat(thread, composer));
+  api.speech = async () => ({ dictation: true }) as T.SpeechStatus;
+  seedSignedIn(queryClient);
 }
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);

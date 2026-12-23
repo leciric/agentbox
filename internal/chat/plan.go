@@ -59,32 +59,74 @@ func (c *conversation) planning(o api.ChatOption) bool {
 }
 
 // level is the permission mode chosen beside Plan, which the chat runs on when
-// it doesn't plan: the stored one, full access for an autonomous agent that
-// chose none, else the tool's own standard one. ok is false when there is
+// it doesn't plan: the stored one, else its default. ok is false when there is
 // nothing to choose from. Caller holds c.mu.
 func (c *conversation) level(o api.ChatOption) (string, bool) {
 	plan := planChoice(o)
 	if v, ok := c.stored.Options[o.ID]; ok && v != plan && validValue(o, v) {
 		return v, true
 	}
-	kinds := []string{"standard", ""}
-	if c.agent.Autonomous {
-		kinds = append([]string{"full_access"}, kinds...)
+	if v, ok := c.defaultLevel(o); ok {
+		return v, true
 	}
-	if kind := c.stored.Options[state.ChatOptionModeKind]; kind != "" {
-		kinds = append([]string{kind}, kinds...)
-	}
-	for _, kind := range kinds {
-		for _, ch := range o.Choices {
-			if ch.Kind == kind && ch.Value != plan {
-				return ch.Value, true
-			}
+	for _, kind := range []string{"standard", ""} {
+		if v, ok := choiceOfKind(o, kind); ok {
+			return v, true
 		}
 	}
 	if o.Value != plan && o.Value != "" {
 		return o.Value, true
 	}
 	return "", false
+}
+
+// defaultLevel is the permission mode the chat was given rather than chose, in
+// wanted's order: the kind its project picked, full access for an autonomous
+// agent, then a lead's default in Settings. ok is false when it was given
+// none, and runs on the tool's own. Caller holds c.mu.
+func (c *conversation) defaultLevel(o api.ChatOption) (string, bool) {
+	kinds := []string{c.stored.Options[state.ChatOptionModeKind]}
+	if c.agent.Autonomous {
+		kinds = append(kinds, "full_access")
+	}
+	for _, kind := range kinds {
+		if kind == "" {
+			continue
+		}
+		if v, ok := choiceOfKind(o, kind); ok {
+			return v, true
+		}
+	}
+	if v := c.leadDefault(o.ID); v != "" && v != planChoice(o) && validValue(o, v) {
+		return v, true
+	}
+	return "", false
+}
+
+// choiceOfKind is the option's first choice of a kind, other than plan's.
+func choiceOfKind(o api.ChatOption, kind string) (string, bool) {
+	plan := planChoice(o)
+	for _, ch := range o.Choices {
+		if ch.Kind == kind && ch.Value != plan {
+			return ch.Value, true
+		}
+	}
+	return "", false
+}
+
+// shownDefault is the mode option's Default. With nothing chosen, the mode a
+// chat given none runs on is the tool's own; once one is chosen, the tool no
+// longer says what that was, and its standard one stands for it. Caller holds
+// c.mu.
+func (c *conversation) shownDefault(o api.ChatOption) string {
+	if v, ok := c.defaultLevel(o); ok {
+		return v
+	}
+	if v, chosen := c.stored.Options[o.ID]; (!chosen || v == planChoice(o)) && o.Value != planChoice(o) {
+		return o.Value
+	}
+	v, _ := choiceOfKind(o, "standard")
+	return v
 }
 
 // wantedMode is wanted's value for the permission mode: plan while the chat
@@ -130,8 +172,8 @@ func (c *conversation) levelKind(o api.ChatOption) string {
 	return ""
 }
 
-// view is the session as it goes out: the mode menu without its plan choice,
-// showing the level, and Plan beside it as a boolean. Caller holds c.mu.
+// view is the session as it goes out: the mode menu with its default and
+// without its plan choice, showing the level, and Plan beside it as a boolean. Caller holds c.mu.
 func (c *conversation) view() api.ChatSession {
 	s := clone(c.session)
 	i := slices.IndexFunc(s.Options, func(o api.ChatOption) bool { return o.Category == "mode" && o.Type == "select" })
@@ -139,6 +181,8 @@ func (c *conversation) view() api.ChatSession {
 		return s
 	}
 	o := s.Options[i]
+	o.Default = c.shownDefault(o)
+	s.Options[i] = o
 	plan := planChoice(o)
 	if plan == "" {
 		return s
