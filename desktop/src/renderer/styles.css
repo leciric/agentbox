@@ -1439,6 +1439,10 @@ html[data-blurred] .ab-monitor * {
 :root[data-phone] [data-chat-composer] textarea {
   font-size: 16px;
 }
+/* Nor on focusing a field of a sheet's form or of a screen. */
+:root[data-phone] [data-phone-field] {
+  font-size: 16px;
+}
 /* Attach, stop and send: a fingertip's 44 px, not a pointer's 32. */
 :root[data-phone] [data-chat-composer] button.size-8 {
   width: 2.75rem;
@@ -1478,8 +1482,9 @@ html[data-blurred] .ab-monitor * {
   left: 0;
   width: 100%;
   max-width: none;
+  /* Alone: with a transform after it, Lightning CSS drops it from the built
+     page, and the dialog opens half off the screen (web/dialogs.test.ts). */
   translate: none;
-  transform: none;
   border-radius: 1.5rem 1.5rem 0 0;
   border-width: 1px 0 0;
   max-height: 90dvh;
