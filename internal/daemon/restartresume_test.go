@@ -189,7 +189,12 @@ func TestAfterAnUnexpectedStopNothingResumesUntilResumeAll(t *testing.T) {
 	d2 := restartDaemon(t, root, "Stopped", tool.launch)
 	waitFor(t, "the agent to wait On hold for you", func() bool {
 		cur, err := d2.srv.store.Agent(ctx, a.Project, a.Name)
-		return err == nil && cur.Hold == state.HoldRestart
+		if err != nil || cur.Hold != state.HoldRestart {
+			return false
+		}
+		// Written last, after the agent's hold and the turn's.
+		hold, err := d2.srv.store.Setting(ctx, state.SettingRestartHold)
+		return err == nil && hold != ""
 	})
 	assertHeld := func(d testDaemon, tool *promptTool) {
 		t.Helper()
