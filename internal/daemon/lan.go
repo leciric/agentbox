@@ -1079,6 +1079,7 @@ type lanFields struct {
 var lanBodies = []lanFields{
 	{"a new agent", regexp.MustCompile(`^POST /v1/agents$`), []string{"project", "task", "title", "model"}},
 	{"starting a todo", regexp.MustCompile(`^POST /v1/projects/[^/]+/todos/[^/]+/start$`), []string{"task", "model"}},
+	{"continuing a past agent", regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), []string{"message"}},
 	// Not precheck: it is a shell command the daemon runs in the project's
 	// checkout, a terminal's power, as a goal's command check is
 	// (lanGoalRefusal). An edit that leaves it out keeps the one it has.
@@ -1351,10 +1352,10 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/queue$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), "", false},
-	// Bringing a past agent back, or carrying its work on in a new one, and
-	// resuming what a crash cut short: starting agents. Deleting a past agent
-	// stays the app's.
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/(continue|restore)$`), "", false},
+	// Bringing a past agent back, and resuming what a crash cut short: agents
+	// the user already had. Carrying a past one's work on makes a new agent,
+	// which takes PhoneScopeAgents, below. Deleting one stays the app's.
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/restore$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/restart-hold/resume$`), "", false},
 	// Starring a media item, which keeps it, and deleting one, which the
 	// phone's page confirms.
@@ -1397,6 +1398,8 @@ var lanWrites = []struct {
 	// and deleting schedules, whose runs create agents: each only with the
 	// fields the phone's sheets have (lanBodies).
 	{state.PhoneScopeAgents, regexp.MustCompile(`^POST /v1/(agents|projects/[^/]+/todos/[^/]+/start)$`), "", false},
+	// Continuing a past agent, which starts a new one on its branch.
+	{state.PhoneScopeAgents, regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), "", false},
 	{state.PhoneScopeAgents, regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules(/[^/]+/run)?|(PATCH|DELETE) /v1/projects/[^/]+/schedules/[^/]+)$`), "", false},
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), "", false},
 	// Dictating into the composer and hearing a message read aloud: the

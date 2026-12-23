@@ -62,7 +62,6 @@ func TestLANScreenRoutes(t *testing.T) {
 	for _, c := range []struct{ method, path, scope string }{
 		{"GET", "/v1/archived-agents", "read"},
 		{"GET", "/v1/archived-agents/p/a", "read"},
-		{"POST", "/v1/archived-agents/p/a/continue", "chat"},
 		{"POST", "/v1/archived-agents/p/a/restore", "chat"},
 		{"DELETE", "/v1/archived-agents/p/a", ""},
 		{"POST", "/v1/archived-agents/delete", ""},
@@ -112,12 +111,6 @@ func TestLANScreenRefusal(t *testing.T) {
 		{"GET", "/v1/search?q=x&kinds=agents,memories", "", false},
 		{"GET", "/v1/search?q=x&kinds=notes", "", false},
 		{"GET", "/v1/search?q=x&kinds=agents&kinds=notes", "", false},
-		{"POST", "/v1/archived-agents/p/a/continue", `{"message":"go on"}`, true},
-		{"POST", "/v1/archived-agents/p/a/continue", ``, true},
-		{"POST", "/v1/archived-agents/p/a/continue", `{"message":"go on","ai":"codex"}`, false},
-		{"POST", "/v1/archived-agents/p/a/continue", `{"AI":"codex"}`, false},
-		{"POST", "/v1/archived-agents/p/a/continue", `[]`, false},
-		{"POST", "/v1/archived-agents/p/a/continue", `{"message":"` + strings.Repeat("x", 70<<10) + `"}`, false},
 		{"POST", "/v1/archived-agents/p/a/restore", ``, true},
 		{"POST", "/v1/archived-agents/p/a/restore", `{"x":1}`, false},
 		{"POST", "/v1/notifications/seen", `{"kind":"question"}`, true},
@@ -408,7 +401,8 @@ func TestPhoneRestoresAPastAgent(t *testing.T) {
 	ask := phoneWith(t, d, state.PhoneScopeRead, state.PhoneScopeChat)
 	wantCode(t, ask, http.StatusForbidden, "DELETE", past, "")
 	wantCode(t, ask, http.StatusForbidden, "POST", "/v1/archived-agents/delete", `{"refs":["`+a.Ref()+`"]}`)
-	wantCode(t, ask, http.StatusForbidden, "POST", past+"/continue", `{"ai":"codex"}`)
+	// Continuing it makes a new agent, which "chat" doesn't allow.
+	wantCode(t, ask, http.StatusForbidden, "POST", past+"/continue", "{}")
 	var job api.Job
 	if err := json.Unmarshal([]byte(wantCode(t, ask, http.StatusAccepted, "POST", past+"/restore", "")), &job); err != nil {
 		t.Fatal(err)
@@ -421,7 +415,8 @@ func TestPhoneRestoresAPastAgent(t *testing.T) {
 	}
 }
 
-// A phone's Continue starts a new agent on the past one's work.
+// A phone's Continue starts a new agent on the past one's work, so it takes
+// "agents", as creating one does, and only a message.
 func TestPhoneContinuesAPastAgent(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), recordingIncus, testConfig{instances: runningAgent01})
@@ -430,9 +425,12 @@ func TestPhoneContinuesAPastAgent(t *testing.T) {
 	if err := d.client.DestroyAgent(ctx, a.Ref(), true, false, false); err != nil {
 		t.Fatal(err)
 	}
-	ask := phoneWith(t, d, state.PhoneScopeRead, state.PhoneScopeChat)
+	path := "/v1/archived-agents/" + a.Ref() + "/continue"
+	wantCode(t, phoneWith(t, d, state.PhoneScopeRead, state.PhoneScopeChat, state.PhoneScopeAnswer, state.PhoneScopeTodos, state.PhoneScopeMerge), http.StatusForbidden, "POST", path, `{"message":"finish it"}`)
+	ask := phoneWith(t, d, state.PhoneScopeRead, state.PhoneScopeAgents)
+	wantCode(t, ask, http.StatusForbidden, "POST", path, `{"message":"finish it","ai":"codex"}`)
 	var job api.Job
-	if err := json.Unmarshal([]byte(wantCode(t, ask, http.StatusAccepted, "POST", "/v1/archived-agents/"+a.Ref()+"/continue", `{"message":"finish it"}`)), &job); err != nil || job.ID == "" {
+	if err := json.Unmarshal([]byte(wantCode(t, ask, http.StatusAccepted, "POST", path, `{"message":"finish it"}`)), &job); err != nil || job.ID == "" {
 		t.Fatalf("a phone's continue = %+v, %v", job, err)
 	}
 	waitJobDone(t, d, job.ID)

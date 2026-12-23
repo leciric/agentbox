@@ -44,7 +44,6 @@ var lanScreenLimits = []struct {
 		}
 		return ""
 	}},
-	{re: regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), body: onlyFields("a phone continues a past agent with a message, on the AI tool it had", "message")},
 	{re: regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/restore$`), body: onlyFields("restoring a past agent takes nothing")},
 	{re: regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/decline$`), body: onlyFields("a phone declines the work it saw, confirmed", "confirmed", "fingerprint")},
 	{re: regexp.MustCompile(`^PATCH /v1/media/[^/]+$`), body: onlyFields("a phone only stars a media item", "favorite")},

@@ -2,8 +2,9 @@
 // kept with their chats. They are a folded group at the end of the Agents tab
 // (PhoneAgents.tsx), and each opens a screen of its own (#/past/<project>/
 // <agent>): its chat, read-only, what it kept to show its work, and its pull
-// request. A phone with the "chat" scope may restore one, or continue its work
-// in a new agent; deleting one is the computer's (internal/daemon/lan.go).
+// request. A phone with the "chat" scope may restore one; continuing its work
+// makes a new agent, which takes "agents". Deleting one is the computer's
+// (internal/daemon/lan.go).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, GitPullRequest, LoaderCircle, Play, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
@@ -19,6 +20,7 @@ import { useChatOpenAt } from '../lib/reveal';
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import type { Nav } from './nav';
+import { ScopeNote } from './PhoneFields';
 import { Fold } from './PhoneFold';
 import { Missing, ScreenHeader, type HeaderNav } from './PhoneHeader';
 import { MediaBrowser } from './PhoneMedia';
@@ -102,18 +104,23 @@ export function PhoneArchived({ agentRef, tab, can, header, nav }: { agentRef: s
               <ChatTab agent={asAgent(a)} starting={false} onStart={() => {}} autoStart={false} openAt={openAt} readOnly={{ note: server ? t('pastAgents.readOnlyServer') : undefined }} />
             )}
           </div>
-          {can.control && (
-            <div className="flex shrink-0 gap-2 border-t border-line-faint px-3 py-2" data-phone-archived-actions>
-              {!server && (
-                <SheetButton icon={<RotateCcw className="size-4" />} onClick={() => setSheet('restore')} data-phone-restore>
-                  {t('pastAgents.restore')}
-                </SheetButton>
-              )}
-              <SheetButton primary icon={<Play className="size-4" />} onClick={() => setSheet('continue')} data-phone-continue>
-                {t('pastAgents.continue')}
-              </SheetButton>
-            </div>
-          )}
+          <div className="grid shrink-0 gap-1 border-t border-line-faint px-3 py-2">
+            {((can.control && !server) || can.create) && (
+              <div className="flex gap-2" data-phone-archived-actions>
+                {can.control && !server && (
+                  <SheetButton icon={<RotateCcw className="size-4" />} onClick={() => setSheet('restore')} data-phone-restore>
+                    {t('pastAgents.restore')}
+                  </SheetButton>
+                )}
+                {can.create && (
+                  <SheetButton primary icon={<Play className="size-4" />} onClick={() => setSheet('continue')} data-phone-continue>
+                    {t('pastAgents.continue')}
+                  </SheetButton>
+                )}
+              </div>
+            )}
+            {!can.create && <ScopeNote data-phone-create-off>{t('web.phone.createOff')}</ScopeNote>}
+          </div>
           <RestoreSheet agent={a} open={sheet === 'restore'} onOpenChange={shut} onDone={gone} />
           <ContinueSheet agent={a} open={sheet === 'continue'} onOpenChange={shut} onDone={gone} />
         </>

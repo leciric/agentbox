@@ -43,7 +43,7 @@ func TestLANAgentControlRoutes(t *testing.T) {
 		{"GET", "/v1/projects/p/retire", ""},
 		{"POST", "/v1/projects/p/retire/x", ""},
 		{"PATCH", "/v1/projects/p", ""},
-		{"POST", "/v1/archived-agents/p/a/continue", "chat"},
+		{"POST", "/v1/archived-agents/p/a/continue", "agents"},
 	} {
 		got := lanRouteOf(c.method, c.path)
 		if got.never != "" || got.scope != c.scope {
