@@ -102,6 +102,22 @@ export function whenLabel(s: Pick<T.Schedule, 'kind' | 'at' | 'everyMinutes' | '
   return t('schedules.when.days', { days: formatList(w.days.map((d) => dayName(d, w.days.length === 1 ? 'long' : 'short'))), time: at });
 }
 
+// runLabel says how one run went, in a few words.
+export function runLabel(run: Pick<T.ScheduleRun, 'outcome' | 'agent'>, t: Translate): string {
+  switch (run.outcome) {
+    case 'sent':
+      return t('schedules.run.sent');
+    case 'agent':
+      return run.agent ? t('schedules.run.agent', { agent: run.agent }) : t('schedules.run.agentPending');
+    case 'failed':
+      return t('schedules.run.failed');
+    case 'skipped':
+      return t('schedules.run.skipped');
+    default:
+      return t('schedules.run.running');
+  }
+}
+
 function zoneOrUndefined(zone: string): string | undefined {
   try {
     new Intl.DateTimeFormat('en', { timeZone: zone });

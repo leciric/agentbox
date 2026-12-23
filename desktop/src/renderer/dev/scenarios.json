@@ -1477,6 +1477,34 @@
     "height": 844
   },
   {
+    "id": "phone-todos-390-dark",
+    "description": "A project's Todos tab on a phone: one with its agent, one to start, a long path that wraps, the done folded — dark",
+    "query": "phone=todos&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-todos-360-light",
+    "description": "The same at 360px, in Portuguese — light",
+    "query": "phone=todos&still=1&theme=light&lang=pt-BR",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-schedules-390-dark",
+    "description": "A project's schedules on a phone: next and last run, one paused, and the recent runs — dark",
+    "query": "phone=schedules&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-schedules-360-light",
+    "description": "The same at 360px on a phone that may not change them, in Portuguese — light",
+    "query": "phone=schedules&scopes=read&still=1&theme=light&lang=pt-BR",
+    "width": 360,
+    "height": 844
+  },
+  {
     "id": "phone-changes-390-dark",
     "description": "An agent's Changes tab on a phone: its files with their counts — dark",
     "query": "phone=changes&still=1&theme=dark",

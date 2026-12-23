@@ -17,16 +17,19 @@ import { projectLabel } from '../lib/projectName';
 import type { AgentCounts } from '../lib/useAgentCounts';
 import type { Nav } from './nav';
 import { PhoneAgents } from './PhoneAgents';
+import { NewAgentBar } from './PhoneNewAgent';
 import { useMarkRead, useThread, type Chats } from './PhoneChats';
 import { Missing, ScreenHeader, type HeaderNav } from './PhoneHeader';
 import { ProjectPulls, useOpenPulls } from './PhonePulls';
 import { MoreButton, SheetMenu } from './PhoneSheet';
 import { PhoneTabs } from './PhoneTabs';
+import { PhoneTodos, useTodos } from './PhoneTodos';
 import { projectActions, projectMore } from './projectPlaces';
 import { projectTabs, type ProjectTabId } from './tabs';
+import { openTodos } from './todoList';
 
 // Can is what this phone's scopes let it do.
-export type Can = { merge: boolean; control: boolean };
+export type Can = { merge: boolean; control: boolean; todos: boolean; create: boolean };
 
 export function PhoneProject({ project, tab, highlight, chats, counts, can, header, nav }: {
   project: string;
@@ -49,6 +52,7 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
   const ref = chat.data?.started ? chat.data.ref : undefined;
   const thread = useThread(ref);
   const pulls = useOpenPulls(project, !!p?.pullRequests && !home);
+  const todos = useTodos(project, !home);
   const [sheet, setSheet] = useState<'actions' | 'more' | null>(null);
   const tally = counts.of(project);
   const name = home ? t('chat.home.title') : projectLabel(project, projects.data);
@@ -57,6 +61,7 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
     home,
     agents: tally.agents,
     needs: tally.needs + tally.error > 0,
+    todos: todos.data && openTodos(todos.data).length,
     chatNew: chats.of(project)?.unread,
     // An address of the PRs tab keeps it, whatever the project says yet.
     pulls: p?.pullRequests || tab === 'pulls' ? { count: pulls.data && pulls.open.length } : undefined,
@@ -75,7 +80,12 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
         {!home && !p ? (
           <Missing loading={projects.isPending} message={t('web.phone.missingProject', { name })} />
         ) : tab === 'agents' ? (
-          <PhoneAgents project={project} chats={chats} counts={counts} control={can.control} onOpen={nav.open} />
+          <>
+            <NewAgentBar project={project} can={can.create} onOpen={nav.open} />
+            <PhoneAgents project={project} chats={chats} counts={counts} control={can.control} onOpen={nav.open} />
+          </>
+        ) : tab === 'todos' ? (
+          <PhoneTodos project={project} can={can} onOpen={nav.open} />
         ) : tab === 'pulls' ? (
           <ProjectPulls project={project} highlight={highlight} merge={can.merge} onOpen={nav.open} />
         ) : (

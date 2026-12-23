@@ -7740,6 +7740,8 @@ pub struct TodoOrder {
 #[serde(default)]
 pub struct TodoStartRequest {
     #[serde(skip_serializing_if = "is_empty")]
+    pub task: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub ai: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

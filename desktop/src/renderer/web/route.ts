@@ -8,13 +8,14 @@
 //   #/a/<project>/<agent>[/<tab>] an agent: its chat, or another of its tabs
 //   #/m/<project>                 its media
 //   #/past/<project>/<agent>[/evidence]  a past agent: its chat, or its evidence
+//   #/sc/<project>                its schedules
 //   #/pages/<project>[/<id>]      the pages its agents made, or one of them
 //   #/issues/<project>            its repository's open issues
 //   #/search                      search, across the projects
 //   #/u[/<project>]               usage, every project's tokens or one's
 // Links from before a screen had tabs name none, and open the chat; so does a
 // tab this version doesn't know. A new tab is a word in one of the lists here.
-export const projectTabIds = ['agents'] as const;
+export const projectTabIds = ['agents', 'todos'] as const;
 export const agentTabIds = ['changes', 'evidence', 'pages', 'pr'] as const;
 export const archivedTabIds = ['evidence'] as const;
 export type ProjectTab = (typeof projectTabIds)[number];
@@ -34,6 +35,7 @@ export type Route =
   | { kind: 'page'; project: string; id: string }
   | { kind: 'issues'; project: string }
   | { kind: 'search' }
+  | { kind: 'schedules'; project: string }
   | { kind: 'usage'; project?: string };
 
 const tabOf = <Tab extends string>(tabs: readonly Tab[], part: string | undefined): { tab?: Tab } => {
@@ -58,6 +60,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'pages' && parts[1]) return parts[2] ? { kind: 'page', project: parts[1], id: parts[2] } : { kind: 'pages', project: parts[1] };
   if (parts[0] === 'issues' && parts[1]) return { kind: 'issues', project: parts[1] };
   if (parts[0] === 'search') return { kind: 'search' };
+  if (parts[0] === 'sc' && parts[1]) return { kind: 'schedules', project: parts[1] };
   if (parts[0] === 'u') return { kind: 'usage', project: parts[1] || undefined };
   if (parts[0] === 'pr' && parts[1] && Number(parts[2]) > 0 && parts[3] === 'files') return { kind: 'pullFiles', project: parts[1], pr: Number(parts[2]) };
   if (parts[0] === 'pr' && parts[1]) return { kind: 'pulls', project: parts[1], pr: Number(parts[2]) || undefined };
@@ -91,6 +94,8 @@ export function routeHash(route: Route): string {
       return `#/issues/${encodeURIComponent(route.project)}`;
     case 'search':
       return '#/search';
+    case 'schedules':
+      return `#/sc/${encodeURIComponent(route.project)}`;
     case 'usage':
       return route.project ? `#/u/${encodeURIComponent(route.project)}` : '#/u';
   }

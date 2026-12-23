@@ -20,8 +20,9 @@
 // again once it's back, so nothing sent meanwhile goes missing.
 //
 // What a phone may do is its scopes, which the daemon enforces: controlling an
-// agent takes "chat", a verdict on its work "answer", and merging it or
-// declining it "merge", confirmed here.
+// agent takes "chat", a verdict on its work "answer", its todo list "todos",
+// merging it or declining it "merge", confirmed here, and creating agents and
+// changing schedules "agents".
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as T from '../../shared/api';
 import { openAgentEvent } from '../components/chat/AgentPermissionCard';
@@ -45,6 +46,7 @@ import { PhoneProject, type Can } from './PhoneProject';
 import { PhonePullFiles, PhonePullFilesScreen } from './PhonePullFiles';
 import { PhoneSearch } from './PhoneSearch';
 import { Switcher } from './PhoneSwitcher';
+import { PhoneSchedulesScreen } from './PhoneSchedules';
 import { PhoneUsageScreen } from './PhoneUsage';
 import { projectOf, routeHash, samePlace, type Route } from './route';
 import { useHomeGroups, type HomeData } from './useHomeGroups';
@@ -89,7 +91,7 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
     urgent: elsewhere.some((r) => r.status.tone === 'urgent'),
   };
   const scopes = phone.scopes ?? [];
-  const can: Can = { merge: scopes.includes('merge'), control: scopes.includes('chat') };
+  const can: Can = { merge: scopes.includes('merge'), control: scopes.includes('chat'), todos: scopes.includes('todos'), create: scopes.includes('agents') };
   // The review: the lead chat's evidence cards and a finished agent's card
   // open the desktop's carousel, limited to what a phone may reach and decide
   // (lib/phoneReview.ts).
@@ -170,6 +172,16 @@ function Screen({ route, nav, phone, chats, home, can, header }: { route: Route;
       return <PhoneIssuesScreen key={route.project} project={route.project} header={(subtitle) => <ScreenHeader title={t('issues.title')} subtitle={subtitle} header={header} />} onOpen={nav.open} />;
     case 'search':
       return <PhoneSearch nav={nav} />;
+    case 'schedules':
+      return (
+        <PhoneSchedulesScreen
+          key={route.project}
+          project={route.project}
+          can={can.create}
+          header={(subtitle) => <ScreenHeader title={t('schedules.title')} subtitle={subtitle} header={header} />}
+          onOpen={nav.open}
+        />
+      );
     case 'usage':
       return (
         <PhoneUsageScreen

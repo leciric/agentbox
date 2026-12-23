@@ -433,8 +433,8 @@ export function PairedPhones() {
   );
 }
 
-// The scopes a phone's row toggles directly; merge has a switch of its own,
-// turned on only after a confirmation.
+// The scopes a phone's row toggles directly; merge and agents have a switch
+// each, turned on only after a confirmation.
 const plainScopes = ['read', 'chat', 'answer', 'todos'] as const;
 const scopeLabels: Record<(typeof plainScopes)[number], MessageKey> = {
   read: 'defaults.phone.scope.read',
@@ -447,6 +447,7 @@ function PhoneRow({ phone: p }: { phone: T.LANPhone }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [confirmMerge, setConfirmMerge] = useState(false);
+  const [confirmAgents, setConfirmAgents] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
   const revoke = useMutation({
     mutationFn: () => api.removeLANPhone(p.id),
@@ -514,6 +515,20 @@ function PhoneRow({ phone: p }: { phone: T.LANPhone }) {
           onCheckedChange={(on) => (on ? setConfirmMerge(true) : void toggle('merge', false))}
         />
       </div>
+      <div className="flex min-w-0 items-start gap-3 pl-7">
+        <div className="min-w-0 flex-1">
+          <p className="text-caption text-primary">{t('defaults.phone.agentsLabel')}</p>
+          <p className="text-caption leading-relaxed text-subtle">{t('defaults.phone.agentsDescription')}</p>
+        </div>
+        <Switch
+          className="shrink-0"
+          data-phone-create-agents
+          aria-label={t('defaults.phone.agentsLabel')}
+          disabled={scopes.isPending}
+          checked={has('agents')}
+          onCheckedChange={(on) => (on ? setConfirmAgents(true) : void toggle('agents', false))}
+        />
+      </div>
       <div className="pl-7">
         <button type="button" data-phone-audit-toggle className="text-caption text-secondary underline-offset-2 hover:underline" onClick={() => setShowAudit((v) => !v)}>
           {showAudit ? t('defaults.phone.hideAudit') : t('defaults.phone.showAudit')}
@@ -528,6 +543,15 @@ function PhoneRow({ phone: p }: { phone: T.LANPhone }) {
         confirmLabel={t('defaults.phone.mergeConfirm')}
         destructive
         onConfirm={() => toggle('merge', true)}
+      />
+      <ConfirmDialog
+        open={confirmAgents}
+        onOpenChange={setConfirmAgents}
+        title={t('defaults.phone.agentsConfirmTitle', { name: p.name })}
+        description={t('defaults.phone.agentsConfirmDescription')}
+        confirmLabel={t('defaults.phone.agentsConfirm')}
+        destructive
+        onConfirm={() => toggle('agents', true)}
       />
     </li>
   );

@@ -43,6 +43,13 @@ test('the Home chat is a project route like any other', () => {
   assert.deepEqual(parseRoute(routeHash(route)), route);
 });
 
+test('to-dos are a tab of the project, and its schedules a screen of their own', () => {
+  assert.deepEqual(parseRoute('#/p/my%20app/todos'), { kind: 'project', project: 'my app', tab: 'todos' });
+  assert.equal(routeHash({ kind: 'schedules', project: 'my app' }), '#/sc/my%20app');
+  assert.deepEqual(parseRoute('#/sc/my%20app'), { kind: 'schedules', project: 'my app' });
+  assert.deepEqual(parseRoute('#/sc'), { kind: 'list' });
+});
+
 test('usage is every project, or one', () => {
   assert.equal(routeHash({ kind: 'usage' }), '#/u');
   assert.deepEqual(parseRoute('#/u'), { kind: 'usage', project: undefined });

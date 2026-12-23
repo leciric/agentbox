@@ -51,7 +51,7 @@ func TestLANAgentControlRoutes(t *testing.T) {
 		}
 	}
 	for _, route := range []string{
-		"POST /v1/agents", "DELETE /v1/agents/p/a", "POST /v1/agents/p/a/fork", "POST /v1/agents/p/a/recreate",
+		"DELETE /v1/agents/p/a", "POST /v1/agents/p/a/fork", "POST /v1/agents/p/a/recreate",
 		"POST /v1/projects", "DELETE /v1/projects/p", "GET /v1/agents/p/a/terminal",
 		"GET /v1/agents/p/a/secrets", "GET /v1/agents/p/a/browser/view",
 	} {
