@@ -1,18 +1,26 @@
 // The jobs this phone started: a phone may not read a job (lanRefused in
 // internal/daemon/lan.go), but its event stream says how each goes, which
-// lib/events.ts keeps under ['job', id].
-import type { QueryClient } from '@tanstack/react-query';
-import * as T from '../../shared/api.ts';
+// lib/events.ts (and the phone app's connection/events.ts) keeps under
+// ['job', id].
+import * as T from './api.ts';
+
+// Queries is what this needs of react-query's QueryClient, which nothing in
+// shared/ may import: the phone app has its own.
+interface Queries {
+  getQueryData: (key: readonly unknown[]) => unknown;
+  setQueryData: (key: readonly unknown[], data: T.Job) => unknown;
+  getQueryCache: () => { subscribe: (fn: (event: { type: string; query: { queryKey: readonly unknown[] } }) => void) => () => void };
+}
 
 // watchJob calls done once, when job ends, which it may have already: its
 // events can come before the answer that named it.
-export function watchJob(queryClient: QueryClient, job: T.Job, done: (ended: T.Job) => void): void {
+export function watchJob(queryClient: Queries, job: T.Job, done: (ended: T.Job) => void): void {
   const key = ['job', job.id];
-  if (!queryClient.getQueryData<T.Job>(key)) queryClient.setQueryData(key, job);
+  if (!queryClient.getQueryData(key)) queryClient.setQueryData(key, job);
   let stop: (() => void) | undefined;
   let over = false;
   const check = () => {
-    const now = queryClient.getQueryData<T.Job>(key);
+    const now = queryClient.getQueryData(key) as T.Job | undefined;
     if (over || !now || now.status === T.JobRunning) return;
     over = true;
     stop?.();

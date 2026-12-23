@@ -217,3 +217,9 @@ test("a chat's sessions and tab groups are safe to order, whatever sent them", (
   assert.deepEqual(P.leadSessionGroups(null), []);
   assert.deepEqual(P.leadSessionGroups([{ id: 'g1', project: 'web', name: null, color: 'mint', collapsed: true, position: 2 }, { name: 'no id' }]), [{ id: 'g1', project: 'web', name: '', color: 'mint', collapsed: true, position: 2 }]);
 });
+
+test('a job told of by the event stream is kept when it can be told apart', () => {
+  assert.equal(P.job({ id: 'j1', status: 'failed', error: 'the disk is full' })?.error, 'the disk is full');
+  assert.equal(P.job({ id: 'j1', status: 'running', error: 3 })?.error, undefined);
+  for (const bad of [null, 'j1', {}, { id: 'j1' }, { status: 'running' }]) assert.equal(P.job(bad), undefined);
+});

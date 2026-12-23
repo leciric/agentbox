@@ -19,7 +19,7 @@ import { asAgent, pastAgentsKey } from '../lib/pastAgents';
 import { useChatOpenAt } from '../lib/reveal';
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
-import { madeAgent, watchJob } from './jobs';
+import { madeAgent, watchJob } from '../../shared/jobs';
 import type { Nav } from './nav';
 import { ScopeNote } from './PhoneFields';
 import { Fold } from './PhoneFold';

@@ -3,21 +3,25 @@
 // paired phone reads it; one with the "todos" scope adds, checks off,
 // reorders and deletes (lanWrites in internal/daemon/lan.go). Reorder mode
 // moves a todo a place at a time, and deletes, so a stray tap in the list
-// does neither. Starting a todo as an agent's task stays the computer's: it
-// creates an agent, which a phone never does.
+// does neither. One with the "agents" scope hands a todo to a new agent
+// (start/NewAgentSheet.tsx).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
-import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Plus, Trash2 } from '../../ui/lucide.tsx';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Play, Plus, Trash2 } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
+import { chatPath } from '../../lib/chatPath.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { ProjectIcon } from '../../ui/icons.tsx';
 import { confirmThen } from '../../ui/confirm.ts';
 import { Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
+import { NewAgentSheet } from '../start/NewAgentSheet.tsx';
+import { useMayStart } from '../start/start.ts';
+import { useMaking } from '../start/useMaking.ts';
 import { useTextHold } from '../updates/hold.ts';
 import { inOrder, moved, withAdded, withDone, without } from './todoList.ts';
 
@@ -27,6 +31,12 @@ export function TodosScreen() {
   const queryClient = useQueryClient();
   const session = useSession();
   const mayEdit = can(session, 'todos');
+  const mayStart = useMayStart();
+  const router = useRouter();
+  const [starting, setStarting] = useState<T.Todo>();
+  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  // The agent a todo was handed to, while there is one.
+  const agentOf = (todo: T.Todo) => (todo.agent ? agents.data?.find((a) => a.ref === `${project}/${todo.agent}`) : undefined);
   const key = ['todos', project];
   const todos = useQuery({ queryKey: key, queryFn: () => api.todos(project) });
   const p = useQuery({ queryKey: ['projects'], queryFn: api.projects }).data?.find((x) => x.name === project);
@@ -116,6 +126,7 @@ export function TodosScreen() {
         }
       >
         {!mayEdit && <Note>{t('mobile.todos.noScope')}</Note>}
+        {!mayStart && <Note>{t('mobile.start.agentsOff')}</Note>}
         {mayEdit && !reordering && (
           <View style={styles.addRow}>
             <TextInput
@@ -145,6 +156,11 @@ export function TodosScreen() {
                 key={todo.id}
                 todo={todo}
                 mayEdit={mayEdit}
+                // One handed over already waits for the agents to be read, which say whether that one is still there.
+                mayStart={mayStart && (!todo.agent || !!agents.data)}
+                agent={agentOf(todo)}
+                onStart={() => setStarting(todo)}
+                onAgent={() => router.push(chatPath(`${project}/${todo.agent}`))}
                 reordering={reordering}
                 first={i === 0}
                 last={i === list.length - 1}
@@ -157,31 +173,42 @@ export function TodosScreen() {
         )}
         {done > 0 && <Text style={styles.count}>{t('mobile.todos.done', { count: done })}</Text>}
       </ScrollView>
+      <NewAgentSheet project={starting && project} todo={starting} onClose={() => setStarting(undefined)} />
     </View>
   );
 }
 
 function TodoRow({
   todo,
+  agent,
   mayEdit,
+  mayStart,
   reordering,
   first,
   last,
   onCheck,
   onMove,
   onRemove,
+  onStart,
+  onAgent,
 }: {
   todo: T.Todo;
+  agent?: T.Agent;
   mayEdit: boolean;
+  mayStart: boolean;
   reordering: boolean;
   first: boolean;
   last: boolean;
   onCheck: () => void;
   onMove: (by: number) => void;
   onRemove: () => void;
+  onStart: () => void;
+  onAgent: () => void;
 }) {
   const t = useT();
-  const meta = [todo.createdBy === 'lead' ? t('mobile.todos.byLead') : '', todo.agent ? t('mobile.todos.givenTo', { agent: todo.agent }) : ''].filter(Boolean).join(' · ');
+  // How the job making its agent goes, as the event stream says (shared/jobs.ts).
+  const making = useMaking(todo.agent ? undefined : todo.job)?.way === 'making';
+  const meta = [todo.createdBy === 'lead' ? t('mobile.todos.byLead') : '', making ? t('web.phone.todo.creating') : '', todo.agent && !agent ? t('mobile.todos.givenTo', { agent: todo.agent }) : ''].filter(Boolean).join(' · ');
   const Box = todo.done ? CircleCheck : Circle;
   return (
     <View style={styles.row} testID={`todo-${todo.id}`}>
@@ -201,7 +228,20 @@ function TodoRow({
       <View style={styles.rowText}>
         <Text style={[styles.text, todo.done && styles.textDone]}>{todo.text}</Text>
         {meta ? <Text style={styles.meta}>{meta}</Text> : null}
+        {agent && (
+          <Pressable accessibilityRole="link" onPress={onAgent} hitSlop={8}>
+            <Text style={styles.agent} numberOfLines={1}>
+              {t('mobile.todos.givenTo', { agent: agent.title || agent.name })}
+            </Text>
+          </Pressable>
+        )}
       </View>
+      {mayStart && !reordering && !todo.done && !agent && !making && (
+        <Pressable accessibilityRole="button" accessibilityLabel={`${t('web.phone.todo.start')}: ${todo.text}`} onPress={onStart} hitSlop={6} style={({ pressed }) => [styles.start, pressed && { opacity: 0.7 }]} testID={`todo-start-${todo.id}`}>
+          <Play size={14} color={colors.brand300} />
+          <Text style={styles.startText}>{t('common.start')}</Text>
+        </Pressable>
+      )}
       {reordering && (
         <View style={styles.tools}>
           <Tool label={t('mobile.todos.moveUp')} disabled={first} onPress={() => onMove(-1)} icon={<ArrowUp size={18} color={first ? colors.faint : colors.secondary} />} />
@@ -238,6 +278,9 @@ const styles = StyleSheet.create({
   text: { color: colors.primary, fontSize: 15, lineHeight: 20 },
   textDone: { color: colors.subtle, textDecorationLine: 'line-through' },
   meta: { color: colors.subtle, fontSize: 12 },
+  agent: { color: colors.brand300, fontSize: 12, fontWeight: '500' },
+  start: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: colors.brandSoft },
+  startText: { color: colors.brand300, fontSize: 13, fontWeight: '600' },
   tools: { flexDirection: 'row', gap: 2 },
   tool: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   count: { color: colors.faint, fontSize: 12, paddingHorizontal: 4 },

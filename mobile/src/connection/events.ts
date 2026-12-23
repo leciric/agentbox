@@ -27,7 +27,7 @@ import { refreshPhone, session, supervisor } from './session.ts';
 
 export type Connection = 'connecting' | 'connected' | 'disconnected';
 
-const types = [T.EventAgent, T.EventProject, T.EventChat, T.EventLeadSessions, T.EventLeadSessionStatus, T.EventQuestion, T.EventPulls, T.EventReview, T.EventAgentEvent, T.EventMedia, T.EventHere, T.EventLAN, T.EventTodo, 'ping'] as const;
+const types = [T.EventAgent, T.EventProject, T.EventChat, T.EventLeadSessions, T.EventLeadSessionStatus, T.EventQuestion, T.EventPulls, T.EventReview, T.EventAgentEvent, T.EventMedia, T.EventHere, T.EventLAN, T.EventTodo, T.EventSchedule, T.EventJob, 'ping'] as const;
 type Type = (typeof types)[number];
 
 let state: Connection = 'connecting';
@@ -37,6 +37,11 @@ function setState(next: Connection) {
   state = next;
   for (const fn of listeners) fn();
 }
+
+// When the stream last opened (ms): what was sent before is only in what is
+// read since.
+let openedAt = 0;
+export const streamOpenedAt = (): number => openedAt;
 
 export function useConnection(): Connection {
   return useSyncExternalStore(
@@ -149,6 +154,17 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
       void queryClient.invalidateQueries({ queryKey: scoped('todos', data) });
       void queryClient.invalidateQueries({ queryKey: ['todoCounts'] });
       break;
+    case T.EventSchedule:
+      // One was added, changed, deleted or ran.
+      void queryClient.invalidateQueries({ queryKey: scoped('schedules', data) });
+      void queryClient.invalidateQueries({ queryKey: scoped('scheduleRuns', data) });
+      break;
+    case T.EventJob: {
+      // How the making of an agent goes (shared/jobs.ts): a phone may not read a job.
+      const job = P.job(data);
+      if (job) queryClient.setQueryData(['job', job.id], job);
+      break;
+    }
     case T.EventMedia:
       void queryClient.invalidateQueries({ queryKey: ['media'] });
       break;
@@ -206,6 +222,7 @@ function follow() {
   readOpenChats(queryClient);
   es.addEventListener('open', () => {
     again?.opened();
+    openedAt = Date.now();
     setState('connected');
     // What was sent while it was away: read it again.
     void queryClient.invalidateQueries({ predicate: reread(!opened, Date.now(), since) });

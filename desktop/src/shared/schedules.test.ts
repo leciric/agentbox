@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { enUS } from '../../shared/i18n/en-US.ts';
-import { t } from '../../shared/i18n/index.ts';
+import { enUS } from './i18n/en-US.ts';
+import { t } from './i18n/index.ts';
 import { everyLabel, parseWeekly, templates, weeklyCron, whenLabel } from './schedules.ts';
 
 

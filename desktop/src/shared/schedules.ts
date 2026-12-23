@@ -1,15 +1,19 @@
 // Scheduled tasks (internal/daemon/schedules.go): what the Schedules panel and
 // the chat's chip need to say about one, and the editor's weekly form, which
 // is a cron expression underneath. Pure, so it is tested without a page.
-import type * as T from '../../shared/api.ts';
-import type { MessageKey } from '../../shared/i18n/en-US.ts';
-import { formatDateTime, formatList, formatTime } from '../../shared/i18n/index.ts';
+import type * as T from './api.ts';
+import type { MessageKey } from './i18n/en-US.ts';
+import { formatDateTime, formatList, formatTime } from './i18n/index.ts';
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
 // Weekly is a cron expression that runs once a day on some days of the week,
 // "30 8 * * 1-5": days 0 (Sunday) to 6.
 export type Weekly = { days: number[]; hour: number; minute: number };
+
+// Hermes, the phone app's engine, has no Array.prototype.toSorted: these sort
+// a copy made for them.
+const ascending = (days: number[]): number[] => days.sort((a, b) => a - b);
 
 function expand(field: string, lo: number, hi: number): number[] | null {
   const out = new Set<number>();
@@ -27,7 +31,7 @@ function expand(field: string, lo: number, hi: number): number[] | null {
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < lo || to > hi || from > to) return null;
     for (let v = from; v <= to; v += step) out.add(v);
   }
-  return [...out].toSorted((a, b) => a - b);
+  return ascending([...out]);
 }
 
 // parseWeekly reads cron as a Weekly, or null when it is anything else.
@@ -40,12 +44,12 @@ export function parseWeekly(cron: string): Weekly | null {
   if (minute > 59 || hour > 23) return null;
   const days = f[4] === '*' ? [0, 1, 2, 3, 4, 5, 6] : expand(f[4], 0, 7);
   if (!days || days.length === 0) return null;
-  return { days: [...new Set(days.map((d) => d % 7))].toSorted((a, b) => a - b), hour, minute };
+  return { days: ascending([...new Set(days.map((d) => d % 7))]), hour, minute };
 }
 
 // weeklyCron writes a Weekly as cron, with runs of days as ranges.
 export function weeklyCron({ days, hour, minute }: Weekly): string {
-  const sorted = [...new Set(days)].toSorted((a, b) => a - b);
+  const sorted = ascending([...new Set(days)]);
   let dow = '*';
   if (sorted.length > 0 && sorted.length < 7) {
     const parts: string[] = [];

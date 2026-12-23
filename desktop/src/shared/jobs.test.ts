@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
-import type * as T from '../../shared/api.ts';
+import type * as T from './api.ts';
 import { madeAgent, watchJob } from './jobs.ts';
 
 const job = (id: string, status: string, over: Partial<T.Job> = {}): T.Job => ({ id, kind: 'create', target: 'p', status, createdAt: '', ...over });

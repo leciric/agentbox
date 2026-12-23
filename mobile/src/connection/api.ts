@@ -346,13 +346,23 @@ export const api = {
   cancelMergeWhenGreen: (name: string, number: number) => call<void>('DELETE', `${project(name)}/pulls/${number}/merge-when-green`),
   // A project's todo list, read with "read" and changed with "todos"
   // (lanWrites in internal/daemon/lan.go); starting one, which creates an
-  // agent, is the computer's.
+  // agent, is the "agents" scope's.
   todos: (name: string) => call<unknown>('GET', `${project(name)}/todos`).then(P.todos),
   todoCounts: () => call<unknown>('GET', '/v1/todos/counts').then(P.todoCounts),
   addTodo: (name: string, text: string) => call<T.Todo>('POST', `${project(name)}/todos`, { text } satisfies T.TodoRequest),
   updateTodo: (name: string, id: string, req: T.TodoRequest) => call<T.Todo>('PATCH', `${project(name)}/todos/${encodeURIComponent(id)}`, req satisfies T.TodoRequest),
   removeTodo: (name: string, id: string) => call<void>('DELETE', `${project(name)}/todos/${encodeURIComponent(id)}`),
   reorderTodos: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/todos/order`, { ids } satisfies T.TodoOrder).then(P.todos),
+  // What a phone with the "agents" scope starts, with only the fields the
+  // daemon takes from one (lanBodies in internal/daemon/lan.go). Sent
+  // through startOnce and change (features/start/start.ts): asked twice, the
+  // computer would make two.
+  createAgent: (req: Pick<T.CreateAgentRequest, 'project' | 'task' | 'title' | 'model'>) => call<T.Job>('POST', '/v1/agents', req),
+  startTodo: (name: string, id: string, req: Pick<T.TodoStartRequest, 'task' | 'model'>) => call<T.TodoStart>('POST', `${project(name)}/todos/${encodeURIComponent(id)}/start`, req),
+  addSchedule: (name: string, req: Omit<T.ScheduleRequest, 'precheck'>) => call<T.Schedule>('POST', `${project(name)}/schedules`, req),
+  updateSchedule: (name: string, id: string, req: Omit<T.ScheduleRequest, 'precheck'>) => call<T.Schedule>('PATCH', `${project(name)}/schedules/${encodeURIComponent(id)}`, req),
+  removeSchedule: (name: string, id: string) => call<void>('DELETE', `${project(name)}/schedules/${encodeURIComponent(id)}`),
+  runSchedule: (name: string, id: string) => call<T.ScheduleRun>('POST', `${project(name)}/schedules/${encodeURIComponent(id)}/run`),
   // This phone's push notifications (internal/daemon/phonepush.go).
   push: () => call<T.PhonePush>('GET', '/lan/push'),
   setPush: (p: T.PhonePush) => call<T.PhonePush>('PUT', '/lan/push', p),
