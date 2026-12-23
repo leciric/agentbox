@@ -49,6 +49,7 @@ func (s *Server) listArchived(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	phoneArchived(r.Context(), out)
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -100,6 +101,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	phoneArchived(r.Context(), out)
 	return writeJSON(w, http.StatusOK, out[0])
 }
 
