@@ -17,11 +17,11 @@ import (
 	"agentbox/internal/state"
 )
 
-// killAdvice is what an agent is told after a kill for memory. It names no
-// number of workers: one written in a command wins over the share AgentBox
-// gives it (agent.WorkerEnv), which is often lower.
+// killAdvice is what an agent is told after a kill for memory. A number of
+// workers written in a command wins over the share AgentBox gives it
+// (agent.WorkerEnv), which is often 1: it names none higher.
 const killAdvice = "Run fewer packages or workers at once: one package or one test file at a time, " +
-	"and without a -p, -j or --maxWorkers of your own, which would replace the number AgentBox sets for your machine. Then try again."
+	"and if the command sets -p, -j or --maxWorkers, set it to 1. Then try again."
 
 // Memory is the kernel's to protect, as in T3 Code (19 Nov 2026, the user's
 // decision): each agent's machine has a hard memory.max (agent.MemoryLimit),

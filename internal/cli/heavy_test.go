@@ -132,6 +132,8 @@ func TestHeavyCommand(t *testing.T) {
 		"npm --prefix desktop ci --no-audit": true,
 		"(cd web && npm ci) && ls":           true,
 		"npm run ci-notes":                   false,
+		`npm --prefix "/t/my project" ci`:    true,
+		`npm --prefix='/t/my project' test`:  true,
 	} {
 		if got := isHeavy(cmd); got != heavy {
 			t.Errorf("%q heavy = %v, want %v", cmd, got, heavy)
