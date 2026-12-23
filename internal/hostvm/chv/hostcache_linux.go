@@ -11,13 +11,26 @@ import (
 
 // imageCached is how much of the file at path is in the host's page cache:
 // what the host keeps of the VM's disks, which it caches for the guest
-// (supervisor_procs.go). It looks only at the file's data, not its holes, a GiB at a time.
+// (supervisor_procs.go).
 func imageCached(path string) int64 {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0
 	}
 	defer func() { _ = f.Close() }()
+	// One call that walks only what is cached. A length of 0 is to the end.
+	var st unix.Cachestat_t
+	if err := unix.Cachestat(uint(f.Fd()), &unix.CachestatRange{}, &st, 0); err == nil {
+		return int64(st.Cache) * int64(os.Getpagesize())
+	}
+	return imageCachedByMincore(f)
+}
+
+// imageCachedByMincore is imageCached where the kernel has no cachestat, which
+// came in Linux 6.5. It looks only at the file's data, not its holes, a GiB at
+// a time, so it costs by the pieces the file is in: 4 to 5 s of a core for a
+// pool disk in 200 thousand of them.
+func imageCachedByMincore(f *os.File) int64 {
 	fi, err := f.Stat()
 	if err != nil || fi.Size() == 0 {
 		return 0
