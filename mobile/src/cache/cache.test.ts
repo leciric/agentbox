@@ -211,6 +211,21 @@ test('sizes are counted as written, in UTF-8', () => {
   assert.deepEqual(decodeLists(wide), [], 'a hundred characters, three hundred bytes');
 });
 
+test("a chat's tab groups are kept with its sessions, and its closed ones are not", () => {
+  const group = { id: 'g1', project: 'web', name: 'Design', color: 'mint', collapsed: true, position: 0 };
+  const raw = encodeLists(
+    [
+      { key: ['leadSessions', 'web'], at: 1, data: [{ id: 'a', ref: 'web/lead.a', topic: 'A', group: 'g1' }] },
+      { key: ['leadSessionGroups', 'web'], at: 1, data: [group] },
+    ],
+    1,
+  );
+  const [sessions, groups] = decodeLists(raw);
+  assert.equal((sessions.data as T.LeadSession[])[0].group, 'g1');
+  assert.deepEqual(groups.data, [group]);
+  assert.equal(isList(['closedLeadSessions', 'web']), false);
+});
+
 test('lists kept with nonsense in them are made safe to draw', () => {
   const raw = encodeLists(
     [

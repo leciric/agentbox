@@ -202,3 +202,12 @@ test("a chat item read whole keeps its tool's output and diffs, made safe", () =
   assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
   assert.throws(() => P.chatItemWhole('<html>'));
 });
+
+test("a chat's sessions and tab groups are safe to order, whatever sent them", () => {
+  const [s, ...rest] = P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: 'yes', group: 4, snoozedUntil: null, closedAt: 1, computer: { id: 'mac', name: 'Mac' } }, { id: 'b' }, null]);
+  assert.deepEqual([s.pinned, s.group, s.snoozedUntil, s.closedAt, s.computer], [false, undefined, undefined, undefined, { id: 'mac', name: 'Mac', online: false }]);
+  assert.equal(rest.length, 0, 'one without its ref is dropped');
+  assert.deepEqual(P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: true, group: 'g1' }]).map((x) => [x.pinned, x.group, x.computer]), [[true, 'g1', undefined]]);
+  assert.deepEqual(P.leadSessionGroups(null), []);
+  assert.deepEqual(P.leadSessionGroups([{ id: 'g1', project: 'web', name: null, color: 'mint', collapsed: true, position: 2 }, { name: 'no id' }]), [{ id: 'g1', project: 'web', name: '', color: 'mint', collapsed: true, position: 2 }]);
+});

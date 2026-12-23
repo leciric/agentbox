@@ -10,6 +10,7 @@ import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe,
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
+import { pickSession, snoozedOf } from '../../shared/sessions.ts';
 import { api, chatImagePath, isLead, sessionOf, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
@@ -27,6 +28,7 @@ import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
 import { Composer } from './Composer.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
+import { rowOf, topicOf } from './sessionRules.ts';
 import { Markdown } from './Markdown.tsx';
 import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
@@ -55,11 +57,16 @@ export function ChatScreen() {
   // recently active.
   const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project), enabled: lead });
   const [chosen, setChosen] = useState(() => (parts[1] && parts[1] !== T.LeadName ? sessionOf(parts.join('/')) : undefined));
-  const list = sessions.data ?? [];
+  // Their tab groups; a computer that has none, or won't say, leaves every
+  // session loose. The snoozed ones are off the row until their time.
+  const groupsRead = useQuery({ queryKey: ['leadSessionGroups', project], queryFn: () => api.leadSessionGroups(project), enabled: lead });
+  const open = sessions.data ?? noSessions;
+  const groups = groupsRead.data ?? noGroups;
+  const { row, sessions: list } = rowOf(open, groups);
   // Until the sessions are read, the project's own answer says which was
   // active last, held from the first screen: a round trip less.
   const latest = queryClient.getQueryData<T.ProjectChat>(['projectChat', project]);
-  const shown = list.find((s) => s.id === chosen) ?? latestSession(list) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
+  const shown = pickSession(list, chosen) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
   // The one shown first stays, the one kept from before included: another that
   // became active meanwhile doesn't take its place when the sessions are read.
   const shownID = shown?.id;
@@ -93,7 +100,7 @@ export function ChatScreen() {
   const waiting = (questions.data ?? []).filter((q) => isWaiting(q) && (lead || q.ref === agentRef));
 
   const p = projects.data?.find((x) => x.name === project);
-  const title = lead ? shown?.topic || t(home ? 'chat.home.title' : 'web.phone.projectChat') : agent?.title || parts[1];
+  const title = lead ? (shown && topicOf(shown)) || t(home ? 'chat.home.title' : 'web.phone.projectChat') : agent?.title || parts[1];
   const subtitle = home ? t('chat.home.title') : lead ? p?.displayName || project : agent?.title ? agent.name : undefined;
   const status = lead ? (info.data ? leadStatus(info.data.chat, thread.data) : undefined) : agent ? agentStatus(agent, thread.data) : undefined;
   const live = thread.data ? liveStatus(thread.data) : undefined;
@@ -198,7 +205,20 @@ export function ChatScreen() {
         }
       />
       {lead && sessions.data && (
-        <SessionBar sessions={list} current={shown?.id} canAdd={can(session, 'chat')} onChoose={setChosen} onAdd={() => openSession.mutate()} />
+        <SessionBar
+          key={project}
+          project={project}
+          open={open}
+          row={row}
+          sessions={list}
+          groups={groups}
+          snoozed={snoozedOf(open)}
+          current={shown?.id}
+          manage={can(session, 'chat')}
+          adding={openSession.isPending}
+          onChoose={setChosen}
+          onAdd={() => openSession.mutate()}
+        />
       )}
       {lead && !home && shown && <SessionOutput project={project} session={shown.id} />}
       {lead && sessions.data && !shown ? (
@@ -279,7 +299,7 @@ export function ChatScreen() {
       {!missing && !asleep && (!lead || shown) && (
         <Composer
           chatRef={chatRef}
-          lead={lead && shown ? { project, session: shown.id, sessions: list } : undefined}
+          lead={lead && shown ? { project, session: shown.id, sessions: open } : undefined}
           name={lead ? t('web.phone.projectChat') : agent?.name ?? ''}
           running={!!live}
           chat={thread.data?.session}
@@ -296,7 +316,8 @@ export function ChatScreen() {
 const nearEnd = 80;
 const firstRows = 6;
 
-const latestSession = (list: T.LeadSession[]): T.LeadSession | undefined => [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+const noSessions: T.LeadSession[] = [];
+const noGroups: T.LeadSessionGroup[] = [];
 
 // sessionFrom is as much of a session as its chat needs to be read, before
 // the sessions are: the one chosen, or the project's most recently active.

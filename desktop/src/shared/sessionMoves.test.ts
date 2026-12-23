@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api';
-import { moveBefore, rowSessions, tabRow } from '../lib/tabGroups.ts';
+import type * as T from './api.ts';
+import { moveBefore, rowSessions, tabRow } from './tabGroups.ts';
 import { sessionMoves } from './sessionMoves.ts';
 
 const s = (id: string, over: Partial<T.LeadSession> = {}) => ({ id, topic: id, ...over }) as T.LeadSession;

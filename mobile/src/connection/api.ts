@@ -14,9 +14,13 @@ import { isOpen, refused, routed, session, supervisor, unreachable, useSession, 
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  // said is that AgentBox itself answered, with its reason, rather than a
+  // server with no such route or something on the way.
+  readonly said: boolean;
+  constructor(message: string, status: number, said = false) {
     super(message);
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -155,12 +159,14 @@ async function attempt(of: string | undefined, method: string, path: string, bod
   if (res.status === 401) refused(s.token);
   if (!res.ok) {
     let message = text.trim();
+    let said = false;
     try {
-      message = (JSON.parse(text) as T.Error).error || message;
+      const { error } = JSON.parse(text) as T.Error;
+      if (error) [message, said] = [error, true];
     } catch {
       // not JSON
     }
-    throw new ApiError(message || `HTTP ${res.status}`, res.status);
+    throw new ApiError(message || `HTTP ${res.status}`, res.status, said);
   }
   return text;
 }
@@ -200,6 +206,12 @@ const leadBase = (ref: string) => {
   const session = sessionOf(ref);
   return session ? `${project(name)}/sessions/${encodeURIComponent(session)}` : project(name);
 };
+const sessionPath = (name: string, session: string) => `${project(name)}/sessions/${encodeURIComponent(session)}`;
+const oneSession = (v: unknown): T.LeadSession => {
+  const [s] = P.leadSessions([v]);
+  if (!s) throw new ApiError(t('mobile.emptyAnswer'), 0);
+  return s;
+};
 const chatBase = (ref: string) => (isLead(ref) ? `${leadBase(ref)}/chat` : `${agent(ref)}/chat`);
 
 export interface ChatPage {
@@ -223,6 +235,18 @@ export const api = {
   seeLeadSession: (name: string, session: string) =>
     call<unknown>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/seen`, {} satisfies T.SeeLeadSessionRequest),
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) => call<T.LeadSession>('POST', `${project(name)}/sessions`, req satisfies T.NewLeadSessionRequest),
+  // What the session's ⋯ does (features/threads/SessionSheet.tsx), all the
+  // "chat" scope's. A computer from before #1150 refuses them to any phone
+  // (features/threads/sessionRules.ts' refusalOf).
+  leadSessionGroups: (name: string) => call<unknown>('GET', `${project(name)}/session-groups`).then(P.leadSessionGroups),
+  closedLeadSessions: (name: string) => call<unknown>('GET', `${project(name)}/sessions?closed=true`).then(P.leadSessions),
+  patchLeadSession: (name: string, session: string, patch: T.LeadSessionPatch) => call<unknown>('PATCH', sessionPath(name, session), patch satisfies T.LeadSessionPatch).then(oneSession),
+  orderLeadSessions: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then(P.leadSessions),
+  newLeadSessionGroup: (name: string, req: T.NewLeadSessionGroup) => call<T.LeadSessionGroup>('POST', `${project(name)}/session-groups`, req satisfies T.NewLeadSessionGroup),
+  closeLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/close`).then(oneSession),
+  reopenLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/reopen`).then(oneSession),
+  // Without a time, it wakes.
+  snoozeLeadSession: (name: string, session: string, until?: Date) => call<unknown>('POST', `${sessionPath(name, session)}/snooze`, { until: until?.toISOString() } satisfies T.LeadSessionSnooze).then(oneSession),
   // A chat is read lean (?lean=1, chat.Lean in the daemon): its newest
   // items, without the tool outputs and diffs the timeline doesn't show,
   // which chatItem reads when a step is opened.
