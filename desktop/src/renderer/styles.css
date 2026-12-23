@@ -555,12 +555,15 @@ select:focus-visible,
     background: var(--ab-panel-top);
   }
 
-  /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds. */
+  /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds,
+     by the component. An endless animation that waits between blinks
+     has the window drawn at the display's refresh rate the whole time, and in
+     an svg it is the page that draws each frame: on 2026-12-23 it alone took a
+     third of a core at 165 Hz. */
   @media (prefers-reduced-motion: no-preference) {
     .brand-eyes {
       transform-box: fill-box;
       transform-origin: center;
-      animation: brand-blink 6s infinite;
     }
     /* Keep the hit area still while the box hops, including over the wordmark. */
     .sidebar-brand:hover > svg {
@@ -568,7 +571,7 @@ select:focus-visible,
       animation: sidebar-box-hop 640ms ease-in-out;
     }
     .sidebar-brand:hover .brand-eyes {
-      animation: sidebar-box-blink 640ms, brand-blink 6s 640ms infinite;
+      animation: sidebar-box-blink 640ms;
     }
   }
   @keyframes sidebar-box-hop {
@@ -580,10 +583,6 @@ select:focus-visible,
   @keyframes sidebar-box-blink {
     36%, 58% { transform: scaleY(1); }
     45%, 49% { transform: scaleY(0.12); }
-  }
-  @keyframes brand-blink {
-    0%, 93%, 100% { transform: scaleY(1); }
-    96% { transform: scaleY(0.1); }
   }
 
   .brand-gradient {
@@ -922,6 +921,9 @@ select:focus-visible,
 html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .skeleton, .chat-shine > i, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
 html[data-blurred] .chat-shine > i::before,
 html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
+  animation-play-state: paused !important;
+}
+html[data-blurred] .animate-working {
   animation-play-state: paused !important;
 }
 
