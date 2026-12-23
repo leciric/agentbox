@@ -22,6 +22,13 @@ test('a message opens its chat, at itself', () => {
   assert.equal(lead?.reveal?.session?.id, 's1');
 });
 
+test('a lead is a session of its project, not an agent', () => {
+  const closed = at(T.SearchChats, { id: 'm3', project: 'my app', agent: 'lead.release', archived: true });
+  assert.deepEqual(closed?.route, { kind: 'project', project: 'my app' });
+  assert.deepEqual(closed?.reveal, { chat: { project: 'my app', agent: undefined, item: 'm3', query: undefined, session: 'release' }, session: { project: 'my app', id: 'release' } });
+  assert.equal(at(T.SearchChats, { id: 'm3', project: 'my app', agent: 'lead' })?.reveal?.session?.id, 'main');
+});
+
 test('nothing asks for, or opens, what a phone may not read', () => {
   const may = [T.SearchProjects, T.SearchAgents, T.SearchChats, T.SearchPulls] as string[];
   for (const f of searchFilters) for (const k of kindsOf(f)) assert.ok(may.includes(k), k);

@@ -3,6 +3,7 @@
 // projects, agents, chats and pull requests, whatever it is asked
 // (internal/daemon/lanscreens.go).
 import * as T from '../../shared/api.ts';
+import { isLeadName, sessionOfRef } from '../lib/api.ts';
 import type { Reveal } from '../lib/reveal.ts';
 import { searchTarget, type SearchItem } from '../lib/search.ts';
 import type { Route } from './route.ts';
@@ -30,6 +31,9 @@ export function searchPlace(item: SearchItem): { route: Route; reveal?: Reveal }
       return { route: hit.tag === 'open' ? { kind: 'pulls', project, pr } : { kind: 'pullFiles', project, pr } };
     }
     case T.SearchChats: {
+      // A message of a project's chat can come under its lead's name, whose
+      // session has closed since: it is that session's, not an agent's.
+      if (hit.agent && isLeadName(hit.agent)) return searchPlace({ kind, hit: { ...hit, agent: undefined, archived: undefined, session: hit.session ?? sessionOfRef(`${project}/${hit.agent}`) } });
       const target = searchTarget(item);
       const reveal = target.open === 'view' ? target.reveal : undefined;
       if (!hit.agent) return { route: { kind: 'project', project }, reveal };

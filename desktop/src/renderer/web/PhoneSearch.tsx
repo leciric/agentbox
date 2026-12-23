@@ -13,7 +13,6 @@ import { useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
 import { requestReveal } from '../lib/reveal';
 import { highlight, type SearchItem } from '../lib/search';
-import { chooseSession } from '../lib/sessions';
 import { useNow } from '../lib/useNow';
 import { errorMessage, timeAgo } from '../lib/utils';
 import type { Nav } from './nav';
@@ -55,7 +54,6 @@ export function PhoneSearch({ nav }: { nav: Nav }) {
   const open = (item: SearchItem) => {
     const place = searchPlace(item);
     if (!place) return;
-    if (item.hit.session && item.hit.project) chooseSession(item.hit.project, item.hit.session);
     if (place.reveal) requestReveal(place.reveal);
     nav.open(place.route);
   };
