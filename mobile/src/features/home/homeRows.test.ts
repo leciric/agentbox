@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { decodeFolds, homeRows, standing, toggleFold, type HomeRowsInput, type StandingInput } from './homeRows.ts';
+import { decodeFolds, homeRows, needYou, standing, toggleFold, type HomeRowsInput, type StandingInput } from './homeRows.ts';
 
 const p = (name: string, section = '') => ({ name, displayName: '', section, createdAt: '2026-01-01T00:00:00Z' }) as T.Project;
 const s = (id: string, name: string) => ({ id, name, color: '' }) as T.Section;
@@ -80,4 +80,10 @@ test('what the phone kept of the folds is read whatever it is, and a tap turns o
   assert.equal(decodeFolds({}).size + decodeFolds(undefined).size, 0);
   const once = toggleFold(new Set(['x']), 's:s1');
   assert.deepEqual([[...once], [...toggleFold(once, 's:s1')]], [['x', 's:s1'], ['x']]);
+});
+
+test('an agent that asks is counted once, beside its question', () => {
+  assert.equal(needYou(['web/a'], [{ ref: 'web/a' }]), 1);
+  assert.equal(needYou(['web/a', 'web/b'], [{ ref: 'web/a' }, { ref: 'web/a' }]), 3);
+  assert.equal(needYou([], []), 0);
 });

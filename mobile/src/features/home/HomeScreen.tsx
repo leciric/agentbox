@@ -34,7 +34,7 @@ import { chatKey } from '../threads/thread.ts';
 import { peekThread } from '../threads/useThread.ts';
 import { mediaRoute } from '../media/media.ts';
 import { FolderHeader } from './FolderHeader.tsx';
-import { asksUser, homeRows, standing } from './homeRows.ts';
+import { asksUser, homeRows, needYou, standing } from './homeRows.ts';
 import { useFolds } from './useFolds.ts';
 import { useGrace } from './useGrace.ts';
 import { lastReply, matchesQuery, orderProjects } from './projectList.ts';
@@ -93,13 +93,13 @@ export function HomeScreen() {
     const lead = leads[i]?.data;
     const leadRef = lead?.started ? lead.ref : undefined;
     const own = (agents.data ?? []).filter((a) => a.project === p.name);
-    const waiting = (questions[i]?.data ?? []).filter(isWaiting).length;
-    const needYou = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').length + waiting;
+    const urgent = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').map((a) => a.ref);
+    const waiting = (questions[i]?.data ?? []).filter(isWaiting);
     const working = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'live').length;
     // The lead's last line counts too: its peeked thread may end on your message.
     const leadLine = lead?.last?.kind === 'assistant' ? Date.parse(lead.last.at) || 0 : 0;
     const lastActivity = Math.max(leadLine, lastReply(threadOf(leadRef)), ...own.map((a) => lastReply(threadOf(a.ref))));
-    return { p, i, needYou, working, lastActivity };
+    return { p, i, needYou: needYou(urgent, waiting), working, lastActivity };
   });
   // Android's progress notifications follow what this shows, once it is
   // read: a project with nothing going on has none.
@@ -327,7 +327,7 @@ function ProjectSection({
     .sort((x, y) => safeRank(x.a) - safeRank(y.a) || x.a.name.localeCompare(y.a.name));
   const waiting = questions.filter(isWaiting).length;
   const working = own.filter((o) => o.status?.tone === 'live').length;
-  const needYou = own.filter((o) => o.status?.tone === 'urgent').length + waiting;
+  const needing = needYou(own.filter((o) => o.status?.tone === 'urgent').map((o) => o.a.ref), questions.filter(isWaiting));
   // An agent whose question or credential request waits on the user says so,
   // whatever its chat does meanwhile.
   const asks = new Set(questions.filter(asksUser).map((q) => q.ref));
@@ -341,7 +341,7 @@ function ProjectSection({
           {projectLabel(p)}
         </Text>
         <Text style={styles.counts} numberOfLines={1}>
-          {[t('mobile.home.agents', { count: own.length }), working > 0 ? t('mobile.home.working', { count: working }) : '', needYou > 0 ? t('mobile.home.needYou', { count: needYou }) : '']
+          {[t('mobile.home.agents', { count: own.length }), working > 0 ? t('mobile.home.working', { count: working }) : '', needing > 0 ? t('mobile.home.needYou', { count: needing }) : '']
             .filter(Boolean)
             .join(' · ')}
         </Text>

@@ -70,11 +70,13 @@ export function ProjectMediaScreen({ project }: { project: string }) {
   const agents = byAgent.data?.agents ?? [];
   const chosen = agents.find((a) => a.name === agent);
   const kindCounts = byKind.data?.kinds ?? {};
+  const total = (kind ? kindCounts[kind] : byKind.data?.total) ?? items.length;
+  const kept = kinds.filter((k) => (kindCounts[k] ?? 0) > 0 || kind === k);
 
   return (
     <View style={styles.root} testID="project-media">
       <ScreenHeader title={t('web.phone.mediaTitle')} subtitle={p?.displayName || project} icon={p && <ProjectIcon project={p} size={26} />} />
-      <View style={styles.filters}>
+      <View style={[styles.filters, kept.length === 0 && agents.length < 2 && !agent && { paddingVertical: 0 }]}>
         {/* Shown while an agent is chosen, even one whose last item went, so the filter can always be cleared. */}
         {(agents.length > 1 || !!agent) && (
           <Chips label={t('media.view.scope')}>
@@ -93,18 +95,18 @@ export function ProjectMediaScreen({ project }: { project: string }) {
             ))}
           </Chips>
         )}
-        <Chips label={t('agent.mediaTab.filter')}>
-          <Chip on={!kind} onPress={() => setKind('')}>
-            {t('web.phone.mediaAllKinds')}
-          </Chip>
-          {kinds
-            .filter((k) => (kindCounts[k] ?? 0) > 0 || kind === k)
-            .map((k) => (
+        {kept.length > 0 && (
+          <Chips label={t('agent.mediaTab.filter')}>
+            <Chip on={!kind} onPress={() => setKind('')}>
+              {t('web.phone.mediaAllKinds')}
+            </Chip>
+            {kept.map((k) => (
               <Chip key={k} icon={kindIcons[k]} on={kind === k} count={kindCounts[k] ?? 0} onPress={() => setKind(k)}>
                 {t(`agent.media.kind.${k}`)}
               </Chip>
             ))}
-        </Chips>
+          </Chips>
+        )}
       </View>
       <FlatList
         data={items}
@@ -133,7 +135,7 @@ export function ProjectMediaScreen({ project }: { project: string }) {
         ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.muted} /> : null}
         renderItem={({ item: m }) => <MediaTile item={m} width={tile} label={agent ? undefined : m.agentTitle || m.agentName} onPress={() => setOpen({ id: m.id, first: items[0]?.id })} />}
       />
-      <MediaViewer items={viewed} index={index < 0 ? null : index} onIndex={(i) => setOpen((o) => o && viewed[i] && { ...o, id: viewed[i].id })} onClose={() => setOpen(null)} />
+      <MediaViewer items={viewed} total={total - (items.length - viewed.length)} index={index < 0 ? null : index} onIndex={(i) => setOpen((o) => o && viewed[i] && { ...o, id: viewed[i].id })} onClose={() => setOpen(null)} />
     </View>
   );
 }

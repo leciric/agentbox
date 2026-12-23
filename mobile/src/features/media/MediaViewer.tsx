@@ -22,11 +22,14 @@ import { aspectOf, bodyOf, pageAt } from './media.ts';
 import { kindOf, Poster } from './MediaTile.tsx';
 import { Elsewhere, TextBody } from './TextBody.tsx';
 
-export function MediaViewer({ items, index, onIndex, onClose }: { items: readonly T.MediaItem[]; index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
+// total is how many there are, when items is only what was read so far.
+export function MediaViewer({ items, total = items.length, index, onIndex, onClose }: { items: readonly T.MediaItem[]; total?: number; index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
   const t = useT();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const list = useRef<FlatList<T.MediaItem>>(null);
+  // A page is as tall as the list, no taller: a long text scrolls in it.
+  const [height, setHeight] = useState<number>();
   const open = index !== null && index >= 0 && index < items.length;
   const at = open ? index : 0;
   const item = open ? items[at] : undefined;
@@ -51,10 +54,10 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
               </Text>
               <Text style={styles.sub} numberOfLines={1}>
                 {upper(t(`agent.media.noun.${kindOf(item.kind)}`, { count: 1 }))}
-                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {item.agentTitle || item.agentName || t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')} · {when(item.createdAt)}
+                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {when(item.createdAt)} · {item.agentTitle || item.agentName || t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')}
               </Text>
             </View>
-            <Text style={styles.count}>{t('mobile.media.position', { n: at + 1, count: items.length })}</Text>
+            <Text style={styles.count}>{t('mobile.media.position', { n: at + 1, count: Math.max(total, items.length) })}</Text>
             <Pressable onPress={() => go(at - 1)} disabled={at === 0} hitSlop={6} style={[styles.icon, at === 0 && styles.off]} accessibilityRole="button" accessibilityLabel={t('agent.mediaTab.previous')}>
               <ChevronLeft size={22} color={colors.secondary} />
             </Pressable>
@@ -71,6 +74,7 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
           </View>
           <FlatList
             ref={list}
+            onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
             data={items}
             keyExtractor={(m) => m.id}
             horizontal
@@ -81,7 +85,7 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
             onMomentumScrollEnd={(e) => onIndex(pageAt(e.nativeEvent.contentOffset.x, width, items.length))}
             windowSize={3}
             renderItem={({ item: m, index: i }) => (
-              <View style={[styles.page, { width }]}>
+              <View style={[styles.page, { width, height }]}>
                 <Body item={m} active={i === at} />
               </View>
             )}

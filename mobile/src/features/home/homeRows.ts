@@ -10,6 +10,13 @@ import { agentLabel } from '../threads/activity.ts';
 // its lead passed on, or a credential request, which only the computer takes.
 export const asksUser = (q: Pick<T.Question, 'status' | 'kind'>) => q.status === 'escalated' || (q.status === 'pending' && !!q.kind);
 
+// needYou is how many of a project's agents and questions wait on the user: an
+// agent whose question is among them is counted once.
+export function needYou(urgent: readonly string[], waiting: readonly Pick<T.Question, 'ref'>[]): number {
+  const asked = new Set(waiting.map((q) => q.ref));
+  return urgent.filter((ref) => !asked.has(ref)).length + waiting.length;
+}
+
 export interface Standing {
   // Where each agent stands.
   st: ReadonlyMap<string, AgentSt>;
