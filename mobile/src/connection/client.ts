@@ -25,7 +25,7 @@ function newClient(): QueryClient {
   // chat was closed it was read from nothing again.
   const c = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000, refetchOnWindowFocus: false, gcTime: day } } });
   // Except what is big and quick to ask for again.
-  for (const key of ['chatItem', 'changes']) c.setQueryDefaults([key], { gcTime: 5 * 60_000 });
+  for (const key of ['chatItem', 'changes', 'mediaPages', 'mediaCounts', 'mediaText']) c.setQueryDefaults([key], { gcTime: 5 * 60_000 });
   return c;
 }
 

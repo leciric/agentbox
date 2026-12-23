@@ -1,5 +1,5 @@
 // Whether UI v2's sidebar groups the idle projects at the bottom and sorts by
-// activity (lib/projectOrder.ts). Off by default: every project is listed in
+// activity (shared/projectOrder.ts). Off by default: every project is listed in
 // a stable order, the pins in the order the user dragged them and then the
 // rest by name, and activity never moves one. It's how this app behaves on
 // this computer, so it lives in localStorage beside the other display

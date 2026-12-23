@@ -114,6 +114,9 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
     }
     case T.EventProject:
       readSoon(queryClient, 'projects');
+      // The sidebar's folders and hidden projects say so with it too.
+      readSoon(queryClient, 'sections');
+      readSoon(queryClient, 'sidebarLayout');
       break;
     case T.EventLeadSessions:
     case T.EventSessionsSettled:
@@ -149,6 +152,8 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
       break;
     case T.EventMedia:
       void queryClient.invalidateQueries({ queryKey: ['media'] });
+      void queryClient.invalidateQueries({ queryKey: ['mediaPages'] });
+      void queryClient.invalidateQueries({ queryKey: ['mediaCounts'] });
       break;
     case T.EventHere: {
       // Who is in one project now: its people replace what was held.

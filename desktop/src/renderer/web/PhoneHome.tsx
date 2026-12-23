@@ -22,17 +22,17 @@ import { projectLabel } from '../lib/projectName';
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { lanRoot } from './bridge';
-import type { HomeGroup } from './homeGroups';
+import { alone, foldOf, groupName, type HomeGroup } from '../../shared/homeGroups.ts';
 import { InstallNote } from './Install';
 import type { Nav } from './nav';
 import { NewPill, StatusLine, type ChatEntry, type Chats } from './PhoneChats';
 import { Fold } from './PhoneFold';
-import { foldOf, useCollapsed } from './phoneFolders';
+import { useCollapsed } from './phoneFolders';
 import { useBell } from './PhoneNotifications';
 import { PlainHTTPNote } from './PhonePair';
 import { MoreButton, SheetMenu } from './PhoneSheet';
 import { projectActions } from './projectPlaces';
-import { groupName, type HomeData } from './useHomeGroups';
+import type { HomeData } from './useHomeGroups';
 
 export function PhoneHome({ phone, chats, home, onOpen }: { phone: T.LANPhone; chats: Chats; home: HomeData; onOpen: Nav['open'] }) {
   const t = useT();
@@ -43,7 +43,7 @@ export function PhoneHome({ phone, chats, home, onOpen }: { phone: T.LANPhone; c
   const row = (p: T.Project) => <ProjectRow key={p.name} project={p} chats={chats} home={home} onOpen={onOpen} />;
   const list = (g: HomeGroup) => {
     // The projects in no list of the user's need no heading alone.
-    if (g.kind === 'rest' && home.groups.every((x) => x === g || x.kind === 'hidden')) return <Rows key={g.id}>{g.projects.map(row)}</Rows>;
+    if (alone(home.groups, g)) return <Rows key={g.id}>{g.projects.map(row)}</Rows>;
     const { folded, key } = foldOf(collapsed, g);
     return (
       <section key={g.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]" data-phone-list={g.section?.id ?? g.id} data-phone-folded={folded ? '' : undefined}>

@@ -34,9 +34,3 @@ export function useCollapsed(): Collapsed {
   }, []);
   return { has: (k) => set.has(k), toggle };
 }
-
-// foldOf is whether a list is folded, and the key its header toggles.
-export function foldOf(collapsed: Pick<Collapsed, 'has'>, list: { id: string; folded: boolean }): { folded: boolean; key: string } {
-  const key = list.folded ? `open:${list.id}` : list.id;
-  return { folded: list.folded ? !collapsed.has(key) : collapsed.has(key), key };
-}

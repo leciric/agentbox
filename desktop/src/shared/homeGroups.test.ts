@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api';
-import { homeGroups, type HomeInput } from './homeGroups.ts';
-import { foldOf } from './phoneFolders.ts';
+import type * as T from './api.ts';
+import { foldOf, homeGroups, type HomeInput } from './homeGroups.ts';
 
 const p = (name: string, section = '', over: Partial<T.Project> = {}) => ({ name, section, createdAt: '2026-01-01T00:00:00Z', ...over }) as T.Project;
 const s = (id: string, name: string) => ({ id, name, color: '' }) as T.Section;

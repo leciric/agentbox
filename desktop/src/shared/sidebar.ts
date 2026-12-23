@@ -4,8 +4,8 @@
 // it is in and where it sits — so everything here is a pure function over
 // what the daemon last said. A move produces a whole new layout, which is
 // what the API takes: one transaction, no move for the server to infer.
-import type * as T from '../../shared/api';
-import { t } from '../../shared/i18n/index.ts';
+import type * as T from './api.ts';
+import { t } from './i18n/index.ts';
 
 // A list of the sidebar: one section's projects, or the projects in none,
 // which is the list with no section and always comes last.

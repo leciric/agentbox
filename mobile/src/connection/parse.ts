@@ -50,8 +50,17 @@ export function agent(o: Obj): T.Agent | undefined {
 
 export function project(o: Obj): T.Project | undefined {
   if (!keyed(o, 'name')) return undefined;
-  return { ...(o as unknown as T.Project), displayName: str(o.displayName) };
+  return { ...(o as unknown as T.Project), displayName: str(o.displayName), section: str(o.section) };
 }
+
+// section is one of the sidebar's folders (GET /v1/sections).
+const section = (o: Obj): T.Section | undefined =>
+  keyed(o, 'id') ? { ...(o as unknown as T.Section), name: str(o.name), color: str(o.color), iconKind: optStr(o.iconKind), icon: optStr(o.icon), iconVersion: optNum(o.iconVersion) } : undefined;
+
+export const sections = (v: unknown) => list(v, section);
+
+// sidebarLayout is the projects hidden in the sidebar, none when it can't be read.
+export const sidebarLayout = (v: unknown): T.SidebarLayout => ({ hidden: strs(isObj(v) ? v.hidden : undefined) ?? [] });
 
 export function projectChat(v: unknown): T.ProjectChat {
   const o = isObj(v) ? v : {};
@@ -332,7 +341,70 @@ export function reviewCase(v: unknown): T.ReviewCase {
 
 export function mediaItem(o: Obj): T.MediaItem | undefined {
   if (!keyed(o, 'id')) return undefined;
-  return { ...(o as unknown as T.MediaItem), kind: str(o.kind), name: str(o.name), removed: o.removed === true };
+  return {
+    ...(o as unknown as T.MediaItem),
+    kind: str(o.kind),
+    name: str(o.name),
+    agent: str(o.agent),
+    size: num(o.size),
+    createdAt: str(o.createdAt),
+    text: optStr(o.text),
+    mime: optStr(o.mime),
+    meta: (isObj(o.meta) ? o.meta : {}) as T.MediaMeta,
+    removed: o.removed === true,
+  };
+}
+
+// mediaPage is a page of a Media list; without ?limit= the daemon answers a
+// plain list, as one before pages did whatever it was asked.
+export function mediaPage(v: unknown): T.MediaPage {
+  const o = isObj(v) ? v : { items: v };
+  return { items: list(o.items, mediaItem), next: optStr(o.next) || undefined };
+}
+
+export function mediaCounts(v: unknown): T.MediaCounts {
+  const o = isObj(v) ? v : {};
+  const kinds: Record<string, number> = {};
+  for (const [k, n] of Object.entries(isObj(o.kinds) ? o.kinds : {})) kinds[k] = num(n);
+  return {
+    ...(o as unknown as T.MediaCounts),
+    total: num(o.total),
+    kinds,
+    agents: list(o.agents, (a) => (keyed(a, 'agent') && keyed(a, 'name') ? { ...(a as unknown as T.MediaAgentCount), title: optStr(a.title), gone: a.gone === true, count: num(a.count) } : undefined)),
+  };
+}
+
+// memoryUsage and cpuUsage are the VM's load now (GET /v1/usage/…).
+export function memoryUsage(v: unknown): T.MemoryUsage {
+  const o = isObj(v) ? v : {};
+  return {
+    ...(o as unknown as T.MemoryUsage),
+    hostTotal: num(o.hostTotal),
+    used: num(o.used),
+    agentsUsed: num(o.agentsUsed),
+    otherUsed: num(o.otherUsed),
+    fileCache: num(o.fileCache),
+    leads: num(o.leads),
+    agentbox: num(o.agentbox),
+    kernel: num(o.kernel),
+    zram: opt(o.zram, (z) => ({ ...(z as unknown as T.ZramUsage), realBytes: num(z.realBytes), swapBytes: num(z.swapBytes) })),
+    agents: list(o.agents, (a) => (keyed(a, 'ref') ? { ...(a as unknown as T.MemoryUsageAgent), title: optStr(a.title), state: str(a.state), memory: num(a.memory) } : undefined)),
+  };
+}
+
+export function cpuUsage(v: unknown): T.CPUUsage {
+  const o = isObj(v) ? v : {};
+  return {
+    ...(o as unknown as T.CPUUsage),
+    hostCPU: num(o.hostCPU),
+    hostCores: num(o.hostCores),
+    agents: list(o.agents, (a) => (keyed(a, 'ref') ? { ...(a as unknown as T.CPUUsageAgent), cpu: num(a.cpu) } : undefined)),
+  };
+}
+
+export function version(v: unknown): T.VersionInfo {
+  const o = isObj(v) ? v : {};
+  return { ...(o as unknown as T.VersionInfo), version: str(o.version), server: opt(o.server, (x) => ({ pool: str(x.pool), hub: str(x.hub) })) };
 }
 
 export function settings(v: unknown): T.Settings {

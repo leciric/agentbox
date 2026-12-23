@@ -5,7 +5,8 @@
 // the player's own controls) as soon as it's the one on screen. Only that one
 // has a player: the others show their poster, so a swipe away stops it. A
 // recording cut off before it finished has no index to play from, and says so
-// rather than spinning, as the desktop's Recording does.
+// rather than spinning, as the desktop's Recording does. A note and a log are
+// their text (TextBody.tsx), and what the phone can't draw says so.
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { ChevronLeft, ChevronRight, CircleAlert, X } from '../../ui/lucide.tsx';
@@ -17,8 +18,9 @@ import { mediaFilePath, useMediaSource, type MediaSource } from '../../connectio
 import { useT } from '../../lib/i18n.tsx';
 import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
-import { aspectOf, pageAt } from './media.ts';
-import { Poster } from './MediaTile.tsx';
+import { aspectOf, bodyOf, pageAt } from './media.ts';
+import { kindOf, Poster } from './MediaTile.tsx';
+import { Elsewhere, TextBody } from './TextBody.tsx';
 
 export function MediaViewer({ items, index, onIndex, onClose }: { items: readonly T.MediaItem[]; index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
   const t = useT();
@@ -48,8 +50,8 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
                 {item.name}
               </Text>
               <Text style={styles.sub} numberOfLines={1}>
-                {upper(t(item.kind === 'recording' ? 'agent.media.noun.recording' : 'agent.media.noun.screenshot', { count: 1 }))}
-                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')} · {when(item.createdAt)}
+                {upper(t(`agent.media.noun.${kindOf(item.kind)}`, { count: 1 }))}
+                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {item.agentTitle || item.agentName || t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')} · {when(item.createdAt)}
               </Text>
             </View>
             <Text style={styles.count}>{t('mobile.media.position', { n: at + 1, count: items.length })}</Text>
@@ -101,7 +103,11 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
 // Body is one item, as large as the screen allows.
 function Body({ item, active }: { item: T.MediaItem; active: boolean }) {
   const aspect = aspectOf(item);
-  if (item.kind === 'recording') return active ? <Player key={item.id} item={item} /> : <Poster item={item} style={[styles.media, { aspectRatio: aspect }]} />;
+  const body = bodyOf(item);
+  if (body === 'note') return <TextBody item={item} active />;
+  if (body === 'text') return <TextBody item={item} active={active} />;
+  if (body === 'page' || body === 'elsewhere') return <Elsewhere item={item} page={body === 'page'} />;
+  if (body === 'video') return active ? <Player key={item.id} item={item} /> : <Poster item={item} style={[styles.media, { aspectRatio: aspect }]} />;
   return <RemoteImage path={mediaFilePath(item.id)} style={[styles.media, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={item.name} />;
 }
 
