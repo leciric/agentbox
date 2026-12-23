@@ -5450,6 +5450,8 @@ pub struct RequestChangesRequest {
 pub struct DeclineRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub fingerprint: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -29,10 +29,15 @@
 //                           its composer, which opens the review
 //   &scopes=read,answer     the phone's scopes (all six by default): without
 //                           answer and merge the review can only look
+//   ?phone=archived         agent-41's past chat, to restore or continue
+//   ?phone=pages            the pages the project's agents made
+//   ?phone=issues           the project's open issues
+//   ?phone=search           search, across the projects
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
 //   &controls=1             a button to drop the connection and get it back
 //                           (beside the phone, with ?phone=frame)
+//   &hold=1                 AgentBox stopped unexpectedly: Resume all (dev/phoneScreens.ts)
 //   &still=1                no turn running live: the agent stays idle
 //   &offline=1              starts with the connection dropped
 //   &speech=fake            a made-up speech recogniser, for the composer's mic
@@ -51,6 +56,7 @@ import { seen } from '../web/seen';
 import { buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
 import { phoneSettings, phoneWork } from './phoneWork';
 import { seedReview } from './review';
+import { phoneScreens } from './phoneScreens';
 
 const OTHER = 'reminders-app';
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
@@ -310,6 +316,20 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     const agent = /^\/v1\/agents\/([^/]+)\/([^/]+)\/chat$/.exec(path);
     return agent ? `${decodeURIComponent(agent[1])}/${decodeURIComponent(agent[2])}` : undefined;
   };
+  const screens = phoneScreens({
+    params,
+    queryClient,
+    projects,
+    agents,
+    threads,
+    notifications,
+    pulls: (project) => pulls(project).pullRequests,
+    agentOf,
+    settled,
+    emit: (type, data) => {
+      for (const fn of listeners) fn({ type, time: new Date().toISOString(), data });
+    },
+  });
   bridge.request = async (method, path, body) => {
     if (connection.state !== 'connected') return { status: 502, body: '{"error":"unreachable"}', contentType: 'application/json' };
     const [route] = path.split('?');
@@ -382,6 +402,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
       if (!req.dryRun) a.state = 'stopped';
       return answer({ how: 'stop', dryRun: req.dryRun, retired: [{ ...who, unpushed: a.name === 'agent-12' }], skipped: [] } satisfies T.RetireResult);
     }
+    const screen = screens(method, path, json);
+    if (screen) return 'error' in screen ? { status: 404, body: JSON.stringify(screen), contentType: 'application/json' } : answer(screen.value);
     const query = new URLSearchParams(path.split('?')[1]);
     if (method === 'GET' && route === '/v1/notifications') {
       const items = notifications.filter((n) => !query.get('unseen') || !n.seen);
@@ -510,6 +532,9 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   else if (mode === 'notifications') location.hash = '#/n';
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
   else if (mode === 'usage') location.hash = '#/u';
+  else if (mode === 'archived') location.hash = `#/past/${PROJECT}/agent-41`;
+  else if (mode === 'pages' || mode === 'issues') location.hash = `#/${mode}/${PROJECT}`;
+  else if (mode === 'search') location.hash = '#/search';
   else if (mode === 'diff') {
     location.hash = `#/pr/${PROJECT}/482/files`;
     // Open the first file once its row is there, as a tap would.

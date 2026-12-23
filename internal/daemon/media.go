@@ -308,9 +308,13 @@ func (s *Server) removeMedia(w http.ResponseWriter, r *http.Request, item state.
 		return err
 	}
 	// Gone from the store, so gone from every Media view, even if some of
-	// its files couldn't be removed: the caller hears about those.
+	// its files couldn't be removed: the caller hears about those, a phone
+	// without where they are.
 	s.events.publish(api.EventMedia, api.MediaItem{ID: item.ID, Agent: item.Ref(), Kind: item.Kind, Name: item.Name, Removed: true})
 	if err != nil {
+		if fromPhone(r.Context()) {
+			return errors.New(hidePaths(err.Error()))
+		}
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -342,6 +346,9 @@ func (s *Server) updateMedia(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.events.publish(api.EventMedia, out)
+	if fromPhone(r.Context()) {
+		out.Path = ""
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 

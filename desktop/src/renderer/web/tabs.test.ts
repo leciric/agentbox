@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseRoute, routeHash } from './route.ts';
-import { agentTabs, projectTabs } from './tabs.ts';
+import { agentTabs, archivedTabs, projectTabs } from './tabs.ts';
 
 test('a project has its chat, its agents, its to-dos and, with pull requests, its PRs', () => {
   const tabs = projectTabs('my app', { agents: 4, needs: true, todos: 3, pulls: { count: 2 } });
@@ -22,8 +22,13 @@ test('an agent has a PR tab only with one, coloured by its checks while it is op
   assert.equal(agentTabs('app/agent-1', { pr: { number: 7, checks: 'failing', state: 'merged' } }).at(-1)!.checks, undefined);
 });
 
+test('an agent has a Pages tab only once it made some', () => {
+  assert.ok(!agentTabs('app/agent-1', { pages: 0 }).some((x) => x.id === 'pages'));
+  assert.equal(agentTabs('app/agent-1', { pages: 2 }).find((x) => x.id === 'pages')?.count, 2);
+});
+
 test('every tab has an address of its own that opens it', () => {
-  for (const tab of [...projectTabs('my app', { agents: 1, pulls: {} }), ...agentTabs('my app/agent-1', { pr: { number: 7, checks: '', state: 'open' } })]) {
+  for (const tab of [...projectTabs('my app', { agents: 1, pulls: {} }), ...archivedTabs('my app/agent-1'), ...agentTabs('my app/agent-1', { pages: 1, pr: { number: 7, checks: '', state: 'open' } })]) {
     const back = parseRoute(routeHash(tab.route));
     assert.equal(back.kind, tab.route.kind);
     assert.equal('tab' in back ? back.tab : undefined, 'tab' in tab.route ? tab.route.tab : undefined);

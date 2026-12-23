@@ -9,6 +9,7 @@ import { api, isHomeChat, isProjectChat } from '../../lib/api';
 import { displayName } from '../../lib/agentName';
 import { canOpenWindows, openWindow } from '../../lib/windows';
 import type { Wake } from '../v2/ReviewV2';
+import { keepPlace, placeOf, type Place } from '../../lib/keepPlace';
 import { asleep, chatKey, chatLoadRetry, loadErrorMessage, dropWindow, fetchThread, isSilent, loadOlder, loadWindowNewer, loadWindowOlder, sessionShown, takesMessages, toolsReload } from '../../lib/chat';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { settleSending, useSending, withSending } from '../../lib/sending';
@@ -237,24 +238,25 @@ export function ChatTab({
 
   // Older messages come a page at a time as you get near the top. A page put
   // in front would push what you are reading down by its height, so the
-  // distance from the end is kept across it instead: what was on screen stays
-  // where it was. (The scroller has overflow-anchor off, for following the end.)
+  // first of what is on screen is kept where it was (lib/keepPlace.ts). It is
+  // measured as the page goes in, not as it is asked for: you may scroll until
+  // then. (The scroller has overflow-anchor off, for following the end.)
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
-  const fromEnd = useRef<number | null>(null);
+  const place = useRef<Place | null>(null);
   const older = view?.older ?? false;
   const loadMore = () => {
     const box = scroller.current;
     if (!box || !older || loadingOlder || loadingNewer) return;
     setLoadingOlder(true);
-    fromEnd.current = box.scrollHeight - box.scrollTop;
-    (win ? loadWindowOlder : loadOlder)(queryClient, agent.ref)
+    (win ? loadWindowOlder : loadOlder)(queryClient, agent.ref, () => {
+      place.current = placeOf(box);
+    })
       .catch(() => {})
       .finally(() => setLoadingOlder(false));
   };
   // A window reads on towards the chat's end the same way, as you get near
-  // its bottom. What goes on after what you are reading doesn't move it, but
-  // it would move the end a page in front is kept from: one at a time.
+  // its bottom. What goes on after what you are reading doesn't move it.
   const newer = win?.newer ?? false;
   const loadNewer = () => {
     if (!newer || loadingNewer || loadingOlder) return;
@@ -267,9 +269,9 @@ export function ChatTab({
   const lastId = view?.items.at(-1)?.id;
   useLayoutEffect(() => {
     const box = scroller.current;
-    if (!box || fromEnd.current === null) return;
-    if (!following.current) box.scrollTop = box.scrollHeight - fromEnd.current;
-    fromEnd.current = null;
+    if (!box || !place.current) return;
+    if (!following.current) keepPlace(box, place.current);
+    place.current = null;
   }, [firstId]);
   // A first page too short to scroll has no top to get near: keep reading
   // back until the chat fills its view, or there is nothing older, and a
