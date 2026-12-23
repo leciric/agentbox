@@ -41,9 +41,12 @@ type machine interface {
 	// granted is the memory the guest has now, or 0 when it won't say.
 	granted(ctx context.Context) int64
 	// resident is what the VM holds of the host's memory, for the memory
-	// policy, and what everything running it holds, for the status; 0 when
+	// policy, which asks twice a second: it mustn't hold the VM up. 0 when
 	// unknown.
-	resident() (vm, all int64)
+	resident() int64
+	// footprint is what everything running the VM holds, for the status; 0
+	// when unknown.
+	footprint() int64
 	// live is how far the running VM can be resized without a restart.
 	live(c Config) api.VMLimits
 	// balloon is what the VM booted with when its memory is sized with a

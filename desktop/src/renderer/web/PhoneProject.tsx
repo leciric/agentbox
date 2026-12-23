@@ -8,7 +8,7 @@ import { useState } from 'react';
 import * as T from '../../shared/api';
 import { ChatTab } from '../components/chat/ChatTab';
 import { homeAgentFrom } from '../components/HomeChatPanel';
-import { ProjectChatPanel, SessionChatPanel, useCurrentSession } from '../components/ProjectChatPanel';
+import { ProjectChatPanel, SessionChatPanel, useCurrentSession, type PhoneSessions } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
 import { leadChatStatus } from '../lib/chatActivity';
 import { useT } from '../lib/i18n';
@@ -16,6 +16,7 @@ import { projectLabel } from '../lib/projectName';
 import type { AgentCounts } from '../lib/useAgentCounts';
 import type { Nav } from './nav';
 import { PhoneAgents } from './PhoneAgents';
+import { PhoneSessionRow } from './PhoneSessions';
 import { NewAgentBar } from './PhoneNewAgent';
 import { useMarkRead, useThread, type Chats } from './PhoneChats';
 import { Missing, ScreenHeader, type HeaderNav } from './PhoneHeader';
@@ -88,7 +89,7 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
         ) : tab === 'pulls' ? (
           <ProjectPulls project={project} highlight={highlight} merge={can.merge} onOpen={nav.open} />
         ) : (
-          <Chat project={p} chatRef={ref} thread={thread.data} />
+          <Chat project={p} chatRef={ref} thread={thread.data} manage={can.control} />
         )}
       </div>
       <SheetMenu open={sheet === 'actions'} onOpenChange={shut} title={name} items={p ? projectActions(t, p, nav.open) : []} />
@@ -98,13 +99,14 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
 }
 
 // Chat is the chat's tab, read while it is on screen. No project is the Home
-// chat.
-function Chat({ project, chatRef, thread }: { project?: T.Project; chatRef: string | undefined; thread: T.ChatThread | undefined }) {
+// chat. manage is the "chat" scope, which its sessions' ⋯ takes.
+function Chat({ project, chatRef, thread, manage }: { project?: T.Project; chatRef: string | undefined; thread: T.ChatThread | undefined; manage: boolean }) {
   useMarkRead(chatRef, thread);
-  if (project && project.name !== T.HomeProject) return <ProjectChatPanel project={project} />;
+  const phone: PhoneSessions = { manage, row: (props) => <PhoneSessionRow {...props} manage={manage} /> };
+  if (project && project.name !== T.HomeProject) return <ProjectChatPanel project={project} phone={phone} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <SessionChatPanel project={T.HomeProject}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} />}</SessionChatPanel>
+      <SessionChatPanel project={T.HomeProject} phone={phone}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} />}</SessionChatPanel>
     </div>
   );
 }

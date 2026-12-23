@@ -26,6 +26,7 @@ func (s *Server) protectVM() {
 	} else if did != "" {
 		s.logf("disk scheduler: %s", did)
 	}
+	s.limitReadAhead()
 	if did, err := agent.RecursiveProt(); err != nil {
 		s.logf("memory protection: %v; only the units given their own are protected", err)
 	} else if did != "" {
@@ -49,6 +50,21 @@ func (s *Server) protectVM() {
 			s.logf("swap: %s", did)
 		}
 	}()
+}
+
+// limitReadAhead lowers the read-ahead of the agents' disk (agent.LimitReadAhead).
+// It is asked again with each answer of Incus: on a Mac or in WSL it is Incus
+// that mounts that disk, which may be after the daemon started, or again when
+// Incus restarts.
+func (s *Server) limitReadAhead() {
+	if !hostos.InVM() {
+		return
+	}
+	if did, err := agent.LimitReadAhead(); err != nil {
+		s.logOnce("read-ahead", fmt.Sprintf("disk read-ahead: %v; agents short of memory read more of the disk than they need", err))
+	} else if did != "" {
+		s.logf("disk read-ahead: %s", did)
+	}
 }
 
 // raiseOOMScore raises the OOM score of every process in an agent's machine

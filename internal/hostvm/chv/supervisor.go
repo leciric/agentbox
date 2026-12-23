@@ -518,7 +518,7 @@ func (s *supervisor) memoryLoop(ctx context.Context) {
 		if !movable && s.m.balloon() == 0 {
 			movable = s.ensureMovable(ctx, sample)
 		}
-		sample.Resident, _ = s.m.resident()
+		sample.Resident = s.m.resident()
 		if r, ok := s.m.(interface{ diskRead() (uint64, bool) }); ok {
 			sample.DiskRead, sample.DiskReadKnown = r.diskRead()
 		}

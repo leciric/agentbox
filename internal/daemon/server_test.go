@@ -165,13 +165,49 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// testDataDir is the data directory of a test's daemon: root/data, or a short
+// directory that root/data links to when the test's name, which t.TempDir puts
+// in root, would leave no room for the agents' sockets. t.TempDir ends in a
+// random number of up to 10 digits, so a name near the limit failed only
+// sometimes.
+func testDataDir(t *testing.T, root string) string {
+	t.Helper()
+	data := filepath.Join(root, "data")
+	// A daemon started again on the same root.
+	if short, err := os.Readlink(data); err == nil {
+		return short
+	}
+	if len(filepath.Join(paths.Paths{Data: data}.AgentSockets(), "0123456789ab.sock")) <= maxSocketPath-10 {
+		return data
+	}
+	short, err := os.MkdirTemp("/tmp", "ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	// What the test put there before starting the daemon, copied: the test's
+	// own directory may be on another file system.
+	if _, err := os.Stat(data); err == nil {
+		if err := os.CopyFS(short, os.DirFS(data)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(short, data); err != nil {
+		t.Fatal(err)
+	}
+	return short
+}
+
 func startTestDaemon(t *testing.T, root, script string, config ...testConfig) testDaemon {
 	t.Helper()
 	var tc testConfig
 	if len(config) > 0 {
 		tc = config[0]
 	}
-	p := paths.Paths{Config: filepath.Join(root, "config"), Data: filepath.Join(root, "data")}
+	p := paths.Paths{Config: filepath.Join(root, "config"), Data: testDataDir(t, root)}
 	instances := filepath.Join(root, "instances.json")
 	if err := os.WriteFile(instances, []byte(cmp.Or(tc.instances, "[]")), 0o644); err != nil {
 		t.Fatal(err)
@@ -780,6 +816,7 @@ func addTestAgent(t *testing.T, d testDaemon) state.Agent {
 // like the real `incus file push`, which opens its target for writing, a push
 // straight onto /usr/local/bin/agentbox fails with "text file busy".
 const busyBinaryIncus = `case "$1" in
+  list) echo '[{"name": "ab-hello-stack-agent-01", "status": "Running"}, {"name": "ab-hello-stack-agent-02", "status": "Running"}, {"name": "ab-hello-stack-agent-03", "status": "Running"}]' ;;
   query) echo '{"config": {}, "devices": {"agentbox": {}}}' ;;
   file)
     case "$4" in
@@ -813,8 +850,8 @@ func TestReconcileUpdatesEveryReadyAgentsBinary(t *testing.T) {
 	d.srv.cfg.Binary = filepath.Join(root, "agentbox")
 	_ = os.Remove(filepath.Join(root, "incus.log"))
 
-	d.srv.reconcile(ctx)        // what the daemon does when it starts
-	d.srv.plugAgentSockets(ctx) // and once Incus answers
+	d.srv.reconcile(ctx)      // what the daemon does when it starts
+	d.srv.settleMachines(ctx) // and once Incus answers
 
 	if strings.Contains(log.String(), "in-agent API") {
 		t.Errorf("reconcile logged a failure:\n%s", log.String())

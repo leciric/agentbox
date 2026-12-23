@@ -1540,6 +1540,20 @@
     "height": 780
   },
   {
+    "id": "phone-sessions-390-dark",
+    "description": "A project chat's session chips on a 390px phone: pinned, three tab groups, the one on screen with its ⋯ — dark",
+    "query": "phone=lead&still=1&tabgroups=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-sessions-360-light",
+    "description": "A project chat's session chips on a 360px phone: pinned, three tab groups, the one on screen with its ⋯ — light",
+    "query": "phone=lead&still=1&tabgroups=1&theme=light",
+    "width": 360,
+    "height": 780
+  },
+  {
     "id": "phone-offline-390-dark",
     "description": "The phone's list with the connection dropped: the Reconnecting bar",
     "query": "phone=list&offline=1&theme=dark",
