@@ -14,6 +14,9 @@ const composited = new Set(['transform', 'translate', 'scale', 'rotate', 'opacit
 const brief = new Set(['shimmer']);
 
 test('what animates without end moves by transform and opacity only', () => {
+  // Written in parts, an animation's name and its lack of an end are apart, and
+  // this test wouldn't see it.
+  assert.doesNotMatch(css, /animation-iteration-count\s*:/, 'use the animation shorthand');
   const frames = new Map<string, string>();
   for (const m of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) frames.set(m[1], m[2]);
   const endless = [...css.matchAll(/(?:animation|--animate-[\w-]+):([^;]*\binfinite\b[^;]*);/g)].flatMap((m) => m[1].split(/[\s,]+/).filter((word) => frames.has(word)));
