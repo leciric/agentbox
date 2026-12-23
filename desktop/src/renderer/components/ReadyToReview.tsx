@@ -1212,7 +1212,7 @@ function ReviewCarousel({
         <ConfirmDialog
           open={declining}
           onOpenChange={setDeclining}
-          title={t('review.declineTitle', { agent: title })}
+          title={t('review.declineTitle', { agent: item.agent })}
           description={pr?.state === 'open' ? t('web.phone.declineBodyPr', { number: pr.number }) : t('web.phone.declineBody')}
           confirmLabel={t('review.declineConfirm')}
           destructive
