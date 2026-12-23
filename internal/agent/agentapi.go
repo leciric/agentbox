@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/api"
@@ -11,7 +12,7 @@ import (
 )
 
 // recheckTimeout bounds goRecheckAgentAPI's wait for a freshly started
-// agent's boot: longer than replugHiddenSocket's own 120s systemctl wait, so
+// agent's boot: longer than RestoreAgentAPISocket's own 120s systemctl wait, so
 // that timeout is what gives up first.
 const recheckTimeout = 3 * time.Minute
 
@@ -31,16 +32,21 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 	if m.AgentSocket == nil {
 		return nil
 	}
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
-	if err := m.ensureSecretProxyDevice(ctx, a, devices); err != nil {
-		return err
-	}
 	if _, ok := devices[agentAPIDevice]; ok {
-		if err := m.replugHiddenSocket(ctx, a, false); err != nil {
-			return err
+		// An agent it can't ask (stopped, say) is left as it is.
+		if hidden, err := m.socketHidden(ctx, a); err == nil && hidden {
+			if err := m.replugSocket(ctx, a); err != nil {
+				return err
+			}
 		}
 	} else if err := m.addAgentAPIDevice(ctx, a); err != nil {
 		return err
@@ -62,38 +68,64 @@ func (m *Manager) addAgentAPIDevice(ctx context.Context, a state.Agent) error {
 		"mode=0660")
 }
 
+// machineLocks has a lock for each machine whose devices or agentbox binary
+// were set up since this process started.
+var machineLocks sync.Map // instance name → chan struct{}, full while held
+
+// lockMachine keeps two setups of one machine's devices or binary apart, and
+// returns what lets go of it: Start sets up the machine it started, while the
+// daemon does the same for every start it sees (its incuswatch.go). Both would
+// push the binary to the same file, or add the same device. It gives up when
+// ctx ends: a setup stuck in a machine must not hold the others past their own
+// time.
+func lockMachine(ctx context.Context, instance string) (unlock func(), err error) {
+	l, _ := machineLocks.LoadOrStore(instance, make(chan struct{}, 1))
+	held := l.(chan struct{})
+	select {
+	case held <- struct{}{}:
+		return func() { <-held }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for another setup of %s: %w", instance, ctx.Err())
+	}
+}
+
 // RestoreAgentAPISocket waits for a running agent to finish booting, and
-// plugs its in-agent API device in again if its socket is hidden. It's for
-// agents Incus started itself, which the daemon finds running when it starts:
-// Incus starts again, with the VM or the machine, the agents that ran.
+// plugs its in-agent API device in again if its socket is hidden. An agent it
+// can't ask is an error, for the caller to ask again: Incus may not be
+// answering yet.
 func (m *Manager) RestoreAgentAPISocket(ctx context.Context, a state.Agent) error {
 	if m.AgentSocket == nil {
 		return nil
 	}
-	return m.replugHiddenSocket(ctx, a, true)
-}
-
-// replugHiddenSocket plugs the in-agent API device in again when its socket
-// isn't in the agent. Incus starts the device's listener as the agent starts,
-// before its systemd mounts a tmpfs over /run, which hides the socket: every
-// agent started again has none (a new one gets its device after its boot).
-// Plugging it in again, once booted, puts it back. With boot set, it waits
-// for the boot first, and an agent it can't ask is an error, for the caller
-// to ask again; without, an agent it can't ask (stopped, say) is left as it is.
-func (m *Manager) replugHiddenSocket(ctx context.Context, a state.Agent, boot bool) error {
-	check := "test -S " + api.InAgentSocket + " && echo there || echo missing"
-	if boot {
-		check = "timeout 120 systemctl is-system-running --wait >/dev/null 2>&1; " + check
-	}
-	out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", check)
-	if err != nil && boot {
-		// A running agent that can't be asked is asked again (the daemon's
-		// incuswatch.go): Incus may not be answering yet.
+	if _, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c",
+		"timeout 120 systemctl is-system-running --wait >/dev/null 2>&1; true"); err != nil {
 		return err
 	}
-	if err != nil || strings.TrimSpace(out) != "missing" {
-		return nil
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	hidden, err := m.socketHidden(ctx, a)
+	if err != nil || !hidden {
+		return err
+	}
+	return m.replugSocket(ctx, a)
+}
+
+// socketHidden reports whether the in-agent API's socket isn't in the agent.
+// Incus starts the device's listener as the agent starts, while its systemd
+// mounts a tmpfs over /run, which hides a socket made before it: whether an
+// agent started again has its socket is a race.
+func (m *Manager) socketHidden(ctx context.Context, a state.Agent) (bool, error) {
+	out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c",
+		"test -S "+api.InAgentSocket+" && echo there || echo missing")
+	return strings.TrimSpace(out) == "missing", err
+}
+
+// replugSocket plugs the in-agent API device in again, which puts a hidden
+// socket back once the agent has booted.
+func (m *Manager) replugSocket(ctx context.Context, a state.Agent) error {
 	m.logf("%s's in-agent API socket is hidden under its /run: plugging it in again", a.Ref())
 	if err := m.devices().RemoveDevice(ctx, a.Instance, agentAPIDevice); err != nil {
 		return err
@@ -104,7 +136,7 @@ func (m *Manager) replugHiddenSocket(ctx context.Context, a state.Agent, boot bo
 // goRecheckAgentAPI waits, once an agent Start just booted has finished
 // coming up, and plugs its in-agent API socket in again if its systemd
 // mounted a tmpfs over /run after EnsureAgentAPI's immediate check found the
-// socket there (replugHiddenSocket's race). Start doesn't wait for this
+// socket there (socketHidden's race). Start doesn't wait for this
 // itself: a cold boot can take a while, and the caller only needs the
 // instance back.
 func (m *Manager) goRecheckAgentAPI(ctx context.Context, a state.Agent) {

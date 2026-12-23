@@ -1338,9 +1338,18 @@ var lanWrites = []struct {
 	// Editing or withdrawing a message still waiting for the AI tool.
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/cache$`), "", false},
-	// Opening a session of a project's chat is chatting; renaming or deleting
-	// one is the app's.
+	// Opening a session of a project's chat is chatting, and so is keeping its
+	// tabs in order, as the ⋯ on the phone's session does: renaming, pinning
+	// and grouping one (all a session's PATCH takes, api.LeadSessionPatch),
+	// ordering them, making a tab group of some, snoozing, closing and
+	// reopening. Each can be undone from the phone. Deleting a session, or
+	// clearing its chat, can't, and is the app's, as is a tab group's own name,
+	// colour, folding and order (lanRefused).
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PATCH /v1/projects/[^/]+/sessions/[^/]+$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/projects/[^/]+/sessions/order$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/(close|reopen|snooze)$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/session-groups$`), "", false},
 	// Controlling one agent: starting and resuming it, pausing and stopping
 	// it, setting, changing or clearing its goal (which sends it to work
 	// towards it), and retiring it, which a phone may do only as stopping
@@ -1626,17 +1635,11 @@ var lanRefused = []struct {
 		"POST /v1/archived-agents/delete",
 		"DELETE /v1/archived-agents/{project}/{agent}",
 	}},
-	{"Managing a project chat's sessions and a chat itself: renaming, ordering, grouping, closing, clearing and publishing", []string{
-		"PATCH /v1/projects/{project}/sessions/{session}",
-		"PUT /v1/projects/{project}/sessions/order",
-		"POST /v1/projects/{project}/session-groups",
+	{"A project chat's tab groups themselves, deleting a session, and a chat itself: clearing, rolling over and publishing (the phone renames, orders, groups, snoozes, closes and reopens sessions, lanWrites)", []string{
 		"PUT /v1/projects/{project}/session-groups/order",
 		"PATCH /v1/projects/{project}/session-groups/{group}",
 		"DELETE /v1/projects/{project}/session-groups/{group}",
 		"DELETE /v1/projects/{project}/sessions/{session}",
-		"POST /v1/projects/{project}/sessions/{session}/close",
-		"POST /v1/projects/{project}/sessions/{session}/reopen",
-		"POST /v1/projects/{project}/sessions/{session}/snooze",
 		"DELETE /v1/projects/{project}/chat",
 		"DELETE /v1/projects/{project}/sessions/{session}/chat",
 		"POST /v1/projects/{project}/chat/rollover",

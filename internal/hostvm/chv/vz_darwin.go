@@ -344,7 +344,8 @@ func (m *vzMachine) granted(context.Context) int64 {
 
 // resident is unknown: the guest's memory is held by the framework's own
 // process, not this one.
-func (m *vzMachine) resident() (vm, all int64) { return 0, 0 }
+func (m *vzMachine) resident() int64  { return 0 }
+func (m *vzMachine) footprint() int64 { return 0 }
 
 // live is what the running VM can be resized to: its CPUs as they are, and a
 // memory cap up to what it booted with.

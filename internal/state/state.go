@@ -2558,6 +2558,8 @@ func Open(path string) (*Store, error) {
 	_ = registered.Close()
 	gate := newWriteGate()
 	db := sql.OpenDB(&gatedConnector{dsn: dsn, drv: drv, gate: gate})
+	db.SetMaxIdleConns(idleConns)
+	db.SetConnMaxIdleTime(idleConnsFor)
 	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
 	if err := s.migrate(context.Background()); err != nil {
 		_ = db.Close()
@@ -2566,6 +2568,16 @@ func Open(path string) (*Store, error) {
 	go s.checkpoints()
 	return s, nil
 }
+
+// idleConns is how many connections stay open between queries, and
+// idleConnsFor how long an unused one does. database/sql keeps 2: with a dozen
+// requests reading at once, the others were closed after each query and opened
+// for the next, the schema read and every pragma set again, and that was 30% of
+// a busy daemon's CPU. Each open one holds up to 2 MB of pages.
+const (
+	idleConns    = 16
+	idleConnsFor = 5 * time.Minute
+)
 
 // SetLog sends the store's own log lines — a write that held the lock past
 // SlowWrite, a writer that gave up waiting for it — to logf.

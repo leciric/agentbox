@@ -2551,7 +2551,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 	m.ensureGitGuard(ctx, a)
 	if booted {
 		// EnsureAgentAPI just checked the socket without waiting for the
-		// boot (replugHiddenSocket's boot=false): right after Incus.Start,
+		// boot (socketHidden, with no wait): right after Incus.Start,
 		// systemd's /run tmpfs may not have mounted yet, so the check can
 		// find the socket there and miss the tmpfs that hides it moments
 		// later. Catch that once booted, without making the caller wait for

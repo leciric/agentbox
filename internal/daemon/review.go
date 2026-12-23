@@ -478,7 +478,17 @@ func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
 	return reviewList(w, r, items)
 }
 
+// projectReviewItems is every agent of p that finished, ready to review or
+// reviewed. The app asks for both, for the project and for each agent on
+// screen, all at once when something moves: they share one read.
 func (s *Server) projectReviewItems(ctx context.Context, p state.Project) ([]api.ReviewItem, error) {
+	items, err := s.reviewReads.do(ctx, p.Name, func(ctx context.Context) ([]api.ReviewItem, error) {
+		return s.readProjectReviewItems(ctx, p)
+	})
+	return slices.Clone(items), err
+}
+
+func (s *Server) readProjectReviewItems(ctx context.Context, p state.Project) ([]api.ReviewItem, error) {
 	if s.prReconciling(p.Name) {
 		// Not before GitHub was asked what was merged while the daemon was
 		// down (prreconcile.go): the list would offer every one of those.

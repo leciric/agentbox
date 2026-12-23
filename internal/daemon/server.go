@@ -315,6 +315,8 @@ type Server struct {
 	// worktreeTrash says a destroyed agent's worktree is in the trash
 	// (emptyWorktreeTrash).
 	worktreeTrash chan struct{}
+	// reviewReads shares a project's review reads (projectReviewItems).
+	reviewReads sharedReads[[]api.ReviewItem]
 	// nodeModules is agents' node_modules on the VM's disk (nodemodules.go),
 	// and sharedWorktrees whether each worktrees directory is in a shared
 	// folder, found once a directory.
@@ -1279,7 +1281,7 @@ func (s *Server) reconcile(ctx context.Context) {
 		return
 	}
 	// Nothing here asks Incus, which may not answer (incuswatch.go): the
-	// agents' side of their in-agent API is plugAgentSockets', once it does.
+	// agents' side of their in-agent API is settleMachines', once it does.
 	m := s.manager(s.cfg.Log)
 	for _, a := range agents {
 		if err := m.LockAgentWorktree(ctx, a); err != nil {

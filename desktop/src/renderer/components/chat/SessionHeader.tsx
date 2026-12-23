@@ -38,8 +38,9 @@ export function wakeTime(iso: string): string {
 // made: its agents, each with a spinner while it works and its pull request's
 // state and checks; Changes, every agent's diff in one view (SessionChanges);
 // and Snooze. Clicking an agent opens it. A session that made nothing yet
-// says so, and can still be snoozed.
-export function SessionHeader({ project, session, onSnooze }: { project: string; session: T.LeadSession; onSnooze: (until: Date) => void }) {
+// says so, and can still be snoozed. With no onSnooze, as on the phone, whose
+// ⋯ has it, there is no Snooze.
+export function SessionHeader({ project, session, onSnooze }: { project: string; session: T.LeadSession; onSnooze?: (until: Date) => void }) {
   const t = useT();
   const output = useSessionOutput(project, session.id);
   const agents = output.data?.agents ?? [];
@@ -66,7 +67,7 @@ export function SessionHeader({ project, session, onSnooze }: { project: string;
           </Button>
         </Tip>
       )}
-      <SnoozeMenu onSnooze={onSnooze} />
+      {onSnooze && <SnoozeMenu onSnooze={onSnooze} />}
       {changes && <SessionChanges topic={session.topic} agents={agents} onClose={() => setChanges(false)} />}
     </div>
   );

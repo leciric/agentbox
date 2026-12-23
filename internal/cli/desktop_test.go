@@ -24,7 +24,7 @@ func TestDesktopMCPNeedsAnAgent(t *testing.T) {
 
 // TestDesktopMCPMissingSocketInsideAgent covers the window where an agent's
 // systemd has mounted a fresh tmpfs over /run and hidden the socket
-// (internal/agent/agentapi.go's replugHiddenSocket race): the marker alone
+// (internal/agent/agentapi.go's socketHidden race): the marker alone
 // says this is an agent, so the error should name the missing socket rather
 // than saying this doesn't run inside an agent at all.
 func TestDesktopMCPMissingSocketInsideAgent(t *testing.T) {

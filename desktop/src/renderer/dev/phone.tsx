@@ -10,6 +10,7 @@
 //                           pauses, stops, retires it and sets its goal
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
+//                           (&tabgroups=1: eleven sessions, three tab groups)
 //   ?phone=agents           the project's Agents tab, its agents by state
 //   ?phone=todos            its Todos tab: one with an agent, one to start, the done folded
 //   ?phone=schedules        its schedules: one a night, one paused, one on an event, and their runs

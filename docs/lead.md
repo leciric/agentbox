@@ -52,7 +52,8 @@ shows a spinner while its lead works and a dot when it has news you haven't seen
 <kbd>Ctrl</kbd>+<kbd>T</kbd> for a new session and <kbd>Ctrl</kbd>+<kbd>W</kbd> to close the one
 shown into the history. <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> move between sessions. The phone shows them as
-chips above the chat.
+chips above the chat, and the ⋯ on the one shown renames, pins, snoozes, moves, groups or closes it,
+and reopens closed ones.
 
 ```bash
 agentbox chat session list pawly
