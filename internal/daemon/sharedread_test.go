@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // waiting is how many reads of key run and wait.
@@ -37,20 +36,21 @@ func TestSharedReadsAnswerEveryoneWithOneMoreRead(t *testing.T) {
 
 	changed.Store(1)
 	const askers = 40
-	var asking, wg sync.WaitGroup
+	var wg sync.WaitGroup
 	stale := atomic.Int64{}
-	asking.Add(askers)
 	for range askers {
 		wg.Go(func() {
-			asking.Done()
 			if v, err := reads.do(context.Background(), "p", read); v != 1 || err != nil {
 				stale.Add(1)
 			}
 		})
 	}
-	asking.Wait()
-	waitFor(t, "a read to wait", func() bool { _, next := reads.waiting("p"); return next })
-	time.Sleep(20 * time.Millisecond) // for the last of them to join it
+	waitFor(t, "every caller to wait for the same read", func() bool {
+		reads.mu.Lock()
+		defer reads.mu.Unlock()
+		q := reads.byKey["p"]
+		return q != nil && q.next != nil && q.next.joined == askers-1
+	})
 	// Another key's reads don't wait for this one's.
 	if v, err := reads.do(context.Background(), "other", func(context.Context) (int64, error) { return 7, nil }); v != 7 || err != nil {
 		t.Errorf("another key's read = %d, %v", v, err)

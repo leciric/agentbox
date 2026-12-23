@@ -128,6 +128,22 @@ test('what moves in one project reads only its own reviews again', async () => {
   }
 });
 
+// The card over a finished agent's composer goes once it is sent more work.
+test('a message to an agent reads its review again, and no other', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  connectEvents(client);
+  for (const ref of ['p/agent-01', 'p/agent-02']) client.setQueryData(['agentReview', ref], {});
+  const stale = (ref: string) => client.getQueryState(['agentReview', ref])?.isInvalidated;
+  const item = (kind: string) => ({ type: 'chat', data: { agent: 'p/agent-01', seq: 1, item: { id: kind, turn: 'u1', kind, createdAt: '', updatedAt: '' } } });
+  emit(item('assistant'));
+  await settle();
+  assert.equal(stale('p/agent-01'), false);
+  emit(item('user'));
+  await settle();
+  assert.equal(stale('p/agent-01'), true);
+  assert.equal(stale('p/agent-02'), false);
+});
+
 // A project just added announces itself once its chat has its first session:
 // a session list read before that, empty or not found, is read again.
 test('a project announced reads its chat sessions again', async () => {

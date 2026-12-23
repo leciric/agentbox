@@ -22,9 +22,10 @@ type sharedReads[T any] struct {
 type readQueue[T any] struct{ running, next *sharedRead[T] }
 
 type sharedRead[T any] struct {
-	done  chan struct{}
-	value T
-	err   error
+	done   chan struct{}
+	joined int // how many wait for it besides who runs it
+	value  T
+	err    error
 }
 
 var errReadInterrupted = errors.New("reading it was interrupted")
@@ -44,6 +45,7 @@ func (s *sharedReads[T]) do(ctx context.Context, key string, read func(context.C
 	}
 	if q.next != nil {
 		r := q.next
+		r.joined++
 		s.mu.Unlock()
 		select {
 		case <-r.done:

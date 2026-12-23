@@ -67,8 +67,9 @@ export function useAgentReview(ref: string, enabled = true) {
   return useQuery({ ...agentReviewQuery(ref), enabled });
 }
 
-// agentReviewQuery is the same query as options, for useQueries over several agents.
-export const agentReviewQuery = (ref: string) => ({ queryKey: agentReviewKey(ref), queryFn: () => agentReview(ref) });
+// agentReviewQuery is the same query as options, for useQueries over several
+// agents. The poll notices an agent that went back to work, which no event says.
+export const agentReviewQuery = (ref: string) => ({ queryKey: agentReviewKey(ref), queryFn: () => agentReview(ref), refetchInterval: 60_000 });
 
 // useAgentPr is an agent's pull request, one answer for its header's pill,
 // its review card and its row in the panel, which had each read their own
