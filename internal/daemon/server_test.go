@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -186,9 +185,15 @@ func testDataDir(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(short) })
-	// What the test put there before starting the daemon.
-	if err := os.Rename(data, short); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal(err)
+	// What the test put there before starting the daemon, copied: the test's
+	// own directory may be on another file system.
+	if _, err := os.Stat(data); err == nil {
+		if err := os.CopyFS(short, os.DirFS(data)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Symlink(short, data); err != nil {
 		t.Fatal(err)
