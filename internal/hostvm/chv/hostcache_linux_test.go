@@ -3,8 +3,9 @@ package chv
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestImageCached(t *testing.T) {
@@ -37,18 +38,32 @@ func TestImageCached(t *testing.T) {
 	}
 }
 
+// The VM's memory is a memfd that several processes map: it counts once, by
+// what is allocated of it, touched by this process or not.
 func TestFootprint(t *testing.T) {
-	rollup := `55d0-7ffc ---p 00000000 00:00 0 [rollup]
-Rss:             2016 kB
-Pss:              388 kB
-Pss_Anon:         116 kB
-Pss_File:         272 kB
-Pss_Shmem:       1000 kB
-`
-	if got := pssOf(strings.NewReader(rollup)); got != 1116<<10 {
-		t.Errorf("pssOf = %d", got)
+	if got := rssAnon("Name:\tx\nRssAnon:\t    1904 kB\nRssFile:\t 1128 kB\n"); got != 1904<<10 {
+		t.Errorf("rssAnon = %d", got)
 	}
-	if got := footprint([]int{os.Getpid()}); got <= 0 {
-		t.Errorf("footprint of this test = %d", got)
+	me := []int{os.Getpid(), os.Getpid()}
+	before := footprint(me)
+	if before <= 0 {
+		t.Fatalf("footprint of this test = %d", before)
+	}
+	fd, err := unix.MemfdCreate("ch_ram", unix.MFD_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(fd), "ch_ram")
+	defer func() { _ = f.Close() }()
+	const size = 256 << 20
+	if err := f.Truncate(2 * size); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Fallocate(fd, 0, 0, size); err != nil {
+		t.Fatal(err)
+	}
+	// The rest is the test's own memory moving, counted for both pids.
+	if grew := footprint(me) - before; grew < size-(32<<20) || grew > size+(64<<20) {
+		t.Errorf("a memfd with 256 MiB allocated added %d MiB", grew>>20)
 	}
 }

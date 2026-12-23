@@ -240,7 +240,7 @@ func (s *supervisor) status(ctx context.Context) api.VMStatus {
 			st.Memory.Granted = granted
 		}
 	}
-	_, st.Memory.Resident = s.m.resident()
+	st.Memory.Resident = s.m.footprint()
 	if running {
 		st.Memory.HostCache = s.imagesCached()
 	}

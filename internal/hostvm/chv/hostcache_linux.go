@@ -1,8 +1,6 @@
 package chv
 
 import (
-	"bufio"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -111,35 +109,50 @@ func diskReadBytes(pid int) (uint64, bool) {
 }
 
 // footprint is what the processes pids hold of the host's memory together:
-// their anonymous and shared memory, each page counted once however many of
-// them map it. The VM's memory is one shared memfd that Cloud Hypervisor,
-// virtiofsd, passt and crosvm all map, so adding up their resident sizes
-// counts it up to four times; their proportional sizes (PSS) add up to it
-// once. Reading them walks each process's page tables, so it isn't for
-// every tick.
+// their anonymous memory, and the memfds they have open, each once. The VM's
+// memory is a few memfds that Cloud Hypervisor, virtiofsd, passt and crosvm
+// all map, so adding up their resident sizes counts it up to four times.
+//
+// It never reads their smaps_rollup, which has the same numbers: that walks
+// the page tables of the VM's whole memory with Cloud Hypervisor's mmap_lock
+// held, 230 to 350 ms for 20 GiB, and its disk threads, which map and unmap a
+// buffer for a request, wait for that lock. On 2026-12-23 that stopped every
+// disk of the VM twice a second.
 func footprint(pids []int) int64 {
+	type file struct{ dev, ino uint64 }
+	seen := map[file]bool{}
 	var total int64
 	for _, pid := range pids {
-		f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/smaps_rollup")
-		if err != nil {
-			continue
+		dir := "/proc/" + strconv.Itoa(pid)
+		if b, err := os.ReadFile(dir + "/status"); err == nil {
+			total += rssAnon(string(b))
 		}
-		total += pssOf(f)
-		_ = f.Close()
+		// Not every one lets its files be looked at (passt); Cloud
+		// Hypervisor, which has the VM's memory, does.
+		fds, _ := os.ReadDir(dir + "/fd")
+		for _, fd := range fds {
+			path := dir + "/fd/" + fd.Name()
+			if to, err := os.Readlink(path); err != nil || !strings.HasPrefix(to, "/memfd:") {
+				continue
+			}
+			var st unix.Stat_t
+			if unix.Stat(path, &st) != nil || seen[file{st.Dev, st.Ino}] {
+				continue
+			}
+			seen[file{st.Dev, st.Ino}] = true
+			total += st.Blocks * 512
+		}
 	}
 	return total
 }
 
-// pssOf reads smaps_rollup's anonymous and shared proportional sizes.
-func pssOf(r io.Reader) int64 {
-	var n int64
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) >= 2 && (f[0] == "Pss_Anon:" || f[0] == "Pss_Shmem:") {
-			kb, _ := strconv.ParseInt(f[1], 10, 64)
-			n += kb << 10
+// rssAnon is the anonymous memory a /proc/<pid>/status says is resident.
+func rssAnon(status string) int64 {
+	for line := range strings.Lines(status) {
+		if v, ok := strings.CutPrefix(line, "RssAnon:"); ok {
+			kb, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
+			return kb << 10
 		}
 	}
-	return n
+	return 0
 }
