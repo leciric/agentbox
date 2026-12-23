@@ -555,12 +555,18 @@ select:focus-visible,
     background: var(--ab-panel-top);
   }
 
-  /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds. */
+  /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds,
+     when the component says so. An endless animation that waits between blinks
+     has the window drawn at the display's refresh rate the whole time, and in
+     an svg it is the page that draws each frame: on 2026-12-23 it alone took a
+     third of a core at 165 Hz. */
   @media (prefers-reduced-motion: no-preference) {
     .brand-eyes {
       transform-box: fill-box;
       transform-origin: center;
-      animation: brand-blink 6s infinite;
+    }
+    .brand-eyes[data-blink] {
+      animation: brand-blink 420ms;
     }
     /* Keep the hit area still while the box hops, including over the wordmark. */
     .sidebar-brand:hover > svg {
@@ -568,7 +574,7 @@ select:focus-visible,
       animation: sidebar-box-hop 640ms ease-in-out;
     }
     .sidebar-brand:hover .brand-eyes {
-      animation: sidebar-box-blink 640ms, brand-blink 6s 640ms infinite;
+      animation: sidebar-box-blink 640ms;
     }
   }
   @keyframes sidebar-box-hop {
@@ -582,8 +588,8 @@ select:focus-visible,
     45%, 49% { transform: scaleY(0.12); }
   }
   @keyframes brand-blink {
-    0%, 93%, 100% { transform: scaleY(1); }
-    96% { transform: scaleY(0.1); }
+    0%, 100% { transform: scaleY(1); }
+    43% { transform: scaleY(0.1); }
   }
 
   .brand-gradient {
@@ -894,7 +900,7 @@ select:focus-visible,
 /* While the window is out of focus (main.tsx), what animates forever holds
    still: each one, however light, has the window drawn again at the display's
    refresh rate. An endless animation added elsewhere belongs on this list. */
-html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .skeleton, .chat-shine, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
+html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .animate-working, .skeleton, .chat-shine, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
 html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
   animation-play-state: paused !important;
 }
