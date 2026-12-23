@@ -780,6 +780,7 @@ func addTestAgent(t *testing.T, d testDaemon) state.Agent {
 // like the real `incus file push`, which opens its target for writing, a push
 // straight onto /usr/local/bin/agentbox fails with "text file busy".
 const busyBinaryIncus = `case "$1" in
+  list) echo '[{"name": "ab-hello-stack-agent-01", "status": "Running"}, {"name": "ab-hello-stack-agent-02", "status": "Running"}, {"name": "ab-hello-stack-agent-03", "status": "Running"}]' ;;
   query) echo '{"config": {}, "devices": {"agentbox": {}}}' ;;
   file)
     case "$4" in
@@ -813,8 +814,8 @@ func TestReconcileUpdatesEveryReadyAgentsBinary(t *testing.T) {
 	d.srv.cfg.Binary = filepath.Join(root, "agentbox")
 	_ = os.Remove(filepath.Join(root, "incus.log"))
 
-	d.srv.reconcile(ctx)        // what the daemon does when it starts
-	d.srv.plugAgentSockets(ctx) // and once Incus answers
+	d.srv.reconcile(ctx)      // what the daemon does when it starts
+	d.srv.settleMachines(ctx) // and once Incus answers
 
 	if strings.Contains(log.String(), "in-agent API") {
 		t.Errorf("reconcile logged a failure:\n%s", log.String())

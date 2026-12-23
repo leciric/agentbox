@@ -29,8 +29,8 @@ import (
 // deadline. While a call hangs, every Incus call fails at once, with why
 // (incus.Health), so no request waits on it; in the VM, where the
 // daemon may use sudo, it restarts incus.service once incusd is gone, or has
-// hung for minutes; and each time Incus answers again, it plugs in the agents'
-// in-agent API sockets, which a boot with Incus down would have left out.
+// hung for minutes; and it sets up every machine that starts
+// (settleMachines), whoever started it.
 // The VM's own drop-in for incus.service (chv's user-data) makes systemd
 // restart a dead incusd by itself; this is for everything else.
 
@@ -45,7 +45,7 @@ type incusWatch struct {
 	// restarted anyway: a start after an unclean shutdown can be slow.
 	hungGrace    time.Duration
 	restartEvery time.Duration // the least time between two restarts
-	socketTries  int           // how many passes plugging in the agents' sockets may fail
+	settleTries  int           // how many times setting up one start of a machine may fail
 
 	// usable reports whether Incus is there for this daemon to use at all:
 	// one that isn't installed, or whose socket this user can't open, is host
@@ -54,29 +54,36 @@ type incusWatch struct {
 	// restart restarts incus.service, or is nil where the daemon can't.
 	restart func(context.Context) error
 	unit    func(context.Context) (incusUnit, error)
-	// plug plugs in the agents' sockets, and reports whether it did for every
-	// running agent.
-	plug func(context.Context) bool
+	// settling holds a token for each machine being set up.
+	settling chan struct{}
 
 	mu          sync.Mutex
 	status      api.IncusStatus
 	lastRestart time.Time // the watch's own, like restartErr
 	restartErr  string
-	socketsDue  bool // plug the sockets in once Incus answers
-	socketFails int
-	plugging    bool
+	listing     bool // settleMachines is looking for machines that started
+	listErr     string
+	starts      map[string]*machineStart // by instance: the last start seen of each running one
+}
+
+// machineStart is one start of a machine, and how far setting it up went.
+type machineStart struct {
+	at    time.Time
+	busy  bool // being set up now
+	done  bool // set up, or given up on
+	fails int
 }
 
 func (s *Server) newIncusWatch() *incusWatch {
 	w := &incusWatch{
 		every: 5 * time.Second, probeTimeout: 5 * time.Second,
 		deadGrace: 15 * time.Second, hungGrace: 3 * time.Minute, restartEvery: 2 * time.Minute,
-		socketTries: 5,
+		settleTries: 5,
 		usable:      s.cfg.Incus.Reachable,
 		unit:        readIncusUnit,
-		plug:        s.plugAgentSockets,
+		settling:    make(chan struct{}, settleParallel),
 		status:      api.IncusStatus{Answering: true},
-		socketsDue:  true,
+		starts:      map[string]*machineStart{},
 	}
 	if hostos.InVM() {
 		w.restart = restartIncusUnit
@@ -86,8 +93,8 @@ func (s *Server) newIncusWatch() *incusWatch {
 
 // watchIncus asks Incus every w.every until ctx ends.
 func (s *Server) watchIncus(ctx context.Context) {
-	var plugs sync.WaitGroup
-	defer plugs.Wait()
+	var settles sync.WaitGroup
+	defer settles.Wait()
 	if s.incus.every == 0 {
 		return // tests drive it
 	}
@@ -95,7 +102,7 @@ func (s *Server) watchIncus(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if s.checkIncus(ctx) {
-			plugs.Go(func() { s.plugSockets(ctx) })
+			settles.Go(func() { s.settleMachines(ctx) })
 		}
 		select {
 		case <-ctx.Done():
@@ -105,10 +112,10 @@ func (s *Server) watchIncus(ctx context.Context) {
 	}
 }
 
-// checkIncus asks Incus once and acts on the answer. It reports whether the
-// agents' sockets are due to be plugged in now, which the caller does
-// (plugSockets): that waits for agents to boot, and the watch mustn't.
-func (s *Server) checkIncus(ctx context.Context) (plug bool) {
+// checkIncus asks Incus once and acts on the answer. It reports whether Incus
+// answered, for the caller to set up the machines that started since
+// (settleMachines): that waits for them to boot, and the watch mustn't.
+func (s *Server) checkIncus(ctx context.Context) (answered bool) {
 	w := s.incus
 	probe, cancel := context.WithTimeout(ctx, w.probeTimeout)
 	err := s.cfg.Incus.Probe(probe)
@@ -127,11 +134,7 @@ func (s *Server) checkIncus(ctx context.Context) (plug bool) {
 			w.status = api.IncusStatus{Answering: true, Restarted: w.status.Restarted}
 			s.events.publish(api.EventIncus, w.status)
 		}
-		if w.socketsDue && !w.plugging {
-			w.plugging = true
-			return true
-		}
-		return false
+		return true
 	}
 	if errors.Is(err, exec.ErrNotFound) || !w.usable() {
 		return false
@@ -140,7 +143,8 @@ func (s *Server) checkIncus(ctx context.Context) (plug bool) {
 	w.mu.Lock()
 	if w.status.Answering {
 		w.status = api.IncusStatus{Since: &now, Restarted: w.status.Restarted}
-		w.socketsDue, w.socketFails = true, 0
+		// A new incusd may have lost what the last one plugged in.
+		w.starts = map[string]*machineStart{}
 		s.logf("Incus isn't answering: %v", err)
 	}
 	since, restarted := *w.status.Since, w.status.Restarted
@@ -192,24 +196,6 @@ func (s *Server) checkIncus(ctx context.Context) (plug bool) {
 	return false
 }
 
-// plugSockets runs w.plug, and counts a pass that failed: it is tried again
-// at the next answer, a few times.
-func (s *Server) plugSockets(ctx context.Context) {
-	w := s.incus
-	ok := w.plug(ctx)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.plugging = false
-	if ok {
-		w.socketsDue = false
-		return
-	}
-	if w.socketFails++; w.socketFails >= w.socketTries {
-		s.logf("giving up on the agents' in-agent API sockets after %d tries", w.socketFails)
-		w.socketsDue = false
-	}
-}
-
 // incusStatus is what the watch last found.
 func (s *Server) incusStatus() api.IncusStatus {
 	s.incus.mu.Lock()
@@ -217,82 +203,131 @@ func (s *Server) incusStatus() api.IncusStatus {
 	return s.incus.status
 }
 
-// plugAgentSockets gives every ready agent its in-agent API, and a running
-// one its socket back if its /run hides it (RestoreAgentAPISocket). It reports
-// whether that worked for every running agent: one that isn't running gets
-// its device, which is all it can have until it starts.
-func (s *Server) plugAgentSockets(ctx context.Context) bool {
-	agents, err := s.store.Agents(ctx, "")
-	if err != nil {
-		return false
-	}
-	m := s.manager(s.cfg.Log)
-	var ready []state.Agent
-	for _, a := range agents {
-		if !a.IsLead() && a.Status == state.AgentReady {
-			ready = append(ready, a)
-		}
-	}
-	if len(ready) == 0 {
-		return true
-	}
-	// Which are running: without it, each still gets its device, but none is
-	// asked for its socket, and the pass is to be tried again.
-	ok := true
-	running := map[string]bool{}
-	if instances, err := s.cfg.Incus.Instances(ctx); err != nil {
-		s.logf("agents' sockets: %v", err)
-		ok = false
-	} else {
-		for _, inst := range instances {
-			running[inst.Name] = inst.Status == "Running"
-		}
-	}
-	for _, a := range ready {
-		if err := m.EnsureAgentAPI(ctx, a); err != nil && !errors.Is(err, incus.ErrNotFound) {
-			s.logf("in-agent API for %s: %v", a.Ref(), err)
-			ok = ok && !running[a.Instance]
-		}
-	}
-	// Each once it has booted, several at once, since they boot at once —
-	// but not every agent at once: each is about six Incus calls and
-	// execs, all of them right as Incus came back (after its restart, or
-	// the daemon's), and thirty agents' worth at once is load enough to
-	// put a recovering Incus back into not answering (hungGrace).
-	var mu sync.Mutex
-	var booted []state.Agent
-	for _, a := range ready {
-		if running[a.Instance] {
-			booted = append(booted, a)
-		}
-	}
-	forEachLimited(booted, plugParallel, func(a state.Agent) {
-		if err := m.RestoreAgentAPISocket(ctx, a); err != nil && ctx.Err() == nil {
-			s.logf("in-agent API socket for %s: %v", a.Ref(), err)
-			mu.Lock()
-			ok = false
-			mu.Unlock()
+// settleParallel is how many machines are set up at once. Each is about six
+// Incus calls and execs, and thirty agents' worth right as Incus came back is
+// load enough to put it back into not answering (hungGrace).
+const settleParallel = 4
+
+// settleMachines sets up every ready agent's machine that started since the
+// last look, and returns once it has. The daemon's own Start does most of the
+// same, but Incus starts machines too: with the VM, the agents that ran, one
+// after another. On 2026-12-22 that took it a minute, and the daemon, which
+// looked once at what ran as it started, left without their in-agent API the
+// agents whose turn hadn't come. So it looks at each answer of Incus, and
+// tells one start of a machine from the next by when it was.
+func (s *Server) settleMachines(ctx context.Context) {
+	due := s.startedMachines(ctx)
+	forEachLimited(due, len(due), func(d startedMachine) {
+		s.incus.settling <- struct{}{}
+		defer func() { <-s.incus.settling }()
+		err := s.settleMachine(ctx, d.agent)
+		w := s.incus
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		d.start.busy = false
+		if err == nil || errors.Is(err, incus.ErrNotFound) {
+			d.start.done = true
 			return
 		}
-		// Booted, its Docker can be pointed at the shared image cache:
-		// agents made before the cache existed get it here, with no
-		// rebuild, the first time a daemon that has it starts.
-		m.EnsureImageCache(ctx, a)
-		// And its Docker started on first use rather than at boot, and
-		// its browser closed when idle, without waiting for a restart.
-		m.EnsureDockerOnDemand(ctx, a)
-		m.RefreshBrowser(ctx, a)
-		// And the same for the shared package caches.
-		m.EnsurePackageCache(ctx, a)
-		// And /t's cap, so one already running stops growing its tmpfs
-		// into the VM's memory without waiting for a restart.
-		m.CapTmp(ctx, a)
+		if ctx.Err() != nil {
+			return
+		}
+		s.logf("in-agent API for %s: %v", d.agent.Ref(), err)
+		if d.start.fails++; d.start.fails >= w.settleTries {
+			s.logf("giving up on %s's in-agent API after %d tries", d.agent.Ref(), d.start.fails)
+			d.start.done = true
+		}
 	})
-	return ok
 }
 
-// plugParallel is how many agents plugAgentSockets sees to at once.
-const plugParallel = 4
+type startedMachine struct {
+	agent state.Agent
+	start *machineStart
+}
+
+// startedMachines is the ready agents whose machine's last start isn't set up
+// yet, each marked busy for the caller to set up.
+func (s *Server) startedMachines(ctx context.Context) []startedMachine {
+	w := s.incus
+	w.mu.Lock()
+	if w.listing {
+		w.mu.Unlock()
+		return nil
+	}
+	w.listing = true
+	w.mu.Unlock()
+	started, err := s.cfg.Incus.Started(ctx)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.listing = false
+	if err != nil {
+		if msg := firstLine(err); msg != w.listErr && ctx.Err() == nil {
+			w.listErr = msg
+			s.logf("looking for agents that started: %v", err)
+		}
+		return nil
+	}
+	w.listErr = ""
+	for name := range w.starts {
+		if _, ok := started[name]; !ok {
+			delete(w.starts, name) // stopped: its next start is a new one
+		}
+	}
+	pending := false
+	for name, at := range started {
+		st := w.starts[name]
+		if st == nil || !st.at.Equal(at) {
+			st = &machineStart{at: at}
+			w.starts[name] = st
+		}
+		pending = pending || !st.done && !st.busy
+	}
+	if !pending {
+		return nil
+	}
+	agents, err := s.store.Agents(ctx, "")
+	if err != nil {
+		return nil // looked for again at the next answer
+	}
+	var due []startedMachine
+	for _, a := range agents {
+		// One still being created is seen to by its creation, and here once
+		// it is ready.
+		st := w.starts[a.Instance]
+		if a.IsLead() || a.Status != state.AgentReady || st == nil || st.done || st.busy {
+			continue
+		}
+		st.busy = true
+		due = append(due, startedMachine{a, st})
+	}
+	return due
+}
+
+// settleMachine gives a running agent its in-agent API, its socket back if
+// its /run hides it, and what an agent made before the daemon had it lacks.
+func (s *Server) settleMachine(ctx context.Context, a state.Agent) error {
+	m := s.manager(s.cfg.Log)
+	if err := m.EnsureAgentAPI(ctx, a); err != nil {
+		return err
+	}
+	if err := m.RestoreAgentAPISocket(ctx, a); err != nil {
+		return err
+	}
+	// Booted, its Docker can be pointed at the shared image cache:
+	// agents made before the cache existed get it here, with no
+	// rebuild, the first time a daemon that has it starts.
+	m.EnsureImageCache(ctx, a)
+	// And its Docker started on first use rather than at boot, and
+	// its browser closed when idle, without waiting for a restart.
+	m.EnsureDockerOnDemand(ctx, a)
+	m.RefreshBrowser(ctx, a)
+	// And the same for the shared package caches.
+	m.EnsurePackageCache(ctx, a)
+	// And /t's cap, so one already running stops growing its tmpfs
+	// into the VM's memory without waiting for a restart.
+	m.CapTmp(ctx, a)
+	return nil
+}
 
 // forEachLimited calls fn for each item, at most n at once, and returns once
 // every call has.
