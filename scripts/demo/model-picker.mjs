@@ -327,13 +327,14 @@ async function shots() {
       await page.locator('aside, nav').getByText(P, { exact: true }).first().click({ timeout: 15000 });
       await sleep(2000);
       await shot('04-before-first-message');
-      const model = page.locator('[data-chat-option="model"]');
+      const model = page.locator('[data-chat-setup]');
       check('the model menu is there before you have typed anything', (await model.count()) > 0, 'no model option on screen');
       if ((await model.count()) > 0) {
         await model.click();
+        await page.locator('[data-chat-setup-sub="model"]').click();
         await sleep(900);
         await shot('05-menu-before-first-message');
-        const menuText = await page.locator('[role="menu"]').innerText();
+        const menuText = await page.locator('[role="menu"]').last().innerText();
         check('offering the adapter\'s own models, before any session has run', /sonnet/i.test(menuText) && /opus/i.test(menuText), menuText);
         // Pick a model other than "default", with nothing sent yet. The
         // description sits in the same menuitem's accessible name, so match
@@ -353,9 +354,10 @@ async function shots() {
         check('the very first turn runs on the model chosen before it, not a default', /opus/i.test(answered), answered.slice(-400));
 
         await model.click();
+        await page.locator('[data-chat-setup-sub="model"]').click();
         await sleep(900);
         await shot('08-composer-menu-mid-conversation');
-        const midText = await page.locator('[role="menu"]').innerText();
+        const midText = await page.locator('[role="menu"]').last().innerText();
         check('with the descriptions the adapter sent', /routine tasks|everyday|quick answers/i.test(midText), midText);
         check('and marks the recommended one', /recommended/i.test(midText), midText);
         await page.keyboard.press('Escape');

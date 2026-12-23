@@ -1409,12 +1409,16 @@ export function leadOptions(): T.ChatOption[] {
 
 // composerChat is a thread whose composer is in the states ?composer= lists:
 // busy (a turn running, its context part used), plan, ask (a permission mode
-// other than the chat's default). Without plan or ask, everything is as it is
+// other than the chat's default), told (a message sent to agent-98 ends it).
+// Without plan or ask, everything is as it is
 // by default.
 export function composerChat(thread: T.ChatThread, states: string[]): T.ChatThread {
   const options = leadOptions().map((o) => (o.id === 'plan' ? { ...o, value: String(states.includes('plan')) } : o.id === 'mode' && states.includes('ask') ? { ...o, value: 'default' } : o));
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const told: T.ChatItem = { id: 'told-1', turn: '', kind: 'notice', to: 'agent-98', text: 'Use the new reminders table', createdAt: at, updatedAt: at };
   return {
     ...thread,
+    items: states.includes('told') ? [...thread.items, told] : thread.items,
     session: { ...thread.session, options, contextUsed: 84_000, contextSize: 200_000, state: states.includes('busy') ? 'working' : 'ready', turnStartedAt: states.includes('busy') ? new Date(Date.now() - 90_000).toISOString() : undefined },
   };
 }

@@ -10,7 +10,9 @@ import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
 import { formatDateTime, formatTime, useT, type MessageKey } from '../../lib/i18n';
+import { atTarget } from '../../../shared/messageTarget';
 import { composeIn, getDraft } from '../../lib/drafts';
+import { requestSessionFocus } from '../../lib/newTask';
 import { cn } from '../../lib/utils';
 import { fileLinkOf } from '../../lib/files';
 import { pickImageNumber, splitPicked } from '../../lib/picks';
@@ -563,7 +565,8 @@ function Mentions({ text }: { text: string }) {
 // the text and pictures the AI tool reads, and what you wrote.
 // ToldMessage is a message you wrote in a project's chat to one of its agents
 // (shared/messageTarget.ts): your bubble, tagged with the agent it went to.
-// Clicking the tag starts another to it in the composer.
+// Clicking the tag starts another to it in the composer; one already started
+// there only gets the focus, its text and cursor left as they are.
 function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
   const t = useT();
   const to = item.to!;
@@ -571,7 +574,7 @@ function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
     <div className={cn('group flex flex-col gap-1 pb-4 pt-1', item.author ? 'items-start' : 'items-end')} data-chat-item="told" data-chat-to={to} data-chat-id={item.id} data-chat-author={item.author?.id}>
       {item.author && <AuthorName person={item.author} />}
       <Tip label={t('chat.target.toldTip', { name: to })}>
-        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => composeIn(chatRef, getDraft(chatRef).startsWith(`@${to} `) ? '' : `@${to} `)} data-chat-told-tag>
+        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => (atTarget(getDraft(chatRef), [to]) ? requestSessionFocus(chatRef) : composeIn(chatRef, `@${to} `))} data-chat-told-tag>
           <ArrowRight className="size-3" />
           {to}
         </button>

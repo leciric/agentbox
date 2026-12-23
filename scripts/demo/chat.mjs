@@ -211,11 +211,14 @@ try {
     check('Claude Code starts behind its ACP adapter, inside the agent', th.session.state === 'ready' && /Claude Agent/.test(th.session.adapter), JSON.stringify(th.session).slice(0, 300));
     const processes = quiet('exec', A1, '--', 'pgrep -af claude-agent-acp | head -1');
     check('the adapter runs in the agent as its user, in the worktree', processes.includes('claude-agent-acp'), processes);
-    check('the composer offers its models and permission modes', (await page.locator('[data-chat-option="model"]').count()) === 1 && (await page.locator('[data-chat-option="mode"]').count()) === 1);
+    await page.locator('[data-chat-setup]').click();
+    check('the composer offers its models and permission modes', (await page.locator('[data-chat-setup-sub="model"]').count()) === 1 && (await page.locator('[data-chat-setup-sub="mode"]').count()) === 1);
+    await page.keyboard.press('Escape');
   });
 
   await step('2. Pick a model in the composer', async () => {
-    await page.locator('[data-chat-option="model"]').click();
+    await page.locator('[data-chat-setup]').click();
+    await page.locator('[data-chat-setup-sub="model"]').click();
     await page.getByRole('menuitem', { name: /Haiku/ }).waitFor();
     await sleep(500);
     await shot('03-model');
