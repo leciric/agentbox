@@ -78,6 +78,7 @@ func resetShared() {
 	shared.Lock()
 	shared.server = nil
 	shared.Unlock()
+	invalidateListings() // another test's
 }
 
 func (f *fakeAPI) add(inst api.InstanceFull) {

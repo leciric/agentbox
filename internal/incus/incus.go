@@ -204,12 +204,24 @@ func (i Instance) IPv4() string {
 }
 
 // Instances lists every instance with its state, in Incus' own order, as
-// `incus list --format json` does.
+// `incus list --format json` does. With Light's ctx, without their state,
+// configuration or devices.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 	if c.Absent != "" {
 		// No Incus has no machines: what lists every runtime's (Placed)
 		// lists the others'.
 		return nil, nil
+	}
+	if ctx.Value(lightKey{}) != nil && !c.cli() {
+		list, err := c.fastList(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Instance, len(list))
+		for i, inst := range list {
+			out[i] = Instance{Name: inst.Name, Status: inst.Status, LastUsedAt: inst.LastUsedAt}
+		}
+		return out, nil
 	}
 	v, err := cachedListing(ctx, listKey{bin: c.Bin}, func(ctx context.Context) (any, error) {
 		return c.listInstances(ctx)
