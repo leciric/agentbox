@@ -10,10 +10,12 @@
 // "@agent-31 " at the start of a message sends that one to the agent
 // (desktop/src/shared/messageTarget.ts). Each session remembers its target
 // while the app runs. A mic button dictates into the input (useDictation).
+//
+// Typing "/" or "$" lists the project's skills over the input (SkillMenu).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { ChevronDown } from '../../ui/lucide.tsx';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, PencilRuler } from '../../ui/lucide.tsx';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
@@ -24,10 +26,12 @@ import { Sheet, SheetHeading, SheetRow } from '../../ui/Sheet.tsx';
 import { colors } from '../../ui/theme.ts';
 import { maxImages, room, uploads, type PendingImage } from './attachments.ts';
 import { clipboardHasImage, Denied, fromCamera, fromClipboard, fromLibrary } from './images.ts';
-import { aiLabel, choiceName, isRecommended, pickers, runnerChoices, setupText, valueName, type RunnerChoice } from './setup.ts';
+import { aiLabel, choiceName, isRecommended, pickers, planning, runnerChoices, setupText, valueName, type RunnerChoice } from './setup.ts';
 import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
-import { draftOf, moveDraft, send as sendMessage, setDraft } from './outbox.ts';
+import { draftOf, moveDraft, onDraft, send as sendMessage, setDraft } from './outbox.ts';
+import { SkillMenu } from './SkillMenu.tsx';
+import { triggerAt, withPicked } from './skillMenu.ts';
 import { useDictation } from './useDictation.ts';
 import { useHold } from '../updates/hold.ts';
 
@@ -101,6 +105,10 @@ export function Composer({
     setTyped(draftOf(chatRef));
     // oxlint-disable-next-line react/exhaustive-deps -- as the list was when the chat changed
   }, [chatRef]);
+  // An edit that came too late for its message is put here (EditSheet.tsx).
+  useEffect(() => onDraft((ref) => ref === chatRef && setTyped(draftOf(chatRef))), [chatRef]);
+  const [cursor, setCursor] = useState(0);
+  const trigger = triggerAt(text, cursor);
   // Ask / Tell / Auto for a message sent while the agent works (the side
   // responder): Ask is answered by AgentBox without interrupting it.
   const [intent, setIntent] = useState<Intent>('auto');
@@ -172,6 +180,7 @@ export function Composer({
   const bar = (
     <View>
       {dictation.notice ? <Text style={styles.notice}>{dictation.notice}</Text> : null}
+      {trigger && <SkillMenu project={chatRef.split('/')[0]} trigger={trigger} commands={chat?.commands} onPick={(item) => setText(withPicked(text, trigger, item))} />}
     <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
       {running && (
         <View style={styles.intents} accessibilityRole="radiogroup" accessibilityLabel={t('chat.composer.intent.label')}>
@@ -213,6 +222,7 @@ export function Composer({
         <TextInput
           value={text}
           onChangeText={setText}
+          onSelectionChange={(ev) => setCursor(ev.nativeEvent.selection.end)}
           placeholder={t('mobile.chat.placeholder', { name: sendTo ?? name })}
           placeholderTextColor={colors.faint}
           style={styles.input}
@@ -352,7 +362,8 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
   const next = chat?.nextTool || runners.data?.nextTool;
   const rows = runners.data ? runnerChoices(runners.data) : [];
   const several = (of: string) => rows.filter((r) => r.tool === of).length > 1;
-  const setupOpens = rows.length > 0 || !!p.model || !!p.contextWindow;
+  const setupOpens = rows.length > 0 || !!p.model || !!p.contextWindow || !!p.plan;
+  const plans = planning(p);
   if (!setupOpens && !p.effort) return null;
   const pick = (option: T.ChatOption, value: string) => {
     if (value !== option.value) set.mutate({ id: option.id, value });
@@ -379,7 +390,28 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
           testID="composer-effort"
         />
       )}
+      {plans && (
+        <Chip
+          label={t('chat.options.plan')}
+          icon={<PencilRuler size={13} color={colors.brand300} />}
+          on
+          accessibilityLabel={t('mobile.chat.planning')}
+          onPress={() => setOpen('setup')}
+          busy={busy}
+          testID="composer-plan"
+        />
+      )}
       <Sheet open={open === 'setup'} onClose={() => setOpen(undefined)} label={t('chat.setup.label', { setup: setupText(current, p) })} footer={rows.length > 0 ? t(project ? 'chat.runner.applies' : 'chat.runner.appliesNow') : undefined}>
+        {p.plan && (
+          <SheetRow
+            icon={<PencilRuler size={18} color={plans ? colors.brand300 : colors.muted} />}
+            label={t('chat.options.plan')}
+            note={t('mobile.chat.planHint')}
+            selected={plans}
+            onPress={() => pick(p.plan!, plans ? 'false' : 'true')}
+            testID="setup-plan"
+          />
+        )}
         {(rows.length > 0 || runners.isPending || runners.isError) && (
           <>
             <SheetHeading>{t('chat.runner.title')}</SheetHeading>
@@ -434,7 +466,7 @@ function OptionRows({ heading, option, onPick }: { heading: string; option: T.Ch
   );
 }
 
-function Chip({ label, prefix, accessibilityLabel, onPress, busy, testID }: { label: string; prefix?: string; accessibilityLabel: string; onPress?: () => void; busy?: boolean; testID?: string }) {
+function Chip({ label, prefix, icon, on, accessibilityLabel, onPress, busy, testID }: { label: string; prefix?: string; icon?: ReactNode; on?: boolean; accessibilityLabel: string; onPress?: () => void; busy?: boolean; testID?: string }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -442,10 +474,11 @@ function Chip({ label, prefix, accessibilityLabel, onPress, busy, testID }: { la
       disabled={!onPress || busy}
       onPress={onPress}
       testID={testID}
-      style={({ pressed }) => [styles.chip, pressed && { backgroundColor: colors.raised }, busy && { opacity: 0.6 }]}
+      style={({ pressed }) => [styles.chip, on && styles.chipOn, pressed && { backgroundColor: colors.raised }, busy && { opacity: 0.6 }]}
     >
+      {icon}
       {prefix ? <Text style={styles.chipPrefix}>{prefix}</Text> : null}
-      <Text style={styles.chipText} numberOfLines={1}>
+      <Text style={[styles.chipText, on && { color: colors.title }]} numberOfLines={1}>
         {label}
       </Text>
       {onPress ? <Text style={styles.chevron}>▾</Text> : null}
@@ -499,6 +532,7 @@ const styles = StyleSheet.create({
   removeX: { color: colors.primary, fontSize: 14, lineHeight: 16 },
   chips: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%', height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, backgroundColor: colors.surface },
+  chipOn: { backgroundColor: colors.brandSoft, borderColor: colors.brand400 },
   chipPrefix: { color: colors.brand300, fontSize: 12 },
   chipText: { flexShrink: 1, color: colors.muted, fontSize: 12.5 },
   chevron: { color: colors.faint, fontSize: 10 },

@@ -111,7 +111,7 @@ test('chat and agent events are checked before they reach the queries', () => {
   // An item without an id is no item: the event changes nothing but its seq.
   assert.equal(P.chatEvent({ agent: 'web/lead', seq: 2, item: { kind: 'user' } })?.item, undefined);
   assert.equal(P.agentChange({ state: 'running' }), undefined);
-  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false });
+  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false, queuePosition: undefined, waiting: undefined });
 });
 
 test('a project chat’s sessions keep only the ones with an id and a ref', () => {
@@ -201,4 +201,10 @@ test("a chat item read whole keeps its tool's output and diffs, made safe", () =
   assert.equal(P.chatItem({ id: 't2', kind: 'tool', tool: { callId: 'c' } })?.tool?.diffs, undefined);
   assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
   assert.throws(() => P.chatItemWhole('<html>'));
+});
+
+test('skills are safe to list, and one without a name is dropped', () => {
+  assert.deepEqual(P.skills(null), []);
+  const [one, ...rest] = P.skills([{ name: 'review-pr', description: null, active: true }, { description: 'nameless' }]);
+  assert.deepEqual([one.name, one.description, one.active, one.userInvocable, rest], ['review-pr', '', true, false, []]);
 });

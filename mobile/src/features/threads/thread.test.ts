@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { agentStatus, leadStatus, liveStatus, rank, workLabel } from './activity.ts';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { advance, applyChatEvents, behind, catchUp, chatKey, chatLoad, gapOf, joinGap, mergeLatest, prependPage, reread, resetChatEvents, withItem } from './thread.ts';
+import { advance, applyChatEvents, behind, catchUp, chatKey, chatLoad, gapOf, joinGap, mergeLatest, prependPage, reread, resetChatEvents, withChanged, withItem } from './thread.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 15, 12, 0, s)).toISOString();
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: at(Number(id.replace(/\D/g, '')) || 0), updatedAt: at(0), ...more });
@@ -67,6 +67,10 @@ test("an agent's line is the rail's word when its chat shows nothing live", () =
   assert.equal(agentStatus(agent({ state: 'stopped' }), undefined).text, 'Stopped');
   assert.ok(rank(agent({ chat: 'waiting' })) < rank(agent({ chat: 'running' })));
   assert.ok(rank(agent({ chat: 'running' })) < rank(agent({ state: 'stopped' })));
+  // One in its project's queue says its place, and isn't among the finished.
+  const queued = agent({ state: 'queued', queuePosition: 2 });
+  assert.deepEqual([agentStatus(queued, undefined).text, agentStatus(queued, undefined).live], ['Queued #2', false]);
+  assert.ok(rank(queued) < rank(agent({ state: 'stopped' })));
 });
 
 test('work rows name the file or command', () => {
@@ -276,4 +280,13 @@ test('a page that starts at a message just sent leaves a gap before it, unless e
   const known = advance(held, [{ agent: held.agent, seq: held.seq + 1, item: sent } as Parameters<typeof advance>[1][number]]);
   assert.notEqual(known, 'gap');
   assert.equal(gapOf(mergeLatest(known as T.ChatThread, page)), -1);
+});
+
+test('the answer to a change goes in place, unless its event brought something newer', () => {
+  const held = thread([item('u1', 'user'), item('m2', 'aside', { text: 'one', delivery: 'waiting', updatedAt: at(5) })]);
+  const edited = item('m2', 'aside', { text: 'two', delivery: 'waiting', updatedAt: at(6) });
+  assert.equal(withChanged(held, edited).items[1], edited);
+  const sent = thread([item('u1', 'user'), item('m2', 'aside', { text: 'two', delivery: 'sent', updatedAt: at(7) })]);
+  assert.equal(withChanged(sent, edited), sent);
+  assert.equal(withChanged(held, item('m9', 'aside')), held);
 });

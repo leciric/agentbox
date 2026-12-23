@@ -108,7 +108,7 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
       if (!change) break;
       const agents = queryClient.getQueryData<T.Agent[]>(['agents']);
       if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
-        queryClient.setQueryData<T.Agent[]>(['agents'], agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state } : a)));
+        queryClient.setQueryData<T.Agent[]>(['agents'], agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, queuePosition: change.queuePosition, waiting: change.waiting } : a)));
       } else readSoon(queryClient, 'agents');
       break;
     }

@@ -149,6 +149,7 @@ test('a cache closed for a computer being forgotten writes nothing more', () => 
 
 test('only the lists of the first screens are kept, made safe, the big ones left out', () => {
   assert.equal(isList(['projects']), true);
+  assert.equal(isList(['skills', 'web']), true);
   assert.equal(isList(['projectChat', 'web', undefined]), false);
   assert.equal(isList(['changes', 'web']), false);
   assert.equal(isList(['toString']), false);

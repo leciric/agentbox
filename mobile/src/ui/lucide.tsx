@@ -57,6 +57,7 @@ export const Minus = hidden(L.Minus);
 export const Monitor = hidden(L.Monitor);
 export const Moon = hidden(L.Moon);
 export const MousePointer2 = hidden(L.MousePointer2);
+export const PencilRuler = hidden(L.PencilRuler);
 export const Pause = hidden(L.Pause);
 export const Pin = hidden(L.Pin);
 export const Play = hidden(L.Play);
