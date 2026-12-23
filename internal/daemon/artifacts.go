@@ -313,6 +313,10 @@ func (s *Server) artifactPage(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", framedPolicy(header.Get("Content-Security-Policy")))
+	if fromPhone(r.Context()) {
+		w.Header().Add("Content-Security-Policy", phonePagePolicy)
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)

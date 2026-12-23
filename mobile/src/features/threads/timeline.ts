@@ -32,7 +32,8 @@ export function timelineRows(thread: T.ChatThread): Row[] {
     switch (it.kind) {
       case 'user':
       case 'aside':
-        if (it.text?.trim() || it.images?.length) rows.push({ kind: 'user', id: it.id, item: it });
+        // One taken back has nothing left but that it was.
+        if (it.text?.trim() || it.images?.length || it.delivery === 'withdrawn') rows.push({ kind: 'user', id: it.id, item: it });
         break;
       case 'assistant':
         if (it.text?.trim()) rows.push({ kind: 'assistant', id: it.id, item: it });

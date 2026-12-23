@@ -4,14 +4,12 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { HomeProject } from '../../shared/api';
-import type { MessageKey } from '../../shared/i18n';
 import { api } from '../lib/api';
 import { useGrace } from '../lib/grace';
-import type { useT } from '../lib/i18n';
 import { activeProjects, foldLeads } from '../lib/leadFirst';
 import { useAgentCounts, type AgentCounts } from '../lib/useAgentCounts';
 import { useSidebarLayout } from '../lib/useSidebarLayout';
-import { homeGroups, type HomeGroup } from './homeGroups';
+import { homeGroups, type HomeGroup } from '../../shared/homeGroups.ts';
 
 export type HomeData = {
   groups: HomeGroup[];
@@ -42,14 +40,3 @@ export function useHomeGroups(): HomeData {
   );
   return { groups, counts, leads };
 }
-
-const names: Record<Exclude<HomeGroup['kind'], 'section'>, MessageKey> = {
-  pinned: 'v2.sidebar.pinned',
-  rest: 'shell.sidebar.projects',
-  remote: 'shell.sidebar.remote',
-  idle: 'v2.sidebar.idle',
-  hidden: 'web.phone.hiddenProjects',
-};
-
-// groupName is a list's heading: a section's own, or the sidebar's word.
-export const groupName = (t: ReturnType<typeof useT>, g: HomeGroup) => (g.kind === 'section' ? g.section!.name : t(names[g.kind]));

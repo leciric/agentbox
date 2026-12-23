@@ -6,7 +6,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { formatDateTime, useT } from '../lib/i18n';
 import { requestReveal } from '../lib/reveal';
-import { runLabel, templates, whenLabel, type Template } from '../lib/schedules';
+import { runLabel, templates, whenLabel, type Template } from '../../shared/schedules';
 import { cn, errorMessage, timeAgo, timeUntil } from '../lib/utils';
 import type { View } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';

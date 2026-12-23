@@ -281,7 +281,7 @@ export function MediaCard({
   selecting?: boolean;
   selected?: boolean;
   onToggle?: () => void;
-  // readOnly has no star: the phone reads media and changes none of it.
+  // readOnly has no star: a phone that may only read.
   readOnly?: boolean;
 }) {
   const t = useT();
@@ -354,7 +354,7 @@ export function MediaCard({
           </div>
         </div>
       </button>
-      {!selecting && !readOnly && <FavoriteButton item={item} onHover className="absolute bottom-1.5 right-1.5" />}
+      {!selecting && !readOnly && <FavoriteButton item={item} onHover className={cn('absolute bottom-1.5 right-1.5', phone && 'bottom-0 right-0 size-11')} />}
     </div>
   );
 }
@@ -569,8 +569,7 @@ export function MediaViewer({
   index: number;
   onIndex: (index: number) => void;
   onClose: () => void;
-  // onDelete absent is a viewer that reads only, as the phone's is: no
-  // delete and no star.
+  // onDelete absent is a viewer that reads only: no delete and no star.
   onDelete?: (item: T.MediaItem) => void;
   // context is a strip under the header saying where the item came from
   // (MediaPlace), for a viewer opened away from its agent's own Media tab.
@@ -647,7 +646,7 @@ export function MediaViewer({
                     </Tip>
                   </>
                 )}
-                {onDelete && (
+                {onDelete && !phone && (
                   <>
                     <FavoriteButton item={item} />
                     <Tip label={t('common.delete')}>
@@ -672,6 +671,16 @@ export function MediaViewer({
                   </span>
                 ) : null}
                 {item.meta.tests && <TestCounts tests={item.meta.tests} />}
+              </div>
+            )}
+            {/* Under the thumb, a fingertip each. */}
+            {onDelete && phone && (
+              <div className="flex items-center justify-between border-t border-line-faint px-3 py-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]" data-media-phone-actions>
+                <FavoriteButton item={item} className="size-11" />
+                <Button variant="danger" className="h-11" onClick={() => onDelete(item)} data-media-delete>
+                  <Trash />
+                  {t('common.delete')}
+                </Button>
               </div>
             )}
           </>

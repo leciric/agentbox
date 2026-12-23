@@ -111,7 +111,13 @@ test('chat and agent events are checked before they reach the queries', () => {
   // An item without an id is no item: the event changes nothing but its seq.
   assert.equal(P.chatEvent({ agent: 'web/lead', seq: 2, item: { kind: 'user' } })?.item, undefined);
   assert.equal(P.agentChange({ state: 'running' }), undefined);
-  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false });
+  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false, queuePosition: undefined, waiting: undefined });
+});
+
+test('skills are safe to list, and one without a name is dropped', () => {
+  assert.deepEqual(P.skills(null), []);
+  const [one, ...rest] = P.skills([{ name: 'review-pr', description: null, active: true }, { description: 'nameless' }]);
+  assert.deepEqual([one.name, one.description, one.active, one.userInvocable, rest], ['review-pr', '', true, false, []]);
 });
 
 test('a project chat’s sessions keep only the ones with an id and a ref', () => {
@@ -201,4 +207,44 @@ test("a chat item read whole keeps its tool's output and diffs, made safe", () =
   assert.equal(P.chatItem({ id: 't2', kind: 'tool', tool: { callId: 'c' } })?.tool?.diffs, undefined);
   assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
   assert.throws(() => P.chatItemWhole('<html>'));
+});
+
+test("a chat's sessions and tab groups are safe to order, whatever sent them", () => {
+  const [s, ...rest] = P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: 'yes', group: 4, snoozedUntil: null, closedAt: 1, computer: { id: 'mac', name: 'Mac' } }, { id: 'b' }, null]);
+  assert.deepEqual([s.pinned, s.group, s.snoozedUntil, s.closedAt, s.computer], [false, undefined, undefined, undefined, { id: 'mac', name: 'Mac', online: false }]);
+  assert.equal(rest.length, 0, 'one without its ref is dropped');
+  assert.deepEqual(P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: true, group: 'g1' }]).map((x) => [x.pinned, x.group, x.computer]), [[true, 'g1', undefined]]);
+  assert.deepEqual(P.leadSessionGroups(null), []);
+  assert.deepEqual(P.leadSessionGroups([{ id: 'g1', project: 'web', name: null, color: 'mint', collapsed: true, position: 2 }, { name: 'no id' }]), [{ id: 'g1', project: 'web', name: '', color: 'mint', collapsed: true, position: 2 }]);
+});
+
+test('a job told of by the event stream is kept when it can be told apart', () => {
+  assert.equal(P.job({ id: 'j1', status: 'failed', error: 'the disk is full' })?.error, 'the disk is full');
+  assert.equal(P.job({ id: 'j1', status: 'running', error: 3 })?.error, undefined);
+  for (const bad of [null, 'j1', {}, { id: 'j1' }, { status: 'running' }]) assert.equal(P.job(bad), undefined);
+});
+
+test("the sidebar's folders and hidden projects are safe to group by, whatever sent them", () => {
+  assert.deepEqual(P.sections(null), []);
+  const [s, ...rest] = P.sections([{ id: 's1', name: null, color: 3, iconKind: 'image', iconVersion: 'x' }, { name: 'no id' }]);
+  assert.deepEqual([s.name, s.color, s.iconKind, s.iconVersion, rest.length], ['', '', 'image', undefined, 0]);
+  assert.deepEqual(P.sidebarLayout({ hidden: ['a', 4, null] }), { hidden: ['a'] });
+  assert.deepEqual([P.sidebarLayout(null), P.sidebarLayout('<html>')], [{ hidden: [] }, { hidden: [] }]);
+  assert.equal(P.projects([{ name: 'web' }])[0].section, '', 'a project of a computer with no folders');
+});
+
+test("a project's media is a page, or the plain list an older computer answers", () => {
+  const m = { id: 'm1', kind: 'log', name: 'x', meta: null, size: null };
+  assert.deepEqual([P.mediaPage({ items: [m, { kind: 'no id' }], next: 'c' }).items.length, P.mediaPage({ items: [m], next: '' }).next], [1, undefined]);
+  assert.deepEqual([P.mediaPage([m]).items[0].meta, P.mediaPage([m]).items[0].size, P.mediaPage(null).items], [{}, 0, []]);
+  const counts = P.mediaCounts({ total: 2, kinds: { log: 2, note: 'x' }, agents: [{ agent: 'web/a', name: 'a', count: 2 }, { name: 'b' }] });
+  assert.deepEqual([counts.kinds, counts.agents.length, P.mediaCounts(null).kinds], [{ log: 2, note: 0 }, 1, {}]);
+});
+
+test("the VM's load is safe to measure by", () => {
+  const m = P.memoryUsage({ hostTotal: 8, used: null, agents: null, zram: null });
+  assert.deepEqual([m.hostTotal, m.used, m.agents, m.zram], [8, 0, [], undefined]);
+  assert.deepEqual(P.cpuUsage(null).agents, []);
+  assert.equal(P.version({ version: '1' }).server, undefined);
+  assert.equal(P.version({ version: '1', server: { pool: 'aks' } }).server?.pool, 'aks');
 });

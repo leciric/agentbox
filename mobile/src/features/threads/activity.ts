@@ -88,7 +88,8 @@ export function liveStatus(thread: T.ChatThread | undefined): ChatStatus | undef
 // agentLabel is how the rail sums an agent up when its chat isn't doing
 // anything it can see (agentStatus.ts's chatLabel).
 export function agentLabel(agent: T.Agent): { text: string; tone: StatusTone } {
-  if (agent.state === 'initializing' || agent.state === 'queued') return { text: t('agent.status.initializing'), tone: 'live' };
+  if (agent.state === 'initializing') return { text: t('agent.status.initializing'), tone: 'live' };
+  if (agent.state === 'queued') return { text: t('agent.status.queued', { n: agent.queuePosition || 1 }), tone: 'muted' };
   if (agent.chat === 'waiting') return { text: t('agent.status.needsYou'), tone: 'urgent' };
   if (agent.state === 'incomplete') return { text: t('agent.status.needsAttention'), tone: 'error' };
   if (agent.state === 'missing') return { text: t('agent.status.missing'), tone: 'error' };
@@ -134,6 +135,8 @@ export function leadStatus(chat: string | undefined, thread: T.ChatThread | unde
 // The order of the list, after the rail's: what needs you first, then what
 // works, then the rest.
 export function rank(agent: T.Agent): number {
+  // Quiet, but not done: it starts by itself.
+  if (agent.state === 'queued') return 2;
   const tone = agentLabel(agent).tone;
   return tone === 'urgent' ? 0 : tone === 'error' ? 1 : tone === 'live' ? 2 : tone === 'warning' ? 3 : 4;
 }

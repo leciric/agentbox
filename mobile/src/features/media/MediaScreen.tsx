@@ -11,16 +11,15 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronRight, Images } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { chatPath, prOf } from '../home/HomeScreen.tsx';
-import { aspectOf, elsewhere, indexOf, viewable } from './media.ts';
+import { elsewhere, indexOf, mediaRoute, viewable } from './media.ts';
 import { MediaViewer } from './MediaViewer.tsx';
-import { Still } from './MediaTile.tsx';
+import { MediaTile } from './MediaTile.tsx';
 
 export function MediaScreen() {
   const t = useT();
@@ -92,33 +91,17 @@ export function MediaScreen() {
             </View>
           )
         }
-        ListFooterComponent={others > 0 ? <Text style={styles.elsewhere}>{t('mobile.media.elsewhere', { count: others })}</Text> : null}
-        renderItem={({ item: m, index }) => <Tile item={m} width={tile} onPress={() => setAt(index)} />}
+        ListFooterComponent={
+          others > 0 ? (
+            <Pressable onPress={() => router.push(`${mediaRoute(project)}?agent=${encodeURIComponent(name)}`)} accessibilityRole="link" hitSlop={8}>
+              <Text style={styles.elsewhere}>{t('mobile.media.elsewhere', { count: others })}</Text>
+            </Pressable>
+          ) : null
+        }
+        renderItem={({ item: m, index }) => <MediaTile item={m} width={tile} onPress={() => setAt(index)} />}
       />
       <MediaViewer items={items} index={shown} onIndex={setAt} onClose={() => setAt(null)} />
     </View>
-  );
-}
-
-function Tile({ item, width, onPress }: { item: T.MediaItem; width?: number; onPress: () => void }) {
-  const t = useT();
-  const side = item.meta?.side;
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[styles.tile, width ? { width } : styles.half]}
-      accessibilityRole="imagebutton"
-      accessibilityLabel={`${item.name}. ${t(item.kind === 'recording' ? 'mobile.media.play' : 'mobile.review.claims.full')}`}
-      testID={`media-tile-${item.id}`}
-    >
-      <Still item={item} style={[styles.still, { aspectRatio: Math.max(aspectOf(item), 1) }]} />
-      <View style={styles.caption}>
-        <Text style={styles.name} numberOfLines={1}>
-          {item.name}
-        </Text>
-        {side ? <Text style={styles.side}>{t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}</Text> : null}
-      </View>
-    </Pressable>
   );
 }
 
@@ -130,14 +113,8 @@ const styles = StyleSheet.create({
   agentName: { color: colors.secondary, fontSize: 12 },
   list: { padding: 12, gap: 12, flexGrow: 1 },
   row: { gap: 12 },
-  tile: { gap: 6 },
-  half: { flex: 1 },
-  still: { width: '100%', borderRadius: 10 },
-  caption: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  name: { flex: 1, color: colors.secondary, fontSize: 12.5 },
-  side: { color: colors.subtle, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: 0.6 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 60 },
   emptyTitle: { color: colors.secondary, fontSize: 15, fontWeight: '600' },
   emptyBody: { color: colors.subtle, fontSize: 13, textAlign: 'center' },
-  elsewhere: { color: colors.subtle, fontSize: 12, textAlign: 'center', paddingTop: 8 },
+  elsewhere: { color: colors.brand300, fontSize: 12, textAlign: 'center', paddingTop: 8 },
 });

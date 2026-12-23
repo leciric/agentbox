@@ -39,3 +39,12 @@ func isMountpoint(dir string) bool {
 	}
 	return st.Dev != up.Dev
 }
+
+// dirOwner is the uid of dir's owner, -1 when it can't be read.
+func dirOwner(dir string) int {
+	var st unix.Stat_t
+	if unix.Stat(dir, &st) != nil {
+		return -1
+	}
+	return int(st.Uid)
+}

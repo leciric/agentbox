@@ -247,3 +247,72 @@ func TestNoPlanToggleWithoutPlanMode(t *testing.T) {
 		t.Error("Plan was turned on for a tool with no plan mode")
 	}
 }
+
+// The mode option names the mode the chat was given, which the composer leaves
+// unsaid: it shows a permission mode only when another one was chosen.
+func TestTheModeSaysItsDefault(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	lead := state.Agent{Project: "hello", Name: state.LeadName, Role: state.RoleLead, AI: "claude", Worktree: "/work/hello"}
+	autonomous := testAgent
+	autonomous.Autonomous = true
+	for _, c := range []struct {
+		name          string
+		a             state.Agent
+		kind, setting string
+		plan          bool
+		want          string
+	}{
+		{name: "nothing given", a: testAgent, plan: true, want: "default"},
+		{name: "nothing given, no plan mode", a: testAgent, want: "default"},
+		{name: "autonomous", a: autonomous, plan: true, want: "bypassPermissions"},
+		{name: "the project's kind", a: autonomous, kind: "standard", plan: true, want: "default"},
+		{name: "the lead's setting", a: lead, setting: "bypassPermissions", plan: true, want: "bypassPermissions"},
+	} {
+		store := openStore(t)
+		if c.kind != "" {
+			if err := store.SaveChat(ctx, c.a.Project, c.a.Name, state.Chat{Options: map[string]string{state.ChatOptionModeKind: c.kind}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.setting != "" {
+			if err := store.SetSetting(ctx, state.SettingDefaultLeadMode, c.setting); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := newFakeTool(answerHello)
+		f.plan = c.plan
+		m, _ := newManager(t, store, f)
+		if _, err := m.Start(c.a); err != nil {
+			t.Fatal(err)
+		}
+		th := waitThread(t, m, c.a, "the session", func(th api.ChatThread) bool { return th.Session.State == api.ChatReady })
+		if mode, _ := option(th.Session, "mode"); mode.Default != c.want || mode.Value != c.want {
+			t.Errorf("%s: the mode is %q with default %q, want %q", c.name, mode.Value, mode.Default, c.want)
+		}
+		// Another one chosen, or planning, leaves the default what it was.
+		other := "bypassPermissions"
+		if c.want == other {
+			other = "default"
+		}
+		session, err := m.SetOption(ctx, c.a, "mode", other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode, _ := option(session, "mode"); mode.Default != c.want || mode.Value != other {
+			t.Errorf("%s: with %s chosen the mode is %q with default %q", c.name, other, mode.Value, mode.Default)
+		}
+		if !c.plan {
+			continue
+		}
+		if session, err = m.SetOption(ctx, c.a, "mode", c.want); err == nil {
+			session, err = m.SetOption(ctx, c.a, api.ChatOptionPlan, "true")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode, _ := option(session, "mode"); mode.Default != c.want || mode.Value != c.want {
+			t.Errorf("%s: planning, the mode is %q with default %q", c.name, mode.Value, mode.Default)
+		}
+	}
+}

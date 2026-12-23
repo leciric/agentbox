@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentbox/internal/agentrt"
+	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
@@ -222,24 +223,33 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 		if i, ok := current[a.Instance]; ok {
 			inst := after.Instances[i]
 			u.State = displayState(inst.Status)
+			// Memory and disk are read here, not by Incus: they stand when it
+			// can't say an instance's state. A pod's come with its state.
+			pod, isPod := after.pods[a.Instance]
+			if isPod && inst.State == nil {
+				usage = append(usage, u)
+				continue
+			}
+			var fallback int64
 			if inst.State != nil {
-				u.Memory = agentMemory(cgroupRoot, a.Instance, inst.State.Memory.Usage)
+				fallback = inst.State.Memory.Usage
 				u.Processes = inst.State.Processes
 				if prev, ok := cpuBefore[a.Instance]; ok && inst.State.CPU.Usage >= prev && elapsed > 0 {
 					u.CPU = 100 * float64(inst.State.CPU.Usage-prev) / float64(elapsed.Nanoseconds())
 				}
-				if prev, ok := before.io[a.Instance]; ok && elapsed > 0 {
-					if io, ok := after.io[a.Instance]; ok {
-						u.DiskRead, u.DiskWrite = ioRate(prev, io, elapsed.Seconds())
-					}
+			}
+			u.Memory = agentMemory(cgroupRoot, a.Instance, fallback)
+			if prev, ok := before.io[a.Instance]; ok && elapsed > 0 {
+				if io, ok := after.io[a.Instance]; ok {
+					u.DiskRead, u.DiskWrite = ioRate(prev, io, elapsed.Seconds())
 				}
-				if pod, ok := after.pods[a.Instance]; ok {
-					u.Pod = &pod
-					// The same report both times (Usage's second apart, within
-					// the runner's interval): its own measure of its last one.
-					if prev, ok := before.pods[a.Instance]; ok && prev.At.Equal(pod.At) {
-						u.CPU = pod.CPU
-					}
+			}
+			if isPod {
+				u.Pod = &pod
+				// The same report both times (Usage's second apart, within
+				// the runner's interval): its own measure of its last one.
+				if prev, ok := before.pods[a.Instance]; ok && prev.At.Equal(pod.At) {
+					u.CPU = pod.CPU
 				}
 			}
 		}
@@ -328,7 +338,7 @@ func hostCPU() (cpuTimes, error) {
 // cgroupRoot is where cgroup2 is mounted. Incus runs each container in
 // lxc.payload.<instance> under it or in its agentbox.agents, or, until it restarts, in
 // agentbox/<instance> inside an earlier release's shared budget (agentCgroup).
-const cgroupRoot = "/sys/fs/cgroup"
+var cgroupRoot = hostos.Cgroups
 
 // agentCgroup is the directory of an agent's cgroup: lxc.payload.<instance>
 // in the agents' parent (sharedmemory.go), or at the root for a machine

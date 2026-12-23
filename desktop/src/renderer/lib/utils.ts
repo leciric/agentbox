@@ -1,7 +1,10 @@
 import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 import * as T from '../../shared/api.ts';
+import { humanBytes } from '../../shared/bytes.ts';
 import { formatNumber, formatTime, t } from '../../shared/i18n/index.ts';
+
+export { humanBytes };
 
 // tailwind-merge knows Tailwind's own sizes, not ours: told nothing, it reads
 // text-ui as a colour and drops it for the text-title after it. These are the
@@ -10,16 +13,6 @@ const twMerge = extendTailwindMerge({ extend: { theme: { text: ['micro', 'captio
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
-}
-
-export function humanBytes(n: number): string {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${i === 0 ? formatNumber(n, { useGrouping: false }) : formatNumber(n, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })} ${units[i]}`;
 }
 
 // bytesOf is a compact "used / size" for a meter, both in size's unit

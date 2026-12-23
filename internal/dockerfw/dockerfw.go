@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"agentbox/internal/hostos"
 )
 
 // Bridge is the interface of AgentBox's Incus network. The rules name the
@@ -31,13 +33,16 @@ type Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 // System runs commands here, through sudo when this isn't root: the daemon runs
 // as the user, and changing the firewall takes root.
 func System(ctx context.Context, name string, args ...string) ([]byte, error) {
-	if os.Geteuid() != 0 {
-		args = append([]string{"-n", name}, args...)
-		name = "sudo"
+	if err := hostos.MachineWide(); err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if os.Geteuid() != 0 {
+		cmd = hostos.Sudo(ctx, append([]string{name}, args...)...)
+	}
+	return cmd.CombinedOutput()
 }
 
 // ErrNoTool is returned when this machine has neither iptables nor nft.

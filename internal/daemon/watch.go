@@ -191,7 +191,14 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Query().Get("slim") == "1" {
 		slim = &sessionSlimmer{sent: map[string]sentSession{}}
 	}
+	phone := fromPhone(r.Context())
 	send := func(ev api.Event) {
+		if phone {
+			var ok bool
+			if ev, ok = phoneEvent(ev); !ok {
+				return
+			}
+		}
 		if lean && ev.Type == api.EventChat {
 			ev = leanChatEvent(ev)
 		}

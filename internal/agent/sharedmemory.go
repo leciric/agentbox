@@ -75,9 +75,10 @@ var (
 )
 
 // SharedCgroups reports whether this daemon puts agents and lead chats under
-// the shared ceilings: in AgentBox's VM, which is AgentBox's to divide. A
-// variable for tests.
-var SharedCgroups = hostos.InVM
+// the shared ceilings: the VM's own daemon, whose VM it is to divide. The
+// ceilings are one pair for the whole VM: another daemon in it would sweep
+// this one's chats and write limits over its. A variable for tests.
+var SharedCgroups = hostos.OwnsVM
 
 // GroupLimits is what a parent cgroup is given. A zero memory field is no
 // limit ("max") and no protection; a zero weight or PidsMax is left as it is.

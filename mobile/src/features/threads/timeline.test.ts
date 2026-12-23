@@ -96,3 +96,9 @@ test('the messages on their way and just answered lead the rows, until the chat 
   assert.equal(leadingOwn(rows.slice(2), held(['s1'])), 0);
   assert.equal(leadingOwn([], undefined), 0);
 });
+
+test('a message taken back leaves a row that says so', () => {
+  const rows = (delivery: string) => timelineRows({ agent: 'web/a', seq: 1, session: { state: 'running', tool: 'claude', options: [], commands: [] }, items: [item('m1', 'aside', { delivery })] });
+  assert.deepEqual(rows('withdrawn').map((r) => r.id), ['m1']);
+  assert.deepEqual(rows('sent'), []);
+});

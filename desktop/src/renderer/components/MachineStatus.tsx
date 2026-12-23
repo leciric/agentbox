@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import type { View } from '../App';
 import type { VMPower } from '../../preload';
+import { memoryGoes, type MemoryRow } from '../../shared/memoryGoes.ts';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useConnection } from '../lib/events';
@@ -467,24 +468,22 @@ function MemoryPanel({ vm, status, project, onSelect }: { vm: VMPower | null; st
   );
 }
 
-// MemoryBreakdown is where the VM's used memory goes, in rows that add up to
-// it: the agents' machines (the sum their rows show), the project chats
-// outside any machine, AgentBox's own processes, the RAM the compressed swap
-// takes, and the rest (kernel and services). The agents' file cache comes
-// after, apart: it isn't counted as used, as the VM gives it back when it
-// must. Nothing from a daemon that doesn't measure it yet.
+const memorySwatch: Record<MemoryRow['key'], string> = { agents: 'bg-brand-400', leads: 'bg-sky-400', agentbox: 'bg-violet-400', zram: 'bg-amber-400', kernel: 'bg-slate-400' };
+
+// MemoryBreakdown is where the VM's used memory goes (shared/memoryGoes.ts).
+// The agents' file cache comes after, apart: it isn't counted as used, as the
+// VM gives it back when it must. Nothing from a daemon that doesn't measure
+// it yet.
 export function MemoryBreakdown({ usage }: { usage: T.MemoryUsage }) {
   const t = useT();
-  if (!usage.used) return null;
-  const rows = [
-    { key: 'agents', label: t('shell.machine.memoryGoesAgents'), bytes: usage.agentsUsed, swatch: 'bg-brand-400' },
-    { key: 'leads', label: t('shell.machine.memoryGoesLeads'), tip: t('shell.machine.memoryGoesLeadsTip'), bytes: usage.leads, swatch: 'bg-sky-400' },
-    { key: 'agentbox', label: t('shell.machine.memoryGoesAgentbox'), tip: t('shell.machine.memoryGoesAgentboxTip'), bytes: usage.agentbox, swatch: 'bg-violet-400' },
-    ...(usage.zram
-      ? [{ key: 'zram', label: t('shell.machine.memoryGoesZram'), tip: t('shell.machine.memoryGoesZramTip', { swapped: humanBytes(usage.zram.swapBytes) }), bytes: usage.zram.realBytes, swatch: 'bg-amber-400' }]
-      : []),
-    { key: 'kernel', label: t('shell.machine.memoryGoesKernel'), tip: t('shell.machine.memoryGoesKernelTip'), bytes: usage.kernel, swatch: 'bg-slate-400' },
-  ];
+  const tips: Partial<Record<MemoryRow['key'], string>> = {
+    leads: t('shell.machine.memoryGoesLeadsTip'),
+    agentbox: t('shell.machine.memoryGoesAgentboxTip'),
+    zram: t('shell.machine.memoryGoesZramTip', { swapped: humanBytes(usage.zram?.swapBytes ?? 0) }),
+    kernel: t('shell.machine.memoryGoesKernelTip'),
+  };
+  const rows = memoryGoes(usage).map((r) => ({ ...r, label: t(r.label), tip: tips[r.key], swatch: memorySwatch[r.key] }));
+  if (!rows.length) return null;
   return (
     <div className="grid gap-1.5" data-memory-breakdown>
       <span className="text-caption font-medium text-faint">{t('shell.machine.memoryGoes')}</span>

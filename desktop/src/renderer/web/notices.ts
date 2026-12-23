@@ -1,9 +1,6 @@
-// The phone's notifications (GET /v1/notifications): where one leads, and how
-// many the bell counts. A phone may read them but not mark one seen on the
-// computer (internal/daemon/lan.go), so what this phone has looked at is kept
-// here, in the browser: the bell counts what is unseen there and arrived since
-// the list was last open here.
-import { useSyncExternalStore } from 'react';
+// The phone's notifications (GET /v1/notifications): where one leads, and
+// which were new as the list opened. What is seen is the daemon's to keep, so
+// the phone's list and the computer's inbox agree.
 import type * as T from '../../shared/api';
 import type { Route } from './route.ts';
 
@@ -11,45 +8,10 @@ import type { Route } from './route.ts';
 // question is answered, as on the desktop (lib/notifications.ts's noticeView).
 export const noticeRoute = (n: Pick<T.Notification, 'project'>): Route => ({ kind: 'project', project: n.project });
 
-// isNew is whether a notification is unseen on the computer and here.
-export const isNew = (n: Pick<T.Notification, 'seen' | 'at'>, looked: string): boolean => !n.seen && (Date.parse(n.at) || 0) > (Date.parse(looked) || 0);
-
-// bellCount is how many are new: the newest page's, and the unseen beyond it
-// (total) when all of the page is new, as the older ones may be too.
-export function bellCount(page: Pick<T.NotificationPage, 'items' | 'total'> | undefined, looked: string): number {
-  if (!page) return 0;
-  const fresh = page.items.filter((n) => isNew(n, looked)).length;
-  return fresh > 0 && fresh === page.items.length && !looked ? Math.max(fresh, page.total) : fresh;
+// addFresh is the ids marked new while the list is open: those it had, and
+// the ones just read that nobody has seen. Opening the list marks them seen,
+// and the mark stays until it is left. The same set when there are no more.
+export function addFresh(fresh: ReadonlySet<string>, items: readonly Pick<T.Notification, 'id' | 'seen'>[]): ReadonlySet<string> {
+  const more = items.filter((n) => !n.seen && !fresh.has(n.id));
+  return more.length ? new Set([...fresh, ...more.map((n) => n.id)]) : fresh;
 }
-
-const KEY = 'agentbox.phone.noticesLooked';
-const listeners = new Set<() => void>();
-let looked: string | undefined;
-
-function lookedAt(): string {
-  if (looked === undefined) {
-    try {
-      looked = localStorage.getItem(KEY) ?? '';
-    } catch {
-      looked = '';
-    }
-  }
-  return looked;
-}
-
-export function markLooked(at = new Date()): void {
-  looked = at.toISOString();
-  try {
-    localStorage.setItem(KEY, looked);
-  } catch {
-    // Kept for this visit.
-  }
-  for (const fn of listeners) fn();
-}
-
-// useLooked is when the list was last open on this phone, '' for never.
-export const useLooked = (): string =>
-  useSyncExternalStore((fn) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  }, lookedAt);

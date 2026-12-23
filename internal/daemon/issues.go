@@ -134,7 +134,9 @@ func (s *Server) projectIssues(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, s.listIssues(r.Context(), p, r.URL.Query().Get("refresh") == "1"))
+	out := s.listIssues(r.Context(), p, r.URL.Query().Get("refresh") == "1")
+	phoneIssues(r.Context(), &out)
+	return writeJSON(w, http.StatusOK, out)
 }
 
 // leadIssues answers GET /v1/project/issues, the lead's list_resources issues.

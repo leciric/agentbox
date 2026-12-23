@@ -8,7 +8,7 @@ import { ICON_ACCEPT, iconDataURL, SUGGESTED_EMOJI, uploadProblem } from '../../
 import { nextRadio, sectionChanges } from '../../lib/sectionEdit';
 import { iconChange, iconDraftOf, SECTION_ICON_SYMBOLS, type IconChange, type IconDraft } from '../../lib/sectionIcons';
 import { SESSION_COLORS } from '../../lib/sessions';
-import type { Dragging, SidebarList } from '../../lib/sidebar';
+import type { Dragging, SidebarList } from '../../../shared/sidebar.ts';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';

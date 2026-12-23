@@ -133,6 +133,9 @@ type Config struct {
 
 type Server struct {
 	cfg Config
+	// guest is why this daemon isn't the one of the VM it runs in, "" when it
+	// is or there is no VM (vmowner.go).
+	guest string
 	// poolInfos are what each pool's hub last said of its hub pool
 	// (poolinfo.go).
 	poolInfos poolInfoCache
@@ -716,11 +719,19 @@ func New(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	// Before anything asks where the worktrees and media are.
+	guest := vmGuest(cfg)
+	if guest != "" {
+		if err := enterAsGuest(cfg.Paths.Data); err != nil {
+			return nil, err
+		}
+	}
 	store, err := state.Open(cfg.Paths.StateDB())
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
+		guest:            guest,
 		cfg:              cfg,
 		store:            store,
 		pools:            &pool.Runtime{PoolsFile: pool.File(cfg.Paths.Config)},
@@ -739,7 +750,7 @@ func New(cfg Config) (*Server, error) {
 		claudeLogins:     map[string]*claudeLogin{},
 		codexLogins:      map[string]*codexLogin{},
 		githubLogins:     map[string]*githubLogin{},
-		installGH:        hostos.InVM(),
+		installGH:        hostos.InVM() && guest == "",
 		geminiLogins:     map[string]*claudeLogin{},
 		distilling:       map[string]bool{},
 		leadWaits:        map[string]bool{},
@@ -941,6 +952,12 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 		return err
 	}
 	defer unlock()
+	release, err := s.claimVM()
+	if err != nil {
+		_ = s.store.Close()
+		return err
+	}
+	defer release()
 	if err := s.saveServerPool(); err != nil {
 		_ = s.store.Close() // New opened it, and serve, which closes it, won't run
 		return err
@@ -1068,7 +1085,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// The VM's memory, disk and cgroups are an AgentBox server's pod's, which
 	// Kubernetes looks after.
 	if !s.onServer() {
-		loops.Go(func() { s.runIdleReclaim(ctx) })
+		if s.guest == "" {
+			loops.Go(func() { s.runIdleReclaim(ctx) })
+		}
 		loops.Go(func() { s.runTrim(ctx) })
 		loops.Go(func() {
 			s.protectVM()
@@ -1099,14 +1118,20 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	} else {
 		// Incus is asked only from here on: nothing before Serve may wait on it.
 		loops.Go(func() { s.watchIncus(ctx) })
+		loops.Go(func() { s.watchDisk(ctx) })
+		loops.Go(func() { s.watchPackageCache(ctx) })
+	}
+	switch {
+	case s.onServer():
+	case s.guest != "":
+		s.firstSweeps.Done()
+	default:
 		loops.Go(func() { s.dropOldLimits(ctx) })
 		// Docker's firewall drops what the Incus bridge forwards, and a Docker
 		// Desktop that starts after this daemon rebuilds the chain without our rules.
 		loops.Go(func() { dockerfw.Watch(ctx, time.Minute, firewall, s.logf) })
 		// Nor may its DNS, IPv6 or MTU work though the machine's do (bridgecheck).
 		loops.Go(func() { s.checkBridgeOnce(ctx) })
-		loops.Go(func() { s.watchDisk(ctx) })
-		loops.Go(func() { s.watchPackageCache(ctx) })
 	}
 	loops.Go(func() { s.refreshConnectors(ctx) })
 	loops.Go(func() { s.startCommandHost(ctx) })
@@ -1140,7 +1165,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.startRemote(ctx)
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
-	if !s.onServer() {
+	if !s.onServer() && s.guest == "" {
 		go s.updateBaseTools(ctx)
 		// And past them, to the newest Claude Code, when you asked for that.
 		loops.Go(func() { s.watchToolUpdates(ctx) })
@@ -1149,7 +1174,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}
 	// A new installation's first base image is fetched at once, while you
 	// finish Setup and talk to your projects' chats (imagebuild.go).
-	if s.cfg.FetchImage && !s.onServer() {
+	if s.cfg.FetchImage && !s.onServer() && s.guest == "" {
 		loops.Go(func() { s.fetchFirstImage(ctx) })
 	}
 	// Media made on the VM's own disk goes to the host's share, where the app

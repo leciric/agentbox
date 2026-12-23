@@ -14,9 +14,13 @@ import { isOpen, refused, routed, session, supervisor, unreachable, useSession, 
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  // said is that AgentBox itself answered, with its reason, rather than a
+  // server with no such route or something on the way.
+  readonly said: boolean;
+  constructor(message: string, status: number, said = false) {
     super(message);
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -77,12 +81,12 @@ export function abandon(): void {
 }
 
 // something says the answer can't be empty.
-function request(method: string, path: string, body?: unknown, again = method === 'GET', something = false): Promise<string> {
+function request(method: string, path: string, body?: unknown, again = method === 'GET', something = false, headers?: Record<string, string>): Promise<string> {
   const read = method === 'GET';
   // The computer it is for: waiting for a route or its turn, it goes to no other.
   const of = session()?.key;
   const ask = async (patient = false) => {
-    const text = await attempt(of, method, path, body, again, patient);
+    const text = await attempt(of, method, path, body, again, patient, headers);
     // Every read of JSON answers something: nothing at all is a proxy's or a
     // cut connection's, and read as an empty list it would clear the screen.
     if (something && !text) throw new ApiError(t('mobile.emptyAnswer'), 0);
@@ -105,7 +109,7 @@ function request(method: string, path: string, body?: unknown, again = method ==
 // attempt asks once: under /api, and what it answers is the body; a path
 // that starts with /lan/ is the phone's own, beside it (its push
 // notifications).
-async function attempt(of: string | undefined, method: string, path: string, body: unknown, again: boolean, patient = false): Promise<string> {
+async function attempt(of: string | undefined, method: string, path: string, body: unknown, again: boolean, patient = false, more?: Record<string, string>): Promise<string> {
   if (!session()) throw new ApiError('not paired', 401);
   let s: Session;
   try {
@@ -133,7 +137,7 @@ async function attempt(of: string | undefined, method: string, path: string, bod
     try {
       res = await fetch(`${s.origin}${path.startsWith('/lan/') ? '' : '/api'}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...more },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: abort.signal,
       });
@@ -155,12 +159,14 @@ async function attempt(of: string | undefined, method: string, path: string, bod
   if (res.status === 401) refused(s.token);
   if (!res.ok) {
     let message = text.trim();
+    let said = false;
     try {
-      message = (JSON.parse(text) as T.Error).error || message;
+      const { error } = JSON.parse(text) as T.Error;
+      if (error) [message, said] = [error, true];
     } catch {
       // not JSON
     }
-    throw new ApiError(message || `HTTP ${res.status}`, res.status);
+    throw new ApiError(message || `HTTP ${res.status}`, res.status, said);
   }
   return text;
 }
@@ -200,6 +206,12 @@ const leadBase = (ref: string) => {
   const session = sessionOf(ref);
   return session ? `${project(name)}/sessions/${encodeURIComponent(session)}` : project(name);
 };
+const sessionPath = (name: string, session: string) => `${project(name)}/sessions/${encodeURIComponent(session)}`;
+const oneSession = (v: unknown): T.LeadSession => {
+  const [s] = P.leadSessions([v]);
+  if (!s) throw new ApiError(t('mobile.emptyAnswer'), 0);
+  return s;
+};
 const chatBase = (ref: string) => (isLead(ref) ? `${leadBase(ref)}/chat` : `${agent(ref)}/chat`);
 
 export interface ChatPage {
@@ -212,6 +224,11 @@ export const api = {
   settings: () => call<unknown>('GET', '/v1/settings').then(P.settings),
   projects: () => call<unknown>('GET', '/v1/projects').then(P.projects),
   agents: () => call<unknown>('GET', '/v1/agents').then(P.agents),
+  // The sidebar's folders, what is hidden in it, and a folder's icon when it
+  // is an image. A computer whose AgentBox is older refuses them (refusedHere).
+  sections: () => call<unknown>('GET', '/v1/sections').then(P.sections),
+  sidebarLayout: () => call<unknown>('GET', '/v1/sidebar').then(P.sidebarLayout),
+  sectionIcon: (id: string) => call<T.SectionIcon>('GET', `/v1/sections/${encodeURIComponent(id)}/icon`),
   // Who is in each shared project and where (api.ProjectHere): read only. What
   // a phone has open is not told (lanRefused in internal/daemon/lan.go).
   whoIsHere: () => call<unknown>('GET', '/v1/here').then(P.projectsHere),
@@ -223,6 +240,18 @@ export const api = {
   seeLeadSession: (name: string, session: string) =>
     call<unknown>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/seen`, {} satisfies T.SeeLeadSessionRequest),
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) => call<T.LeadSession>('POST', `${project(name)}/sessions`, req satisfies T.NewLeadSessionRequest),
+  // What the session's ⋯ does (features/threads/SessionSheet.tsx), all the
+  // "chat" scope's. A computer from before #1150 refuses them to any phone
+  // (features/threads/sessionRules.ts' refusalOf).
+  leadSessionGroups: (name: string) => call<unknown>('GET', `${project(name)}/session-groups`).then(P.leadSessionGroups),
+  closedLeadSessions: (name: string) => call<unknown>('GET', `${project(name)}/sessions?closed=true`).then(P.leadSessions),
+  patchLeadSession: (name: string, session: string, patch: T.LeadSessionPatch) => call<unknown>('PATCH', sessionPath(name, session), patch satisfies T.LeadSessionPatch).then(oneSession),
+  orderLeadSessions: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then(P.leadSessions),
+  newLeadSessionGroup: (name: string, req: T.NewLeadSessionGroup) => call<T.LeadSessionGroup>('POST', `${project(name)}/session-groups`, req satisfies T.NewLeadSessionGroup),
+  closeLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/close`).then(oneSession),
+  reopenLeadSession: (name: string, session: string) => call<unknown>('POST', `${sessionPath(name, session)}/reopen`).then(oneSession),
+  // Without a time, it wakes.
+  snoozeLeadSession: (name: string, session: string, until?: Date) => call<unknown>('POST', `${sessionPath(name, session)}/snooze`, { until: until?.toISOString() } satisfies T.LeadSessionSnooze).then(oneSession),
   // A chat is read lean (?lean=1, chat.Lean in the daemon): its newest
   // items, without the tool outputs and diffs the timeline doesn't show,
   // which chatItem reads when a step is opened.
@@ -244,6 +273,15 @@ export const api = {
   // id is the message's own, which makes sending it again safe (outbox.ts).
   sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'id' | 'images' | 'files' | 'to' | 'intent'> = {}) =>
     call<unknown>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest, !!attached.id).then((v) => P.chatItemWhole(v)),
+  // A message still waiting for the AI tool can be edited or taken back;
+  // AgentBox answers 409 once the tool has it. An edit asked twice is the
+  // same edit; a second withdrawal is refused, the message being gone already.
+  editMessage: (ref: string, item: string, text: string) =>
+    call<unknown>('PATCH', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, { text } satisfies T.ChatMessageEdit, true).then(P.chatItemWhole),
+  withdrawMessage: (ref: string, item: string) => call<unknown>('DELETE', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, undefined, true).then(P.chatItemWhole),
+  // The project's skills: a phone may not read AgentBox's own list, nor a
+  // Claude organization's (internal/daemon/lan.go).
+  skills: (name: string) => call<unknown>('GET', `${project(name)}/skills`).then(P.skills),
   // The composer's pickers: the tool's own options (model, context window,
   // effort), and a lead's AI tool and account, from its next message.
   setChatOption: (ref: string, option: string, value: string) =>
@@ -256,6 +294,9 @@ export const api = {
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
   startAgent: (ref: string, paused: boolean) => call<void>('POST', `${agent(ref)}/${paused ? 'resume' : 'start'}`),
+  // Lets a queued agent start despite the files another is changing. It may
+  // still wait, for its project's number of agents running at once.
+  startQueued: (ref: string) => call<unknown>('POST', `${agent(ref)}/queue`, { ignoreOverlap: true } satisfies T.QueuedAgentRequest).then((v) => P.agents([v])[0] as T.Agent | undefined),
   // A phone with the "chat" scope may pause, stop, set a goal and retire one
   // named agent (lanWrites in internal/daemon/lan.go), not destroy it.
   agentAction: (ref: string, action: 'pause' | 'resume' | 'start' | 'stop') => call<T.Agent>('POST', `${agent(ref)}/${action}`),
@@ -271,6 +312,12 @@ export const api = {
   schedules: (name: string) => call<T.Schedule[]>('GET', `${project(name)}/schedules`),
   scheduleRuns: (name: string) => call<T.ScheduleRun[]>('GET', `${project(name)}/schedules/runs`),
   notifications: (limit: number, unseen = false) => call<T.NotificationPage>('GET', `/v1/notifications?limit=${limit}${unseen ? '&unseen=1' : ''}`),
+  // Which agents of every project are ready to review, and no more of them:
+  // the most a page holds.
+  reviewing: (): Promise<T.ReviewPage> =>
+    call<unknown>('GET', '/v1/review?limit=200')
+      .then(P.reviewPage)
+      .then(({ items, total }) => ({ items: items.map(({ ref, project: name, agent: a }) => ({ ref, project: name, agent: a }) as T.ReviewItem), total })),
   readyToReview: (name: string) => call<unknown>('GET', `${project(name)}/review?limit=50`).then(P.reviewPage),
   // Marking work reviewed, and asking for changes, are the "answer" scope's
   // (lanWrites in internal/daemon/lan.go).
@@ -282,6 +329,15 @@ export const api = {
   reviewCase: (ref: string) => call<unknown>('GET', `${agent(ref)}/case`).then(P.reviewCase),
   markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   agentMedia: (ref: string) => call<unknown>('GET', `${agent(ref)}/media`).then(P.media),
+  // Every agent's of a project, a page at a time, and the counts on its filters.
+  projectMedia: (name: string, query: URLSearchParams) => call<unknown>('GET', `${project(name)}/media?${query}`).then(P.mediaPage),
+  projectMediaCounts: (name: string, query: URLSearchParams) => call<unknown>('GET', `${project(name)}/media/counts?${query}`).then(P.mediaCounts),
+  // The first limit bytes of an item that is text.
+  mediaText: (id: string, limit: number) => request('GET', mediaFilePath(id), undefined, true, false, { Range: `bytes=0-${limit - 1}` }),
+  // The VM's load now, and the version that says a computer is a server, with no VM.
+  memoryUsage: () => call<unknown>('GET', '/v1/usage/memory').then(P.memoryUsage),
+  cpuUsage: () => call<unknown>('GET', '/v1/usage/cpu?interval=500ms').then(P.cpuUsage),
+  version: () => call<unknown>('GET', '/v1/version').then(P.version),
   projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
   pulls: (name: string, refresh = false) => call<unknown>('GET', `${project(name)}/pulls${refresh ? '?refresh=1' : ''}`).then(P.pulls),
   // What an agent changed, read a file at a time as the desktop's review
@@ -310,18 +366,34 @@ export const api = {
   cancelMergeWhenGreen: (name: string, number: number) => call<void>('DELETE', `${project(name)}/pulls/${number}/merge-when-green`),
   // A project's todo list, read with "read" and changed with "todos"
   // (lanWrites in internal/daemon/lan.go); starting one, which creates an
-  // agent, is the computer's.
+  // agent, is the "agents" scope's.
   todos: (name: string) => call<unknown>('GET', `${project(name)}/todos`).then(P.todos),
   todoCounts: () => call<unknown>('GET', '/v1/todos/counts').then(P.todoCounts),
   addTodo: (name: string, text: string) => call<T.Todo>('POST', `${project(name)}/todos`, { text } satisfies T.TodoRequest),
   updateTodo: (name: string, id: string, req: T.TodoRequest) => call<T.Todo>('PATCH', `${project(name)}/todos/${encodeURIComponent(id)}`, req satisfies T.TodoRequest),
   removeTodo: (name: string, id: string) => call<void>('DELETE', `${project(name)}/todos/${encodeURIComponent(id)}`),
   reorderTodos: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/todos/order`, { ids } satisfies T.TodoOrder).then(P.todos),
+  // What a phone with the "agents" scope starts, with only the fields the
+  // daemon takes from one (lanBodies in internal/daemon/lan.go). Sent
+  // through startOnce and change (features/start/start.ts): asked twice, the
+  // computer would make two.
+  createAgent: (req: Pick<T.CreateAgentRequest, 'project' | 'task' | 'title' | 'model'>) => call<T.Job>('POST', '/v1/agents', req),
+  startTodo: (name: string, id: string, req: Pick<T.TodoStartRequest, 'task' | 'model'>) => call<T.TodoStart>('POST', `${project(name)}/todos/${encodeURIComponent(id)}/start`, req),
+  addSchedule: (name: string, req: Omit<T.ScheduleRequest, 'precheck'>) => call<T.Schedule>('POST', `${project(name)}/schedules`, req),
+  updateSchedule: (name: string, id: string, req: Omit<T.ScheduleRequest, 'precheck'>) => call<T.Schedule>('PATCH', `${project(name)}/schedules/${encodeURIComponent(id)}`, req),
+  removeSchedule: (name: string, id: string) => call<void>('DELETE', `${project(name)}/schedules/${encodeURIComponent(id)}`),
+  runSchedule: (name: string, id: string) => call<T.ScheduleRun>('POST', `${project(name)}/schedules/${encodeURIComponent(id)}/run`),
   // This phone's push notifications (internal/daemon/phonepush.go).
   push: () => call<T.PhonePush>('GET', '/lan/push'),
   setPush: (p: T.PhonePush) => call<T.PhonePush>('PUT', '/lan/push', p),
   testPush: () => call<T.PhonePushTest>('POST', '/lan/push/test'),
 };
+
+// refusedHere says the computer won't give a phone this at all: its AgentBox
+// is from before phones could read it, so asking again changes nothing.
+export const refusedHere = (err: Error | null): boolean => err instanceof ApiError && (err.status === 403 || err.status === 404);
+// onceRefused is a query's retry: once, as every other's, unless refused.
+export const onceRefused = (failures: number, err: Error): boolean => failures < 1 && !refusedHere(err);
 
 export interface MediaSource {
   uri: string;

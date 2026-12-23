@@ -129,6 +129,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
 		}
 		filter.archived = archived
 	}
+	phoneSearch(ctx, &filter)
 	projects, err := s.store.Projects(ctx)
 	if err != nil {
 		return err
@@ -171,7 +172,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// In the order the app shows them.
-	if err := add(api.SearchProjects, func() ([]searchFound, error) { return searchProjects(projects, words), nil }); err != nil {
+	if err := add(api.SearchProjects, func() ([]searchFound, error) { return searchProjects(phoneProjects(ctx, projects), words), nil }); err != nil {
 		return err
 	}
 	if err := add(api.SearchSessions, func() ([]searchFound, error) { return s.searchSessions(ctx, known, agents, filter, q, words) }); err != nil {
@@ -367,8 +368,9 @@ func (s *Server) searchAgents(ctx context.Context, agents []state.Agent, filter 
 	mem := s.memory()
 	tasks := map[string]string{}
 	for _, a := range agents {
-		// Only the agents the filter lets through cost a read of their task.
-		if a.IsLead() || !filter.keeps(a.Project, timePtr(a.CreatedAt)) {
+		// Only the agents the filter lets through cost a read of their task,
+		// which is the project's memory: a phone's search doesn't look there.
+		if fromPhone(ctx) || a.IsLead() || !filter.keeps(a.Project, timePtr(a.CreatedAt)) {
 			continue
 		}
 		events, err := mem.Events(ctx, a.Project, memory.EventFilter{Agent: a.Name, Types: []string{"agent_created"}, Limit: 1})

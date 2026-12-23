@@ -5,6 +5,10 @@ package paths
 import (
 	"os"
 	"path/filepath"
+
+	// Clears the variables read here in every test binary: in AgentBox's VM
+	// they name the user's own worktrees, media and socket.
+	_ "agentbox/internal/testguard"
 )
 
 type Paths struct {

@@ -13,10 +13,11 @@ import (
 // earlier daemon gave the VM, has cgroup2 share memory protection down a
 // slice, protects system.slice, Incus and the daemon's own scope from the
 // kernel's reclaim and from swap, and moves the daemon into that scope. Each
-// step is logged and none stops the others. Outside the VM (an earlier
-// release's host install) the machine is its owner's, and nothing is done.
+// step is logged and none stops the others. Only the VM's own daemon does it
+// (vmowner.go): outside the VM (an earlier release's host install) the machine
+// is its owner's.
 func (s *Server) protectVM() {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return
 	}
 	// The disks' scheduler first: it decides whether the agents' io.weight
@@ -57,7 +58,7 @@ func (s *Server) protectVM() {
 // that mounts that disk, which may be after the daemon started, or again when
 // Incus restarts.
 func (s *Server) limitReadAhead() {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return
 	}
 	if did, err := agent.LimitReadAhead(); err != nil {
@@ -71,7 +72,7 @@ func (s *Server) limitReadAhead() {
 // (agent.OOMScorer), so that when the VM runs out, the kernel kills one of
 // the agents' processes rather than Incus or a service the app goes through.
 func (s *Server) raiseOOMScore(ref, instance string) {
-	if s.oomScorer == nil || !hostos.InVM() {
+	if s.oomScorer == nil || !hostos.OwnsVM() {
 		return
 	}
 	if _, err := s.oomScorer.Raise(instance); err != nil {

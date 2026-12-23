@@ -780,6 +780,9 @@ func (s *Server) getRestartHold(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if fromPhone(r.Context()) {
+		hold.Why = hidePaths(hold.Why)
+	}
 	return writeJSON(w, http.StatusOK, hold)
 }
 

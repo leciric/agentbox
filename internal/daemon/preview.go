@@ -41,6 +41,9 @@ func (s *Server) servePreview(ctx context.Context) {
 	case "off":
 		return
 	case "":
+		if s.guest != "" {
+			return // the address is the VM's own daemon's, running or not
+		}
 		addr = defaultPreviewAddr
 	}
 	ln, err := net.Listen("tcp", addr)

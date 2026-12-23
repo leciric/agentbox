@@ -250,7 +250,7 @@ func kernelLog() ([]byte, error) {
 	if !hostos.InVM() {
 		return nil, err
 	}
-	return exec.CommandContext(ctx, "sudo", "-n", "dmesg").Output()
+	return hostos.Sudo(ctx, "dmesg").Output()
 }
 
 var (
@@ -440,8 +440,13 @@ func RemoveRun(instance, key string) error {
 }
 
 // writeCgroup writes a cgroup file, through sudo when it isn't the daemon's
-// and the daemon runs in AgentBox's VM.
+// and the daemon runs in AgentBox's VM. In the VM, only its own daemon may
+// (hostos.MayWrite): some of these files are handed to the user, whom any
+// other daemon runs as too.
 func writeCgroup(path, value string) error {
+	if err := hostos.MayWrite(path); err != nil {
+		return err
+	}
 	err := writeKernfs(path, value)
 	if errors.Is(err, syscall.EAGAIN) {
 		return errReclaimShort
@@ -474,6 +479,12 @@ func mkdirCgroup(dir string) error {
 
 // mkdirCgroupSudo is mkdirCgroup, and says whether it took sudo.
 func mkdirCgroupSudo(dir string) (sudoed bool, err error) {
+	if err := hostos.MayWrite(dir); err != nil {
+		if _, serr := os.Stat(dir); serr == nil {
+			return false, nil
+		}
+		return false, err
+	}
 	err = os.Mkdir(dir, 0o755)
 	switch {
 	case err == nil, errors.Is(err, fs.ErrExist):
@@ -485,6 +496,12 @@ func mkdirCgroupSudo(dir string) (sudoed bool, err error) {
 }
 
 func removeCgroup(dir string) error {
+	if err := hostos.MayWrite(dir); err != nil {
+		if _, serr := os.Stat(dir); errors.Is(serr, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	err := os.Remove(dir)
 	switch {
 	case err == nil, errors.Is(err, fs.ErrNotExist):
@@ -495,14 +512,14 @@ func removeCgroup(dir string) error {
 	return sudo("rmdir", "", dir)
 }
 
-// sudo runs a command as root without asking for a password, with stdin.
-// Sudo runs command as root, without asking for a password, with stdin.
+// Sudo runs command as root, without asking for a password, with stdin;
+// refused where hostos.Sudo is.
 func Sudo(command, stdin string, args ...string) error { return sudo(command, stdin, args...) }
 
 func sudo(command, stdin string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sudo", append([]string{"-n", command}, args...)...)
+	cmd := hostos.Sudo(ctx, append([]string{command}, args...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

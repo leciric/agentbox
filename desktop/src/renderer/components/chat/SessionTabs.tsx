@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type * as T from '../../../shared/api';
 import { useT } from '../../lib/i18n';
-import { isUnread, SESSION_COLORS, sessionColor, sessionStatus, useSeenAt } from '../../lib/sessions';
-import { dropAt, groupSum, tabRow, type DropBox, type Drop, type Dragged } from '../../lib/tabGroups';
+import { isUnread, SESSION_COLORS, sessionColor, sessionStatus, useSeenAt, wakeTime } from '../../lib/sessions';
+import { dropAt, groupSum, tabRow, type DropBox, type Drop, type Dragged } from '../../../shared/tabGroups';
 import { SessionStatusMark } from './SessionStatusMark';
 import { keysHint, sessionKeys } from '../../lib/shortcuts';
 import { cn } from '../../lib/utils';
@@ -10,7 +10,6 @@ import { keepWheelVertical } from '../../lib/wheel';
 import { Button } from '../ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuMore, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { wakeTime } from './SessionHeader';
 import { AlarmClock, ChevronDown, ChevronRight, FolderPlus, History, Layers, LoaderCircle, LogOut, Pencil, Pin, PinOff, Plus, TriangleAlert, Ungroup, X } from 'lucide-react';
 import { Tip } from '../ui/tooltip';
 import { OnComputerBadge } from '../OnComputerBadge';
@@ -32,7 +31,7 @@ export type SessionTabsProps = {
   onRename: (id: string, topic: string) => void;
   onPin: (id: string, pinned: boolean) => void;
   // onMove drops id before another session, or after the last with none,
-  // in its own lot (lib/tabGroups moveBefore).
+  // in its own lot (shared/tabGroups moveBefore).
   onMove: (id: string, before: string | undefined) => void;
   // onGroup moves a session into a group, or with '' out of its own.
   onGroup?: (id: string, group: string) => void;
@@ -59,7 +58,7 @@ export type SessionTabsProps = {
 // and dragging it moves it. All of it is kept by the daemon
 // (ProjectChatPanel), and Mod+1…9 goes to the Nth thing in the row.
 //
-// Tab groups (lib/tabGroups.ts) sit between the pinned tabs and the loose
+// Tab groups (shared/tabGroups.ts) sit between the pinned tabs and the loose
 // ones, each one button: its colour, name, count and the sum of what waits
 // in it (groupSum), its sessions in a menu (GroupMenu), and the session on
 // screen, when it is one of them, joined to its right. A group not collapsed
@@ -95,7 +94,7 @@ export function SessionTabs({
   const [renaming, setRenaming] = useState<string>();
   // The group whose menu is open, and whether on its editor.
   const [menu, setMenu] = useState<{ group: string; editing: boolean }>();
-  // What is being dragged, and what letting go would do (lib/tabGroups
+  // What is being dragged, and what letting go would do (shared/tabGroups
   // dropAt). Pointer events rather than HTML5 drag and drop: they move the
   // same under a mouse, a pen or a touchpad, and a drag only starts past a
   // few pixels, so a click stays a click.
@@ -511,7 +510,7 @@ export function GroupDot({ color }: { color: string }) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `var(--ab-session-${color})` }} />;
 }
 
-// GroupSumMark draws a group's sum (lib/tabGroups groupSum) in the marks a
+// GroupSumMark draws a group's sum (shared/tabGroups groupSum) in the marks a
 // tab uses: the amber count and the warning both, as both are yours to act
 // on; a spinner or an unread dot only when neither shows.
 export function GroupSumMark({ sum }: { sum: ReturnType<typeof groupSum> }) {

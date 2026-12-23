@@ -1,8 +1,11 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type * as T from '../../shared/api';
+import { mediaPageSize, mediaQuery, pageItems, scopeKey, type MediaScope } from '../../shared/mediaPages.ts';
 import { api } from './api.ts';
 import { searchMedia } from './media.ts';
+
+export { mediaPageSize, mediaQuery, pageItems, scopeKey, type MediaScope };
 
 // The Media views (an agent's, a project's and every project's) read their
 // items a page at a time from GET /v1/media, which filters and searches them,
@@ -11,51 +14,10 @@ import { searchMedia } from './media.ts';
 // events keep both current without reading the pages again: a new item goes
 // in where it sorts, a changed one is replaced, a deleted one taken out.
 
-export const mediaPageSize = 40;
-
 // mediaCacheTime is how long a closed Media view's items and counts stay cached.
 export const mediaCacheTime = 30 * 60_000;
 
-// MediaScope is one Media list: whose items, and what its filters keep.
-export interface MediaScope {
-  project?: string;
-  agent?: string; // an agent's name, in project
-  kinds?: string[]; // what the view shows at all
-  only?: string; // one kind of those, a filter chip
-  favorite?: boolean;
-  unseen?: boolean;
-  q?: string; // the search
-}
-
 export type MediaPages = InfiniteData<T.MediaPage, string>;
-
-// scopeKey is a scope with what doesn't narrow anything left out, so two
-// lists asking for the same items share a cache.
-export function scopeKey(scope: MediaScope): MediaScope {
-  const out: MediaScope = {};
-  if (scope.project) out.project = scope.project;
-  if (scope.project && scope.agent) out.agent = scope.agent;
-  if (scope.kinds?.length) out.kinds = scope.kinds;
-  if (scope.only) out.only = scope.only;
-  if (scope.favorite) out.favorite = true;
-  if (scope.unseen) out.unseen = true;
-  if (scope.q?.trim()) out.q = scope.q.trim();
-  return out;
-}
-
-export function mediaQuery(scope: MediaScope, cursor = ''): URLSearchParams {
-  const s = scopeKey(scope);
-  const q = new URLSearchParams();
-  if (s.project) q.set('project', s.project);
-  if (s.agent) q.set('agent', s.agent);
-  if (s.kinds) q.set('kind', s.kinds.join(','));
-  if (s.only) q.set('only', s.only);
-  if (s.favorite) q.set('favorite', '1');
-  if (s.unseen) q.set('unseen', '1');
-  if (s.q) q.set('q', s.q);
-  if (cursor) q.set('cursor', cursor);
-  return q;
-}
 
 // mediaPagesOptions is a Media list's query, shared by the view and what
 // reads its first page ahead of it (prefetchMedia).
@@ -145,12 +107,6 @@ export function inScope(scope: MediaScope, item: T.MediaItem): boolean {
 function newer(a: T.MediaItem, b: T.MediaItem): boolean {
   const at = Date.parse(a.createdAt) - Date.parse(b.createdAt);
   return at > 0 || (at === 0 && a.id > b.id);
-}
-
-// pageItems is a page's items, [] when the page or its list didn't arrive
-// (the daemon sends a nil list as null), and without holes.
-export function pageItems(page: T.MediaPage | undefined): T.MediaItem[] {
-  return Array.isArray(page?.items) ? page.items.filter(Boolean) : [];
 }
 
 function mapItems(data: MediaPages, fn: (items: T.MediaItem[]) => T.MediaItem[]): MediaPages {

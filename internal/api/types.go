@@ -3720,6 +3720,9 @@ const (
 // the user says what to do instead.
 type DeclineRequest struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Confirmed says the user confirmed it on the phone it came from, as a
+	// merge's (MergePullRequestRequest.Confirmed).
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // DeclineResult says what Decline did: PR is the pull request it closed, nil

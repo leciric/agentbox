@@ -30,6 +30,7 @@ import { pagesQuery } from '../pages/usePages';
 import { DiffView } from './ChangedFiles';
 import { OpenFileButton } from '../files/OpenFileButton';
 import { Markdown } from './Markdown';
+import { Shine } from '../Shine';
 
 
 const rowClass =
@@ -69,7 +70,7 @@ export const WorkGroup = memo(
             <span className="flex size-6 shrink-0 items-center justify-center text-subtle">
               <Icon className="size-4" strokeWidth={1.8} />
             </span>
-            <span className="chat-shine min-w-0 truncate">{liveLabel(last)}</span>
+            <Shine className="min-w-0 truncate">{liveLabel(last)}</Shine>
             {items.length > 1 && <span className="shrink-0 text-xs tabular-nums text-faint">+{items.length - 1}</span>}
             <ChevronRight className={cn('size-3 shrink-0 text-faint transition-transform', open && 'rotate-90')} />
           </button>
@@ -203,9 +204,9 @@ function ToolEntry({ item, root }: { item: T.ChatItem; root: string }) {
         <span className={cn('flex size-6 shrink-0 items-center justify-center', failed ? 'text-rose-400/70' : 'text-subtle')}>
           <Icon className="size-4" strokeWidth={1.8} />
         </span>
-        <span className={cn('min-w-0 truncate', failed ? 'text-rose-300/80' : 'text-subtle group-hover/row:text-muted', active && 'chat-shine')}>
+        <Shine on={active} className={cn('min-w-0 truncate', failed ? 'text-rose-300/80' : 'text-subtle group-hover/row:text-muted')}>
           {active ? liveLabel(item) : entryLabel(item)}
-        </span>
+        </Shine>
         {item.tool?.status === 'stopped' && <span className="shrink-0 text-xs text-faint">{t('chat.work.stopped')}</span>}
         {detail && <ChevronRight className={cn('size-3 shrink-0 text-faint transition-transform', open && 'rotate-90')} />}
       </button>
@@ -278,7 +279,7 @@ export const SubagentCard = memo(
                 {/* Open, the task is written out in full below instead. */}
                 {sub.task && !open && <span className="min-w-0 truncate text-subtle">{sub.task}</span>}
               </span>
-              <span className={cn('block min-w-0 truncate text-ui', running ? 'chat-shine' : 'text-faint')}>{summary}</span>
+              <Shine on={running} className={cn('block min-w-0 truncate text-ui', !running && 'text-faint')}>{summary}</Shine>
             </span>
             <SubagentState state={sub.state} />
             <ChevronRight className={cn('mt-1.5 size-3 shrink-0 text-faint transition-transform', open && 'rotate-90')} />

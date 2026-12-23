@@ -17,6 +17,12 @@ import (
 	"agentbox/internal/state"
 )
 
+// killAdvice is what an agent is told after a kill for memory. A number of
+// workers written in a command wins over the share AgentBox gives it
+// (agent.WorkerEnv), which is often 1: it names none higher.
+const killAdvice = "Run fewer packages or workers at once: one package or one test file at a time, " +
+	"and if the command sets -p, -j or --maxWorkers, set it to 1. Then try again."
+
 // Memory is the kernel's to protect, as in T3 Code (19 Nov 2026, the user's
 // decision): each agent's machine has a hard memory.max (agent.MemoryLimit),
 // and every agent's together a memory.high and memory.max under
@@ -152,7 +158,9 @@ func readSample() func() (pressure.Sample, error) {
 // SQLite, Incus or sudo: refreshing the agents as what holds them changes,
 // and watching their memory limits and kills.
 func (s *Server) runPressure(ctx context.Context) {
-	s.thawLeftFrozen(ctx)
+	if s.guest == "" {
+		s.thawLeftFrozen(ctx)
+	}
 	go func() {
 		for {
 			select {
@@ -200,7 +208,7 @@ func (s *Server) runPressure(ctx context.Context) {
 // (vmprotect.go), which a daemon that couldn't move there lacks. Only the
 // executable's mappings (lockMemory): a locked heap can never be given back.
 func (s *Server) protectDaemon() {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return
 	}
 	pid := strconv.Itoa(os.Getpid())
@@ -536,6 +544,9 @@ func (s *Server) watchMemory(ctx context.Context) {
 			}
 			continue
 		}
+		if s.guest != "" {
+			continue // the machines' cgroups are the VM's own daemon's
+		}
 		// One being made runs its machine too — the old home pushed in,
 		// caches filled, Docker set up — and several made at once, with no
 		// limit, could take the whole VM: limited as soon as its cgroup is
@@ -719,7 +730,7 @@ func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 	s.countOOMKills(1)
 	text := fmt.Sprintf("`%s` (pid %d, using %s) was killed for memory: your machine had held %s for %s, "+
 		"and was reading its programs back from the disk more than running them. "+
-		"Run fewer packages or workers at once (go test -p 2 ./..., vitest --maxWorkers=2, make -j2, one test file at a time) and try again.",
+		killAdvice,
 		v.Name, v.PID, agent.HumanBytes(v.RSS), held, thrashFor)
 	s.logf("memory: %s: %s", a.Ref(), text)
 	go func() {
@@ -870,7 +881,7 @@ func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killC
 		why += fmt.Sprintf("; the VM is at its %s memory cap, which the user can raise with `agentbox vm resize --memory-cap` on their computer", agent.HumanBytes(k.atCap))
 	}
 	text := fmt.Sprintf("%s killed for memory: %s. "+
-		"Run fewer packages or workers at once (go test -p 2 ./..., vitest --maxWorkers=2, make -j2, one test file at a time) and try again.",
+		killAdvice,
 		what, why)
 	s.logf("memory: %s: %s", a.Ref(), text)
 	if _, err := s.tellUnlessRetired(ctx, a, text); err != nil {
