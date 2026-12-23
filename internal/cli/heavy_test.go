@@ -127,6 +127,11 @@ func TestHeavyCommand(t *testing.T) {
 		"node scripts/rebuild.js":                    false,
 		"node check-build.js":                        false,
 		"node -e 'console.log(1)'":                   false,
+		// 2026-12-23: up to 1.1 GB each, and three killed for memory in an hour.
+		"npm ci":                             true,
+		"npm --prefix desktop ci --no-audit": true,
+		"(cd web && npm ci) && ls":           true,
+		"npm run ci-notes":                   false,
 	} {
 		if got := isHeavy(cmd); got != heavy {
 			t.Errorf("%q heavy = %v, want %v", cmd, got, heavy)
