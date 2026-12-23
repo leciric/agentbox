@@ -818,19 +818,39 @@ select:focus-visible,
   }
 }
 
-/* A label with a highlight sweeping across it: what's happening right now. */
+/* A label with a highlight sweeping across it: what's happening right now
+   (Shine.tsx). The highlight is the label again, brighter, seen through a
+   4.5rem window that slides over it, from just before it to just past it, while
+   the label in it slides back as much, so it stays put. Moved by transform only: animating the background of the text
+   itself had the page paint again at the display's refresh rate for as long as
+   one label showed. */
 .chat-shine {
-  color: transparent;
-  background-image:
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--ab-title) 90%, transparent), transparent),
-    linear-gradient(var(--ab-subtle), var(--ab-subtle));
-  background-size:
-    4.5rem 100%,
-    100% 100%;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
+  position: relative;
+  color: var(--ab-subtle);
+}
+.chat-shine:not(.truncate) {
+  overflow: clip;
+}
+.chat-shine > i {
+  position: absolute;
+  inset: 0 0 0 -4.5rem;
+  box-sizing: border-box;
+  padding-left: 4.5rem;
+  font-style: normal;
+  white-space: inherit;
+  text-overflow: inherit;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--ab-title) 90%, transparent);
+  -webkit-mask: linear-gradient(90deg, transparent, #000, transparent) no-repeat 0 0 / 4.5rem 100%;
+  mask: linear-gradient(90deg, transparent, #000, transparent) no-repeat 0 0 / 4.5rem 100%;
   animation: chat-shine 2.2s linear infinite;
+}
+.chat-shine > i::before {
+  content: attr(data-text);
+  display: block;
+  overflow: hidden;
+  text-overflow: inherit;
+  animation: chat-shine-label 2.2s linear infinite;
 }
 
 /* appear-late shows something only once it has been there long enough to
@@ -848,14 +868,19 @@ select:focus-visible,
 
 @keyframes chat-shine {
   from {
-    background-position:
-      -4.5rem 0,
-      0 0;
+    transform: translateX(0);
   }
   to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes chat-shine-label {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100% - 4.5rem));
   }
 }
 
@@ -894,16 +919,18 @@ select:focus-visible,
 /* While the window is out of focus (main.tsx), what animates forever holds
    still: each one, however light, has the window drawn again at the display's
    refresh rate. An endless animation added elsewhere belongs on this list. */
-html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .skeleton, .chat-shine, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
+html[data-blurred] :is(.animate-spin, .animate-pulse, .animate-ping, .skeleton, .chat-shine > i, .term-cursor, .ab-char, .ab-char *, .ab-zzz > span),
+html[data-blurred] .chat-shine > i::before,
 html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-shine {
-    animation: none;
-    background: none;
     color: var(--ab-muted);
+  }
+  .chat-shine > i {
+    display: none;
   }
   .animate-page-drop,
   .animate-page-glow {
