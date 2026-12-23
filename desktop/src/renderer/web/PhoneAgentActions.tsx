@@ -1,12 +1,12 @@
-// What a paired phone does to one agent (web/PhoneApp.tsx's agent screen):
+// What a paired phone does to one agent, behind the ⋯ of its screen
+// (web/PhoneAgent.tsx) and of its row (web/PhoneAgents.tsx):
 // pause, resume or start it, stop it, retire it, and set, change or clear its
 // goal. The daemon lets a phone with the "chat" scope do these and nothing
 // beside them (internal/daemon/lan.go's lanWrites): retiring is stopping one
 // named agent, never destroying it, and a goal's command checks are the
 // computer's to add (lanRetireRefusal, lanGoalRefusal).
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ellipsis, LoaderCircle, Moon, Pause, Play, Square, Target, X } from 'lucide-react';
+import { LoaderCircle, Moon, Pause, Play, Square, Target, X } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -17,26 +17,17 @@ import { api } from '../lib/api';
 import { draftOf, specOf, type GoalDraft } from '../lib/goal';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
+import { BottomSheet, MoreButton, SheetButton, SheetRow } from './PhoneSheet';
 import { canConfirmRetire, retireCheck } from './retireCheck';
 
-// AgentActionsButton is the ⋯ in the agent screen's header, and the sheet
-// it opens.
+// AgentActionsButton is an agent's ⋯, and the sheet it opens.
 export function AgentActionsButton({ agent }: { agent: T.Agent }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [retiring, setRetiring] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        aria-label={t('web.phone.agent.actions', { name: agent.title || agent.name })}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        className="flex size-11 shrink-0 items-center justify-center rounded-full text-secondary active:bg-surface-raised"
-        data-phone-agent-actions
-      >
-        <Ellipsis className="size-5" />
-      </button>
+      <MoreButton label={t('web.phone.agent.actions', { name: agent.title || agent.name })} onClick={() => setOpen(true)} data-phone-agent-actions={agent.ref} />
       <AgentActionsSheet
         agent={agent}
         open={open}
@@ -59,35 +50,21 @@ function AgentActionsSheet({ agent, open, onOpenChange, onRetire }: { agent: T.A
   }, [open]);
   const name = agent.title || agent.name;
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 animate-fade-in bg-scrim backdrop-blur-[2px]" />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] animate-sheet-up flex-col rounded-t-3xl border-t border-line-strong bg-modal pb-[env(safe-area-inset-bottom)] shadow-modal focus:outline-none"
-          data-phone-agent-sheet
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            document.querySelector<HTMLElement>('[data-phone-agent-actions]')?.focus();
-          }}
-        >
-          <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line-strong" />
-          <DialogPrimitive.Title className="shrink-0 truncate px-4 pb-1 pt-2 text-heading font-semibold text-title">
-            {editing ? t(liveGoal(agent)?.status === 'active' && liveGoal(agent)?.source === 'agentbox' ? 'goal.edit.titleEdit' : 'goal.edit.title', { name }) : name}
-          </DialogPrimitive.Title>
-          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-y-auto overscroll-contain px-3 pb-4 pt-1">
-            {editing ? (
-              <GoalForm agent={agent} onDone={() => setEditing(false)} onSaved={() => onOpenChange(false)} />
-            ) : (
-              <>
-                <GoalSection agent={agent} onEdit={() => setEditing(true)} />
-                <MachineSection agent={agent} onDone={() => onOpenChange(false)} onRetire={onRetire} />
-              </>
-            )}
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <BottomSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={editing ? t(liveGoal(agent)?.status === 'active' && liveGoal(agent)?.source === 'agentbox' ? 'goal.edit.titleEdit' : 'goal.edit.title', { name }) : name}
+      data-phone-agent-sheet
+    >
+      {editing ? (
+        <GoalForm agent={agent} onDone={() => setEditing(false)} onSaved={() => onOpenChange(false)} />
+      ) : (
+        <>
+          <GoalSection agent={agent} onEdit={() => setEditing(true)} />
+          <MachineSection agent={agent} onDone={() => onOpenChange(false)} onRetire={onRetire} />
+        </>
+      )}
+    </BottomSheet>
   );
 }
 
@@ -242,7 +219,7 @@ function MachineSection({ agent, onDone, onRetire }: { agent: T.Agent; onDone: (
           const Icon = lifecycleIcon[a];
           const pending = action.isPending && action.variables === a;
           return (
-            <SheetRow key={a} icon={pending ? <LoaderCircle className="size-4 animate-spin" /> : <Icon className="size-4" />} disabled={action.isPending} onClick={() => action.mutate(a)} hint={t(`web.phone.agent.${a}Hint`)} data-phone-agent-action={a}>
+            <SheetRow key={a} icon={<Icon className="size-4" />} pending={pending} disabled={action.isPending} onClick={() => action.mutate(a)} hint={t(`web.phone.agent.${a}Hint`)} data-phone-agent-action={a}>
               {t(lifecycleLabel[a])}
             </SheetRow>
           );
@@ -338,38 +315,4 @@ function Warning({ tone, children }: { tone: 'rose' | 'amber'; children: ReactNo
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return <span className="px-1 text-caption font-medium text-tertiary">{children}</span>;
-}
-
-function SheetButton({
-  icon,
-  primary,
-  children,
-  type = 'button',
-  ...rest
-}: { icon?: ReactNode; primary?: boolean; children: ReactNode; type?: 'button' | 'submit' } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'>) {
-  return (
-    <button
-      type={type}
-      {...rest}
-      className={cn(
-        'flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-body font-medium disabled:opacity-50',
-        primary ? 'bg-brand-500 text-on-brand active:bg-brand-600' : 'border border-line bg-surface-faint text-primary active:bg-surface-raised',
-      )}
-    >
-      {icon}
-      {children}
-    </button>
-  );
-}
-
-function SheetRow({ icon, hint, children, ...rest }: { icon: ReactNode; hint: string; children: ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button type="button" {...rest} className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-line bg-surface-faint px-3 py-2 text-left active:bg-surface-raised disabled:opacity-50">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-raised text-secondary">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-body font-medium text-primary">{children}</span>
-        <span className="block text-caption text-subtle">{hint}</span>
-      </span>
-    </button>
-  );
 }

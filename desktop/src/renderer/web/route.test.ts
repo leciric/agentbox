@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRoute, routeHash, type Route } from './route.ts';
+import { parseRoute, projectOf, routeHash, samePlace, type Route } from './route.ts';
 
 test('every screen survives its fragment, a name with a space too', () => {
   const routes: Route[] = [
@@ -11,6 +11,11 @@ test('every screen survives its fragment, a name with a space too', () => {
     { kind: 'pulls', project: 'agentbox', pr: 482 },
     { kind: 'media', project: 'my app' },
     { kind: 'pullFiles', project: 'my app', pr: 482 },
+    { kind: 'notifications' },
+    { kind: 'project', project: 'my app', tab: 'agents' },
+    { kind: 'agent', ref: 'my app/agent-12', tab: 'changes' },
+    { kind: 'agent', ref: 'my app/agent-12', tab: 'evidence' },
+    { kind: 'agent', ref: 'my app/agent-12', tab: 'pr' },
   ];
   for (const route of routes) assert.deepEqual(parseRoute(routeHash(route)), route.kind === 'pulls' && !route.pr ? { ...route, pr: undefined } : route);
 });
@@ -37,4 +42,27 @@ test('usage is every project, or one', () => {
   assert.deepEqual(parseRoute('#/u/'), { kind: 'usage', project: undefined });
   const one = { kind: 'usage', project: 'my app' } as const;
   assert.deepEqual(parseRoute(routeHash(one)), one);
+});
+
+test('a link from before the tabs opens the chat, and so does a tab it has no word for', () => {
+  assert.deepEqual(parseRoute('#/p/agentbox'), { kind: 'project', project: 'agentbox' });
+  assert.deepEqual(parseRoute('#/a/agentbox/agent-12'), { kind: 'agent', ref: 'agentbox/agent-12' });
+  assert.deepEqual(parseRoute('#/p/agentbox/later'), { kind: 'project', project: 'agentbox' });
+  assert.deepEqual(parseRoute('#/a/agentbox/agent-12/agents'), { kind: 'agent', ref: 'agentbox/agent-12' });
+});
+
+test('the tabs of a project, or of an agent, are one place', () => {
+  assert.ok(samePlace(parseRoute('#/p/agentbox'), parseRoute('#/p/agentbox/agents')));
+  assert.ok(samePlace(parseRoute('#/pr/agentbox/12'), parseRoute('#/p/agentbox')));
+  assert.ok(samePlace(parseRoute('#/a/agentbox/agent-1'), parseRoute('#/a/agentbox/agent-1/changes')));
+  assert.ok(!samePlace(parseRoute('#/a/agentbox/agent-1'), parseRoute('#/a/agentbox/agent-2')));
+  assert.ok(!samePlace(parseRoute('#/a/agentbox/agent-1'), parseRoute('#/p/agentbox')));
+  assert.ok(!samePlace(parseRoute('#/m/agentbox'), parseRoute('#/p/agentbox')));
+});
+
+test('the project a screen is in', () => {
+  assert.equal(projectOf(parseRoute('#/a/my%20app/agent-1/pr')), 'my app');
+  assert.equal(projectOf(parseRoute('#/pr/agentbox/3/files')), 'agentbox');
+  assert.equal(projectOf(parseRoute('#/u')), undefined);
+  assert.equal(projectOf(parseRoute('#/n')), undefined);
 });

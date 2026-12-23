@@ -17,9 +17,21 @@ import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 
 export function PhoneMediaScreen({ project, header }: { project: string; header: (subtitle: string) => ReactNode }) {
-  const t = useT();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const [agent, setAgent] = useState('');
+  return (
+    <>
+      {header(projectLabel(project, projects.data))}
+      <MediaBrowser project={project} />
+    </>
+  );
+}
+
+// MediaBrowser is the media, a project's or, with agent, one agent's: what its
+// Evidence tab shows (PhoneAgent.tsx). empty is what it says with none.
+export function MediaBrowser({ project, agent: only, empty }: { project: string; agent?: string; empty?: string }) {
+  const t = useT();
+  const [chosen, setAgent] = useState('');
+  const agent = only ?? chosen;
   const [kind, setKind] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const pages = useMediaPages({ project, agent, only: kind });
@@ -32,15 +44,14 @@ export function PhoneMediaScreen({ project, header }: { project: string; header:
   useNextPageNear(pages, index, items.length);
   const agents = byAgent.data?.agents ?? [];
   const kinds = byKind.data?.kinds ?? {};
-  const filtered = !!(agent || kind);
+  const filtered = !!(chosen || kind);
   return (
     <>
-      {header(projectLabel(project, projects.data))}
       <div className="min-h-0 flex-1 overflow-y-auto" data-phone-media={project}>
         <div className="sticky top-0 z-10 grid gap-1.5 border-b border-line-faint bg-overlay/90 py-2 backdrop-blur">
           {/* Shown while an agent is chosen, even one whose last item went, so
               the filter can always be cleared. */}
-          {(agents.length > 1 || agent) && (
+          {!only && (agents.length > 1 || agent) && (
             <Chips label={t('media.view.scope')}>
               <Chip on={!agent} count={byAgent.data?.total} onClick={() => setAgent('')}>
                 {t('web.phone.mediaAllAgents')}
@@ -74,7 +85,7 @@ export function PhoneMediaScreen({ project, header }: { project: string; header:
               <LoaderCircle className="size-5 animate-spin" />
             </div>
           ) : items.length === 0 ? (
-            <EmptyState icon={Images} title={filtered ? t('web.phone.mediaNoMatch') : t('web.phone.mediaEmpty')} />
+            <EmptyState icon={Images} title={filtered ? t('web.phone.mediaNoMatch') : (empty ?? t('web.phone.mediaEmpty'))} />
           ) : (
             <div className="grid grid-cols-2 gap-3" data-phone-media-grid>
               {items.map((m) => (
