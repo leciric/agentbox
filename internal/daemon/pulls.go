@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,8 +105,9 @@ func (h agentHead) claimsHead(branch, sha string) bool {
 }
 
 // agentHeads reads each worker agent's commits from the project's repository,
-// a git process or two per branch, a few at a time: one head per branch, each
-// agent's first branch first.
+// a few at a time: one head per branch, each agent's first branch first. Every
+// poll of a project's fleet and reviews asks, so a branch costs a git process
+// only when it, or what it's compared with, has moved (ownCommits).
 func agentHeads(root string, agents []state.Agent) []agentHead {
 	type job struct {
 		a      state.Agent
@@ -125,11 +127,16 @@ func agentHeads(root string, agents []state.Agent) []agentHead {
 		}
 	}
 	out := make([]agentHead, len(jobs))
+	if len(jobs) == 0 {
+		return out
+	}
+	// Unread, each branch is asked for by name.
+	refs, _ := gitrepo.ReadRefs(root)
 	var g errgroup.Group
 	g.SetLimit(changesConcurrency)
 	for i, j := range jobs {
 		g.Go(func() error {
-			out[i] = agentHeadOf(root, j.a, j.branch)
+			out[i] = agentHeadOf(root, j.a, j.branch, refs)
 			out[i].failed = out[i].failed || j.failed
 			return nil
 		})
@@ -157,8 +164,52 @@ func agentBranches(a state.Agent, agents []state.Agent) ([]string, error) {
 	return out, err
 }
 
-// agentHeadOf reads one of a's branches.
-func agentHeadOf(root string, a state.Agent, branch string) agentHead {
+// ownCommits is the last answer for each branch, by its repository, name and
+// the commit its agent started from.
+var ownCommits sync.Map // ownCommitsKey → ownCommitsRead
+
+type ownCommitsKey struct{ root, branch, base string }
+
+type ownCommitsRead struct {
+	of  string // the commits it was worked out from, which settle it
+	own []string
+}
+
+// branchCommits is gitrepo.BranchCommits for a's branch, not a git process
+// when nothing it depends on has moved since the last.
+func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs, not []string) (tip string, own []string, err error) {
+	tip = refs["refs/heads/"+branch]
+	if refs != nil && tip == "" {
+		return "", nil, nil // the branch is gone
+	}
+	var hashes []string
+	if a.BaseCommit != "" {
+		hashes = append(hashes, a.BaseCommit)
+	}
+	if a.BaseRef != "" && a.BaseRef != branch {
+		base := refs.Resolve(a.BaseRef)
+		if base == "" || a.BaseRef == "HEAD" {
+			tip = "" // git may know it by more than these refs
+		}
+		hashes = append(append(hashes, base), refs.OnRemotes(a.BaseRef)...)
+	}
+	if tip == "" {
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	key, of := ownCommitsKey{root, branch, a.BaseCommit}, tip+" "+strings.Join(hashes, " ")
+	if last, ok := ownCommits.Load(key); ok && last.(ownCommitsRead).of == of {
+		return tip, last.(ownCommitsRead).own, nil
+	}
+	if own, err = gitrepo.CommitsNotOn(root, tip, agentCommitsLimit, hashes...); err != nil {
+		return "", nil, err
+	}
+	ownCommits.Store(key, ownCommitsRead{of, own})
+	return tip, own, nil
+}
+
+// agentHeadOf reads one of a's branches, refs being the repository's, or nil
+// to ask git for this branch alone.
+func agentHeadOf(root string, a state.Agent, branch string, refs gitrepo.Refs) agentHead {
 	h := agentHead{agent: a.Name, branch: branch}
 	var not []string
 	if a.BaseCommit != "" {
@@ -176,7 +227,7 @@ func agentHeadOf(root string, a state.Agent, branch string) agentHead {
 			not = append(not, "--glob=refs/remotes/*/"+a.BaseRef)
 		}
 	}
-	tip, own, err := gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	tip, own, err := branchCommits(root, a, branch, refs, not)
 	if err != nil {
 		h.failed = true
 		return h

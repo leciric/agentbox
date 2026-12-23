@@ -772,6 +772,60 @@ func BranchCommits(root, branch string, limit int, not ...string) (tip string, o
 	return tip, nil, err
 }
 
+// Refs is where a repository's branches, remote branches and tags are, by
+// full name ("refs/heads/main").
+type Refs map[string]string
+
+// ReadRefs reads them all with one git call, a few milliseconds for thousands.
+func ReadRefs(root string) (Refs, error) {
+	out, err := run(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes", "refs/tags")
+	if err != nil {
+		return nil, err
+	}
+	refs := Refs{}
+	for line := range strings.Lines(out) {
+		if hash, name, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			refs[name] = hash
+		}
+	}
+	return refs, nil
+}
+
+// Resolve is what git takes name for, in git's order, or "" for a name that
+// isn't one of refs: HEAD, a commit, or a branch that's gone.
+func (r Refs) Resolve(name string) string {
+	for _, full := range []string{"refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
+		if hash := r[full]; hash != "" {
+			return hash
+		}
+	}
+	return ""
+}
+
+// OnRemotes is where every remote has branch, sorted and each once.
+func (r Refs) OnRemotes(branch string) []string {
+	var out []string
+	for name, hash := range r {
+		if rest, ok := strings.CutPrefix(name, "refs/remotes/"); ok && strings.HasSuffix(rest, "/"+branch) {
+			out = append(out, hash)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// CommitsNotOn lists the commits reachable from tip but from none of not,
+// newest first and at most limit. All are commits by hash, so the answer for
+// the same ones never changes. One in not the repository hasn't is left out.
+func CommitsNotOn(root, tip string, limit int, not ...string) ([]string, error) {
+	args := append([]string{"rev-list", "--ignore-missing", fmt.Sprintf("--max-count=%d", limit), tip, "--not"}, not...)
+	out, err := run(root, args...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
 // NumstatRevs is NumstatWorktree for rev, a commit of the repository at dir,
 // rather than a worktree's files: a pool agent's branch.
 func NumstatRevs(dir, base, rev string) ([]FileStat, error) {
