@@ -12,7 +12,9 @@ const classes = (selector: string) => [...selector.matchAll(/\.([a-z][\w-]*)/g)]
 // one alone has it drawn at the display's refresh rate.
 test('every endless animation is held while the window is out of focus', () => {
   const rules = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
-  const held = new Set(rules.filter((r) => r.body.includes('animation-play-state: paused')).flatMap((r) => classes(r.selector)));
+  // Each selector of a list by itself, its :is() whole: some rules hold what is off screen too.
+  const paused = rules.filter((r) => r.body.includes('animation-play-state: paused')).flatMap((r) => r.selector.split(/,(?![^(]*\))/));
+  const held = new Set(paused.filter((selector) => selector.trim().startsWith('html[data-blurred] ')).flatMap(classes));
   const endless = rules.filter((r) => /animation:[^;]*\binfinite\b/.test(r.body)).map((r) => r.selector);
   assert.ok(endless.length > 10, `found only ${endless.length}`);
   // An ancestor's class holds what is in it (.ab-monitor *), and its parts are named after it.

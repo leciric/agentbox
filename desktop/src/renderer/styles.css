@@ -556,7 +556,7 @@ select:focus-visible,
   }
 
   /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds,
-     when the component says so. An endless animation that waits between blinks
+     by the component. An endless animation that waits between blinks
      has the window drawn at the display's refresh rate the whole time, and in
      an svg it is the page that draws each frame: on 2026-12-23 it alone took a
      third of a core at 165 Hz. */
@@ -564,9 +564,6 @@ select:focus-visible,
     .brand-eyes {
       transform-box: fill-box;
       transform-origin: center;
-    }
-    .brand-eyes[data-blink] {
-      animation: brand-blink 420ms;
     }
     /* Keep the hit area still while the box hops, including over the wordmark. */
     .sidebar-brand:hover > svg {
@@ -586,10 +583,6 @@ select:focus-visible,
   @keyframes sidebar-box-blink {
     36%, 58% { transform: scaleY(1); }
     45%, 49% { transform: scaleY(0.12); }
-  }
-  @keyframes brand-blink {
-    0%, 100% { transform: scaleY(1); }
-    43% { transform: scaleY(0.1); }
   }
 
   .brand-gradient {
