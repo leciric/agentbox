@@ -19,7 +19,12 @@ test('what animates without end moves by transform and opacity only', () => {
   assert.doesNotMatch(css, /animation-iteration-count\s*:/, 'use the animation shorthand');
   const frames = new Map<string, string>();
   for (const m of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) frames.set(m[1], m[2]);
-  const endless = [...css.matchAll(/(?:animation|--animate-[\w-]+):([^;]*\binfinite\b[^;]*);/g)].flatMap((m) => m[1].split(/[\s,]+/).filter((word) => frames.has(word)));
+  const endless = [...css.matchAll(/(?:animation|--animate-[\w-]+):([^;]*\binfinite\b[^;]*);/g)].flatMap((m) =>
+    m[1]
+      .split(',')
+      .filter((one) => /\binfinite\b/.test(one))
+      .flatMap((one) => one.split(/\s+/).filter((word) => frames.has(word))),
+  );
   assert.ok(endless.includes('chat-shine') && endless.includes('glow'), `found only ${endless.join(', ')}`);
   for (const name of new Set(endless).difference(brief)) {
     const moved = [...(frames.get(name) ?? '').matchAll(/([\w-]+)\s*:/g)].map((m) => m[1]);
