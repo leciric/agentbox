@@ -6,6 +6,7 @@ import (
 
 	"agentbox/internal/agentrt"
 	"agentbox/internal/incus"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -32,5 +33,12 @@ func TestUsageWithoutIncusState(t *testing.T) {
 		if len(usage) != 1 || usage[0].DiskRead != 2000 || usage[0].CPU != 0 {
 			t.Errorf("use = %+v, want 2000 bytes read a second and no CPU", usage)
 		}
+	}
+	// A pod that isn't running has no state, and its report isn't half told.
+	pod := sample(at.Add(2*time.Second), 5000, nil)
+	pod.pods = map[string]runnerapi.Usage{name: {}}
+	_, usage, err := m.usageBetween(t.Context(), sample(at, 1000, nil), pod)
+	if err != nil || len(usage) != 1 || usage[0].Pod != nil || usage[0].DiskRead != 0 {
+		t.Errorf("a starting pod's use = %+v, %v, want none", usage, err)
 	}
 }

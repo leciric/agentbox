@@ -252,11 +252,14 @@ func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 			}
 			g.Go(func() error {
 				var st InstanceState
-				// One that can't say its state (deleted since, or broken) is
-				// listed without it, rather than hiding all the others.
-				if err := getFrom(s, "/instances/"+url.PathEscape(inst.Name)+"/state", &st); err == nil {
+				err := getFrom(s, "/instances/"+url.PathEscape(inst.Name)+"/state", &st)
+				if err == nil {
 					inst.State = &st
+				} else if !api.StatusErrorCheck(err) {
+					return err // Incus is gone, not this instance's state
 				}
+				// One whose state Incus can't tell (deleted since, or broken)
+				// is listed without it, rather than hiding all the others.
 				return ctx.Err()
 			})
 		}

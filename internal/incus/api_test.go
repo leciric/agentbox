@@ -33,6 +33,7 @@ type fakeAPI struct {
 	lastOp     api.Operation
 	changes    []string
 	states     []string // the instances whose state was asked for
+	hangUp     bool     // the connection ends when a state is asked for
 	lost       []string // containers whose storage Incus has lost track of
 	importDeps []string // what /internal/recover/import answers it couldn't take back, importing nothing
 }
@@ -188,6 +189,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			f.replyOp(w, r)
 		case len(parts) == 3 && parts[2] == "state" && r.Method == http.MethodGet:
 			f.states = append(f.states, inst.Name)
+			if f.hangUp {
+				panic(http.ErrAbortHandler)
+			}
 			if inst.State == nil {
 				replyError(w, http.StatusInternalServerError, "no state")
 				return
@@ -626,5 +630,12 @@ func TestInstancesAsksTheStateOfWhatRuns(t *testing.T) {
 	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-02", Status: "Frozen"}, State: state})
 	if all := list(); all[0].Status != "Error" || all[0].State != nil || all[1].State == nil {
 		t.Errorf("a broken one and a frozen one = %+v", all)
+	}
+	// Incus gone halfway isn't every instance without a state.
+	f.mu.Lock()
+	f.hangUp = true
+	f.mu.Unlock()
+	if all, err := (Client{}).Instances(Fresh(t.Context())); err == nil {
+		t.Errorf("Incus gone after the list: Instances = %+v, want an error", all)
 	}
 }

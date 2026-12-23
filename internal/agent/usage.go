@@ -223,7 +223,12 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 			inst := after.Instances[i]
 			u.State = displayState(inst.Status)
 			// Memory and disk are read here, not by Incus: they stand when it
-			// can't say an instance's state.
+			// can't say an instance's state. A pod's come with its state.
+			pod, isPod := after.pods[a.Instance]
+			if isPod && inst.State == nil {
+				usage = append(usage, u)
+				continue
+			}
 			var fallback int64
 			if inst.State != nil {
 				fallback = inst.State.Memory.Usage
@@ -238,7 +243,7 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 					u.DiskRead, u.DiskWrite = ioRate(prev, io, elapsed.Seconds())
 				}
 			}
-			if pod, ok := after.pods[a.Instance]; ok {
+			if isPod {
 				u.Pod = &pod
 				// The same report both times (Usage's second apart, within
 				// the runner's interval): its own measure of its last one.
