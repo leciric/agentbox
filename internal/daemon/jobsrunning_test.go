@@ -35,6 +35,9 @@ func TestJobsRunning(t *testing.T) {
 	if len(got) != 2 || got[0].ID != second || got[1].ID != first {
 		t.Errorf("running() = %+v, want %s then %s", got, second, first)
 	}
+	if none := js.running("create", "nobody"); none == nil || len(none) != 0 {
+		t.Errorf("running() with none = %#v, want an empty list", none)
+	}
 	close(release)
 	waitFor(t, "the jobs to end", func() bool { return len(js.running("create", "web")) == 0 })
 }

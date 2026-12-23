@@ -162,7 +162,7 @@ func (js *jobs) running(kind, target string) []api.Job {
 	js.mu.Lock()
 	all := slices.Collect(maps.Values(js.byID))
 	js.mu.Unlock()
-	var out []api.Job
+	out := []api.Job{} // the app gets a list, never null
 	for _, j := range all {
 		if info := j.snapshot(); info.Kind == kind && info.Target == target && info.Status == api.JobRunning {
 			out = append(out, info)
