@@ -138,7 +138,7 @@ export function Chip({ on, count, dim, onClick, children }: { on: boolean; count
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        'flex min-h-9 max-w-56 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 text-ui text-secondary active:bg-surface-raised',
+        'flex min-h-11 max-w-56 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 text-ui text-secondary active:bg-surface-raised',
         on && 'border-brand-400/60 bg-brand-500/15 text-title',
         dim && !on && 'text-subtle',
       )}

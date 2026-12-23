@@ -107,6 +107,24 @@ export function phoneScreens(w: World) {
       for (const n of w.notifications) n.seen = true;
       return { value: { seen: w.notifications.length } };
     }
+    // The finished agents' media (dev/review.tsx seeds an agent's at a time),
+    // as a project's or an agent's list, to star and delete.
+    const lists = () => w.queryClient.getQueriesData<T.MediaItem[]>({ queryKey: ['media'] }).filter((x): x is [string[], T.MediaItem[]] => Array.isArray(x[1]) && x[0].length === 2);
+    if (method === 'GET' && route === `/v1/projects/${PROJECT}/media` && lists().length > 0) {
+      const items = lists()
+        .filter(([key]) => !q.get('agent') || key[1] === `${PROJECT}/${q.get('agent')}`)
+        .flatMap(([, list]) => list)
+        .filter((m) => !q.get('kind') || m.kind === q.get('kind'));
+      return { value: { items } satisfies T.MediaPage };
+    }
+    const medium = method === 'PATCH' || method === 'DELETE' ? /^\/v1\/media\/([^/]+)$/.exec(route) : null;
+    if (medium) {
+      const [key, list] = lists().find(([, l]) => l.some((m) => m.id === medium[1])) ?? [];
+      if (!key || !list) return { error: `no media ${medium[1]}` };
+      const one = { ...list.find((m) => m.id === medium[1])!, favorite: body.favorite === true };
+      w.queryClient.setQueryData(key, method === 'DELETE' ? list.filter((m) => m.id !== one.id) : list.map((m) => (m.id === one.id ? one : m)));
+      return { value: one };
+    }
     const declined = method === 'POST' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/decline$/.exec(route) : null;
     if (declined) {
       const i = w.agents.findIndex((a) => a.ref === `${declined[1]}/${declined[2]}`);

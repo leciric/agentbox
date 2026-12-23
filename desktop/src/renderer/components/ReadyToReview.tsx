@@ -880,7 +880,7 @@ function ReviewCarousel({
   const moreMenu = awaiting && decides && (
     <Menu open={moreOpen} onOpenChange={setMoreOpen}>
       <MenuTrigger asChild>
-        <MoreButton disabled={marking} />
+        <MoreButton disabled={marking} className={phone ? 'h-11' : 'h-9'} />
       </MenuTrigger>
       <MenuContent className="w-80" align="start">
         {pr && primary !== 'merge' && (!phone || phone.merge) && (

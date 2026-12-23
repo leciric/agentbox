@@ -1414,6 +1414,41 @@
     "height": 1500
   },
   {
+    "id": "phone-hold-390-dark",
+    "description": "Home after a crash: what waits, and Resume all",
+    "query": "phone=list&hold=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-archived-360-dark",
+    "description": "A past agent: its pull request, its chat, Restore and Continue",
+    "query": "phone=archived&still=1&theme=dark",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-pages-360-light",
+    "description": "The pages a project's agents made",
+    "query": "phone=pages&theme=light",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-issues-360-dark",
+    "description": "A project's open issues, read only",
+    "query": "phone=issues&theme=dark",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-search-390-light",
+    "description": "Search, before anything is typed",
+    "query": "phone=search&theme=light",
+    "width": 390,
+    "height": 844
+  },
+  {
     "id": "phone-list-360-dark",
     "description": "The phone's Home at 360px: the projects in the sidebar's lists, what each asks or last said, and its counts — dark",
     "query": "phone=list&theme=dark",
