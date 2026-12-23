@@ -3,13 +3,17 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"agentbox/internal/gitrepo"
+	"agentbox/internal/hostos"
 	"agentbox/internal/paths"
 	"agentbox/internal/state"
 )
@@ -57,7 +61,7 @@ func EmptyWorktreeTrash(ctx context.Context, p paths.Paths, wait func(ctx contex
 				return deleted
 			}
 			wait(ctx, "deleting a destroyed agent's worktree")
-			if err := removeTreeUntil(ctx, filepath.Join(trash, w.Name())); err != nil {
+			if err := deleteTrashed(ctx, filepath.Join(trash, w.Name()), removeAsRoot); err != nil {
 				if ctx.Err() == nil {
 					logf("Deleting a destroyed agent's worktree: %v", err)
 				}
@@ -67,6 +71,42 @@ func EmptyWorktreeTrash(ctx context.Context, p paths.Paths, wait func(ctx contex
 		}
 	}
 	return deleted
+}
+
+// deleteTrashed deletes one worktree in the trash. What a machine's root wrote
+// in it, or a database's own user in a container there, belongs to ids of that
+// machine, which the daemon's user can't delete for them: asRoot does.
+func deleteTrashed(ctx context.Context, path string, asRoot func(ctx context.Context, path string) error) error {
+	err := removeTreeUntil(ctx, path)
+	if err == nil || ctx.Err() != nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return asRoot(ctx, path)
+}
+
+// removeAsRoot deletes path as root where the daemon may use sudo, in
+// AgentBox's VM; elsewhere it is the permission error it was. It crosses into
+// no other file system, and follows no link. A daemon that stops leaves it to
+// end by itself: it can't signal a process of root's.
+func removeAsRoot(ctx context.Context, path string) error {
+	if !hostos.InVM() {
+		return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
+	}
+	cmd := exec.Command("sudo", "-n", "rm", "-rf", "--one-file-system", "--", path)
+	done := make(chan error, 1)
+	go func() {
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("deleting %s as root: %w: %s", path, err, strings.TrimSpace(string(out)))
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // trashFor is the trash beside the worktrees directory that has worktree, or
