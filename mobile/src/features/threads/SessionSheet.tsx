@@ -92,7 +92,10 @@ export function SessionSheet({ view, go, ...bar }: SessionBarProps & { view: She
   const held = useRef(view);
   if (view) held.current = view;
   const v = view ?? held.current;
-  const s = v && 'session' in v ? sessions.find((x) => x.id === v.session) : undefined;
+  const there = v && 'session' in v ? sessions.find((x) => x.id === v.session) : undefined;
+  const was = useRef(there);
+  if (there) was.current = there;
+  const s = there ?? (view ? undefined : was.current);
   const members = v?.kind === 'members' ? sessions.filter((x) => x.group === v.group && !x.pinned) : [];
   // Closed, snoozed or emptied meanwhile, here or on the computer: nothing to
   // act on, unless that is still to be said.
