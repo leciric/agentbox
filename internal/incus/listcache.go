@@ -134,3 +134,10 @@ type freshKey struct{}
 // Fresh marks ctx so listings made with it skip the cache: for what measures
 // change between two listings (CPU use), which needs each one to be new.
 func Fresh(ctx context.Context) context.Context { return context.WithValue(ctx, freshKey{}, true) }
+
+type lightKey struct{}
+
+// Light marks ctx so Instances made with it has only each instance's name,
+// status and when it was last started: Incus gathers no state for it, which is
+// most of what a listing costs. For what asks only what runs.
+func Light(ctx context.Context) context.Context { return context.WithValue(ctx, lightKey{}, true) }

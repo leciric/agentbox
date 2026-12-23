@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { base64Bytes, fit, maxImageBytes, maxImages, room, uploads, type PendingImage } from './attachments.ts';
-import { pickers, runnerChoices, setupText, valueName } from './setup.ts';
+import { pickers, planning, runnerChoices, setupText, valueName } from './setup.ts';
 
 const option = (id: string, category: string, value: string, choices: [string, string][]): T.ChatOption => ({
   id,
@@ -22,7 +22,7 @@ test('the pickers are the session’s model, context window and effort menus', (
   assert.equal(p.model, model);
   assert.equal(p.effort, effort);
   assert.equal(p.contextWindow, undefined);
-  assert.deepEqual(pickers(undefined), { model: undefined, contextWindow: undefined, effort: undefined });
+  assert.deepEqual(pickers(undefined), { model: undefined, contextWindow: undefined, effort: undefined, plan: undefined });
   assert.equal(setupText('claude', p), 'Claude Code · Default');
   const window = option('cw', 'context_window', '1m', [['200k', '200k'], ['1m', '1M']]);
   assert.equal(setupText('codex', { model: { ...model, value: 'opus' }, contextWindow: window }), 'Codex · Opus · 1M');
@@ -88,4 +88,13 @@ test('sizes: base64 decoded, and pictures scaled to fit', () => {
   assert.equal(fit(1000, 800, 2048), undefined);
   assert.deepEqual(fit(4032, 3024, 2048), { width: 2048, height: 1536 });
   assert.deepEqual(fit(3024, 4032, 1024), { width: 768, height: 1024 });
+});
+
+test('plan mode is the session’s own toggle, and off for a tool that has none', () => {
+  const on = (value: string, type = 'boolean') => pickers({ options: [{ id: 'plan', name: 'Plan', category: '', type, value, choices: [] }] } as unknown as T.ChatSession);
+  assert.equal(planning(on('true')), true);
+  assert.equal(planning(on('false')), false);
+  assert.ok(on('false').plan);
+  assert.equal(on('plan', 'select').plan, undefined);
+  assert.equal(planning(pickers(undefined)), false);
 });

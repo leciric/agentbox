@@ -16,12 +16,19 @@ test('every screen survives its fragment, a name with a space too', () => {
     { kind: 'agent', ref: 'my app/agent-12', tab: 'changes' },
     { kind: 'agent', ref: 'my app/agent-12', tab: 'evidence' },
     { kind: 'agent', ref: 'my app/agent-12', tab: 'pr' },
+    { kind: 'agent', ref: 'my app/agent-12', tab: 'pages' },
+    { kind: 'archived', ref: 'my app/agent-9' },
+    { kind: 'archived', ref: 'my app/agent-9', tab: 'evidence' },
+    { kind: 'pages', project: 'my app' },
+    { kind: 'page', project: 'my app', id: 'Q3_x-1' },
+    { kind: 'issues', project: 'my app' },
+    { kind: 'search' },
   ];
   for (const route of routes) assert.deepEqual(parseRoute(routeHash(route)), route.kind === 'pulls' && !route.pr ? { ...route, pr: undefined } : route);
 });
 
 test('a fragment that names no screen is the list', () => {
-  for (const hash of ['', '#', '#/', '#/a/only-project', '#/x/y', '#/p/', '#/m/']) assert.deepEqual(parseRoute(hash), { kind: 'list' });
+  for (const hash of ['', '#', '#/', '#/a/only-project', '#/x/y', '#/p/', '#/m/', '#/past/only-project', '#/pages/', '#/issues/']) assert.deepEqual(parseRoute(hash), { kind: 'list' });
   assert.deepEqual(parseRoute('#/pr/agentbox/not-a-number'), { kind: 'pulls', project: 'agentbox', pr: undefined });
   assert.deepEqual(parseRoute('#/pr/agentbox/x/files'), { kind: 'pulls', project: 'agentbox', pr: undefined });
 });
@@ -65,11 +72,14 @@ test('the tabs of a project, or of an agent, are one place', () => {
   assert.ok(!samePlace(parseRoute('#/a/agentbox/agent-1'), parseRoute('#/a/agentbox/agent-2')));
   assert.ok(!samePlace(parseRoute('#/a/agentbox/agent-1'), parseRoute('#/p/agentbox')));
   assert.ok(!samePlace(parseRoute('#/m/agentbox'), parseRoute('#/p/agentbox')));
+  assert.ok(samePlace(parseRoute('#/past/agentbox/agent-1'), parseRoute('#/past/agentbox/agent-1/evidence')));
+  assert.ok(!samePlace(parseRoute('#/past/agentbox/agent-1'), parseRoute('#/a/agentbox/agent-1')));
 });
 
 test('the project a screen is in', () => {
   assert.equal(projectOf(parseRoute('#/a/my%20app/agent-1/pr')), 'my app');
   assert.equal(projectOf(parseRoute('#/pr/agentbox/3/files')), 'agentbox');
+  assert.equal(projectOf(parseRoute('#/past/my%20app/agent-1')), 'my app');
   assert.equal(projectOf(parseRoute('#/u')), undefined);
   assert.equal(projectOf(parseRoute('#/n')), undefined);
 });

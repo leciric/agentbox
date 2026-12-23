@@ -155,6 +155,14 @@ export function withItem(thread: Held, item: T.ChatItem): Held {
   return { ...thread, items: [...thread.items, item], sent: [...(thread.sent ?? []), item.id] };
 }
 
+// withChanged is the thread with an item AgentBox answered a change to it
+// with, unless what is held is newer: an event can come before the answer.
+export function withChanged(thread: Held, item: T.ChatItem): Held {
+  const i = indexOf(thread.items, item.id);
+  if (i < 0 || Date.parse(thread.items[i].updatedAt) > Date.parse(item.updatedAt)) return thread;
+  return { ...thread, items: thread.items.with(i, item) };
+}
+
 // The latest events of each chat, as they came: a thread read while they
 // arrived applies those it doesn't include yet (catchUp), instead of being
 // read again for a gap that isn't one. After the desktop's recent.

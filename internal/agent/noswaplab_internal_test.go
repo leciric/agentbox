@@ -27,7 +27,7 @@ import (
 //     the chat;
 //   - a machine holding it in tmpfs is spent too, and nothing is killed.
 //
-// As root, in AgentBox's VM or an agent's machine (LAB_DIR is where it puts
+// As root, in an agent's machine, never AgentBox's VM (testguard; LAB_DIR is where it puts
 // a GiB of file, on a real disk; /var/tmp unless given):
 //
 //	sudo env PATH=$PATH go test -tags pressurelab -run TestNoSwapLab -v ./internal/agent

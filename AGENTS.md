@@ -71,6 +71,11 @@ changed are tested only by you, before the change lands. Don't run `go test ./..
 packages (`internal/daemon`, `internal/chat`, `internal/agent`) run tests in parallel, and
 `internal/state`/`internal/memory` migrate a template database once per binary.
 
+Tests can't reach the machine they run on, even in AgentBox's VM: `internal/testguard`, on in every
+test binary, hides the VM, its cgroups, the agents' disk and Incus, and `hostos.Sudo` refuses. Keep it
+so: run root commands with `hostos.Sudo`, wrap a new fixed path in `testguard.Path`, and gate what
+changes the whole VM on `hostos.OwnsVM()` (the installation's own daemon), never on `InVM()`.
+
 CI is billed by the minute and runs only what a change can break, as `scripts/ci-changes.sh` decides;
 the rules, caches and releasing are in [`.github/AGENTS.md`](.github/AGENTS.md).
 

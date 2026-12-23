@@ -5450,6 +5450,8 @@ pub struct RequestChangesRequest {
 pub struct DeclineRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub fingerprint: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7115,6 +7117,8 @@ pub struct ChatOption {
     pub value: String,
     #[serde(deserialize_with = "nullable")]
     pub choices: Vec<ChatOptionChoice>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub default: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

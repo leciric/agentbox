@@ -12,6 +12,7 @@ import { ProjectChatPanel, SessionChatPanel, useCurrentSession, type PhoneSessio
 import { api } from '../lib/api';
 import { leadChatStatus } from '../lib/chatActivity';
 import { useT } from '../lib/i18n';
+import { inSession, useChatOpenAt } from '../lib/reveal';
 import { projectLabel } from '../lib/projectName';
 import type { AgentCounts } from '../lib/useAgentCounts';
 import type { Nav } from './nav';
@@ -102,11 +103,12 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
 // chat. manage is the "chat" scope, which its sessions' ⋯ takes.
 function Chat({ project, chatRef, thread, manage }: { project?: T.Project; chatRef: string | undefined; thread: T.ChatThread | undefined; manage: boolean }) {
   useMarkRead(chatRef, thread);
+  const openAt = useChatOpenAt(T.HomeProject);
   const phone: PhoneSessions = { manage, row: (props) => <PhoneSessionRow {...props} manage={manage} /> };
   if (project && project.name !== T.HomeProject) return <ProjectChatPanel project={project} phone={phone} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <SessionChatPanel project={T.HomeProject} phone={phone}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} />}</SessionChatPanel>
+      <SessionChatPanel project={T.HomeProject} phone={phone}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} openAt={inSession(openAt, s.id)} />}</SessionChatPanel>
     </div>
   );
 }

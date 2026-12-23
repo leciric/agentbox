@@ -805,7 +805,7 @@ export const api = {
     call<T.LeadSession>('PATCH', `${project(name)}/sessions/${encodeURIComponent(session)}`, { pinned } satisfies T.LeadSessionPatch).then(untitledTopic),
   orderLeadSessions: (name: string, ids: string[]) =>
     call<T.LeadSession[]>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then((list) => list.map(untitledTopic)),
-  // The chat's tab groups (lib/tabGroups.ts): a group made of sessions,
+  // The chat's tab groups (shared/tabGroups.ts): a group made of sessions,
   // renamed, recoloured, folded or spread, ungrouped, reordered; and a
   // session moved into one, or out with ''.
   leadSessionGroups: (name: string) => call<T.LeadSessionGroup[]>('GET', `${project(name)}/session-groups`),

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -84,15 +83,15 @@ func deleteTrashed(ctx context.Context, path string, asRoot func(ctx context.Con
 	return asRoot(ctx, path)
 }
 
-// removeAsRoot deletes path as root where the daemon may use sudo, in
-// AgentBox's VM; elsewhere it is the permission error it was. It crosses into
+// removeAsRoot deletes path as root where the daemon may use sudo, the VM's own
+// daemon (hostos.Sudo); outside the VM it is the permission error it was. It crosses into
 // no other file system, and follows no link. A daemon that stops leaves it to
 // end by itself: it can't signal a process of root's.
 func removeAsRoot(ctx context.Context, path string) error {
 	if !hostos.InVM() {
 		return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
 	}
-	cmd := exec.Command("sudo", "-n", "rm", "-rf", "--one-file-system", "--", path)
+	cmd := hostos.Sudo(context.Background(), "rm", "-rf", "--one-file-system", "--", path)
 	done := make(chan error, 1)
 	go func() {
 		out, err := cmd.CombinedOutput()

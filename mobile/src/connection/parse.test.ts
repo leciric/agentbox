@@ -111,7 +111,13 @@ test('chat and agent events are checked before they reach the queries', () => {
   // An item without an id is no item: the event changes nothing but its seq.
   assert.equal(P.chatEvent({ agent: 'web/lead', seq: 2, item: { kind: 'user' } })?.item, undefined);
   assert.equal(P.agentChange({ state: 'running' }), undefined);
-  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false });
+  assert.deepEqual(P.agentChange({ ref: 'web/a', state: null }), { ref: 'web/a', state: '', removed: false, queuePosition: undefined, waiting: undefined });
+});
+
+test('skills are safe to list, and one without a name is dropped', () => {
+  assert.deepEqual(P.skills(null), []);
+  const [one, ...rest] = P.skills([{ name: 'review-pr', description: null, active: true }, { description: 'nameless' }]);
+  assert.deepEqual([one.name, one.description, one.active, one.userInvocable, rest], ['review-pr', '', true, false, []]);
 });
 
 test('a project chat’s sessions keep only the ones with an id and a ref', () => {
@@ -201,6 +207,21 @@ test("a chat item read whole keeps its tool's output and diffs, made safe", () =
   assert.equal(P.chatItem({ id: 't2', kind: 'tool', tool: { callId: 'c' } })?.tool?.diffs, undefined);
   assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
   assert.throws(() => P.chatItemWhole('<html>'));
+});
+
+test("a chat's sessions and tab groups are safe to order, whatever sent them", () => {
+  const [s, ...rest] = P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: 'yes', group: 4, snoozedUntil: null, closedAt: 1, computer: { id: 'mac', name: 'Mac' } }, { id: 'b' }, null]);
+  assert.deepEqual([s.pinned, s.group, s.snoozedUntil, s.closedAt, s.computer], [false, undefined, undefined, undefined, { id: 'mac', name: 'Mac', online: false }]);
+  assert.equal(rest.length, 0, 'one without its ref is dropped');
+  assert.deepEqual(P.leadSessions([{ id: 'a', ref: 'web/lead.a', pinned: true, group: 'g1' }]).map((x) => [x.pinned, x.group, x.computer]), [[true, 'g1', undefined]]);
+  assert.deepEqual(P.leadSessionGroups(null), []);
+  assert.deepEqual(P.leadSessionGroups([{ id: 'g1', project: 'web', name: null, color: 'mint', collapsed: true, position: 2 }, { name: 'no id' }]), [{ id: 'g1', project: 'web', name: '', color: 'mint', collapsed: true, position: 2 }]);
+});
+
+test('a job told of by the event stream is kept when it can be told apart', () => {
+  assert.equal(P.job({ id: 'j1', status: 'failed', error: 'the disk is full' })?.error, 'the disk is full');
+  assert.equal(P.job({ id: 'j1', status: 'running', error: 3 })?.error, undefined);
+  for (const bad of [null, 'j1', {}, { id: 'j1' }, { status: 'running' }]) assert.equal(P.job(bad), undefined);
 });
 
 test("the sidebar's folders and hidden projects are safe to group by, whatever sent them", () => {

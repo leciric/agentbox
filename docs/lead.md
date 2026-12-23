@@ -79,22 +79,18 @@ agentbox chat --home --session weekly-planning "What is every project doing?"
 
 ## Writing to an agent from the chat
 
-The **To:** chip at the left of the chat's composer says who a message goes to: the lead, which
-is the default, or any agent of the project. It lists the session's own agents first, then the
-project's others, each with a dot for its state.
+Start a message in the project's chat with `@agent-31 ` to send just that message to agent-31;
+"→ agent-31" beside Send says so before it goes. Every other message goes to the lead, and an
+agent named further on in one is a mention for the lead to read. To keep talking to an agent, open
+its own chat.
 
 - A message to an agent goes straight to that agent's chat, the same as typing in it. It shows
-  in the lead's chat as your message tagged "→ agent-31". The lead isn't woken: it reads
-  "User told agent-31: …" at the start of its next turn, so it stays in sync and spends nothing.
-- A message to **another session's** agent asks first, in place of the send: "agent-12 belongs
-  to “Prod incident”. Send anyway?"
-- <kbd>Ctrl</kbd>+<kbd>.</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> move the
-  target to the next and the previous agent (<kbd>⌘</kbd> on a Mac), and <kbd>Esc</kbd> in an
-  empty composer goes back to the lead. Starting a message with `@agent-31 ` sends just that
-  message to agent-31.
-- Each session remembers its target. If that agent is retired, the target goes back to the lead.
+  in the lead's chat as your message tagged "→ agent-31", which starts another when you click it.
+  The lead isn't woken: it reads "User told agent-31: …" at the start of its next turn, so it
+  stays in sync and spends nothing.
 
-The phone has the same chip and `@agent-31 `. From the command line:
+The phone app takes `@agent-31 ` too, and has a **To:** chip that keeps sending to the agent you
+choose. From the command line:
 
 ```bash
 agentbox chat pawly --to agent-31 "Use the new reminders table"

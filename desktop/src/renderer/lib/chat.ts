@@ -129,8 +129,9 @@ export function keepHeld(thread: T.ChatThread, held: T.ChatThread | undefined): 
 }
 
 // loadOlder reads the page before the oldest item a chat holds, and puts it in
-// front. It answers whether it added anything.
-export async function loadOlder(queryClient: QueryClient, ref: string): Promise<boolean> {
+// front. It answers whether it added anything. before is called right before
+// it goes in, for the scroller to measure where it is.
+export async function loadOlder(queryClient: QueryClient, ref: string, before?: () => void): Promise<boolean> {
   const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
   const first = held?.items[0];
   if (!held?.older || !first) return false;
@@ -139,8 +140,10 @@ export async function loadOlder(queryClient: QueryClient, ref: string): Promise<
   // Read again or cleared meanwhile: the page no longer goes in front of it.
   if (!now || now.items[0]?.id !== first.id) return false;
   const next = prependPage(now, page, recent.get(ref) ?? []);
-  if (next !== now) queryClient.setQueryData(chatKey(ref), next);
-  return next !== now;
+  if (next === now) return false;
+  before?.();
+  queryClient.setQueryData(chatKey(ref), next);
+  return true;
 }
 
 // A search result in a long chat opens a window on it rather than reading the
@@ -170,7 +173,7 @@ export async function openWindow(queryClient: QueryClient, ref: string, id: stri
 
 // loadWindowOlder reads the page before a window and puts it in front, as
 // loadOlder does for the chat. It answers whether it added anything.
-export async function loadWindowOlder(queryClient: QueryClient, ref: string): Promise<boolean> {
+export async function loadWindowOlder(queryClient: QueryClient, ref: string, before?: () => void): Promise<boolean> {
   const held = queryClient.getQueryData<T.ChatThread | null>(chatWindowKey(ref));
   const first = held?.items[0];
   if (!held?.older || !first) return false;
@@ -179,8 +182,10 @@ export async function loadWindowOlder(queryClient: QueryClient, ref: string): Pr
   // Dropped, or another window opened, meanwhile.
   if (!now || now.items[0]?.id !== first.id) return false;
   const next = prependPage(now, page, recent.get(ref) ?? []);
-  if (next !== now) queryClient.setQueryData(chatWindowKey(ref), next);
-  return next !== now;
+  if (next === now) return false;
+  before?.();
+  queryClient.setQueryData(chatWindowKey(ref), next);
+  return true;
 }
 
 // loadWindowNewer reads the page after a window and puts it at its end,

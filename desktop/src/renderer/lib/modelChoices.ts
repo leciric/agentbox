@@ -1,5 +1,8 @@
 import type * as T from '../../shared/api';
 
+// The phone app lists the same models (shared/agentModels.ts).
+export { claudeChoices } from '../../shared/agentModels.ts';
+
 // Presentation for a tool's model menu. The menu itself is never composed
 // here: it arrives over ACP and differs per account, so everything below only
 // arranges choices the adapter really sent (see internal/acp/types.go).
@@ -56,15 +59,6 @@ export function matchesQuery(choice: T.ChatOptionChoice, query: string): boolean
 // searchWorthwhile: a filter box earns its space only once a menu is long
 // enough to scan. Most accounts offer four models, where it would be noise.
 export const searchThreshold = 8;
-
-// claudeChoices is the Claude model menu, plus any of the models in use that
-// the user has hidden from it: hiding is about what menus offer, so what runs
-// on a hidden model keeps its name and its tick.
-export function claudeChoices(settings: T.Settings | undefined, ...inUse: string[]): T.ChatOptionChoice[] {
-  const menu = settings?.claudeModelChoices ?? [];
-  const hidden = (settings?.claudeModels ?? []).filter((m) => m.hidden && inUse.includes(m.value) && !menu.some((c) => c.value === m.value));
-  return [...menu, ...hidden.map(({ value, name, description }) => ({ value, name, description }))];
-}
 
 // fullWindow is the 1M context window, stored as its count of tokens.
 export const fullWindow = '1000000';

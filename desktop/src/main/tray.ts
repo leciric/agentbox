@@ -20,7 +20,7 @@ import { t } from '../shared/i18n/index.ts';
 import type { ApiResponse } from './daemon';
 import { isSafeExternalUrl } from './externalurl';
 import { badgeText, trayIcon, type TrayIconSpec, type TrayTone } from './trayicon';
-import { macTitle, offline, summary, trayMenu, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayStatus, type TrayTarget } from './traymodel';
+import { macTitle, movesTray, offline, summary, trayMenu, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayStatus, type TrayTarget } from './traymodel';
 import { actOnVM, vmPower } from './vmpower';
 
 const onMac = process.platform === 'darwin';
@@ -47,8 +47,6 @@ function load(): Saved {
   }
 }
 
-// The events that can change what the tray shows.
-const moving = new Set(['agent', 'notification', 'notification.seen', 'question', 'review', 'pulls', 'project']);
 const pollEvery = 60_000;
 const settleFor = 1_000;
 const pageSize = '50';
@@ -117,8 +115,7 @@ export class AppTray {
   }
 
   onEvent(event: unknown): void {
-    const type = (event as { type?: unknown } | null)?.type;
-    if (typeof type === 'string' && moving.has(type)) this.refreshSoon();
+    if (movesTray(event)) this.refreshSoon();
   }
 
   onConnection(): void {

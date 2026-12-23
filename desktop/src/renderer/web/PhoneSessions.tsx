@@ -15,17 +15,16 @@ import { AlarmClock, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FolderPl
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import type { PhoneSessionRowProps } from '../components/ProjectChatPanel';
-import { wakeTime } from '../components/chat/SessionHeader';
 import { useClosedSessions } from '../components/chat/SessionHistory';
 import { SessionStatusMark } from '../components/chat/SessionStatusMark';
 import { GroupDot, GroupSumMark } from '../components/chat/SessionTabs';
 import { offline } from '../lib/agentName';
 import { useT } from '../lib/i18n';
-import { isUnread, sessionColor, sessionStatus, snoozeChoices, useSeenAt } from '../lib/sessions';
-import { groupSum, tabRow } from '../lib/tabGroups';
+import { isUnread, sessionColor, sessionStatus, snoozeChoices, useSeenAt, wakeTime } from '../lib/sessions';
+import { groupSum, tabRow } from '../../shared/tabGroups';
 import { cn, timeAgo } from '../lib/utils';
 import { BottomSheet, MoreButton, SheetButton, SheetRow, type SheetItem } from './PhoneSheet';
-import { sessionMoves } from './sessionMoves';
+import { sessionMoves } from '../../shared/sessionMoves';
 
 type RowProps = PhoneSessionRowProps & { manage: boolean };
 

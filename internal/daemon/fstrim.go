@@ -100,7 +100,7 @@ func vmTrimMounts() []string {
 func runFstrim(ctx context.Context, mount string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, trimTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sudo", "-n", "ionice", "-c2", "-n7", "nice", "-n19", "fstrim", "-v", mount)
+	cmd := hostos.Sudo(ctx, "ionice", "-c2", "-n7", "nice", "-n19", "fstrim", "-v", mount)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("fstrim %s: %w: %s", mount, err, strings.TrimSpace(string(out)))
@@ -210,10 +210,10 @@ func (t *trimmer) loop(ctx context.Context, delay, every, settle, busyWait time.
 	}
 }
 
-// runTrim is the trim loop, in AgentBox's VM only: a host install's disks are
-// its owner's.
+// runTrim is the trim loop, of the VM's own daemon only: a host install's disks
+// are its owner's.
 func (s *Server) runTrim(ctx context.Context) {
-	if !hostos.InVM() || s.trim == nil {
+	if !hostos.OwnsVM() || s.trim == nil {
 		return
 	}
 	if _, err := exec.LookPath("fstrim"); err != nil {

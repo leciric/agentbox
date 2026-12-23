@@ -131,6 +131,10 @@ type ChatOption struct {
 	Type        string             `json:"type"`               // select or boolean
 	Value       string             `json:"value"`              // "true" or "false" for a boolean
 	Choices     []ChatOptionChoice `json:"choices"`
+	// Default is, for the permission mode, the choice the chat runs on when
+	// its composer picks none, so that one is shown only when it differs. ""
+	// when that isn't known.
+	Default string `json:"default,omitempty"`
 }
 
 type ChatOptionChoice struct {

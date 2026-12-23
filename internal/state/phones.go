@@ -101,10 +101,10 @@ const (
 	// PhoneScopeMerge merges pull requests. Never given at pairing: the user
 	// turns it on for a phone in the app on the computer.
 	PhoneScopeMerge = "merge"
-	// PhoneScopeAgents creates agents, from a task or a todo, and makes,
-	// changes, runs and deletes schedules, whose runs create them. Never given
-	// at pairing, as PhoneScopeMerge isn't: the user turns it on for a phone
-	// in the app on the computer.
+	// PhoneScopeAgents creates agents, from a task, a todo or a past agent's
+	// work, and makes, changes, runs and deletes schedules, whose runs create
+	// them. Never given at pairing, as PhoneScopeMerge isn't: the user turns it
+	// on for a phone in the app on the computer.
 	PhoneScopeAgents = "agents"
 )
 

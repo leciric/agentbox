@@ -530,7 +530,11 @@ test('a search hit older than anything loaded opens a window on it, not the whol
   assert.equal(queryClient.getQueryData<T.ChatThread>(chatKey(ref))!.items.length, pageSize);
 
   // Scrolling up reads the page before it, and down the page after it.
-  assert.ok(await loadWindowOlder(queryClient, ref));
+  // The scroller measures itself right before the page goes in, not when it
+  // was asked for: what is held then is what is on screen.
+  const measured: string[] = [];
+  assert.ok(await loadWindowOlder(queryClient, ref, () => measured.push(queryClient.getQueryData<T.ChatThread>(chatWindowKey(ref))!.items[0].id, pages.at(-1)!.before!)));
+  assert.deepEqual(measured, ['u28', 'u28']);
   assert.deepEqual(pages.at(-1), { before: 'u28', limit: pageSize });
   assert.ok(await loadWindowNewer(queryClient, ref));
   assert.deepEqual(pages.at(-1), { after: 'a33', limit: pageSize });

@@ -3,7 +3,7 @@
 // here, its word in route.ts and its case in PhoneProject.tsx or PhoneAgent.tsx.
 import type * as T from '../../shared/api';
 import { t, type MessageKey } from '../../shared/i18n/index.ts';
-import type { AgentTab, ProjectTab, Route } from './route.ts';
+import type { AgentTab, ArchivedTab, ProjectTab, Route } from './route.ts';
 
 export type PhoneTab<Id extends string = string> = {
   id: Id;
@@ -36,12 +36,20 @@ export function projectTabs(project: string, has: { home?: boolean; agents: numb
 
 export type AgentTabId = 'chat' | AgentTab;
 
-export function agentTabs(ref: string, has: { chatNew?: boolean; pr?: Pick<T.PullRequest, 'number' | 'checks' | 'state'> }): PhoneTab<AgentTabId>[] {
+export function agentTabs(ref: string, has: { chatNew?: boolean; pr?: Pick<T.PullRequest, 'number' | 'checks' | 'state'>; pages?: number }): PhoneTab<AgentTabId>[] {
   const at = (id: AgentTab): Route => ({ kind: 'agent', ref, tab: id });
   return [
     { id: 'chat', label: tab('web.phone.tab.chat'), dot: has.chatNew ? 'new' : undefined, route: { kind: 'agent', ref } },
     { id: 'changes', label: tab('web.phone.tab.changes'), route: at('changes') },
     { id: 'evidence', label: tab('panel.view.evidence'), route: at('evidence') },
+    ...(has.pages ? [{ id: 'pages', label: tab('web.phone.pages'), count: has.pages, route: at('pages') } satisfies PhoneTab<AgentTabId>] : []),
     ...(has.pr ? [{ id: 'pr', label: t('web.phone.tab.pull', { number: has.pr.number }), checks: has.pr.state === 'open' ? has.pr.checks : undefined, route: at('pr') } satisfies PhoneTab<AgentTabId>] : []),
   ];
 }
+
+export type ArchivedTabId = 'chat' | ArchivedTab;
+
+export const archivedTabs = (ref: string): PhoneTab<ArchivedTabId>[] => [
+  { id: 'chat', label: tab('web.phone.tab.chat'), route: { kind: 'archived', ref } },
+  { id: 'evidence', label: tab('panel.view.evidence'), route: { kind: 'archived', ref, tab: 'evidence' } },
+];

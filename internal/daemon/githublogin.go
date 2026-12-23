@@ -13,6 +13,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
+	"agentbox/internal/hostos"
 )
 
 // githubLogin is one GitHub sign-in through gh: the code to show while it
@@ -134,10 +135,10 @@ func (s *Server) ensureGH(ctx context.Context, log io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(log, "==> Installing GitHub CLI (gh) in AgentBox's VM")
 	for _, args := range [][]string{
-		{"-n", "apt-get", "update", "-q"},
-		{"-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends", "gh"},
+		{"apt-get", "update", "-q"},
+		{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends", "gh"},
 	} {
-		cmd := exec.CommandContext(ctx, "sudo", args...)
+		cmd := hostos.Sudo(ctx, args...)
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("installing gh: %w (%w)", err, github.ErrNoGH)
