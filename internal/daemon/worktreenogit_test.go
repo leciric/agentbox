@@ -18,9 +18,10 @@ func TestAWorktreeWithoutGitIsAnErrorAndRunsNoGit(t *testing.T) {
 	}
 	ran := filepath.Join(t.TempDir(), "ran")
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$@\" >> "+ran+"\nexit 128\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$@\" >> \"$GIT_RAN\"\nexit 128\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GIT_RAN", ran)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	a := state.Agent{Project: "p", Name: "agent-01", Worktree: worktree, BaseRef: "main", BaseCommit: "0123456789abcdef0123456789abcdef01234567"}
 	if out, err := measureChanges(a); err == nil {
