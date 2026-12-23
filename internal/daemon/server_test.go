@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -165,13 +166,43 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// testDataDir is the data directory of a test's daemon: root/data, or a short
+// directory that root/data links to when the test's name, which t.TempDir puts
+// in root, would leave no room for the agents' sockets. t.TempDir ends in a
+// random number of up to 10 digits, so a name near the limit failed only
+// sometimes.
+func testDataDir(t *testing.T, root string) string {
+	t.Helper()
+	data := filepath.Join(root, "data")
+	// A daemon started again on the same root.
+	if short, err := os.Readlink(data); err == nil {
+		return short
+	}
+	if len(filepath.Join(paths.Paths{Data: data}.AgentSockets(), "0123456789ab.sock")) <= maxSocketPath-10 {
+		return data
+	}
+	short, err := os.MkdirTemp("/tmp", "ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	// What the test put there before starting the daemon.
+	if err := os.Rename(data, short); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(short, data); err != nil {
+		t.Fatal(err)
+	}
+	return short
+}
+
 func startTestDaemon(t *testing.T, root, script string, config ...testConfig) testDaemon {
 	t.Helper()
 	var tc testConfig
 	if len(config) > 0 {
 		tc = config[0]
 	}
-	p := paths.Paths{Config: filepath.Join(root, "config"), Data: filepath.Join(root, "data")}
+	p := paths.Paths{Config: filepath.Join(root, "config"), Data: testDataDir(t, root)}
 	instances := filepath.Join(root, "instances.json")
 	if err := os.WriteFile(instances, []byte(cmp.Or(tc.instances, "[]")), 0o644); err != nil {
 		t.Fatal(err)
