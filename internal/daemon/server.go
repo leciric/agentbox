@@ -1281,7 +1281,7 @@ func (s *Server) reconcile(ctx context.Context) {
 		return
 	}
 	// Nothing here asks Incus, which may not answer (incuswatch.go): the
-	// agents' side of their in-agent API is plugAgentSockets', once it does.
+	// agents' side of their in-agent API is settleMachines', once it does.
 	m := s.manager(s.cfg.Log)
 	for _, a := range agents {
 		if err := m.LockAgentWorktree(ctx, a); err != nil {

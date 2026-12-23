@@ -26,7 +26,7 @@ func TestBrowserNeedsAnAgentOutsideAgents(t *testing.T) {
 
 // TestBrowserMissingSocketInsideAgent covers the window where an agent's
 // systemd has mounted a fresh tmpfs over /run and hidden the socket
-// (internal/agent/agentapi.go's replugHiddenSocket race): the marker alone
+// (internal/agent/agentapi.go's socketHidden race): the marker alone
 // says this is an agent, so the error should name the missing socket rather
 // than asking for an agent to name.
 func TestBrowserMissingSocketInsideAgent(t *testing.T) {

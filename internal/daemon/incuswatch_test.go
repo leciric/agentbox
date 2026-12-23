@@ -29,7 +29,7 @@ const watchedIncus = `case "$1" in
         echo '{}' ;;
       *) echo '{"config": {}, "devices": {"agentbox": {"type": "proxy", "listen": "unix:/run/agentbox.sock"}}}' ;;
     esac ;;
-  list) echo '[{"name": "ab-hello-stack-agent-01", "status": "Running"}]' ;;
+  list) if [ -e "$INCUS_LIST" ]; then cat "$INCUS_LIST"; else echo '[{"name": "ab-hello-stack-agent-01", "status": "Running"}]'; fi ;;
   exec)
     [ -e "$INCUS_EXEC_FAIL" ] && { echo "Error: EOF" >&2; exit 1; }
     echo missing ;;
@@ -44,6 +44,7 @@ func startWatchedIncus(t *testing.T) (testDaemon, string) {
 	hang := filepath.Join(root, "hang")
 	d := startTestDaemon(t, root, watchedIncus, testConfig{env: map[string]string{
 		"INCUS_HANG": hang, "INCUS_EXEC_FAIL": filepath.Join(root, "exec-fail"),
+		"INCUS_LIST": filepath.Join(root, "list.json"),
 	}})
 	w := d.srv.incus
 	w.probeTimeout = 300 * time.Millisecond
@@ -81,7 +82,7 @@ func TestIncusWatchFailsFastRestartsAndPlugsSocketsAgain(t *testing.T) {
 	}
 
 	if d.srv.checkIncus(ctx) {
-		t.Fatal("an Incus that doesn't answer had the sockets plugged in")
+		t.Fatal("an Incus that doesn't answer was taken as answering")
 	}
 	if restarts != 1 {
 		t.Errorf("%d restarts of incus.service, want 1", restarts)
@@ -118,7 +119,7 @@ func TestIncusWatchFailsFastRestartsAndPlugsSocketsAgain(t *testing.T) {
 		t.Fatal("the sockets were plugged in before Incus answered")
 	}
 	if !d.srv.checkIncus(ctx) {
-		t.Fatal("an Incus answering again didn't have the sockets plugged in")
+		t.Fatal("an Incus answering again wasn't taken as answering")
 	}
 	if st := d.srv.incusStatus(); !st.Answering || st.Detail != "" {
 		t.Errorf("status = %+v, want answering", st)
@@ -126,17 +127,55 @@ func TestIncusWatchFailsFastRestartsAndPlugsSocketsAgain(t *testing.T) {
 	if err := d.srv.cfg.Incus.Ping(ctx); err != nil {
 		t.Errorf("Incus calls still fail: %v", err)
 	}
-	d.srv.plugSockets(ctx)
+	d.srv.settleMachines(ctx)
 	if !plugged(t, d) {
 		t.Error("the agent's socket wasn't plugged in again")
 	}
-	if d.srv.checkIncus(ctx) {
+	forgetPlugged(t, d)
+	d.srv.settleMachines(ctx)
+	if plugged(t, d) {
 		t.Error("the sockets were plugged in again with nothing having changed")
 	}
 }
 
-// A pass over the agents' sockets that couldn't ask a running agent is tried
-// again at the watch's next answer.
+func forgetPlugged(t *testing.T, d testDaemon) {
+	t.Helper()
+	mustWrite(t, filepath.Join(d.root, "incus.log"), "")
+}
+
+// Incus starts the agents that ran one after another once the VM boots, and
+// the daemon is up before the last: one that starts after the daemon's first
+// look gets its socket too, and again each time its machine starts.
+func TestAgentsIncusStartsLaterGetTheirSocket(t *testing.T) {
+	t.Parallel()
+	d, _ := startWatchedIncus(t)
+	ctx := context.Background()
+	addTestAgent(t, d)
+	list := filepath.Join(d.root, "list.json")
+	look := func(status, lastUsed string) bool {
+		t.Helper()
+		mustWrite(t, list, `[{"name": "ab-hello-stack-agent-01", "status": "`+status+`", "last_used_at": "`+lastUsed+`"}]`)
+		forgetPlugged(t, d)
+		// Past the listing kept for a second (incus.Fresh).
+		d.srv.settleMachines(incus.Fresh(ctx))
+		return plugged(t, d)
+	}
+	if look("Stopped", "2026-12-22T22:43:16Z") {
+		t.Fatal("a stopped agent's socket was plugged in")
+	}
+	if !look("Running", "2026-12-22T23:45:27Z") {
+		t.Fatal("an agent started after the daemon's first look has no socket")
+	}
+	if look("Running", "2026-12-22T23:45:27Z") {
+		t.Error("the same start was set up twice")
+	}
+	if !look("Running", "2026-12-22T23:59:54Z") {
+		t.Error("an agent that restarted between two looks has no socket")
+	}
+}
+
+// An agent that couldn't be asked for its socket is asked again at the
+// watch's next answer, a few times.
 func TestAgentSocketsAreTriedAgain(t *testing.T) {
 	t.Parallel()
 	d, _ := startWatchedIncus(t)
@@ -145,22 +184,30 @@ func TestAgentSocketsAreTriedAgain(t *testing.T) {
 	execFail := filepath.Join(d.root, "exec-fail")
 	mustWrite(t, execFail, "")
 
-	if !d.srv.checkIncus(ctx) {
-		t.Fatal("the daemon's first answer from Incus didn't have the sockets plugged in")
-	}
-	d.srv.plugSockets(ctx)
+	d.srv.settleMachines(ctx)
 	if plugged(t, d) {
 		t.Fatal("plugged in with the agent not answering")
 	}
 	if err := os.Remove(execFail); err != nil {
 		t.Fatal(err)
 	}
-	if !d.srv.checkIncus(ctx) {
-		t.Fatal("a failed pass wasn't tried again")
-	}
-	d.srv.plugSockets(ctx)
+	d.srv.settleMachines(ctx)
 	if !plugged(t, d) {
-		t.Error("the agent's socket wasn't plugged in on the second pass")
+		t.Error("the agent's socket wasn't plugged in on the second look")
+	}
+
+	d.srv.incus.starts = map[string]*machineStart{}
+	mustWrite(t, execFail, "")
+	for range d.srv.incus.settleTries {
+		d.srv.settleMachines(ctx)
+	}
+	if err := os.Remove(execFail); err != nil {
+		t.Fatal(err)
+	}
+	forgetPlugged(t, d)
+	d.srv.settleMachines(ctx)
+	if plugged(t, d) {
+		t.Error("an agent given up on was asked again")
 	}
 }
 

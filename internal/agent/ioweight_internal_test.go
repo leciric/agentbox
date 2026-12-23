@@ -50,21 +50,33 @@ func TestUseBFQ(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sched := func(dev string) string { return filepath.Join(root, "sys/block", dev, "queue/scheduler") }
-	// vda without BFQ loaded, vdb on it already; zram isn't a vd disk.
+	idle := func(dev string) string { return filepath.Join(root, "sys/block", dev, "queue/iosched/slice_idle") }
+	// vda without BFQ loaded, vdb on it already, idling; zram isn't a vd disk.
 	writeCgroupFile(t, sched("vda"), "none [mq-deadline] \n")
 	writeCgroupFile(t, sched("vdb"), "none mq-deadline [bfq] \n")
 	writeCgroupFile(t, sched("zram0"), "[none] \n")
+	writeCgroupFile(t, idle("vdb"), "8\n")
 	var ran []string
 	run := func(name string, args ...string) error {
 		ran = append(ran, name)
 		return nil
 	}
 	write := func(path, value string) error {
+		if filepath.Base(path) == "slice_idle" {
+			return os.WriteFile(path, []byte(value+"\n"), 0o644)
+		}
+		// The kernel makes the scheduler's own files as it's chosen.
+		writeCgroupFile(t, filepath.Join(filepath.Dir(path), "iosched/slice_idle"), "8\n")
 		return os.WriteFile(path, []byte("none mq-deadline ["+value+"] \n"), 0o644)
 	}
 	did, err := useBFQ(root, write, run)
-	if err != nil || did != "BFQ on vda" {
+	if err != nil || did != "BFQ on vda; no idling on vda, vdb" {
 		t.Fatalf("useBFQ = %q, %v", did, err)
+	}
+	for _, dev := range []string{"vda", "vdb"} {
+		if got, _ := os.ReadFile(idle(dev)); string(got) != "0\n" {
+			t.Errorf("%s's slice_idle = %q, want 0", dev, got)
+		}
 	}
 	if len(ran) != 1 || ran[0] != "modprobe" {
 		t.Errorf("ran %q, want modprobe once", ran)

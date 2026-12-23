@@ -74,6 +74,8 @@ flowchart LR
   Claude accounts, and their five-hour and weekly limits.
 - [Diagnostics](diagnostics.md) — the daemon's local performance trace and stalls,
   `agentbox trace summary`, where agents' time goes (`agentbox timing`), and the diagnostics API.
+- [The Linux VM's disk](vm-disk.md) — why it once stopped twice a second, the settings and tests
+  that keep it fast, and how to measure it.
 - [Connectors](connectors.md) — MCP servers (Notion, Linear, or a program on your computer) that agents use, signed in
   to with OAuth on the host and relayed so no token reaches an agent; the API routes.
 - [SnapShots](snapshots.md) — a shortcut, or `agentbox snap`, that sends the window you're in to a

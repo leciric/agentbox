@@ -5511,7 +5511,7 @@ const InAgentSocket = "/run/agentbox.sock"
 
 // InAgentMarker is a file provision.sh writes into the agent base image, so
 // code can tell it's running on an agent's machine without relying on
-// InAgentSocket, which a boot race can hide for a while (replugHiddenSocket).
+// InAgentSocket, which a boot race can hide for a while (socketHidden).
 const InAgentMarker = "/etc/agentbox-image"
 
 // The hub: accounts, and the environments that connect to it. A hub serves

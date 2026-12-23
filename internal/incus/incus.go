@@ -248,34 +248,57 @@ func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
 	if c.Absent != "" {
 		return map[string]string{}, nil
 	}
+	out := map[string]string{}
+	list, err := c.fastList(ctx)
+	for _, inst := range list {
+		out[inst.Name] = inst.Status
+	}
+	return out, err
+}
+
+// Started is when each running instance was last started, by name: what tells
+// one start of a machine from the next. As cheap as Statuses.
+func (c Client) Started(ctx context.Context) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	if c.Absent != "" {
+		return out, nil
+	}
+	list, err := c.fastList(ctx)
+	for _, inst := range list {
+		if inst.Status == "Running" {
+			out[inst.Name] = inst.LastUsedAt
+		}
+	}
+	return out, err
+}
+
+// fastInstance is what a listing without the instances' state is read for.
+type fastInstance struct {
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	LastUsedAt time.Time `json:"last_used_at"`
+}
+
+// fastList lists the instances without their state. Callers share the
+// answer: it is not to be changed.
+func (c Client) fastList(ctx context.Context) ([]fastInstance, error) {
 	if c.cli() {
 		instances, err := c.Instances(ctx)
-		out := map[string]string{}
+		out := make([]fastInstance, 0, len(instances))
 		for _, inst := range instances {
-			out[inst.Name] = inst.Status
+			out = append(out, fastInstance{inst.Name, inst.Status, inst.LastUsedAt})
 		}
 		return out, err
 	}
 	v, err := cachedListing(ctx, listKey{fast: true}, func(ctx context.Context) (any, error) {
-		var list []struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-		}
+		var list []fastInstance
 		err := c.get(ctx, []string{"list", "--format", "json", "--fast"}, "/instances?recursion=1", &list)
-		out := map[string]string{}
-		for _, inst := range list {
-			out[inst.Name] = inst.Status
-		}
-		return out, err
+		return list, err
 	})
-	out := map[string]string{}
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	for k, s := range v.(map[string]string) {
-		out[k] = s
-	}
-	return out, nil
+	return v.([]fastInstance), nil
 }
 
 // Instance returns one instance with its state, or ErrNotFound.

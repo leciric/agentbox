@@ -3,8 +3,9 @@ package chv
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestImageCached(t *testing.T) {
@@ -37,18 +38,44 @@ func TestImageCached(t *testing.T) {
 	}
 }
 
+// The VM's memory is a memfd that several processes map: it counts once, by
+// what is allocated of it, touched by this process or not.
 func TestFootprint(t *testing.T) {
-	rollup := `55d0-7ffc ---p 00000000 00:00 0 [rollup]
-Rss:             2016 kB
-Pss:              388 kB
-Pss_Anon:         116 kB
-Pss_File:         272 kB
-Pss_Shmem:       1000 kB
-`
-	if got := pssOf(strings.NewReader(rollup)); got != 1116<<10 {
-		t.Errorf("pssOf = %d", got)
+	status := "Name:\tx\nRssAnon:\t    1904 kB\nRssFile:\t 1128 kB\nRssShmem:\t       8 kB\n"
+	if anon, shared := statusBytes(status, "RssAnon:"), statusBytes(status, "RssShmem:"); anon != 1904<<10 || shared != 8<<10 {
+		t.Errorf("statusBytes = %d and %d", anon, shared)
 	}
-	if got := footprint([]int{os.Getpid()}); got <= 0 {
-		t.Errorf("footprint of this test = %d", got)
+	me := []int{os.Getpid(), os.Getpid()}
+	before := footprint(me)
+	if before <= 0 {
+		t.Fatalf("footprint of this test = %d", before)
+	}
+	fd, err := unix.MemfdCreate("ch_ram", unix.MFD_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	const size = 256 << 20
+	if err := unix.Ftruncate(fd, 2*size); err != nil {
+		t.Fatal(err)
+	}
+	mem, err := unix.Mmap(fd, 0, 2*size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Munmap(mem) }()
+	for i := 0; i < size; i += 4096 {
+		mem[i] = 1
+	}
+	// The rest is the test's own memory moving, counted for both pids.
+	if grew := footprint(me) - before; grew < size-(32<<20) || grew > size+(64<<20) {
+		t.Errorf("a memfd with 256 MiB in memory, mapped by both, added %d MiB", grew>>20)
+	}
+	// What isn't resident isn't held: swapped out, as here by hand.
+	if err := unix.Madvise(mem[:size], unix.MADV_DONTNEED); err != nil {
+		t.Fatal(err)
+	}
+	if left := footprint(me) - before; left > 96<<20 {
+		t.Errorf("%d MiB still count once none of it is resident", left>>20)
 	}
 }

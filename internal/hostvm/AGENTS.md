@@ -18,6 +18,10 @@ AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's fro
   repository on the host (`internal/agent/worktrees.go`); agents made before that, and an iOS
   project's on a Mac, keep theirs on the share (`paths.SharedWorktrees`).
 
+- **The VM's disk** ([`docs/vm-disk.md`](../../docs/vm-disk.md)): never read `smaps_rollup`, `smaps`, `numa_maps`
+  or `pagemap` of Cloud Hypervisor on the host: it stops every disk of the VM for as long as it takes.
+  Measure with `scripts/vm-disk-stalls.py` after changing the supervisor or the disks.
+
 - **Windows** (D94): `agentbox.exe` (`cmd/agentbox/main_windows.go`, `internal/hostwsl`) runs
   everything in a WSL 2 distro of AgentBox's own, and relays the apps to its daemon over a named
   pipe. `agentbox wsl status --json` diagnoses what stands in the way, in order (WSL missing or old,

@@ -151,7 +151,7 @@ const inAgentHostnamePrefix = "ab-"
 // inAgent reports whether this is an agent's machine. provision.sh's marker
 // is the normal way to tell, but an agent made before the marker existed has
 // none until its image is rebuilt, and api.InAgentSocket can be missing for a
-// while right after boot (replugHiddenSocket's race): fall back to the
+// while right after boot (socketHidden's race): fall back to the
 // container's own hostname, so an older or just-booted agent is never
 // mistaken for a front end with no VM of its own and told to run `agentbox vm
 // init`.

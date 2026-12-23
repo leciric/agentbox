@@ -189,7 +189,12 @@ func TestAfterAnUnexpectedStopNothingResumesUntilResumeAll(t *testing.T) {
 	d2 := restartDaemon(t, root, "Stopped", tool.launch)
 	waitFor(t, "the agent to wait On hold for you", func() bool {
 		cur, err := d2.srv.store.Agent(ctx, a.Project, a.Name)
-		return err == nil && cur.Hold == state.HoldRestart
+		if err != nil || cur.Hold != state.HoldRestart {
+			return false
+		}
+		// Written last, after the agent's hold and the turn's.
+		hold, err := d2.srv.store.Setting(ctx, state.SettingRestartHold)
+		return err == nil && hold != ""
 	})
 	assertHeld := func(d testDaemon, tool *promptTool) {
 		t.Helper()
@@ -314,10 +319,10 @@ func TestAnAgentIsResumedAtMostThreeTimesInARowAcrossRestarts(t *testing.T) {
 	if next.got(resumeText) {
 		t.Error("the turn was carried on a fourth time in a row")
 	}
-	notices := strings.Join(chatTexts(t, d2, a, "notice"), "\n")
-	if !strings.Contains(notices, "restarted 3 times in a row") {
-		t.Errorf("the chat's notices are %q; want it to say AgentBox restarted 3 times in a row", notices)
-	}
+	// The agent is put on hold first, and its chat told after.
+	waitFor(t, "the chat to say AgentBox restarted 3 times in a row", func() bool {
+		return strings.Contains(strings.Join(chatTexts(t, d2, a, "notice"), "\n"), "restarted 3 times in a row")
+	})
 	hold, err := d2.client.RestartHold(ctx)
 	if err != nil {
 		t.Fatal(err)
