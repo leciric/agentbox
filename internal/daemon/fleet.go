@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -440,6 +442,12 @@ func measureWith(a state.Agent, onto []string, measure func(worktree, base strin
 	}
 	if _, err := os.Stat(a.Worktree); errors.Is(err, fs.ErrNotExist) {
 		return out, nil
+	}
+	// A folder that lost its .git (a removal that stopped halfway, say) can't
+	// be read, which is an error, so never kept: without this, every poll ran
+	// five or six gits on it that each failed.
+	if _, err := os.Lstat(filepath.Join(a.Worktree, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return out, fmt.Errorf("%s has no .git: its changes can't be read", a.Worktree)
 	}
 	stat, dirty, err := measure(a.Worktree, gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, onto...))
 	if err != nil {
