@@ -22,7 +22,7 @@ test('the badge counts again only when a sessions list moves', () => {
 
   counted = 0;
   for (let i = 0; i < 20; i++) client.setQueryData(['fleet', `p${i}`], i);
-  new QueryObserver(client, { queryKey: ['agents'], enabled: false }).subscribe(() => undefined)();
+  for (const queryKey of [['agents'], ['leadSessions', 'a']]) new QueryObserver(client, { queryKey, enabled: false }).subscribe(() => undefined)();
   client.setQueryData(['leadSessions', 'a', 'past'], waiting(9));
   assert.equal(counted, 0);
 
