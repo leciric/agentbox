@@ -408,6 +408,9 @@ export const api = {
     await ensureVMRunning();
     return call<T.Job>('POST', '/v1/agents', req);
   },
+  // createAgentFromPhone is all a paired phone may say of a new agent
+  // (lanBodies in internal/daemon/lan.go): the rest is the project's.
+  createAgentFromPhone: (req: Pick<T.CreateAgentRequest, 'project' | 'task' | 'title' | 'model'>) => call<T.Job>('POST', '/v1/agents', req),
   // Groups: one task on several agents at once, compared to keep one.
   fanOut: async (req: T.FanOutRequest) => {
     await ensureVMRunning();
@@ -567,6 +570,14 @@ export const api = {
   updateHook: (projectName: string, id: string, req: T.HookRequest) => call<T.Hook>('PATCH', `${project(projectName)}/hooks/${encodeURIComponent(id)}`, req),
   removeHook: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/hooks/${encodeURIComponent(id)}`),
   testHook: (projectName: string, id: string, req: T.HookTestRequest) => call<T.HookRun>('POST', `${project(projectName)}/hooks/${encodeURIComponent(id)}/test`, req),
+  // A project's todo list (internal/daemon/todos.go), which the paired
+  // phone's web page keeps.
+  todos: (projectName: string) => call<T.Todo[]>('GET', `${project(projectName)}/todos`),
+  addTodo: (projectName: string, text: string) => call<T.Todo>('POST', `${project(projectName)}/todos`, { text } satisfies T.TodoRequest),
+  updateTodo: (projectName: string, id: string, req: T.TodoRequest) => call<T.Todo>('PATCH', `${project(projectName)}/todos/${encodeURIComponent(id)}`, req),
+  removeTodo: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/todos/${encodeURIComponent(id)}`),
+  orderTodos: (projectName: string, ids: string[]) => call<T.Todo[]>('PUT', `${project(projectName)}/todos/order`, { ids } satisfies T.TodoOrder),
+  startTodo: (projectName: string, id: string, req: T.TodoStartRequest) => call<T.TodoStart>('POST', `${project(projectName)}/todos/${encodeURIComponent(id)}/start`, req),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),

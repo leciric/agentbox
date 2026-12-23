@@ -568,9 +568,6 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/schedules/runs", "read"},
 		// What changes them is not the phone's.
 		{"POST", "/v1/notifications/seen", ""},
-		{"POST", "/v1/projects/p/schedules", ""},
-		{"POST", "/v1/projects/p/schedules/s1/run", ""},
-		{"PATCH", "/v1/projects/p/schedules/s1", ""},
 		{"POST", "/v1/usage-stats/voice", "read"},
 		{"POST", "/v1/projects/p/chat/messages", "chat"},
 		{"POST", "/v1/agents/p/a/chat/messages", "chat"},
@@ -822,9 +819,9 @@ func TestLANNever(t *testing.T) {
 			"POST /v1/lan/pairings", "GET /v1/lan", "PATCH /v1/lan", "PATCH /v1/lan/phones/phone_1", "DELETE /v1/lan/phones/phone_1",
 			"GET /v1/lan/phones/phone_1/audit", "GET /v1/remote", "PUT /v1/remote", "DELETE /v1/remote",
 		},
-		"creating or removing projects and agents": {
+		"creating or removing projects, or forking, recreating or destroying agents": {
 			"POST /v1/projects", "DELETE /v1/projects/p",
-			"POST /v1/agents", "DELETE /v1/agents/p/a", "POST /v1/agents/p/a/fork", "POST /v1/agents/p/a/recreate",
+			"DELETE /v1/agents/p/a", "POST /v1/agents/p/a/fork", "POST /v1/agents/p/a/recreate",
 		},
 		"job logs": {"GET /v1/jobs/j/log"},
 	} {

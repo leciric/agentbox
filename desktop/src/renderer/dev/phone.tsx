@@ -11,6 +11,9 @@
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
 //   ?phone=agents           the project's Agents tab, its agents by state
+//   ?phone=todos            its Todos tab: one with an agent, one to start, the done folded
+//   ?phone=schedules        its schedules: one a night, one paused, one on an event, and their runs
+//                           (dev/phoneWork.ts keeps both, and makes the agents they ask for)
 //   ?phone=changes          agent-12's Changes tab: its files, each one's diff a tap away
 //   ?phone=pr               agent-12's PR tab: #482, to merge, and its files
 //   ?phone=notifications    the questions agents asked, behind Home's bell
@@ -23,7 +26,7 @@
 //                           which open the review (dev/review.tsx's agents)
 //   ?phone=review           agent-15's chat, finished: the review card over
 //                           its composer, which opens the review
-//   &scopes=read,answer     the phone's scopes (all four by default): without
+//   &scopes=read,answer     the phone's scopes (all six by default): without
 //                           answer and merge the review can only look
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
@@ -45,6 +48,7 @@ import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
 import { seen } from '../web/seen';
 import { buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
+import { phoneSettings, phoneWork } from './phoneWork';
 import { seedReview } from './review';
 
 const OTHER = 'reminders-app';
@@ -294,6 +298,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   // The bridge: the daemon's answers, its events and the connection.
   const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
   const inner = bridge.request;
+  const work = phoneWork({ project: PROJECT, agents, agentOf, emit: (type, data) => listeners.forEach((fn) => fn({ type, time: new Date().toISOString(), data })) });
   const answer = (value: unknown) => ({ status: 200, body: JSON.stringify(value), contentType: 'application/json' });
   const listeners = new Set<(event: unknown) => void>();
   const connListeners = new Set<(state: ConnectionState) => void>();
@@ -311,7 +316,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     if (method === 'GET' && route === '/v1/agents') return answer(agents);
     if (method === 'GET' && route === '/v1/sections') return answer(sections);
     if (method === 'GET' && route === '/v1/sidebar') return answer({ hidden: ['old-experiments'] } satisfies T.SidebarLayout);
-    if (method === 'GET' && route === '/v1/settings') return answer({ language: params.get('lang') ?? 'en-US' });
+    if (method === 'GET' && route === '/v1/settings') return answer({ ...phoneSettings, language: params.get('lang') ?? 'en-US' });
     const leadOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)(?:\/sessions\/main)?\/lead$/.exec(route) : null;
     if (leadOf) return answer(leads[decodeURIComponent(leadOf[1])]);
     // Claude Code signed in, as on a computer the phone was paired from: or
@@ -347,6 +352,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     // and retiring it, where agent-09 has uncommitted work (refused) and
     // agent-12 commits that aren't pushed (a warning).
     const json = (typeof body === 'string' ? JSON.parse(body || '{}') : (body ?? {})) as Record<string, unknown>;
+    const worked = work(method, route, json);
+    if (worked) return { status: worked[0], body: JSON.stringify(worked[1]), contentType: 'application/json' };
     const lifecycle = method === 'POST' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/(pause|resume|stop|start)$/.exec(route) : null;
     if (lifecycle) {
       const a = agents.find((x) => x.ref === `${decodeURIComponent(lifecycle[1])}/${decodeURIComponent(lifecycle[2])}`);
@@ -496,6 +503,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   else if (mode === 'lead' || mode === 'evidence') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'review') location.hash = `#/a/${PROJECT}/agent-15`;
   else if (mode === 'agents') location.hash = `#/p/${PROJECT}/agents`;
+  else if (mode === 'todos') location.hash = `#/p/${PROJECT}/todos`;
+  else if (mode === 'schedules') location.hash = `#/sc/${PROJECT}`;
   else if (mode === 'changes' || mode === 'pr') location.hash = `#/a/${PROJECT}/agent-12/${mode}`;
   else if (mode === 'notifications') location.hash = '#/n';
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
@@ -519,7 +528,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     // Its pages' lead chat (dev/pages.ts) isn't this one's.
     queryClient.removeQueries({ queryKey: ['chat', `${PROJECT}/lead`] });
   }
-  const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: params.get('scopes')?.split(',') ?? ['read', 'chat', 'answer', 'merge'] };
+  const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: params.get('scopes')?.split(',') ?? ['read', 'chat', 'answer', 'todos', 'merge', 'agents'] };
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={250}>

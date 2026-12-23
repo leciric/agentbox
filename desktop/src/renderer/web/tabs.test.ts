@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { parseRoute, routeHash } from './route.ts';
 import { agentTabs, projectTabs } from './tabs.ts';
 
-test('a project has its chat, its agents and, with pull requests, its PRs', () => {
-  const tabs = projectTabs('my app', { agents: 4, needs: true, pulls: { count: 2 } });
-  assert.deepEqual(tabs.map((x) => [x.id, x.count, x.dot]), [['chat', undefined, undefined], ['agents', 4, 'needs'], ['pulls', 2, undefined]]);
-  assert.deepEqual(projectTabs('my app', { agents: 0 }).map((x) => x.id), ['chat', 'agents']);
+test('a project has its chat, its agents, its to-dos and, with pull requests, its PRs', () => {
+  const tabs = projectTabs('my app', { agents: 4, needs: true, todos: 3, pulls: { count: 2 } });
+  assert.deepEqual(tabs.map((x) => [x.id, x.count, x.dot]), [['chat', undefined, undefined], ['agents', 4, 'needs'], ['todos', 3, undefined], ['pulls', 2, undefined]]);
+  assert.deepEqual(projectTabs('my app', { agents: 0 }).map((x) => x.id), ['chat', 'agents', 'todos']);
 });
 
 test('the Home chat is a chat alone', () => {

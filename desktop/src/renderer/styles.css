@@ -1439,6 +1439,10 @@ html[data-blurred] .ab-monitor * {
 :root[data-phone] [data-chat-composer] textarea {
   font-size: 16px;
 }
+/* Nor on focusing a field of a sheet's form or of a screen. */
+:root[data-phone] [data-phone-field] {
+  font-size: 16px;
+}
 /* Attach, stop and send: a fingertip's 44 px, not a pointer's 32. */
 :root[data-phone] [data-chat-composer] button.size-8 {
   width: 2.75rem;

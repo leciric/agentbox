@@ -23,12 +23,13 @@ export type ProjectTabId = 'chat' | ProjectTab | 'pulls';
 
 // projectTabs: the Home chat (home) is a chat alone, and a project whose
 // repository has no pull requests to read (pulls undefined) has no PRs.
-export function projectTabs(project: string, has: { home?: boolean; agents: number; needs?: boolean; chatNew?: boolean; pulls?: { count?: number } }): PhoneTab<ProjectTabId>[] {
+export function projectTabs(project: string, has: { home?: boolean; agents: number; needs?: boolean; todos?: number; chatNew?: boolean; pulls?: { count?: number } }): PhoneTab<ProjectTabId>[] {
   const chat: PhoneTab<ProjectTabId> = { id: 'chat', label: tab('web.phone.tab.chat'), dot: has.chatNew ? 'new' : undefined, route: { kind: 'project', project } };
   if (has.home) return [chat];
   return [
     chat,
     { id: 'agents', label: tab('web.phone.tab.agents'), count: has.agents, dot: has.needs ? 'needs' : undefined, route: { kind: 'project', project, tab: 'agents' } },
+    { id: 'todos', label: tab('mobile.todos.title'), count: has.todos, route: { kind: 'project', project, tab: 'todos' } },
     ...(has.pulls ? [{ id: 'pulls', label: tab('web.phone.tab.pulls'), count: has.pulls.count, route: { kind: 'pulls', project } } satisfies PhoneTab<ProjectTabId>] : []),
   ];
 }

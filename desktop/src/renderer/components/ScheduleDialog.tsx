@@ -4,122 +4,14 @@ import { useState, type FormEvent } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import {
-  dayName,
-  fromLocalInput,
-  isScheduleEvent,
-  localInput,
-  parseWeekly,
-  scheduleEvents,
-  templates,
-  userTimezone,
-  weeklyCron,
-  type ScheduleEvent,
-  type Template,
-} from '../lib/schedules';
+import { initialForm, scheduleModes, scheduleRequest, type ScheduleForm as Form, type Unit } from '../lib/scheduleForm';
+import { dayName, scheduleEvents, templates, type ScheduleEvent, type Template } from '../lib/schedules';
 import { cn, errorMessage } from '../lib/utils';
 import { Button } from './ui/button';
 import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input, Textarea } from './ui/input';
 import { Select, SelectOption } from './ui/select';
-
-type Mode = 'once' | 'weekly' | 'every' | 'cron' | 'event';
-type Unit = 'm' | 'h' | 'd';
-
-type Form = {
-  title: string;
-  task: string;
-  mode: Mode;
-  at: string;
-  days: number[];
-  time: string;
-  everyN: string;
-  everyUnit: Unit;
-  cron: string;
-  event: ScheduleEvent;
-  label: string;
-  timezone: string;
-  target: 'lead' | 'agent';
-  session: 'fresh' | 'reuse';
-  model: string;
-  effort: string;
-  precheck: string;
-  grace: string;
-};
-
-const pad = (n: number) => String(n).padStart(2, '0');
-
-function inAnHour(): string {
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  d.setMinutes(0, 0, 0);
-  return localInput(d);
-}
-
-function everyParts(minutes: number): { everyN: string; everyUnit: Unit } {
-  if (minutes > 0 && minutes % 1440 === 0) return { everyN: String(minutes / 1440), everyUnit: 'd' };
-  if (minutes > 0 && minutes % 60 === 0) return { everyN: String(minutes / 60), everyUnit: 'h' };
-  return { everyN: String(minutes || 30), everyUnit: 'm' };
-}
-
-// timing is when a form runs, as cron or the other fields would say it, so
-// an edit sends it only when it changed: sending an interval again restarts
-// its count from now.
-function cronTiming(cron: string): Pick<Form, 'mode' | 'days' | 'time' | 'cron'> {
-  const w = parseWeekly(cron);
-  if (w) return { mode: 'weekly', days: w.days, time: `${pad(w.hour)}:${pad(w.minute)}`, cron };
-  return { mode: 'cron', days: [1, 2, 3, 4, 5], time: '09:00', cron };
-}
-
-function initial(schedule: T.Schedule | undefined, template: Template | undefined, t: ReturnType<typeof useT>): Form {
-  const base: Form = {
-    title: '', task: '', mode: 'once', at: inAnHour(), days: [1, 2, 3, 4, 5], time: '09:00', everyN: '1', everyUnit: 'h', cron: '0 9 * * 1-5',
-    event: 'ci_failed', label: '', timezone: userTimezone(), target: 'lead', session: 'fresh', model: '', effort: '', precheck: '', grace: '',
-  };
-  if (template) {
-    const timing = template.event
-      ? { mode: 'event' as Mode, event: template.event, label: template.label ?? '' }
-      : template.cron
-        ? cronTiming(template.cron)
-        : { mode: 'every' as Mode, ...everyParts(template.every ?? 60) };
-    return { ...base, ...timing, title: t(template.title), task: t(template.task), target: template.target, precheck: template.precheck ?? '' };
-  }
-  if (!schedule) return base;
-  const form: Form = {
-    ...base,
-    title: schedule.title,
-    task: schedule.task,
-    timezone: schedule.timezone || base.timezone,
-    target: schedule.target === 'agent' ? 'agent' : 'lead',
-    session: schedule.session === 'reuse' ? 'reuse' : 'fresh',
-    model: schedule.model ?? '',
-    effort: schedule.effort ?? '',
-    precheck: schedule.precheck ?? '',
-    grace: schedule.graceMinutes ? String(schedule.graceMinutes) : '',
-  };
-  if (schedule.kind === 'once') return { ...form, mode: 'once', at: schedule.at ? localInput(new Date(schedule.at)) : base.at };
-  if (schedule.kind === 'every') return { ...form, mode: 'every', ...everyParts(schedule.everyMinutes ?? 0) };
-  if (schedule.kind === 'event')
-    return { ...form, mode: 'event', event: isScheduleEvent(schedule.event) ? schedule.event : base.event, label: schedule.eventLabel ?? '' };
-  return { ...form, ...cronTiming(schedule.cron ?? '') };
-}
-
-function timingOf(f: Form): Pick<T.ScheduleRequest, 'at' | 'every' | 'cron' | 'on' | 'label'> {
-  switch (f.mode) {
-    case 'once':
-      return { at: f.at ? fromLocalInput(f.at) : '' };
-    case 'every':
-      return { every: `${f.everyN}${f.everyUnit}` };
-    case 'weekly': {
-      const [hour, minute] = f.time.split(':').map(Number);
-      return { cron: weeklyCron({ days: f.days, hour: hour || 0, minute: minute || 0 }) };
-    }
-    case 'cron':
-      return { cron: f.cron.trim() };
-    case 'event':
-      return { on: f.event, ...(f.event === 'issue_labeled' ? { label: f.label.trim() } : {}) };
-  }
-}
 
 // ScheduleDialog makes a scheduled task, or edits one: a name and the task,
 // when (once at a time, on days of the week at a time, every so often, or a
@@ -142,24 +34,12 @@ export function ScheduleDialog({
   onSaved: (s: T.Schedule) => void;
 }) {
   const t = useT();
-  const [start] = useState(() => initial(schedule, template, t));
+  const [start] = useState(() => initialForm(schedule, template, t));
   const [form, setForm] = useState<Form>(start);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
   const save = useMutation({
     mutationFn: () => {
-      const timing = timingOf(form);
-      const changed = !schedule || JSON.stringify(timing) !== JSON.stringify(timingOf(start)) || form.timezone !== start.timezone;
-      const req: T.ScheduleRequest = {
-        title: form.title.trim(),
-        task: form.task,
-        target: form.target,
-        session: form.session,
-        model: form.target === 'agent' ? form.model.trim() : '',
-        effort: form.target === 'agent' ? form.effort.trim() : '',
-        precheck: form.precheck.trim(),
-        graceMinutes: form.grace.trim() === '' ? 0 : Math.max(0, Math.round(Number(form.grace))),
-        ...(changed ? { ...timing, timezone: form.timezone.trim() } : {}),
-      };
+      const req = scheduleRequest(form, start, schedule);
       return schedule ? api.updateSchedule(project, schedule.id, req) : api.addSchedule(project, req);
     },
     onSuccess: onSaved,
@@ -168,7 +48,6 @@ export function ScheduleDialog({
     e.preventDefault();
     save.mutate();
   };
-  const modes: Mode[] = ['once', 'weekly', 'every', 'cron', 'event'];
   const modeLabel = {
     once: t('schedules.mode.once'),
     weekly: t('schedules.mode.weekly'),
@@ -194,7 +73,7 @@ export function ScheduleDialog({
                     key={tpl.id}
                     type="button"
                     className="rounded-full px-2.5 py-1 text-caption text-secondary transition hover:bg-surface-strong bg-surface-raised"
-                    onClick={() => setForm({ ...initial(undefined, tpl, t) })}
+                    onClick={() => setForm({ ...initialForm(undefined, tpl, t) })}
                     data-template={tpl.id}
                   >
                     {t(tpl.title)}
@@ -213,7 +92,7 @@ export function ScheduleDialog({
           <div className="grid gap-2">
             <span className="text-xs font-medium text-muted">{t('schedules.field.when')}</span>
             <div className="flex flex-wrap gap-1 rounded-lg bg-sunken p-1" role="radiogroup">
-              {modes.map((m) => (
+              {scheduleModes.map((m) => (
                 <button
                   key={m}
                   type="button"

@@ -16,7 +16,7 @@ import (
 
 // A phone keeps a project's todo list with "todos", and works a pull request
 // (its labels, merging it when green) with "merge"; starting a todo, which
-// creates an agent, stays the computer's.
+// creates an agent, takes "agents".
 func TestLANTodoAndPullRoutes(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -29,7 +29,7 @@ func TestLANTodoAndPullRoutes(t *testing.T) {
 		{"PATCH", "/v1/projects/p/todos/t1", "todos", false},
 		{"DELETE", "/v1/projects/p/todos/t1", "todos", false},
 		{"PUT", "/v1/projects/p/todos/order", "todos", false},
-		{"POST", "/v1/projects/p/todos/t1/start", "", false},
+		{"POST", "/v1/projects/p/todos/t1/start", "agents", false},
 		{"POST", "/v1/projects/p/todos/t1", "", false},
 		{"PUT", "/v1/projects/p/todos/t1", "", false},
 		{"PATCH", "/v1/projects/p/todos/t1/x", "", false},
@@ -155,7 +155,7 @@ func TestPhoneKeepsATodoList(t *testing.T) {
 	for _, e := range audit.Entries {
 		lines = append(lines, e.Result+" "+e.Scope+" "+e.Route)
 	}
-	if got := strings.Join(lines, "\n"); !strings.Contains(got, "refused todos POST /v1/projects/p/todos\n") || !strings.Contains(got, "ok todos DELETE /v1/projects/p/todos/"+a.ID) || !strings.Contains(got, "refused  POST /v1/projects/p/todos/"+b.ID+"/start") {
+	if got := strings.Join(lines, "\n"); !strings.Contains(got, "refused todos POST /v1/projects/p/todos\n") || !strings.Contains(got, "ok todos DELETE /v1/projects/p/todos/"+a.ID) || !strings.Contains(got, "refused agents POST /v1/projects/p/todos/"+b.ID+"/start") {
 		t.Errorf("audit =\n%s", got)
 	}
 }

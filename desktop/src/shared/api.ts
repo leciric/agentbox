@@ -4646,6 +4646,7 @@ export interface TodoOrder {
 }
 
 export interface TodoStartRequest {
+  task?: string;
   ai?: string;
   model?: string;
   effort?: string;
