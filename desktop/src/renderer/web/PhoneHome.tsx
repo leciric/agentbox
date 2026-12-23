@@ -3,9 +3,11 @@
 // (homeGroups.ts): its icon, its name, what it asks you or its lead does or
 // last said, and how many of its agents ask, failed, wait for review and
 // work. A tap opens the project's chat, and its ⋯ what else it has. The bell
-// counts what asked for you since you last looked (notices.ts).
+// counts the questions not yet seen, here or on the computer, and the
+// magnifier searches (PhoneSearch.tsx). After a crash, what waits for Resume
+// all comes first (PhoneRestartHold.tsx).
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Bell, Gauge, House, WifiOff } from 'lucide-react';
+import { Bell, Gauge, House, Search, WifiOff } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -30,6 +32,8 @@ import { Fold } from './PhoneFold';
 import { foldOf, useCollapsed } from './phoneFolders';
 import { useBell } from './PhoneNotifications';
 import { PlainHTTPNote } from './PhonePair';
+import { PhoneRestartHold } from './PhoneRestartHold';
+import { freshSearch } from './PhoneSearch';
 import { MoreButton, SheetMenu } from './PhoneSheet';
 import { projectActions } from './projectPlaces';
 import { groupName, type HomeData } from './useHomeGroups';
@@ -64,6 +68,18 @@ export function PhoneHome({ phone, chats, home, onOpen }: { phone: T.LANPhone; c
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-overlay/90 py-1 pl-4 pr-1.5 backdrop-blur">
         <Logo className="size-6" />
         <h1 className="min-w-0 flex-1 truncate text-heading font-semibold tracking-tight text-title">{t('shell.nav.home')}</h1>
+        <button
+          type="button"
+          aria-label={t('search.label')}
+          onClick={() => {
+            freshSearch();
+            onOpen({ kind: 'search' });
+          }}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-secondary active:bg-surface-raised"
+          data-phone-search-open
+        >
+          <Search className="size-5" />
+        </button>
         <button type="button" aria-label={t('web.phone.usageTitle')} onClick={() => onOpen({ kind: 'usage' })} className="flex size-11 shrink-0 items-center justify-center rounded-full text-secondary active:bg-surface-raised" data-phone-usage-open>
           <Gauge className="size-5" />
         </button>
@@ -79,6 +95,7 @@ export function PhoneHome({ phone, chats, home, onOpen }: { phone: T.LANPhone; c
         </button>
       </header>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-2 py-3">
+        <PhoneRestartHold control={(phone.scopes ?? []).includes('chat')} />
         <HomeChatRow entry={chats.home} onClick={() => onOpen(chats.home.route)} />
         {projects.isPending && <p className="px-2 text-sm text-subtle">{t('common.loading')}</p>}
         {projects.error &&

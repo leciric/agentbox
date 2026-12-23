@@ -12,6 +12,7 @@ import { ProjectChatPanel, SessionChatPanel, useCurrentSession } from '../compon
 import { api } from '../lib/api';
 import { leadChatStatus } from '../lib/chatActivity';
 import { useT } from '../lib/i18n';
+import { inSession, useChatOpenAt } from '../lib/reveal';
 import { projectLabel } from '../lib/projectName';
 import type { AgentCounts } from '../lib/useAgentCounts';
 import type { Nav } from './nav';
@@ -91,10 +92,11 @@ export function PhoneProject({ project, tab, highlight, chats, counts, can, head
 // chat.
 function Chat({ project, chatRef, thread }: { project?: T.Project; chatRef: string | undefined; thread: T.ChatThread | undefined }) {
   useMarkRead(chatRef, thread);
+  const openAt = useChatOpenAt(T.HomeProject);
   if (project && project.name !== T.HomeProject) return <ProjectChatPanel project={project} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <SessionChatPanel project={T.HomeProject}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} />}</SessionChatPanel>
+      <SessionChatPanel project={T.HomeProject}>{(info, s) => <ChatTab key={info.ref} agent={homeAgentFrom(info, s.topic)} starting={false} onStart={() => {}} openAt={inSession(openAt, s.id)} />}</SessionChatPanel>
     </div>
   );
 }

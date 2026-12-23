@@ -2,7 +2,8 @@
 // app is: Home, the sidebar's projects (PhoneHome.tsx); a project, with its
 // chat, agents and pull requests as tabs (PhoneProject.tsx); an agent, with
 // its chat, changes, evidence and pull request (PhoneAgent.tsx); and the
-// places behind them: notifications, media, usage and a pull request's files.
+// places behind them: notifications, search, media, pages, issues, past
+// agents, usage and a pull request's files.
 //
 // Where you are is the page's fragment (route.ts), so the phone's back
 // gesture goes back (nav.ts), an open sheet first (sheetHistory.ts). The chats
@@ -19,25 +20,30 @@
 // again once it's back, so nothing sent meanwhile goes missing.
 //
 // What a phone may do is its scopes, which the daemon enforces: controlling an
-// agent takes "chat", a verdict on its work "answer", and merging "merge",
-// confirmed here.
+// agent takes "chat", a verdict on its work "answer", and merging it or
+// declining it "merge", confirmed here.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as T from '../../shared/api';
 import { openAgentEvent } from '../components/chat/AgentPermissionCard';
 import { ReviewV2 } from '../components/v2/ReviewV2';
 import { useT } from '../lib/i18n';
+import { closePage, useOpenedPage } from '../lib/pages';
 import { phoneDecides, PhoneReviewContext, type PhoneReview } from '../lib/phoneReview';
 import { PhoneMode } from '../lib/useDictation';
 import { useRoute, type Nav } from './nav';
 import { PhoneAgent } from './PhoneAgent';
+import { PhoneArchived } from './PhoneArchived';
 import { useChats, type Chats } from './PhoneChats';
 import { ConnectionBar } from './PhoneConnection';
 import { ScreenHeader, type HeaderNav } from './PhoneHeader';
 import { PhoneHome } from './PhoneHome';
+import { PhoneIssuesScreen } from './PhoneIssues';
 import { PhoneMediaScreen } from './PhoneMedia';
 import { PhoneNotifications } from './PhoneNotifications';
+import { PhonePage, PhonePagesScreen } from './PhonePages';
 import { PhoneProject, type Can } from './PhoneProject';
 import { PhonePullFiles, PhonePullFilesScreen } from './PhonePullFiles';
+import { PhoneSearch } from './PhoneSearch';
 import { Switcher } from './PhoneSwitcher';
 import { PhoneUsageScreen } from './PhoneUsage';
 import { projectOf, routeHash, samePlace, type Route } from './route';
@@ -49,11 +55,20 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
   // and back from there is back to the project's chat.
   const navRef = useRef(nav);
   navRef.current = nav;
+  const routeRef = useRef(route);
+  routeRef.current = route;
   useEffect(() => {
     const open = (e: Event) => navRef.current.open({ kind: 'agent', ref: (e as CustomEvent<string>).detail });
     window.addEventListener(openAgentEvent, open);
     return () => window.removeEventListener(openAgentEvent, open);
   }, []);
+  // A page opened from the chat that published it (lib/pages.ts).
+  const page = useOpenedPage();
+  useEffect(() => {
+    if (!page) return;
+    closePage();
+    navRef.current.open({ kind: 'page', project: page.project, id: page.page.id });
+  }, [page]);
   // The phone's own CSS (styles.css) keys on this, portals included.
   useEffect(() => {
     document.documentElement.dataset.phone = '';
@@ -79,7 +94,16 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
   // open the desktop's carousel, limited to what a phone may reach and decide
   // (lib/phoneReview.ts).
   const { verdicts, merge: merges } = phoneDecides(phone.scopes);
-  const review = useMemo<PhoneReview>(() => ({ verdicts, merge: merges, files: (project, pr) => <PhonePullFiles project={project} pr={pr} /> }), [verdicts, merges]);
+  const review = useMemo<PhoneReview>(
+    () => ({
+      verdicts,
+      merge: merges,
+      files: (project, pr) => <PhonePullFiles project={project} pr={pr} />,
+      // Its screen is gone with it: its project's agents take its place.
+      declined: (ref) => routeRef.current.kind === 'agent' && routeRef.current.ref === ref && navRef.current.swap({ kind: 'project', project: ref.split('/')[0], tab: 'agents' }),
+    }),
+    [verdicts, merges],
+  );
   // The review's way to an agent's chat: nowhere to go when it is on screen.
   const chatOf = route.kind === 'agent' && !route.tab ? route.ref : undefined;
   return (
@@ -132,9 +156,20 @@ function Screen({ route, nav, phone, chats, home, can, header }: { route: Route;
           // A project's filters are its own: another project's screen starts afresh.
           key={route.project}
           project={route.project}
+          change={can.control}
           header={(subtitle) => <ScreenHeader title={t('web.phone.mediaTitle')} subtitle={subtitle} header={header} />}
         />
       );
+    case 'archived':
+      return <PhoneArchived key={route.ref} agentRef={route.ref} tab={route.tab ?? 'chat'} can={can} header={header} nav={nav} />;
+    case 'pages':
+      return <PhonePagesScreen project={route.project} header={(subtitle) => <ScreenHeader title={t('web.phone.pages')} subtitle={subtitle} header={header} />} onOpen={nav.open} />;
+    case 'page':
+      return <PhonePage key={`${route.project}/${route.id}`} project={route.project} id={route.id} header={header} />;
+    case 'issues':
+      return <PhoneIssuesScreen key={route.project} project={route.project} header={(subtitle) => <ScreenHeader title={t('issues.title')} subtitle={subtitle} header={header} />} onOpen={nav.open} />;
+    case 'search':
+      return <PhoneSearch nav={nav} />;
     case 'usage':
       return (
         <PhoneUsageScreen

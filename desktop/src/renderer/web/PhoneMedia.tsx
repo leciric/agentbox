@@ -1,35 +1,40 @@
 // A project's media on the phone's web app (#/m/<project>): what its agents
 // kept to show their work, newest first, a page at a time, narrowed to one
-// agent or one kind, in the desktop's cards and viewer (components/media),
-// read only. The daemon lets a phone read a project's media and nothing
-// else of the library (lanReads in internal/daemon/lan.go): no deleting,
-// starring, recording or exporting from here.
-import { useQuery } from '@tanstack/react-query';
+// agent or one kind, in the desktop's cards and viewer (components/media). A
+// phone with the "chat" scope stars an item, which keeps it, or deletes it,
+// asked first; the daemon refuses deleting many at once, recording and
+// exporting from a phone (internal/daemon/lan.go).
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Images, LoaderCircle } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { MediaCard, MediaViewer, MoreMedia } from '../components/media/MediaParts';
 import { EmptyState, Notice } from '../components/ui/card';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { mediaKinds } from '../lib/media';
-import { loadedItems, useMediaCounts, useMediaPages, useNextPageNear } from '../lib/mediaPages';
+import { applyMediaEvent, loadedItems, useMediaCounts, useMediaPages, useNextPageNear } from '../lib/mediaPages';
+import type * as T from '../../shared/api';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 
-export function PhoneMediaScreen({ project, header }: { project: string; header: (subtitle: string) => ReactNode }) {
+export function PhoneMediaScreen({ project, change, header }: { project: string; change: boolean; header: (subtitle: string) => ReactNode }) {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   return (
     <>
       {header(projectLabel(project, projects.data))}
-      <MediaBrowser project={project} />
+      <MediaBrowser project={project} change={change} />
     </>
   );
 }
 
 // MediaBrowser is the media, a project's or, with agent, one agent's: what its
-// Evidence tab shows (PhoneAgent.tsx). empty is what it says with none.
-export function MediaBrowser({ project, agent: only, empty }: { project: string; agent?: string; empty?: string }) {
+// Evidence tab shows (PhoneAgent.tsx). empty is what it says with none, and
+// change whether this phone may star and delete.
+export function MediaBrowser({ project, agent: only, empty, change }: { project: string; agent?: string; empty?: string; change: boolean }) {
   const t = useT();
+  const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState<T.MediaItem | null>(null);
   const [chosen, setAgent] = useState('');
   const agent = only ?? chosen;
   const [kind, setKind] = useState('');
@@ -89,15 +94,30 @@ export function MediaBrowser({ project, agent: only, empty }: { project: string;
           ) : (
             <div className="grid grid-cols-2 gap-3" data-phone-media-grid>
               {items.map((m) => (
-                <MediaCard key={m.id} item={m} readOnly label={agent ? undefined : m.agentTitle || m.agentName} onOpen={() => setOpenId(m.id)} />
+                <MediaCard key={m.id} item={m} readOnly={!change} label={agent ? undefined : m.agentTitle || m.agentName} onOpen={() => setOpenId(m.id)} />
               ))}
             </div>
           )}
           <MoreMedia pages={pages} />
         </div>
       </div>
-      {/* No onDelete: a viewer that reads only. */}
-      <MediaViewer items={items} index={index} onIndex={(i) => setOpenId(items[i]?.id ?? null)} onClose={() => setOpenId(null)} />
+      {/* Without onDelete, a viewer that reads only. */}
+      <MediaViewer items={items} index={index} onIndex={(i) => setOpenId(items[i]?.id ?? null)} onClose={() => setOpenId(null)} onDelete={change ? setDeleting : undefined} />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title={t('agent.mediaTab.deleteTitle', { name: deleting?.name ?? '' })}
+        description={t('agent.mediaTab.deleteDescription')}
+        confirmLabel={t('common.delete')}
+        destructive
+        onConfirm={async () => {
+          if (!deleting) return;
+          await api.deleteMedia(deleting.id);
+          setOpenId(null);
+          // Its media event does the same, in every window.
+          applyMediaEvent(queryClient, { ...deleting, removed: true });
+        }}
+      />
     </>
   );
 }

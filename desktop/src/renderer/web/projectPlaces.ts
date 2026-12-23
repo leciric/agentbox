@@ -1,6 +1,6 @@
 // Where a project's ⋯ and More lead on the phone. projectMore is what has no
 // tab of its own: an entry added there shows in More and in the ⋯.
-import { Bot, Gauge, GitPullRequest, Images } from 'lucide-react';
+import { Bot, CircleDot, Gauge, GitPullRequest, Images, PanelsTopLeft } from 'lucide-react';
 import type { useT } from '../lib/i18n';
 import type { Nav } from './nav';
 import type { SheetItem } from './PhoneSheet';
@@ -9,6 +9,8 @@ type Translate = ReturnType<typeof useT>;
 
 export const projectMore = (t: Translate, project: string, open: Nav['open']): SheetItem[] => [
   { id: 'media', icon: Images, label: t('web.phone.mediaTitle'), hint: t('web.phone.mediaHint'), onSelect: () => open({ kind: 'media', project }) },
+  { id: 'pages', icon: PanelsTopLeft, label: t('web.phone.pages'), hint: t('web.phone.pagesHint'), onSelect: () => open({ kind: 'pages', project }) },
+  { id: 'issues', icon: CircleDot, label: t('issues.title'), hint: t('web.phone.issuesHint'), onSelect: () => open({ kind: 'issues', project }) },
   { id: 'usage', icon: Gauge, label: t('web.phone.usageTitle'), hint: t('web.phone.usageProjectHint'), onSelect: () => open({ kind: 'usage', project }) },
 ];
 
