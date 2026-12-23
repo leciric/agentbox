@@ -5,10 +5,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agentbox/internal/hostos"
 )
 
 // AgentBox's VM has no swap (decided 19 Nov 2026). Earlier daemons gave it a
@@ -87,7 +88,7 @@ func sudoOutput(name string, args ...string) ([]byte, error) {
 	// minutes on a VM short of memory.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sudo", append([]string{"-n", name}, args...)...)
+	cmd := hostos.Sudo(ctx, append([]string{name}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

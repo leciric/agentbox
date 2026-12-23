@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentbox/internal/agentrt"
+	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
@@ -337,7 +338,7 @@ func hostCPU() (cpuTimes, error) {
 // cgroupRoot is where cgroup2 is mounted. Incus runs each container in
 // lxc.payload.<instance> under it or in its agentbox.agents, or, until it restarts, in
 // agentbox/<instance> inside an earlier release's shared budget (agentCgroup).
-const cgroupRoot = "/sys/fs/cgroup"
+var cgroupRoot = hostos.Cgroups
 
 // agentCgroup is the directory of an agent's cgroup: lxc.payload.<instance>
 // in the agents' parent (sharedmemory.go), or at the root for a machine

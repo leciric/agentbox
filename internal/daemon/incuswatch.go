@@ -85,7 +85,7 @@ func (s *Server) newIncusWatch() *incusWatch {
 		status:      api.IncusStatus{Answering: true},
 		starts:      map[string]*machineStart{},
 	}
-	if hostos.InVM() {
+	if hostos.InVM() && s.guest == "" {
 		w.restart = restartIncusUnit
 	}
 	return w
@@ -389,8 +389,8 @@ func parseIncusUnit(out string) (incusUnit, error) {
 func restartIncusUnit(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, "sudo", "-n", "systemctl", "reset-failed", "incus.service").Run()
-	out, err := exec.CommandContext(ctx, "sudo", "-n", "systemctl", "--no-block", "restart", "incus.service").CombinedOutput()
+	_ = hostos.Sudo(ctx, "systemctl", "reset-failed", "incus.service").Run()
+	out, err := hostos.Sudo(ctx, "systemctl", "--no-block", "restart", "incus.service").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("sudo systemctl restart incus.service: %w: %s", err, strings.TrimSpace(string(out)))
 	}

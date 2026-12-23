@@ -124,10 +124,10 @@ func (s *Server) putHostLoad(w http.ResponseWriter, r *http.Request) error {
 
 // dropVMCaches drops the VM's page cache and the kernel's reclaimable caches
 // and compacts what's free into whole blocks, as chv's reclaimScript does.
-// Only in the VM: on a machine of the user's own, its caches are theirs.
+// Only the VM's own daemon: on a machine of the user's own, its caches are theirs.
 // Tests replace it.
 var dropVMCaches = func() error {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return nil
 	}
 	if err := agent.Sudo("tee", "3", "/proc/sys/vm/drop_caches"); err != nil {

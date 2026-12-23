@@ -128,7 +128,7 @@ func (s *Server) updateBaseTools(ctx context.Context) {
 // update failed or was cancelled it leaves the image to you, until a build
 // you start succeeds or the daemon starts again.
 func (s *Server) startToolsUpdate(plan image.Plan) {
-	if plan.Action != image.NeedsTools || s.jobs == nil {
+	if plan.Action != image.NeedsTools || s.jobs == nil || s.guest != "" {
 		return
 	}
 	if s.disk != nil && s.diskStatus().Level == agent.DiskFull {
