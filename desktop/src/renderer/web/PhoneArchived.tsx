@@ -5,11 +5,11 @@
 // request. A phone with the "chat" scope may restore one; continuing its work
 // makes a new agent, which takes "agents". Deleting one is the computer's
 // (internal/daemon/lan.go).
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, GitPullRequest, LoaderCircle, Play, RotateCcw } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import * as T from '../../shared/api';
+import type * as T from '../../shared/api';
 import { ChatTab } from '../components/chat/ChatTab';
 import { useServer } from '../components/ServerOff';
 import { AIIcon } from '../components/state';
@@ -19,6 +19,7 @@ import { asAgent, pastAgentsKey } from '../lib/pastAgents';
 import { useChatOpenAt } from '../lib/reveal';
 import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
+import { madeAgent, watchJob } from './jobs';
 import type { Nav } from './nav';
 import { ScopeNote } from './PhoneFields';
 import { Fold } from './PhoneFold';
@@ -86,8 +87,6 @@ export function PhoneArchived({ agentRef, tab, can, header, nav }: { agentRef: s
   const a = past.data;
   const title = a?.title || name;
   const shut = (open: boolean) => !open && setSheet(null);
-  // The agent takes this screen's place, so back still leads to the list.
-  const gone = (ref: string) => nav.swap({ kind: 'agent', ref });
   return (
     <>
       <ScreenHeader title={title} subtitle={a ? [a.title && a.name, t('pastAgents.archived', { when: timeAgo(a.archivedAt) })].filter(Boolean).join(' · ') : undefined} header={header} />
@@ -121,8 +120,8 @@ export function PhoneArchived({ agentRef, tab, can, header, nav }: { agentRef: s
             )}
             {!can.create && <ScopeNote data-phone-create-off>{t('web.phone.createOff')}</ScopeNote>}
           </div>
-          <RestoreSheet agent={a} open={sheet === 'restore'} onOpenChange={shut} onDone={gone} />
-          <ContinueSheet agent={a} open={sheet === 'continue'} onOpenChange={shut} onDone={gone} />
+          <RestoreSheet agent={a} open={sheet === 'restore'} onOpenChange={shut} nav={nav} />
+          <ContinueSheet agent={a} open={sheet === 'continue'} onOpenChange={shut} nav={nav} />
         </>
       )}
     </>
@@ -146,46 +145,64 @@ function Result({ agent: { project, pr }, onOpen }: { agent: T.ArchivedAgent; on
   );
 }
 
-// useAgentJob runs a job that makes an agent, and follows it by its events
-// (lib/events.ts), the only part of a job a phone is told. onDone has the
-// agent's ref once it is there.
-function useAgentJob(open: boolean, start: () => Promise<T.Job>, onDone: (ref: string) => void) {
+// useAgentJob runs a job that makes an agent and follows it to its end
+// (jobs.ts), with its sheet still open or not: either way the lists are read
+// again then. While the sheet is open, the agent's screen takes this one's
+// place, or the sheet says why not; once it was closed, a toast says it, with
+// the way there.
+function useAgentJob({ open, failed, start, said, nav, onDone }: { open: boolean; failed: string; start: () => Promise<T.Job>; said: (name: string) => string; nav: Nav; onDone: () => void }) {
+  const t = useT();
   const queryClient = useQueryClient();
-  const [id, setId] = useState('');
-  const run = useMutation({ mutationFn: start, onSuccess: (job) => setId(job.id) });
-  const { reset } = run;
+  const watching = useRef<symbol>(undefined);
+  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  // A sheet opened anew starts afresh; one closed, or gone with its screen,
+  // leaves its job to end in the background.
   useEffect(() => {
     if (!open) return;
-    setId('');
-    reset();
-  }, [open, reset]);
-  const job = useQuery<T.Job>({ queryKey: ['job', id], enabled: false }).data;
-  const done = open && id !== '' && job?.status === 'succeeded';
-  useEffect(() => {
-    if (!done) return;
-    void queryClient.invalidateQueries({ queryKey: pastAgentsKey });
-    // The agent's screen says there is no such agent until the list has it.
-    void queryClient.invalidateQueries({ queryKey: ['agents'] }).then(() => onDone((job.result as T.Agent).ref));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [done]);
-  const failed = id !== '' && !!job && job.status !== 'succeeded' && job.status !== T.JobRunning;
-  return {
-    start: () => run.mutate(),
-    busy: run.isPending || (id !== '' && !failed),
-    error: run.error ? errorMessage(run.error) : failed ? job.error || job.status : undefined,
+    setState({ busy: false });
+    return () => {
+      watching.current = undefined;
+    };
+  }, [open]);
+  const run = async () => {
+    const mine = (watching.current = Symbol());
+    const here = () => watching.current === mine;
+    setState({ busy: true });
+    try {
+      const job = await start();
+      watchJob(queryClient, job, (ended) => {
+        const name = madeAgent(ended);
+        void queryClient.invalidateQueries({ queryKey: pastAgentsKey });
+        // The agent's screen says there is no such agent until the list has it.
+        const listed = queryClient.invalidateQueries({ queryKey: ['agents'] });
+        if (!name) {
+          const error = ended.error || ended.status;
+          if (here()) setState({ busy: false, error });
+          else toast.error(t('web.phone.couldntStart', { agent: failed }), { description: error });
+          return;
+        }
+        const route = { kind: 'agent', ref: `${job.target.split('/')[0]}/${name}` } as const;
+        void listed.then(() => {
+          if (!here()) return toast.success(said(name), { action: { label: t('web.phone.newAgent.open'), onClick: () => nav.open(route) } });
+          onDone();
+          toast(said(name));
+          nav.swap(route);
+        });
+      });
+    } catch (err) {
+      if (here()) setState({ busy: false, error: errorMessage(err) });
+      else toast.error(t('web.phone.couldntStart', { agent: failed }), { description: errorMessage(err) });
+    }
   };
+  return { ...state, start: () => void run() };
 }
 
-type SheetProps = { agent: T.ArchivedAgent; open: boolean; onOpenChange: (open: boolean) => void; onDone: (ref: string) => void };
+type SheetProps = { agent: T.ArchivedAgent; open: boolean; onOpenChange: (open: boolean) => void; nav: Nav };
 
-function RestoreSheet({ agent, open, onOpenChange, onDone }: SheetProps) {
+function RestoreSheet({ agent, open, onOpenChange, nav }: SheetProps) {
   const t = useT();
   const name = agent.title || agent.name;
-  const job = useAgentJob(open, () => api.restoreArchived(agent.ref), (ref) => {
-    onOpenChange(false);
-    toast(t('pastAgents.restored', { agent: name }));
-    onDone(ref);
-  });
+  const job = useAgentJob({ open, failed: name, nav, start: () => api.restoreArchived(agent.ref), said: () => t('pastAgents.restored', { agent: name }), onDone: () => onOpenChange(false) });
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title={t('pastAgents.restoreTitle', { name })} data-phone-restore-sheet>
       <p className="px-1 text-body text-secondary">{t('pastAgents.restoreDescription')}</p>
@@ -198,16 +215,21 @@ function RestoreSheet({ agent, open, onOpenChange, onDone }: SheetProps) {
   );
 }
 
-function ContinueSheet({ agent, open, onOpenChange, onDone }: SheetProps) {
+function ContinueSheet({ agent, open, onOpenChange, nav }: SheetProps) {
   const t = useT();
   const id = useId();
   const name = agent.title || agent.name;
   const [message, setMessage] = useState('');
-  const job = useAgentJob(open, () => api.continueArchived(agent.ref, { message: message.trim() || undefined }), (ref) => {
-    onOpenChange(false);
-    setMessage('');
-    toast(t('pastAgents.continued', { agent: ref.split('/')[1] }));
-    onDone(ref);
+  const job = useAgentJob({
+    open,
+    failed: name,
+    nav,
+    start: () => api.continueArchived(agent.ref, { message: message.trim() || undefined }),
+    said: (made) => t('pastAgents.continued', { agent: made }),
+    onDone: () => {
+      onOpenChange(false);
+      setMessage('');
+    },
   });
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title={t('pastAgents.continueTitle', { name })} data-phone-continue-sheet>
