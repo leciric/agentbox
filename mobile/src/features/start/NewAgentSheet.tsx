@@ -6,11 +6,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
 import { agentModels } from '../../shared/agentModels.ts';
-import { madeAgent, watchJob } from '../../shared/jobs.ts';
+import { watchJob } from '../../shared/jobs.ts';
 import { api } from '../../connection/api.ts';
 import { chatPath } from '../../lib/chatPath.ts';
 import { useT } from '../../lib/i18n.tsx';
@@ -20,7 +20,8 @@ import { Button, Note } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { choiceName } from '../threads/setup.ts';
 import { useTextHold } from '../updates/hold.ts';
-import { newDraft, StartError, startOnce } from './start.ts';
+import { agentSays, newDraft, startOnce, useShown, type StartError } from './start.ts';
+import { useMaking } from './useMaking.ts';
 
 export function NewAgentSheet({ project, todo, onClose }: { project: string | undefined; todo?: T.Todo; onClose: () => void }) {
   return (
@@ -40,13 +41,7 @@ function NewAgent({ project, todo, onClose }: { project: string; todo?: T.Todo; 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<StartError>();
   const [job, setJob] = useState<T.Job>();
-  const shown = useRef(true);
-  useEffect(() => {
-    shown.current = true;
-    return () => {
-      shown.current = false;
-    };
-  }, []);
+  const shown = useShown();
   const words = task.trim();
   useTextHold(job || words === (todo?.text ?? '') ? null : words);
 
@@ -55,7 +50,7 @@ function NewAgent({ project, todo, onClose }: { project: string; todo?: T.Todo; 
     setSending(true);
     setError(undefined);
     try {
-      const made = await startOnce(draft, todo ? `todo ${project} ${todo.id}` : `agent ${project} ${words}`, t(todo ? 'mobile.start.unsureTodo' : 'mobile.start.unsureAgent'), () =>
+      const made = await startOnce(draft, todo ? `todo ${project} ${todo.id}` : `agent ${project} ${words}`, agentSays(!!todo), () =>
         todo
           ? api.startTodo(project, todo.id, { ...(words !== todo.text ? { task: words } : {}), ...chosen }).then((s) => s.job)
           : api.createAgent({ project, task: words, ...(title.trim() ? { title: title.trim() } : {}), ...chosen }),
@@ -69,6 +64,8 @@ function NewAgent({ project, todo, onClose }: { project: string; todo?: T.Todo; 
         if (!shown.current && ended.status !== T.JobSucceeded) Alert.alert(t('web.phone.newAgent.failed'), ended.error);
       });
     } catch (err) {
+      // Closed meanwhile: said all the same, or it would pass for made.
+      if (!shown.current) Alert.alert(t('web.phone.newAgent'), (err as Error).message);
       setError(err as StartError);
       setSending(false);
     }
@@ -126,18 +123,15 @@ function NewAgent({ project, todo, onClose }: { project: string; todo?: T.Todo; 
 function Making({ project, job, onClose, onAgain }: { project: string; job: T.Job; onClose: () => void; onAgain: () => void }) {
   const t = useT();
   const router = useRouter();
-  const now = useQuery<T.Job>({ queryKey: ['job', job.id], queryFn: () => Promise.reject(new Error()), enabled: false, initialData: job }).data;
-  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents }).data;
-  const name = madeAgent(now);
-  const failed = now.status !== T.JobRunning && !name;
-  const waiting = agents?.find((a) => a.ref === `${project}/${name}`)?.state === 'queued';
+  const now = useMaking(job.id) ?? { way: 'making' };
+  const name = now.way === 'made' ? now.name : undefined;
   return (
     <SheetBody
       title={t('web.phone.newAgent')}
       footer={
         <>
           <Button kind="secondary" label={t('common.close')} style={styles.button} onPress={onClose} />
-          {failed && <Button label={t('crash.retry')} style={styles.button} onPress={onAgain} />}
+          {now.way === 'failed' && <Button label={t('crash.retry')} style={styles.button} onPress={onAgain} />}
           {name && (
             <Button
               label={t('web.phone.newAgent.open')}
@@ -151,13 +145,15 @@ function Making({ project, job, onClose, onAgain }: { project: string; job: T.Jo
         </>
       }
     >
-      {failed ? (
+      {now.way === 'failed' ? (
         <Note tone="error">{[t('web.phone.newAgent.failed'), now.error].filter(Boolean).join(': ')}</Note>
+      ) : now.way === 'lost' ? (
+        <Note tone="warning">{t('mobile.start.lost')}</Note>
       ) : (
         <View style={styles.making} accessibilityLiveRegion="polite">
           {name ? <CircleCheck size={20} color={colors.emerald} /> : <ActivityIndicator color={colors.muted} />}
           <View style={styles.makingText}>
-            <Text style={styles.makingLine}>{name ? t(waiting ? 'mobile.start.queued' : 'web.phone.newAgent.created', { name }) : t('web.phone.newAgent.creating')}</Text>
+            <Text style={styles.makingLine}>{name ? t(now.way === 'made' && now.waiting ? 'mobile.start.queued' : 'web.phone.newAgent.created', { name }) : t('web.phone.newAgent.creating')}</Text>
             {!name && <Text style={styles.makingHint}>{t('mobile.start.creatingHint')}</Text>}
           </View>
         </View>

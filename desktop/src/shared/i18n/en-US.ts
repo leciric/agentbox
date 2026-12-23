@@ -5899,6 +5899,7 @@ export const enUS = {
   'mobile.start.unsureRun': 'Your computer didn’t answer, so it may be running already. Look at the recent runs before running it again.',
   'mobile.start.copyTask': 'Copy the task',
   'mobile.start.creatingHint': 'You can close this: the agent shows in the project’s list.',
+  'mobile.start.lost': 'Your computer’s events were cut off while the agent was being made, so this phone didn’t hear how it went. Look for it in the list.',
   'mobile.start.queued': '{name} is waiting for its turn',
   'mobile.schedules.monthBefore': 'The month before',
   'mobile.schedules.monthAfter': 'The month after',

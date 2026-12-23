@@ -10,7 +10,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Play, Plus, Trash2 } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import * as T from '../../shared/api.ts';
+import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { chatPath } from '../../lib/chatPath.ts';
@@ -21,6 +21,7 @@ import { Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { NewAgentSheet } from '../start/NewAgentSheet.tsx';
 import { useMayStart } from '../start/start.ts';
+import { useMaking } from '../start/useMaking.ts';
 import { useTextHold } from '../updates/hold.ts';
 import { inOrder, moved, withAdded, withDone, without } from './todoList.ts';
 
@@ -206,8 +207,7 @@ function TodoRow({
 }) {
   const t = useT();
   // How the job making its agent goes, as the event stream says (shared/jobs.ts).
-  const job = useQuery<T.Job>({ queryKey: ['job', todo.job], queryFn: () => Promise.reject(new Error()), enabled: false }).data;
-  const making = !!todo.job && !todo.agent && job?.status === T.JobRunning;
+  const making = useMaking(todo.agent ? undefined : todo.job)?.way === 'making';
   const meta = [todo.createdBy === 'lead' ? t('mobile.todos.byLead') : '', making ? t('web.phone.todo.creating') : '', todo.agent && !agent ? t('mobile.todos.givenTo', { agent: todo.agent }) : ''].filter(Boolean).join(' · ');
   const Box = todo.done ? CircleCheck : Circle;
   return (

@@ -5900,6 +5900,7 @@ export const ptBR: Messages = {
   'mobile.start.unsureRun': 'O computador não respondeu, então isto já pode estar rodando. Veja as execuções recentes antes de executar de novo.',
   'mobile.start.copyTask': 'Copiar a tarefa',
   'mobile.start.creatingHint': 'Você pode fechar: o agente aparece na lista do projeto.',
+  'mobile.start.lost': 'Os eventos do computador foram interrompidos enquanto o agente era criado, então este celular não soube como terminou. Procure por ele na lista.',
   'mobile.start.queued': '{name} está esperando a vez dele',
   'mobile.schedules.monthBefore': 'O mês anterior',
   'mobile.schedules.monthAfter': 'O mês seguinte',

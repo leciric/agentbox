@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { failureOf, starts } from './startRules.ts';
+import type * as T from '../../shared/api.ts';
+import { failureOf, starts, wayOf, type Heard } from './startRules.ts';
 
 test('a second tap on the same sheet sends nothing, even once the first was answered', () => {
   const s = starts();
@@ -49,4 +50,19 @@ test('what the computer refuses says whether it is old, or doesn’t let this ph
   assert.equal(said("this phone may not create agents or change schedules: allow it under Phone in AgentBox's settings on your computer"), 'scope');
   assert.equal(said('a phone can\'t set "ai" on a new agent: that works in the app on your computer'), 'refused');
   assert.equal(said("todo t1 is agent-3's already: already exists", 409), 'refused');
+});
+
+test('an agent whose end was missed while the stream was down is not made for ever', () => {
+  const job: T.Job = { id: 'j1', kind: 'create', target: 'web', status: 'running', createdAt: '' };
+  const agent = (createJob?: string) => ({ ref: 'web/agent-7', name: 'agent-7', createJob }) as T.Agent;
+  const heard: Heard = { job, at: 100, opened: 50, agents: [], read: 60, reading: false };
+  // The stream told of it since it opened: it will tell of its end.
+  assert.equal(wayOf(heard), 'making');
+  // It came back since. Until the agents are read again nothing is known.
+  const back = { ...heard, opened: 200 };
+  assert.equal(wayOf(back), 'making');
+  assert.equal(wayOf({ ...back, read: 210, reading: true }), 'making');
+  assert.equal(wayOf({ ...back, read: 210, agents: [agent('j1')] }), 'making');
+  assert.equal(wayOf({ ...back, read: 210, agents: [agent()] }), 'lost');
+  assert.equal(wayOf({ ...back, job: { ...job, status: 'failed' } }), 'ended');
 });

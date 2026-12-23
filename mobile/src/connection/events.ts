@@ -38,6 +38,11 @@ function setState(next: Connection) {
   for (const fn of listeners) fn();
 }
 
+// When the stream last opened (ms): what was sent before is only in what is
+// read since.
+let openedAt = 0;
+export const streamOpenedAt = (): number => openedAt;
+
 export function useConnection(): Connection {
   return useSyncExternalStore(
     (fn) => {
@@ -215,6 +220,7 @@ function follow() {
   readOpenChats(queryClient);
   es.addEventListener('open', () => {
     again?.opened();
+    openedAt = Date.now();
     setState('connected');
     // What was sent while it was away: read it again.
     void queryClient.invalidateQueries({ predicate: reread(!opened, Date.now(), since) });

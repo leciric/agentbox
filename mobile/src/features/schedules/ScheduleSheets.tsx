@@ -5,7 +5,7 @@
 // without its precheck: a shell command, which only the computer sets.
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { initialForm, phoneScheduleRequest, scheduleModes, type ScheduleForm, type Unit } from '../../shared/scheduleForm.ts';
 import { dayName, scheduleEvents, templates } from '../../shared/schedules.ts';
@@ -16,7 +16,7 @@ import { ChevronLeft, ChevronRight, Pause, Pencil, Play, RotateCw, Trash2, type 
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { ModelField } from '../start/NewAgentSheet.tsx';
-import { change, newDraft, startOnce, type StartError } from '../start/start.ts';
+import { change, newDraft, scheduleSays, startOnce, useShown, type StartError } from '../start/start.ts';
 import { useHold } from '../updates/hold.ts';
 import { dateOf, dayText, monthDays, ready, timeOf, typedTime } from './formRules.ts';
 
@@ -24,16 +24,12 @@ export type Opened = { what: 'new' } | { what: 'actions' | 'edit' | 'delete'; sc
 
 export function ScheduleSheets({ project, opened, setOpened, onRun, onPause, onChanged }: { project: string; opened: Opened | null; setOpened: (o: Opened | null) => void; onRun: (s: T.Schedule, draft: string) => void; onPause: (s: T.Schedule) => void; onChanged: () => void }) {
   const close = () => setOpened(null);
-  const done = () => {
-    onChanged();
-    close();
-  };
   return (
     <FormSheet open={opened !== null} onClose={close}>
       {opened?.what === 'actions' && <Actions schedule={opened.schedule} go={setOpened} close={close} onRun={onRun} onPause={onPause} />}
-      {opened?.what === 'delete' && <DeleteConfirm project={project} schedule={opened.schedule} close={close} onDone={done} />}
-      {opened?.what === 'edit' && <ScheduleEditor project={project} schedule={opened.schedule} close={close} onDone={done} onChanged={onChanged} />}
-      {opened?.what === 'new' && <ScheduleEditor project={project} close={close} onDone={done} onChanged={onChanged} />}
+      {opened?.what === 'delete' && <DeleteConfirm project={project} schedule={opened.schedule} close={close} onChanged={onChanged} />}
+      {opened?.what === 'edit' && <ScheduleEditor project={project} schedule={opened.schedule} close={close} onChanged={onChanged} />}
+      {opened?.what === 'new' && <ScheduleEditor project={project} close={close} onChanged={onChanged} />}
     </FormSheet>
   );
 }
@@ -77,9 +73,22 @@ function Action({ icon: Icon, label, danger, onPress }: { icon: LucideIcon; labe
   );
 }
 
-function DeleteConfirm({ project, schedule: s, close, onDone }: { project: string; schedule: T.Schedule; close: () => void; onDone: () => void }) {
+function DeleteConfirm({ project, schedule: s, close, onChanged }: { project: string; schedule: T.Schedule; close: () => void; onChanged: () => void }) {
   const t = useT();
-  const remove = useMutation({ networkMode: 'always', mutationFn: () => change(() => api.removeSchedule(project, s.id)), onSuccess: onDone });
+  const shown = useShown();
+  const remove = useMutation({
+    networkMode: 'always',
+    mutationFn: () => change(() => api.removeSchedule(project, s.id)),
+    onSuccess: () => {
+      onChanged();
+      // Closed meanwhile, another sheet may be open.
+      if (shown.current) close();
+    },
+    onError: (err) => {
+      onChanged();
+      if (!shown.current) Alert.alert(s.title, err.message);
+    },
+  });
   return (
     <SheetBody
       title={t('schedules.deleteTitle', { title: s.title })}
@@ -96,12 +105,13 @@ function DeleteConfirm({ project, schedule: s, close, onDone }: { project: strin
   );
 }
 
-function ScheduleEditor({ project, schedule, close, onDone, onChanged }: { project: string; schedule?: T.Schedule; close: () => void; onDone: () => void; onChanged: () => void }) {
+function ScheduleEditor({ project, schedule, close, onChanged }: { project: string; schedule?: T.Schedule; close: () => void; onChanged: () => void }) {
   const t = useT();
   const [draft] = useState(newDraft);
   const [start] = useState(() => initialForm(schedule, undefined, t));
   const [form, setForm] = useState<ScheduleForm>(start);
   const [saving, setSaving] = useState(false);
+  const shown = useShown();
   const [error, setError] = useState<StartError>();
   const set = <K extends keyof ScheduleForm>(key: K, value: ScheduleForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   useHold(form !== start, true);
@@ -114,9 +124,12 @@ function ScheduleEditor({ project, schedule, close, onDone, onChanged }: { proje
     try {
       const req = phoneScheduleRequest(form, start, schedule);
       if (schedule) await change(() => api.updateSchedule(project, schedule.id, req));
-      else if (!(await startOnce(draft, `schedule ${project} ${JSON.stringify(req)}`, t('mobile.start.unsureSchedule'), () => api.addSchedule(project, req)))) return;
-      onDone();
+      else if (!(await startOnce(draft, `schedule ${project} ${JSON.stringify(req)}`, scheduleSays('mobile.start.unsureSchedule'), () => api.addSchedule(project, req)))) return;
+      onChanged();
+      // Closed meanwhile, another sheet may be open.
+      if (shown.current) close();
     } catch (err) {
+      if (!shown.current) Alert.alert(form.title.trim() || t(schedule ? 'schedules.dialog.edit' : 'schedules.dialog.new'), (err as Error).message);
       setError(err as StartError);
       onChanged();
     }

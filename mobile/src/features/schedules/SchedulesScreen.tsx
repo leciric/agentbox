@@ -20,7 +20,7 @@ import { ago, until } from '../../lib/time.ts';
 import { Ellipsis, Plus } from '../../ui/lucide.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
-import { change, startOnce, useMayStart } from '../start/start.ts';
+import { change, scheduleSays, startOnce, useMayStart } from '../start/start.ts';
 import { ScheduleSheets, type Opened } from './ScheduleSheets.tsx';
 
 export function SchedulesScreen() {
@@ -42,7 +42,7 @@ export function SchedulesScreen() {
   const pause = useMutation({ networkMode: 'always', mutationFn: (s: T.Schedule) => change(() => api.updateSchedule(project, s.id, { paused: !s.paused })), onError: failed, onSettled: changed });
   const run = useMutation({
     networkMode: 'always',
-    mutationFn: ({ s, draft }: { s: T.Schedule; draft: string }) => startOnce(draft, `run ${project} ${s.id}`, t('mobile.start.unsureRun'), () => api.runSchedule(project, s.id)),
+    mutationFn: ({ s, draft }: { s: T.Schedule; draft: string }) => startOnce(draft, `run ${project} ${s.id}`, scheduleSays('mobile.start.unsureRun'), () => api.runSchedule(project, s.id)),
     onSuccess: (r, { s }) => {
       if (r?.outcome === 'failed' || r?.outcome === 'skipped') Alert.alert(`${s.title}: ${runLabel(r, t)}`, r.error);
     },

@@ -8,6 +8,7 @@
 // one twice instead. Each is a draft: a sheet that was opened, which may be
 // taken once. Only an answer that it wasn't made, or a request that never
 // left the phone, gives the draft back.
+import * as T from '../../shared/api.ts';
 import { unanswered, type Outcome } from '../threads/outboxRules.ts';
 
 // Turn is whether a draft may go: "spent" is a second tap on it, or a try
@@ -53,4 +54,27 @@ export function failureOf(o: Outcome): Failure {
   if (o.status === 403 && /\b(POST|PATCH|DELETE) \/v1\/.+ works in the app on your computer/.test(o.error)) return 'old';
   if (o.status === 403 && o.error.startsWith('this phone may not ')) return 'scope';
   return 'refused';
+}
+
+// Heard is what the phone knows of a job it follows. It may not read one: only
+// the event stream tells of it, and what was said while the stream was down is
+// never said again.
+export interface Heard {
+  // The job as last told of, and when.
+  job: T.Job;
+  at: number;
+  // When the stream last opened, 0 before it did.
+  opened: number;
+  // The agents, when they were read, and whether they are being read again.
+  agents: readonly T.Agent[] | undefined;
+  read: number;
+  reading: boolean;
+}
+
+// wayOf is how the making of an agent goes: "lost" is one the phone missed the
+// end of, as the agents read since the stream came back name none it is making.
+export function wayOf({ job, at, opened, agents, read, reading }: Heard): 'making' | 'ended' | 'lost' {
+  if (job.status !== T.JobRunning) return 'ended';
+  if (at >= opened || !agents || reading || read < opened) return 'making';
+  return agents.some((a) => a.createJob === job.id) ? 'making' : 'lost';
 }
