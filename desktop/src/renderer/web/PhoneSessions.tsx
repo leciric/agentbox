@@ -29,7 +29,7 @@ import { sessionMoves } from './sessionMoves';
 
 type RowProps = PhoneSessionRowProps & { manage: boolean };
 
-const chip = 'flex h-9 shrink-0 items-center rounded-full';
+const chip = 'flex h-9 shrink-0 scroll-mx-3 items-center rounded-full';
 // A chip's buttons are a fingertip's 44 px, over its 36.
 const chipButton = 'flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-body';
 
@@ -43,9 +43,10 @@ export function PhoneSessionRow(props: RowProps) {
   const shut = (o: boolean) => !o && setOpen(null);
   const items = tabRow(sessions, groups);
   const on = sessions.find((s) => s.id === current);
-  // The chip on screen is kept in view as the row changes around it: the
-  // groups are read after the sessions, and move it when they come.
-  const shape = items.map((it) => (it.kind === 'tab' ? it.session.id : `${it.group.id} ${it.group.name} ${it.group.collapsed} ${it.sessions.map((s) => s.id).join(' ')}`)).join('|');
+  // The chip on screen, its ⋯ included, is kept in view as the row changes
+  // around it (the groups are read after the sessions) and as a rename
+  // widens it.
+  const shape = items.map((it) => (it.kind === 'tab' ? `${it.session.id} ${it.session.topic}` : `${it.group.id} ${it.group.name} ${it.group.collapsed} ${it.sessions.map((s) => `${s.id} ${s.topic}`).join(' ')}`)).join('|');
   useEffect(() => {
     row.current?.querySelector('[data-phone-session-on]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current, shape]);
