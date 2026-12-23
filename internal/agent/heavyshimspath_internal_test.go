@@ -40,7 +40,7 @@ func TestCargoEnvKeepsTheShimsFirst(t *testing.T) {
 	write(".cargo/bin/cargo", "")
 	write(".cargo/bin/rustup", "")
 	write(".cargo/env", rustupEnv)
-	const ask = `. ~/.cargo/env; command -v cargo rustup`
+	const ask = `. ~/.cargo/env; command -v cargo; command -v rustup`
 	want := filepath.Join(home, ShimDir, "cargo") + "\n" + filepath.Join(home, ".cargo/bin/rustup")
 	for name, script := range map[string]string{
 		"terminal":           shimPathLine + ask,
