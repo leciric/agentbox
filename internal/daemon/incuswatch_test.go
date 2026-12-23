@@ -92,7 +92,11 @@ func TestIncusWatchFailsFastRestartsAndPlugsSocketsAgain(t *testing.T) {
 	}
 
 	// Until the watch asks again, what needs Incus fails at once, with why,
-	// and what doesn't need it answers.
+	// and what doesn't need it answers. A listing from the second before is
+	// still reused (incus.listTTL): this drops it.
+	if _, err := d.srv.cfg.Incus.ProbeInstances(ctx); err == nil {
+		t.Error("asking Incus for its instances answered")
+	}
 	start := time.Now()
 	_, err := d.client.Agents(ctx, "")
 	if err == nil || !strings.Contains(err.Error(), "Incus isn't answering") {
