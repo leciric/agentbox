@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 import { orderProjects } from './projectOrder.ts';
 import { arrange, emptyLayout, hide, pinsAfterHide, sections, unhide } from './sidebarHidden.ts';
 

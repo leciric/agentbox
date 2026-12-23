@@ -2,7 +2,7 @@
 // every window and the phone see the same): the edits, each a whole new
 // layout for PUT /v1/sidebar, and the reading of it over projectOrder.ts's
 // order. Nothing but the sidebar looks at it.
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 import type { Ordered } from './projectOrder.ts';
 
 export const emptyLayout: T.SidebarLayout = { hidden: [] };
@@ -34,7 +34,7 @@ export function arrange(order: Ordered, layout: T.SidebarLayout, active: Readonl
 export type Section = keyof Arranged;
 
 // A slot is where a list goes: one of Section's, or the user's sections
-// (lib/sidebar.ts), which go between the pins and the rest.
+// (sidebar.ts), which go between the pins and the rest.
 export type Slot = Section | 'sections';
 
 // sections is where the lists go, each only when it has a project (the

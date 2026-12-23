@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import { t, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
 import { agentTools } from '../lib/projectTools';
-import { drop } from '../lib/sidebar';
+import { drop } from '../../shared/sidebar.ts';
 import { useSections } from '../lib/useSections';
 import { formatTokens } from '../lib/chat';
 import { choiceName, claudeChoices, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';

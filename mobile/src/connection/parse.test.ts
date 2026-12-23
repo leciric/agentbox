@@ -223,3 +223,28 @@ test('a job told of by the event stream is kept when it can be told apart', () =
   assert.equal(P.job({ id: 'j1', status: 'running', error: 3 })?.error, undefined);
   for (const bad of [null, 'j1', {}, { id: 'j1' }, { status: 'running' }]) assert.equal(P.job(bad), undefined);
 });
+
+test("the sidebar's folders and hidden projects are safe to group by, whatever sent them", () => {
+  assert.deepEqual(P.sections(null), []);
+  const [s, ...rest] = P.sections([{ id: 's1', name: null, color: 3, iconKind: 'image', iconVersion: 'x' }, { name: 'no id' }]);
+  assert.deepEqual([s.name, s.color, s.iconKind, s.iconVersion, rest.length], ['', '', 'image', undefined, 0]);
+  assert.deepEqual(P.sidebarLayout({ hidden: ['a', 4, null] }), { hidden: ['a'] });
+  assert.deepEqual([P.sidebarLayout(null), P.sidebarLayout('<html>')], [{ hidden: [] }, { hidden: [] }]);
+  assert.equal(P.projects([{ name: 'web' }])[0].section, '', 'a project of a computer with no folders');
+});
+
+test("a project's media is a page, or the plain list an older computer answers", () => {
+  const m = { id: 'm1', kind: 'log', name: 'x', meta: null, size: null };
+  assert.deepEqual([P.mediaPage({ items: [m, { kind: 'no id' }], next: 'c' }).items.length, P.mediaPage({ items: [m], next: '' }).next], [1, undefined]);
+  assert.deepEqual([P.mediaPage([m]).items[0].meta, P.mediaPage([m]).items[0].size, P.mediaPage(null).items], [{}, 0, []]);
+  const counts = P.mediaCounts({ total: 2, kinds: { log: 2, note: 'x' }, agents: [{ agent: 'web/a', name: 'a', count: 2 }, { name: 'b' }] });
+  assert.deepEqual([counts.kinds, counts.agents.length, P.mediaCounts(null).kinds], [{ log: 2, note: 0 }, 1, {}]);
+});
+
+test("the VM's load is safe to measure by", () => {
+  const m = P.memoryUsage({ hostTotal: 8, used: null, agents: null, zram: null });
+  assert.deepEqual([m.hostTotal, m.used, m.agents, m.zram], [8, 0, [], undefined]);
+  assert.deepEqual(P.cpuUsage(null).agents, []);
+  assert.equal(P.version({ version: '1' }).server, undefined);
+  assert.equal(P.version({ version: '1', server: { pool: 'aks' } }).server?.pool, 'aks');
+});

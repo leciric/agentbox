@@ -7,7 +7,7 @@
 // and Most agents working went: with the few active projects it sorted, it
 // changed nothing you could see.) Here is the reading; where the pins are kept
 // is v2Projects.ts.
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 
 const ms = (at: string | undefined) => {
   const n = at ? Date.parse(at) : NaN;

@@ -6,13 +6,12 @@ import type * as T from '../../shared/api';
 import { SectionIcon } from '../components/v2/SectionIcon';
 import { useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
-import type { HomeGroup } from './homeGroups';
+import { foldOf, groupName, type HomeGroup } from '../../shared/homeGroups.ts';
 import { ChatRow, needsYou, type ChatEntry, type Chats } from './PhoneChats';
 import { Fold } from './PhoneFold';
-import { foldOf, useCollapsed } from './phoneFolders';
+import { useCollapsed } from './phoneFolders';
 import { BottomSheet } from './PhoneSheet';
 import { routeHash, type Route } from './route';
-import { groupName } from './useHomeGroups';
 
 export function Switcher({ open, onOpenChange, onPick, ...rest }: { open: boolean; onOpenChange: (open: boolean) => void; chats: Chats; groups: HomeGroup[]; here: string; project?: string; onPick: (route: Route) => void }) {
   const t = useT();

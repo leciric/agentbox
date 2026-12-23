@@ -10,7 +10,7 @@
 // bottom, above the foot, the Idle list of the rest, folded unless nothing is
 // going on, and under it the projects the user hid, folded. The
 // project on screen never folds into Idle: the chat you're in stays in view.
-// The user's sections (lib/sidebar.ts, kept by the daemon) go between
+// The user's sections (shared/sidebar.ts, kept by the daemon) go between
 // the pins and the rest, each with its projects in the order the user put
 // them: a section is a place the user chose, so neither activity nor Idle
 // moves a project out of one. A pin is still with the pins and a hidden
@@ -19,7 +19,7 @@
 // project is listed in a stable order and activity never moves one.
 // A project's options are on a right-click of its row, its Settings on a
 // gear its row shows on hover. The reading is
-// lib/leadFirst.ts's, lib/projectOrder.ts's and lib/sidebarHidden.ts's.
+// lib/leadFirst.ts's, shared/projectOrder.ts's and shared/sidebarHidden.ts's.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
@@ -38,11 +38,11 @@ import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useDraftProjects } from '../../lib/drafts';
 import { useDraftPruning } from '../../lib/useDraftPruning';
 import { useGroupIdle } from '../../lib/groupIdle';
-import { movePin, orderProjects, togglePin } from '../../lib/projectOrder';
+import { movePin, orderProjects, togglePin } from '../../../shared/projectOrder.ts';
 import { HelpMenu } from './Tour';
 import { setFilterChoice, setHiddenOpen, setPins, useV2Projects } from '../../lib/v2Projects';
-import { arrange, hide, pinsAfterHide, sections, unhide, type Slot } from '../../lib/sidebarHidden';
-import { drop as dropOn, listEnd, sectionsAside, stepTarget, type DropTarget, type SidebarList } from '../../lib/sidebar';
+import { arrange, hide, pinsAfterHide, sections, unhide, type Slot } from '../../../shared/sidebarHidden.ts';
+import { drop as dropOn, listEnd, sectionsAside, stepTarget, type DropTarget, type SidebarList } from '../../../shared/sidebar.ts';
 import { edge, useSectionDrag, useSections } from '../../lib/useSections';
 import { useSidebarLayout } from '../../lib/useSidebarLayout';
 import { useUiOffice } from '../../lib/uiOffice';

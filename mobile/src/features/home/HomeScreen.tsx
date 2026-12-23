@@ -6,15 +6,17 @@
 // (#303's states), from its latest turn only (peekThread). After t3code's
 // features/home/HomeScreen.tsx, a list of threads under a header. A search
 // field narrows the projects by name, and the order button beside it puts the
-// ones needing you, then the latest to answer, first (projectList.ts).
+// ones needing you, then the latest to answer, first (projectList.ts). The
+// projects are under the user's folders, the computer's sidebar's, each folded
+// or open on this phone, with the hidden ones last (homeRows.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, ListTodo, MessageCircleQuestion, Plus, Smartphone, Wifi } from '../../ui/lucide.tsx';
+import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, Images, ListTodo, MessageCircleQuestion, Plus, Smartphone, Wifi } from '../../ui/lucide.tsx';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as T from '../../shared/api.ts';
-import { api, background } from '../../connection/api.ts';
+import { api, background, onceRefused } from '../../connection/api.ts';
 import { reconnectNow } from '../../connection/events.ts';
 import { useSession } from '../../connection/session.ts';
 import { chatPath } from '../../lib/chatPath.ts';
@@ -33,6 +35,11 @@ import { useMayStart } from '../start/start.ts';
 import { settleProgress } from '../notifications/projectProgress.ts';
 import { chatKey } from '../threads/thread.ts';
 import { peekThread } from '../threads/useThread.ts';
+import { mediaRoute } from '../media/media.ts';
+import { FolderHeader } from './FolderHeader.tsx';
+import { asksUser, homeRows, needYou, standing } from './homeRows.ts';
+import { useFolds } from './useFolds.ts';
+import { useGrace } from './useGrace.ts';
 import { lastReply, matchesQuery, orderProjects } from './projectList.ts';
 import { rememberProjectOrder, useProjectOrder } from './projectOrder.ts';
 
@@ -46,6 +53,8 @@ const projectLabel = (p: T.Project) => p.displayName || p.name;
 const startedAt = Date.now();
 
 const leadQuery = (name: string) => ({ queryKey: ['projectChat', name], queryFn: () => background(`projectChat:${name}`, () => api.projectChat(name)) });
+// Each of its sessions' states: one that asks may not be the one last active.
+const sessionsQuery = (name: string) => ({ queryKey: ['leadSessions', name], queryFn: () => background(`leadSessions:${name}`, () => api.leadSessions(name)) });
 const questionsQuery = (name: string) => ({ queryKey: ['questions', name], queryFn: () => background(`questions:${name}`, () => api.questions(name)) });
 
 export function HomeScreen() {
@@ -64,6 +73,13 @@ export function HomeScreen() {
   // The projects' own reads go behind whatever is opened meanwhile (lanes.ts).
   const leads = useQueries({ queries: list.map((p) => leadQuery(p.name)) });
   const questions = useQueries({ queries: list.map((p) => questionsQuery(p.name)) });
+  const sessions = useQueries({ queries: list.map((p) => sessionsQuery(p.name)) });
+  // The user's folders and hidden projects. A computer whose AgentBox is
+  // older refuses them, and every project is then in one list.
+  const sections = useQuery({ queryKey: ['sections'], queryFn: api.sections, retry: onceRefused });
+  const layout = useQuery({ queryKey: ['sidebarLayout'], queryFn: api.sidebarLayout, retry: onceRefused });
+  const reviewing = useQuery({ queryKey: ['review'], queryFn: api.reviewing });
+  const { toggled, toggle } = useFolds();
   // How many todos each project has open, for its Todos row.
   const todoCounts = useQuery({ queryKey: ['todoCounts'], queryFn: api.todoCounts });
   const unseen = useQuery({ queryKey: ['notifications', 'unseen'], queryFn: () => api.notifications(1, true) });
@@ -80,13 +96,12 @@ export function HomeScreen() {
     const lead = leads[i]?.data;
     const leadRef = lead?.started ? lead.ref : undefined;
     const own = (agents.data ?? []).filter((a) => a.project === p.name);
-    const waiting = (questions[i]?.data ?? []).filter(isWaiting).length;
-    const needYou = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').length + waiting;
+    const urgent = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').map((a) => a.ref);
     const working = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'live').length;
     // The lead's last line counts too: its peeked thread may end on your message.
     const leadLine = lead?.last?.kind === 'assistant' ? Date.parse(lead.last.at) || 0 : 0;
     const lastActivity = Math.max(leadLine, lastReply(threadOf(leadRef)), ...own.map((a) => lastReply(threadOf(a.ref))));
-    return { p, i, needYou, working, lastActivity };
+    return { p, i, needYou: needYou(urgent, questions[i]?.data ?? []), working, lastActivity };
   });
   // Android's progress notifications follow what this shows, once it is
   // read: a project with nothing going on has none.
@@ -103,6 +118,26 @@ export function HomeScreen() {
     entries.filter((e) => matchesQuery(e.p, query)),
     order,
   );
+  const stand = standing({
+    agents: agents.data ?? noAgents,
+    questions: questions.flatMap((q) => q.data ?? []),
+    review: reviewing.data?.items ?? [],
+    names: list.map((p) => p.name),
+    chats: leads.map((l) => l.data?.chat),
+    sessions: sessions.map((s) => s.data),
+  });
+  const active = useGrace(stand.active);
+  const rows = homeRows({
+    projects: list,
+    sections: sections.data,
+    hidden: layout.data?.hidden,
+    active,
+    needs: stand.needs,
+    shown: shown.map((e) => e.p.name),
+    searching: !!query.trim(),
+    sidebarOrder: order === 'default',
+    toggled,
+  });
   const recovered = bootState().mode === 'recovered';
   const mayStart = useMayStart();
   // The project a new agent is being written for: here rather than in its
@@ -168,9 +203,15 @@ export function HomeScreen() {
         </View>
       )}
       <FlatList
-        data={shown}
-        keyExtractor={({ p }) => p.name}
-        renderItem={({ item: { p } }) => <Section project={p} agents={agents.data ?? noAgents} todos={todoCounts.data?.open[p.name]} onNew={mayStart ? onNew : undefined} />}
+        data={rows}
+        keyExtractor={(r) => r.key}
+        renderItem={({ item: r }) =>
+          r.kind === 'folder' ? (
+            <FolderHeader group={r.group} folded={r.folded} toggle={r.toggle} count={r.count} needs={r.needs} onToggle={toggle} />
+          ) : (
+            <Section project={r.project} agents={agents.data ?? noAgents} todos={todoCounts.data?.open[r.project.name]} brief={r.brief} onNew={mayStart ? onNew : undefined} />
+          )
+        }
         // A few projects around the screen, not all of them at once: forty
         // held up the app's first seconds, and whatever was tapped in them.
         initialNumToRender={3}
@@ -199,7 +240,7 @@ export function HomeScreen() {
                 <Row
                   icon={<Tile><Gauge size={20} color={colors.subtle} /></Tile>}
                   title={t('mobile.glance.usage')}
-                  status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
+                  status={{ text: t('web.phone.usageHint'), tone: 'muted', live: false }}
                   plain
                   onPress={() => router.push('/usage')}
                 />
@@ -227,7 +268,7 @@ const noAgents: T.Agent[] = [];
 // Section is a project's section with what it shows, read as it comes near
 // the screen, and drawn again only when that changes. A project that can't be
 // shown is a line saying so; the rest show.
-const Section = memo(function Section({ project: p, agents, todos, onNew }: { project: T.Project; agents: T.Agent[]; todos: number | undefined; onNew?: (project: string) => void }) {
+const Section = memo(function Section({ project: p, agents, todos, brief, onNew }: { project: T.Project; agents: T.Agent[]; todos: number | undefined; brief: boolean; onNew?: (project: string) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const lead = useQuery(leadQuery(p.name));
@@ -254,6 +295,7 @@ const Section = memo(function Section({ project: p, agents, todos, onNew }: { pr
         todos={todos}
         onNew={onNew}
         threadOf={threadOf}
+        brief={brief}
       />
     </ErrorBoundary>
   );
@@ -271,6 +313,7 @@ function ProjectSection({
   schedules,
   onNew,
   threadOf,
+  brief,
 }: {
   project: T.Project;
   lead?: T.ProjectChat;
@@ -285,6 +328,8 @@ function ProjectSection({
   // onNew writes a task for a new agent, on a phone that may.
   onNew?: (project: string) => void;
   threadOf: (ref: string | undefined) => T.ChatThread | undefined;
+  // brief is only its chat and what asks for you or failed: its folder is folded.
+  brief: boolean;
 }) {
   const t = useT();
   const router = useRouter();
@@ -296,16 +341,21 @@ function ProjectSection({
     .sort((x, y) => safeRank(x.a) - safeRank(y.a) || x.a.name.localeCompare(y.a.name));
   const waiting = questions.filter(isWaiting).length;
   const working = own.filter((o) => o.status?.tone === 'live').length;
-  const needYou = own.filter((o) => o.status?.tone === 'urgent').length + waiting;
-  return (
-    <View style={styles.section}>
+  const needing = needYou(own.filter((o) => o.status?.tone === 'urgent').map((o) => o.a.ref), questions);
+  // An agent whose question or credential request waits on the user says so,
+  // whatever its chat does meanwhile.
+  const asks = new Set(questions.filter(asksUser).map((q) => q.ref));
+  const said = own.map(({ a, status }) => ({ a, status: asks.has(a.ref) && status?.tone !== 'urgent' ? { text: t('agent.status.needsYou'), tone: 'urgent' as const, live: true } : status }));
+  const rows = brief ? said.filter(({ status }) => !status || status.tone === 'urgent' || status.tone === 'error') : said;
+  const head = (
+    <>
       <View style={styles.sectionHead}>
         <ProjectIcon project={p} size={20} />
         <Text style={styles.sectionTitle} numberOfLines={1}>
           {projectLabel(p)}
         </Text>
         <Text style={styles.counts} numberOfLines={1}>
-          {[t('mobile.home.agents', { count: own.length }), working > 0 ? t('mobile.home.working', { count: working }) : '', needYou > 0 ? t('mobile.home.needYou', { count: needYou }) : '']
+          {[t('mobile.home.agents', { count: own.length }), working > 0 ? t('mobile.home.working', { count: working }) : '', needing > 0 ? t('mobile.home.needYou', { count: needing }) : '']
             .filter(Boolean)
             .join(' · ')}
         </Text>
@@ -319,10 +369,10 @@ function ProjectSection({
         badge={waiting > 0 ? t('mobile.home.questions', { count: waiting }) : undefined}
         onPress={() => router.push(chatPath(p.name))}
       />
-      {own.map(({ a, status }) => (
+      {rows.map(({ a, status }) => (
         <ErrorBoundary key={a.ref} label={`${t('mobile.error.row')} (${a.name})`} resetKey={status}>
           <Row
-            icon={<AgentMonitor ai={a.ai} screen={monitorScreen(moodSt(avatarMood(a, questions.some((q) => q.ref === a.ref && isWaiting(q))), reviewing.includes(a.ref)))} />}
+            icon={<AgentMonitor ai={a.ai} screen={monitorScreen(moodSt(avatarMood(a, asks.has(a.ref)), reviewing.includes(a.ref)))} />}
             title={a.title || a.name}
             subtitle={a.title ? a.name : undefined}
             status={status ?? { text: t('mobile.error.row'), tone: 'error', live: false }}
@@ -331,6 +381,12 @@ function ProjectSection({
           />
         </ErrorBoundary>
       ))}
+    </>
+  );
+  if (brief) return <View style={styles.section}>{head}</View>;
+  return (
+    <View style={styles.section}>
+      {head}
       {onNew && (
         <Row icon={<Tile><Plus size={20} color={colors.brand300} /></Tile>} title={t('web.phone.newAgent')} status={{ text: t('mobile.start.newAgentNote'), tone: 'muted', live: false }} plain onPress={() => onNew(p.name)} />
       )}
@@ -362,6 +418,13 @@ function ProjectSection({
         status={{ text: t('mobile.home.openPulls', { count: pulls.filter((pr) => pr.state === 'open').length }), tone: 'muted', live: false }}
         plain
         onPress={() => router.push(`/pulls/${encodeURIComponent(p.name)}`)}
+      />
+      <Row
+        icon={<Tile><Images size={20} color={colors.subtle} /></Tile>}
+        title={t('web.phone.mediaTitle')}
+        status={{ text: t('web.phone.mediaHint'), tone: 'muted', live: false }}
+        plain
+        onPress={() => router.push(mediaRoute(p.name))}
       />
       <Row
         icon={

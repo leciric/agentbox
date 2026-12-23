@@ -81,12 +81,12 @@ export function abandon(): void {
 }
 
 // something says the answer can't be empty.
-function request(method: string, path: string, body?: unknown, again = method === 'GET', something = false): Promise<string> {
+function request(method: string, path: string, body?: unknown, again = method === 'GET', something = false, headers?: Record<string, string>): Promise<string> {
   const read = method === 'GET';
   // The computer it is for: waiting for a route or its turn, it goes to no other.
   const of = session()?.key;
   const ask = async (patient = false) => {
-    const text = await attempt(of, method, path, body, again, patient);
+    const text = await attempt(of, method, path, body, again, patient, headers);
     // Every read of JSON answers something: nothing at all is a proxy's or a
     // cut connection's, and read as an empty list it would clear the screen.
     if (something && !text) throw new ApiError(t('mobile.emptyAnswer'), 0);
@@ -109,7 +109,7 @@ function request(method: string, path: string, body?: unknown, again = method ==
 // attempt asks once: under /api, and what it answers is the body; a path
 // that starts with /lan/ is the phone's own, beside it (its push
 // notifications).
-async function attempt(of: string | undefined, method: string, path: string, body: unknown, again: boolean, patient = false): Promise<string> {
+async function attempt(of: string | undefined, method: string, path: string, body: unknown, again: boolean, patient = false, more?: Record<string, string>): Promise<string> {
   if (!session()) throw new ApiError('not paired', 401);
   let s: Session;
   try {
@@ -137,7 +137,7 @@ async function attempt(of: string | undefined, method: string, path: string, bod
     try {
       res = await fetch(`${s.origin}${path.startsWith('/lan/') ? '' : '/api'}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...more },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: abort.signal,
       });
@@ -224,6 +224,11 @@ export const api = {
   settings: () => call<unknown>('GET', '/v1/settings').then(P.settings),
   projects: () => call<unknown>('GET', '/v1/projects').then(P.projects),
   agents: () => call<unknown>('GET', '/v1/agents').then(P.agents),
+  // The sidebar's folders, what is hidden in it, and a folder's icon when it
+  // is an image. A computer whose AgentBox is older refuses them (refusedHere).
+  sections: () => call<unknown>('GET', '/v1/sections').then(P.sections),
+  sidebarLayout: () => call<unknown>('GET', '/v1/sidebar').then(P.sidebarLayout),
+  sectionIcon: (id: string) => call<T.SectionIcon>('GET', `/v1/sections/${encodeURIComponent(id)}/icon`),
   // Who is in each shared project and where (api.ProjectHere): read only. What
   // a phone has open is not told (lanRefused in internal/daemon/lan.go).
   whoIsHere: () => call<unknown>('GET', '/v1/here').then(P.projectsHere),
@@ -307,6 +312,12 @@ export const api = {
   schedules: (name: string) => call<T.Schedule[]>('GET', `${project(name)}/schedules`),
   scheduleRuns: (name: string) => call<T.ScheduleRun[]>('GET', `${project(name)}/schedules/runs`),
   notifications: (limit: number, unseen = false) => call<T.NotificationPage>('GET', `/v1/notifications?limit=${limit}${unseen ? '&unseen=1' : ''}`),
+  // Which agents of every project are ready to review, and no more of them:
+  // the most a page holds.
+  reviewing: (): Promise<T.ReviewPage> =>
+    call<unknown>('GET', '/v1/review?limit=200')
+      .then(P.reviewPage)
+      .then(({ items, total }) => ({ items: items.map(({ ref, project: name, agent: a }) => ({ ref, project: name, agent: a }) as T.ReviewItem), total })),
   readyToReview: (name: string) => call<unknown>('GET', `${project(name)}/review?limit=50`).then(P.reviewPage),
   // Marking work reviewed, and asking for changes, are the "answer" scope's
   // (lanWrites in internal/daemon/lan.go).
@@ -318,6 +329,15 @@ export const api = {
   reviewCase: (ref: string) => call<unknown>('GET', `${agent(ref)}/case`).then(P.reviewCase),
   markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   agentMedia: (ref: string) => call<unknown>('GET', `${agent(ref)}/media`).then(P.media),
+  // Every agent's of a project, a page at a time, and the counts on its filters.
+  projectMedia: (name: string, query: URLSearchParams) => call<unknown>('GET', `${project(name)}/media?${query}`).then(P.mediaPage),
+  projectMediaCounts: (name: string, query: URLSearchParams) => call<unknown>('GET', `${project(name)}/media/counts?${query}`).then(P.mediaCounts),
+  // The first limit bytes of an item that is text.
+  mediaText: (id: string, limit: number) => request('GET', mediaFilePath(id), undefined, true, false, { Range: `bytes=0-${limit - 1}` }),
+  // The VM's load now, and the version that says a computer is a server, with no VM.
+  memoryUsage: () => call<unknown>('GET', '/v1/usage/memory').then(P.memoryUsage),
+  cpuUsage: () => call<unknown>('GET', '/v1/usage/cpu?interval=500ms').then(P.cpuUsage),
+  version: () => call<unknown>('GET', '/v1/version').then(P.version),
   projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
   pulls: (name: string, refresh = false) => call<unknown>('GET', `${project(name)}/pulls${refresh ? '?refresh=1' : ''}`).then(P.pulls),
   // What an agent changed, read a file at a time as the desktop's review
@@ -368,6 +388,12 @@ export const api = {
   setPush: (p: T.PhonePush) => call<T.PhonePush>('PUT', '/lan/push', p),
   testPush: () => call<T.PhonePushTest>('POST', '/lan/push/test'),
 };
+
+// refusedHere says the computer won't give a phone this at all: its AgentBox
+// is from before phones could read it, so asking again changes nothing.
+export const refusedHere = (err: Error | null): boolean => err instanceof ApiError && (err.status === 403 || err.status === 404);
+// onceRefused is a query's retry: once, as every other's, unless refused.
+export const onceRefused = (failures: number, err: Error): boolean => failures < 1 && !refusedHere(err);
 
 export interface MediaSource {
   uri: string;

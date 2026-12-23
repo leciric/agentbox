@@ -5,7 +5,8 @@
 // the player's own controls) as soon as it's the one on screen. Only that one
 // has a player: the others show their poster, so a swipe away stops it. A
 // recording cut off before it finished has no index to play from, and says so
-// rather than spinning, as the desktop's Recording does.
+// rather than spinning, as the desktop's Recording does. A note and a log are
+// their text (TextBody.tsx), and what the phone can't draw says so.
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { ChevronLeft, ChevronRight, CircleAlert, X } from '../../ui/lucide.tsx';
@@ -14,17 +15,21 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
 import { mediaFilePath, useMediaSource, type MediaSource } from '../../connection/api.ts';
-import { useT } from '../../lib/i18n.tsx';
+import { formatDateTime, useT } from '../../lib/i18n.tsx';
 import { RemoteImage } from '../../ui/RemoteImage.tsx';
 import { colors } from '../../ui/theme.ts';
-import { aspectOf, pageAt } from './media.ts';
-import { Poster } from './MediaTile.tsx';
+import { aspectOf, bodyOf, pageAt } from './media.ts';
+import { kindOf, Poster } from './MediaTile.tsx';
+import { Elsewhere, TextBody } from './TextBody.tsx';
 
-export function MediaViewer({ items, index, onIndex, onClose }: { items: readonly T.MediaItem[]; index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
+// total is how many there are, when items is only what was read so far.
+export function MediaViewer({ items, total = items.length, index, onIndex, onClose }: { items: readonly T.MediaItem[]; total?: number; index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
   const t = useT();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const list = useRef<FlatList<T.MediaItem>>(null);
+  // A page is as tall as the list, no taller: a long text scrolls in it.
+  const [height, setHeight] = useState<number>();
   const open = index !== null && index >= 0 && index < items.length;
   const at = open ? index : 0;
   const item = open ? items[at] : undefined;
@@ -48,11 +53,11 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
                 {item.name}
               </Text>
               <Text style={styles.sub} numberOfLines={1}>
-                {upper(t(item.kind === 'recording' ? 'agent.media.noun.recording' : 'agent.media.noun.screenshot', { count: 1 }))}
-                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')} · {when(item.createdAt)}
+                {upper(t(`agent.media.noun.${kindOf(item.kind)}`, { count: 1 }))}
+                {item.meta?.side ? ` · ${t(item.meta.side === 'before' ? 'review.compare.before' : 'review.compare.after')}` : ''} · {when(item.createdAt)} · {item.agentTitle || item.agentName || t(item.source === 'agent' ? 'agent.mediaTab.fromAgent' : 'agent.mediaTab.fromYou')}
               </Text>
             </View>
-            <Text style={styles.count}>{t('mobile.media.position', { n: at + 1, count: items.length })}</Text>
+            <Text style={styles.count}>{t('mobile.media.position', { n: at + 1, count: Math.max(total, items.length) })}</Text>
             <Pressable onPress={() => go(at - 1)} disabled={at === 0} hitSlop={6} style={[styles.icon, at === 0 && styles.off]} accessibilityRole="button" accessibilityLabel={t('agent.mediaTab.previous')}>
               <ChevronLeft size={22} color={colors.secondary} />
             </Pressable>
@@ -69,6 +74,7 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
           </View>
           <FlatList
             ref={list}
+            onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
             data={items}
             keyExtractor={(m) => m.id}
             horizontal
@@ -79,7 +85,7 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
             onMomentumScrollEnd={(e) => onIndex(pageAt(e.nativeEvent.contentOffset.x, width, items.length))}
             windowSize={3}
             renderItem={({ item: m, index: i }) => (
-              <View style={[styles.page, { width }]}>
+              <View style={[styles.page, { width, height }]}>
                 <Body item={m} active={i === at} />
               </View>
             )}
@@ -101,7 +107,11 @@ export function MediaViewer({ items, index, onIndex, onClose }: { items: readonl
 // Body is one item, as large as the screen allows.
 function Body({ item, active }: { item: T.MediaItem; active: boolean }) {
   const aspect = aspectOf(item);
-  if (item.kind === 'recording') return active ? <Player key={item.id} item={item} /> : <Poster item={item} style={[styles.media, { aspectRatio: aspect }]} />;
+  const body = bodyOf(item);
+  if (body === 'note') return <TextBody item={item} active />;
+  if (body === 'text') return <TextBody item={item} active={active} />;
+  if (body === 'page' || body === 'elsewhere') return <Elsewhere item={item} page={body === 'page'} />;
+  if (body === 'video') return active ? <Player key={item.id} item={item} /> : <Poster item={item} style={[styles.media, { aspectRatio: aspect }]} />;
   return <RemoteImage path={mediaFilePath(item.id)} style={[styles.media, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={item.name} />;
 }
 
@@ -144,10 +154,10 @@ function Playing({ src, aspect }: { src: MediaSource | undefined; aspect: number
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// when is the item's time as the phone's language writes it.
+// when is the item's time as the app's language writes it.
 function when(at: string): string {
   const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return Number.isNaN(d.getTime()) ? '' : formatDateTime(d);
 }
 
 const styles = StyleSheet.create({

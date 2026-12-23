@@ -9,7 +9,7 @@ import { useFocusReturn } from '../../lib/focusReturn';
 import { useT } from '../../lib/i18n';
 import { closeNewTask, digitPick, requestComposerFocus, taskTargets, useNewTaskOpen, type TaskTarget } from '../../lib/newTask';
 import { projectLabel } from '../../lib/projectName';
-import { buildLists } from '../../lib/sidebar';
+import { buildLists } from '../../../shared/sidebar.ts';
 import { cn, timeAgo } from '../../lib/utils';
 import { useNow } from '../../lib/useNow';
 import { ProjectIcon } from '../ProjectIcon';

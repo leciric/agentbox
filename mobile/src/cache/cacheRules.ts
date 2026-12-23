@@ -21,7 +21,7 @@ export const limits = {
   chatBytes: 600_000,
   // All of a computer's chats together.
   totalBytes: 8_000_000,
-  // A project's icon.
+  // A project's icon, or a folder's.
   iconBytes: 40_000,
   // One of the lists (a project's pull requests, say), and all of them.
   listBytes: 300_000,
@@ -145,6 +145,8 @@ const projectIcon = (v: unknown) => (isObj(v) ? { ...v, image: text(v.image), em
 const lists: Record<string, (v: unknown) => unknown> = {
   settings: P.settings,
   projects: P.projects,
+  sections: P.sections,
+  sidebarLayout: P.sidebarLayout,
   agents: P.agents,
   projectChat: P.projectChat,
   leadSessions: P.leadSessions,
@@ -157,6 +159,7 @@ const lists: Record<string, (v: unknown) => unknown> = {
   schedules: withID,
   notifications: notificationPage,
   projectIcon,
+  sectionIcon: projectIcon,
 };
 
 export const isList = (key: readonly unknown[]): boolean => typeof key[0] === 'string' && Object.hasOwn(lists, key[0]) && key.every((k) => typeof k === 'string' || typeof k === 'number');
@@ -174,7 +177,7 @@ export function encodeLists(entries: readonly KeptList[], at: number, json: (dat
   for (const e of entries) {
     const one = `{"key":${JSON.stringify(e.key)},"at":${e.at},"data":${json(e.data)}}`;
     const size = bytesOf(one) + 1;
-    if (size > (e.key[0] === 'projectIcon' ? max.iconBytes : max.listBytes) || bytes + size > max.listsBytes) continue;
+    if (size > (e.key[0] === 'projectIcon' || e.key[0] === 'sectionIcon' ? max.iconBytes : max.listBytes) || bytes + size > max.listsBytes) continue;
     bytes += size;
     out.push(one);
   }

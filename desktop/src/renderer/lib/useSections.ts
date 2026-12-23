@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from './api';
 import { t as tNow } from './i18n';
-import { arrange, drop, flatten, moveSection, place, targetKey, toLayout, type Dragging, type DropTarget, type SidebarList } from './sidebar';
+import { arrange, drop, flatten, moveSection, place, targetKey, toLayout, type Dragging, type DropTarget, type SidebarList } from '../../shared/sidebar.ts';
 import { sectionWithIcon, type IconChange } from './sectionIcons';
 import { errorMessage } from './utils';
 

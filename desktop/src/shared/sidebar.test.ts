@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type * as T from '../../shared/api';
+import type * as T from './api.ts';
 import { arrange, buildLists, drop, flatten, listEnd, moveProject, moveSection, place, sectionsAside, stepTarget, targetKey, toLayout, type SidebarList } from './sidebar.ts';
 
 const project = (name: string, section = ''): T.Project => ({ name, section }) as T.Project;
