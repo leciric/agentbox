@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"agentbox/internal/api"
@@ -98,8 +99,12 @@ func (s *Server) buildGraph(ctx context.Context, retired bool, days int, now tim
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
 	for _, p := range projects {
+		placement := graphPlacement(p.Placement)
+		if defaultMachine(p) != "" {
+			placement = api.GraphMachinePrefix + strings.TrimPrefix(s.placeCalled(ctx, p.Places.Default), "the computer ")
+		}
 		b.node(api.GraphNode{ID: graphProjectID(p.Name), Kind: api.GraphProject, Project: p.Name, Name: p.Name,
-			Title: p.DisplayName, Placement: graphPlacement(p.Placement)})
+			Title: p.DisplayName, Placement: placement})
 	}
 
 	// Agents: the live ones with the state their machine is in, then, when
