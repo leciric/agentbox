@@ -17,8 +17,12 @@ All of it is drawn from the seed by time, not by call, so both sides of a pair m
 
 | tail | stalls per second | median | sigma |
 |---|---|---|---|
-| 0.05 | 0.4 | 0.7 s | 1.0 |
-| 0.33 | 0.2 | 0.7 s | 1.0 |
+| 0.05 | 0.15 | 1.0 s | 1.0 |
+| 0.33 | 0.1 | 0.2 s | 1.9 |
+
+(Second fit, 21:58 UTC, the one refit step 1 allows. The first, 0.4 / 0.7 / 1.0 and 0.2 / 0.7 / 1.0, came from a wrong
+queue model and gave 1.5 to 2 times the lock time of the busy disk in its first 7 runs, `results/close-first-fit.txt`.
+The step 2 rule below hasn't changed, and no run of the checkpoint change had been made.)
 
 ## Step 1: is it like the busy disk?
 
