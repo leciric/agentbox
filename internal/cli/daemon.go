@@ -31,7 +31,8 @@ With --pool-only, it runs as an AgentBox server does: with no Incus and no VM,
 every project's agents placed on that pool, and what needs Incus (snapshots,
 devices, Android, base images, nesting, local machines) refused. The pool is
 one connected already (agentbox pool connect), or the hub given with --hub and
-the pool token in AGENTBOX_POOL_TOKEN. Projects are added from GitHub links
+the pool token in AGENTBOX_POOL_TOKEN (and its connect key, when it is
+encrypted, in AGENTBOX_POOL_KEY). Projects are added from GitHub links
 (agentbox add https://github.com/owner/repo) and cloned under its data
 directory: --data-dir keeps all of it in one directory, whose socket is
 <dir>/data/run/agentbox.sock (point AGENTBOX_SOCKET at it).`,
@@ -81,6 +82,7 @@ directory: --data-dir keeps all of it in one directory, whose socket is
 				PoolOnly:    poolOnly,
 				PoolHub:     hub,
 				PoolToken:   token,
+				PoolKey:     os.Getenv("AGENTBOX_POOL_KEY"),
 			})
 			if err != nil {
 				return err
