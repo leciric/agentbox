@@ -98,3 +98,21 @@ func TestASteerAnswersNoPermission(t *testing.T) {
 	}
 	once.Do(func() { close(done) })
 }
+
+// A session that takes the conversation over, and the one that answers how
+// the work is going, are told a comment is its author's, not the user's.
+func TestASteerIsNeverToldAsTheUsers(t *testing.T) {
+	t.Parallel()
+	steer := steerRequest("").Steer
+	got := Handoff([]*api.ChatItem{
+		{ID: "u1", Kind: "user", Text: "fix the bug"},
+		{ID: "a1", Kind: "aside", Turn: "u1", Text: "wrapped one", Steer: steer},
+		{ID: "a2", Kind: "aside", Turn: "u1", Text: "and the docs"},
+		{ID: "u2", Kind: "user", Text: "wrapped two", Steer: steer},
+	}, "Intro.")
+	for _, want := range []string{"\n\nUser: fix the bug", "\n@alice, not the user, while you worked: wrapped one", "\nUser, while you worked: and the docs", "\n\n@alice, not the user: wrapped two"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("handoff lacks %q:\n%s", want, got)
+		}
+	}
+}

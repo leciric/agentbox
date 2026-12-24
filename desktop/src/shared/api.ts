@@ -4275,6 +4275,7 @@ export interface ChatSearchHit {
   id: string;
   kind: string;
   at?: string;
+  author?: string;
   snippet: ChatSnippetPart[];
 }
 

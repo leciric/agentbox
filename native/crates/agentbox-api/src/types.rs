@@ -7099,6 +7099,8 @@ pub struct ChatSearchHit {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
     #[serde(deserialize_with = "nullable")]
     pub snippet: Vec<ChatSnippetPart>,
 }

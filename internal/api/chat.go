@@ -40,6 +40,9 @@ type ChatSearchHit struct {
 	Kind  string `json:"kind"`  // user, aside, assistant, notice or error
 	// At is when the item was created.
 	At *time.Time `json:"at,omitempty"`
+	// Author is who wrote it when it wasn't this app's own user
+	// (ChatItem.Author): their name.
+	Author string `json:"author,omitempty"`
 	// Snippet is the item's text around its first match, cut to a line,
 	// with every match in it marked.
 	Snippet []ChatSnippetPart `json:"snippet"`

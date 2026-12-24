@@ -473,6 +473,9 @@ func (s *Server) searchChats(ctx context.Context, known map[string]state.Project
 			agent = ""
 		}
 		var text strings.Builder
+		if h.Author != "" && !strings.HasPrefix(h.Snippet[0].Text, h.Author) {
+			text.WriteString(h.Author + ": ")
+		}
 		for _, part := range h.Snippet {
 			text.WriteString(part.Text)
 		}

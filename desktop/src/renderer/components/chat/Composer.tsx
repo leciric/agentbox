@@ -47,7 +47,7 @@ import { api, isHomeChat, isProjectChat, sessionOfRef } from '../../lib/api';
 import { chooseSession, topicFrom } from '../../lib/sessions';
 import { composerSkills, searchSkills, skillMentionAt, withOrgSkills, type ComposerSkill } from '../../lib/skills';
 import { SkillTile } from '../SkillsPanel';
-import { chatTool, contextBadge, contextHint, currentPlan, forgetThread, formatTokens, isMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
+import { chatTool, contextBadge, contextHint, currentPlan, forgetThread, formatTokens, isMessage, lastOwnMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
 import { choiceName, currentFirst, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../../lib/modelChoices';
 import { FileLinks } from '../files/FilePanel';
 import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type MentionItem } from '../../lib/mentions';
@@ -514,7 +514,7 @@ export function Composer({
   const syncCursor = (event: SyntheticEvent<HTMLTextAreaElement>) => setCursor(event.currentTarget.selectionStart);
 
   // What was typed of it: the elements it was sent with are picked again.
-  const lastMine = splitPicked(thread?.items.findLast((it) => it.kind === 'user' && !it.parent && !it.hidden)?.text ?? '').text;
+  const lastMine = splitPicked(lastOwnMessage(thread?.items ?? [])?.text ?? '').text;
   // A chat with nothing in it yet has nothing to follow up on.
   const empty = !!thread && !thread.older && !thread.items.some(isMessage);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

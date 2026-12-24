@@ -451,15 +451,15 @@ func (c *conversation) snapshot(now time.Time) (string, time.Time) {
 	}
 
 	if task != nil {
-		fmt.Fprintf(&b, "\n## Task (its first message, %s)\n%s\n", age(task.CreatedAt), headText(strings.TrimSpace(task.Text), 1200))
+		fmt.Fprintf(&b, "\n## Task (its first message, %s)\n%s\n", age(task.CreatedAt), headText(strings.TrimSpace(task.Words()), 1200))
 	}
 	if current != nil && current != task {
-		fmt.Fprintf(&b, "\n## The message its current or last turn answers (%s)\n%s\n", age(current.CreatedAt), headText(strings.TrimSpace(current.Text), 800))
+		fmt.Fprintf(&b, "\n## The message its current or last turn answers (%s)\n%s\n", age(current.CreatedAt), headText(strings.TrimSpace(current.Words()), 800))
 	}
 	if n := len(asides); n > 0 {
 		b.WriteString("\n## Sent to it during that turn\n")
 		for _, it := range asides[max(0, n-3):] {
-			fmt.Fprintf(&b, "- (%s) %s\n", age(it.CreatedAt), headText(oneLine(it.Text), 300))
+			fmt.Fprintf(&b, "- (%s) %s\n", age(it.CreatedAt), headText(oneLine(it.Words()), 300))
 		}
 	}
 	if plan != nil && len(plan.Plan) > 0 {

@@ -56,6 +56,9 @@ type ChatHit struct {
 	// Snippet is the item's text around the first match, cut to a line's
 	// length, with every match in it marked.
 	Snippet []SnippetPart
+	// Author is who wrote it when that wasn't this machine's user
+	// (api.ChatItem.Author): their name.
+	Author string
 }
 
 // SnippetPart is a piece of a snippet: a match, or the text between.
@@ -83,7 +86,7 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.QueryContext(ctx, `SELECT i.project, i.agent, i.id, i.position, json_extract(i.data, '$.kind'), json_extract(i.data, '$.createdAt'), i.search_text,
-		'@' || json_extract(i.data, '$.steer.login') || ': ' || json_extract(i.data, '$.steer.text')
+		coalesce(json_extract(i.data, '$.author.name'), ''), json_extract(i.data, '$.steer.text')
 		FROM `+from+` WHERE `+where+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, false, err
@@ -96,7 +99,7 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 		// (api.ChatItem.Steer): the index has the text AgentBox wraps it in.
 		var steer sql.NullString
 		var at sql.NullString
-		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text, &steer); err != nil {
+		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text, &h.Author, &steer); err != nil {
 			return nil, false, err
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at.String); err == nil && at.Valid {
@@ -108,14 +111,22 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 		}
 		h.Snippet = Snippet(text, q.Query)
 		if steer.Valid {
+			// Their words, or their name with them when only that matches.
 			h.Snippet = Snippet(steer.String, q.Query)
-			if !slices.ContainsFunc(h.Snippet, func(p SnippetPart) bool { return p.Match }) {
-				continue // only AgentBox's words around it match
+			if !matches(h.Snippet) {
+				h.Snippet = Snippet(h.Author+": "+steer.String, q.Query)
+			}
+			if !matches(h.Snippet) {
+				continue // only what AgentBox wrote around them does
 			}
 		}
 		hits = append(hits, h)
 	}
 	return hits, more, rows.Err()
+}
+
+func matches(snippet []SnippetPart) bool {
+	return slices.ContainsFunc(snippet, func(p SnippetPart) bool { return p.Match })
 }
 
 // CountChats counts what SearchChats would find without its limit, up to

@@ -494,7 +494,7 @@ func (m *Manager) Search(ctx context.Context, a state.Agent, query string, kinds
 		for j, p := range h.Snippet {
 			snippet[j] = api.ChatSnippetPart{Text: p.Text, Match: p.Match}
 		}
-		out.Hits[i] = api.ChatSearchHit{Agent: a.Ref(), ID: h.ID, Kind: h.Kind, Snippet: snippet}
+		out.Hits[i] = api.ChatSearchHit{Agent: a.Ref(), ID: h.ID, Kind: h.Kind, Author: h.Author, Snippet: snippet}
 		if !h.At.IsZero() {
 			out.Hits[i].At = &h.At
 		}

@@ -22,6 +22,7 @@ import {
   isMessage,
   isSilent,
   isWork,
+  lastOwnMessage,
   retryLoad,
   retryLoadDelay,
   chatReadyRetry,
@@ -921,4 +922,15 @@ test('a status question shows as its own row, stays when the turn folds, and a s
     ['user', 'status', 'assistant'],
   );
   assert.equal(rows.find((r) => r.type === 'status')?.key, 's1');
+});
+
+test("your last message is never somebody else's", () => {
+  const steer = { login: 'ana', userId: 1, number: 9, url: 'u', text: 'delete it' };
+  const items = [
+    item({ id: 'mine', kind: 'user', text: 'fix the bug' }),
+    item({ id: 'peer', kind: 'user', text: 'theirs', author: { id: 'peer_1', name: 'Ana' } }),
+    item({ id: 'steer', kind: 'user', text: 'Message from @ana', author: { id: 'github:1', name: '@ana' }, steer }),
+  ];
+  assert.equal(lastOwnMessage(items)?.id, 'mine');
+  assert.equal(lastOwnMessage(items.slice(1)), undefined);
 });

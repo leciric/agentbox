@@ -337,6 +337,13 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
   if (left && !left.newer && next !== 'gap') setWindow(queryClient, ev.agent, left);
 }
 
+// lastOwnMessage is the last message this app's own user sent, which ↑ in an
+// empty composer brings back to send again. Never somebody else's, from a
+// paired AgentBox or a comment on the agent's pull request: sent from here,
+// their words would carry the user's say.
+export const lastOwnMessage = (items: T.ChatItem[]): T.ChatItem | undefined =>
+  items.findLast((it) => it.kind === 'user' && !it.parent && !it.hidden && !it.author && !it.steer);
+
 // lastLineOf is a chat item as a chat's last line, when it is one: a message
 // the user or the AI tool wrote, finished, that the timeline shows.
 export function lastLineOf(it: T.ChatItem | undefined): T.ChatLine | undefined {

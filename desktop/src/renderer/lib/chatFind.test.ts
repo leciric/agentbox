@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findKinds, fold, hitsByDay, localDay, matchesIn, stepHit } from './chatFind.ts';
+import { findKinds, fold, foundFrom, hitsByDay, localDay, matchesIn, stepHit } from './chatFind.ts';
 
 const marked = (text: string, query: string) => {
   let out = '';
@@ -71,4 +71,11 @@ test('hitsByDay lists the newest first, a group per day, the undated last', () =
   );
   assert.deepEqual(hitsByDay([]), []);
   assert.equal(localDay(new Date(2026, 0, 5, 23)), '2026-01-05');
+});
+
+test("what is from you leaves out somebody else's messages", () => {
+  const hits = [{ agent: 'p/a', id: '1', kind: 'user', snippet: [] }, { agent: 'p/a', id: '2', kind: 'user', author: '@ana', snippet: [] }];
+  const found = { query: 'x', hits };
+  assert.deepEqual(foundFrom(found, 'you').hits.map((h) => h.id), ['1']);
+  assert.equal(foundFrom(found, 'anyone').hits.length, 2);
 });

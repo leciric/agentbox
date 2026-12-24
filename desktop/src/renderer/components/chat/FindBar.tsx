@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Globe, List, LoaderCircle, Search, X } from 'lu
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import * as T from '../../../shared/api';
 import { api, isLeadName } from '../../lib/api';
-import { findKinds, hitsByDay, localDay, stepHit, type FindFrom } from '../../lib/chatFind';
+import { findKinds, foundFrom, hitsByDay, localDay, stepHit, type FindFrom } from '../../lib/chatFind';
 import { useLanguage, useT } from '../../lib/i18n';
 import { openSearch } from '../../lib/searchOpen';
 import { countFeature } from '../../lib/usageStats';
@@ -66,7 +66,7 @@ export function FindBar({
   const count = thread?.items.length ?? 0;
   const found = useQuery({
     queryKey: ['chatSearch', chatRef, query, from, count],
-    queryFn: () => api.searchChat(chatRef, query, findKinds(from)),
+    queryFn: async () => foundFrom(await api.searchChat(chatRef, query, findKinds(from)), from),
     enabled: query.trim() !== '',
     placeholderData: keepPreviousData,
   });
@@ -276,7 +276,7 @@ function HitList({ hits, current, more, who, onPick }: { hits: T.ChatSearchHit[]
             <h3 className="px-3 pb-0.5 pt-2 text-caption font-medium text-subtle">{dayLabel(group.day)}</h3>
             {group.hits.map((hit) => {
               const on = hit.id === current;
-              const mine = hit.kind === 'user' || hit.kind === 'aside';
+              const mine = !hit.author && (hit.kind === 'user' || hit.kind === 'aside');
               return (
                 <button
                   key={hit.id}
@@ -286,7 +286,7 @@ function HitList({ hits, current, more, who, onPick }: { hits: T.ChatSearchHit[]
                   data-chat-find-hit={hit.id}
                   data-chat-find-current={on || undefined}
                 >
-                  <span className={cn('w-14 shrink-0 truncate text-caption', mine ? 'text-brand-300' : 'text-subtle')}>{who(hit.kind)}</span>
+                  <span className={cn('w-14 shrink-0 truncate text-caption', mine ? 'text-brand-300' : 'text-subtle')}>{hit.author ?? who(hit.kind)}</span>
                   <span className="min-w-0 flex-1 truncate text-primary">
                     {hit.snippet.map((part, i) =>
                       part.match ? (
