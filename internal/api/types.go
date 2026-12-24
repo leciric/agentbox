@@ -916,6 +916,12 @@ type Settings struct {
 	// agent, and one project's agent on a big stage. Experimental, off unless
 	// turned on.
 	CockpitMode bool `json:"cockpitMode"`
+	// QuietLead says whether projects' chats are quiet: the lead writes to the
+	// user with a tool, and the rest of its turn sits behind "Show work"
+	// (ChatItem.Quiet). It reaches a running chat before its next turn. The
+	// Home chat and the agents' own chats never are. Experimental, off unless
+	// turned on.
+	QuietLead bool `json:"quietLead"`
 	// AdversarialReview says whether an agent's finish with commits on its
 	// branch gets an adversarial review (AdversarialReview). Experimental,
 	// off unless turned on.
@@ -1203,6 +1209,8 @@ type UpdateSettingsRequest struct {
 	BlockFullSuite *bool `json:"blockFullSuite,omitempty"`
 	// CockpitMode turns offering cockpit mode on or off.
 	CockpitMode *bool `json:"cockpitMode,omitempty"`
+	// QuietLead turns quiet leads on or off.
+	QuietLead *bool `json:"quietLead,omitempty"`
 	// AdversarialReview turns the adversarial review on or off.
 	AdversarialReview *bool `json:"adversarialReview,omitempty"`
 	// AdversarialReviewRoute sets where a failing verdict goes

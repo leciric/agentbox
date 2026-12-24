@@ -91,13 +91,14 @@ func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatIt
 
 // LastChatLine returns an agent's most recent message that someone wrote:
 // the user's or the AI tool's answer, not a hidden one (the prose AgentBox
-// writes a lead), a subagent's, a tool call or a thought. ok is false when there is none.
+// writes a lead), a quiet lead's work, a subagent's, a tool call or a thought. ok is false when there is none.
 func (s *Store) LastChatLine(ctx context.Context, project, agent string) (ChatItem, bool, error) {
 	var it ChatItem
 	var data string
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? AND json_valid(data)
 		AND json_extract(data, '$.kind') IN ('user', 'assistant') AND coalesce(json_extract(data, '$.hidden'), 0) = 0
+		AND coalesce(json_extract(data, '$.work'), 0) = 0
 		AND coalesce(json_extract(data, '$.woken'), 0) = 0 AND coalesce(json_extract(data, '$.parent'), '') = ''
 		AND coalesce(json_extract(data, '$.text'), '') != ''
 		ORDER BY position DESC LIMIT 1`,

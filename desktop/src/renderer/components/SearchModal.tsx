@@ -773,7 +773,7 @@ function ChatAround({ hit, query, agentTitle }: { hit: T.SearchHit; query: strin
   }, [page.data]);
   if (page.isPending) return <LoaderCircle className="size-4 animate-spin text-subtle" />;
   if (page.error) return <p className="text-rose-300">{errorMessage(page.error)}</p>;
-  const said = page.data.items.filter((it) => ['user', 'aside', 'assistant', 'notice', 'error'].includes(it.kind) && it.text && !it.hidden);
+  const said = page.data.items.filter((it) => ['user', 'aside', 'assistant', 'notice', 'error'].includes(it.kind) && it.text && !it.hidden && !it.work);
   const ai = agentTitle(project, hit.agent || T.LeadName);
   return (
     <div className="grid content-start gap-3">

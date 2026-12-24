@@ -102,3 +102,36 @@ test('a message taken back leaves a row that says so', () => {
   assert.deepEqual(rows('withdrawn').map((r) => r.id), ['m1']);
   assert.deepEqual(rows('sent'), []);
 });
+
+const quietTurn = (more: T.ChatItem[] = []): T.ChatThread => ({
+  agent: 'web/lead',
+  seq: 1,
+  session: { state: 'running', tool: 'claude', options: [], commands: [] },
+  items: [
+    item('u0', 'user', { turn: 'u0', text: 'before' }),
+    item('a0', 'assistant', { turn: 'u0', text: 'as it was' }),
+    item('u1', 'user', { quiet: true, text: 'how is it going?' }),
+    item('a1', 'assistant', { work: true, text: 'Let me look.' }),
+    { ...tool('t1', 'completed'), work: true },
+    item('p1', 'permission', { permission: { callId: 't1', title: 'Run', outcome: 'ok', options: [] } }),
+    item('p2', 'permission', { permission: { callId: 't2', title: 'Push', options: [] } }),
+    item('n1', 'note', { agentPermission: { agent: 'b', ref: 'web/b', ai: 'claude', item: 'x', permission: { callId: 'c', title: 'Run', options: [] } } }),
+    item('m1', 'assistant', { toUser: true, text: 'All merged.' }),
+    item('a2', 'assistant', { work: true, text: 'Told them.' }),
+    item('s1', 'status', { text: 'done?', status: { state: 'answered', answer: 'nearly' } }),
+    item('e1', 'error', { text: 'boom' }),
+    ...more,
+  ],
+});
+
+test('a quiet lead’s work is behind one row, and what waits on you never is', () => {
+  const ids = (open?: ReadonlySet<string>) => timelineRows(quietTurn(), open).map((r) => r.id);
+  assert.deepEqual(ids(), ['u0', 'a0', 'u1', 'fold:u1', 'p2', 'n1', 'm1', 's1', 'e1']);
+  assert.deepEqual(ids(new Set(['u1'])), ['u0', 'a0', 'u1', 'fold:u1', 'a1', 't1', 'p2', 'n1', 'm1', 'a2', 's1', 'e1']);
+});
+
+test('opening the work draws its row again', () => {
+  const closed = timelineRows(quietTurn());
+  assert.equal(stableRows(closed, timelineRows(quietTurn()))[3], closed[3]);
+  assert.notEqual(stableRows(closed, timelineRows(quietTurn(), new Set(['u1'])))[3], closed[3]);
+});

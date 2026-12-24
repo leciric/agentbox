@@ -104,7 +104,7 @@ func (s *Server) sessionOpening(ctx context.Context, a state.Agent) (opening, fi
 	var b strings.Builder
 	for _, row := range rows {
 		var it api.ChatItem
-		if json.Unmarshal(row.Data, &it) != nil || it.Hidden || strings.TrimSpace(it.Text) == "" {
+		if json.Unmarshal(row.Data, &it) != nil || it.Hidden || it.Work || strings.TrimSpace(it.Text) == "" {
 			continue
 		}
 		var who string

@@ -101,6 +101,10 @@ type ChatSession struct {
 	// message restarts it first, resuming the session, unless NoResume;
 	// "Reload tools" (POST …/chat/reload) does it now.
 	ToolsChanged bool `json:"toolsChanged,omitempty"`
+	// QuietChanged says a lead's session was started before quiet leads were
+	// turned on or off (Settings.QuietLead), so it goes on as it was started.
+	// The next message restarts it first, as for ToolsChanged.
+	QuietChanged bool `json:"quietChanged,omitempty"`
 	// NoResume says the running adapter can resume no session (neither ACP's
 	// session/resume nor session/load), so reloading its tools starts a new
 	// session that doesn't remember the conversation.
@@ -181,6 +185,20 @@ type ChatItem struct {
 	// timeline and shows the AgentEvent recorded beside them instead; the
 	// lead's own answer, an ordinary assistant message, is what stays.
 	Hidden bool `json:"hidden,omitempty"`
+	// Quiet, on a user item, marks a turn of a quiet lead (Settings.QuietLead):
+	// the user reads what the lead sent them (ToUser), and the turn's Work is
+	// behind "Show work". It is settled as the turn starts, by what the lead's
+	// session was started with, so changing the setting rewrites no turn.
+	Quiet bool `json:"quiet,omitempty"`
+	// Work marks an item of a quiet turn that is the lead at work rather than
+	// talking to the user: text it wrote without sending it, a thought, a tool
+	// call, its plan, a subagent and what that did. The app folds these away,
+	// and no preview, unread mark, notification or search reads them.
+	Work bool `json:"work,omitempty"`
+	// ToUser, on an assistant message, marks one a quiet lead sent the user
+	// with its message_user tool, or the last thing it wrote in a turn that
+	// ended without sending any.
+	ToUser bool `json:"toUser,omitempty"`
 	// Lifecycle, on a notice, marks something that happened to the agent
 	// itself rather than in its conversation: one of the ChatLifecycle*
 	// constants. The timeline shows it as a step of its own.
@@ -253,6 +271,12 @@ type ChatItem struct {
 	Status    *ChatStatus `json:"status,omitempty"`
 	CreatedAt time.Time   `json:"createdAt"`
 	UpdatedAt time.Time   `json:"updatedAt"`
+}
+
+// ChatSayRequest is a quiet lead's message to its user (message_user, POST
+// /v1/project/chat/say on the lead's own socket).
+type ChatSayRequest struct {
+	Text string `json:"text"`
 }
 
 // ChatStatus is a status question's answer (the side responder): the agent's

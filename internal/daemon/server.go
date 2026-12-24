@@ -847,8 +847,10 @@ func New(cfg Config) (*Server, error) {
 			}
 			return names
 		},
-		Launch:  s.launchChat,
-		Prepare: s.prepareChatModel,
+		Launch:    s.launchChat,
+		Prepare:   s.prepareChatModel,
+		QuietLead: s.quietLead,
+		ReadyLead: func(ctx context.Context, a state.Agent) error { return s.manager(s.cfg.Log).ReadyLead(ctx, a) },
 		Publish: func(ev api.ChatEvent) {
 			s.events.publish(api.EventChat, ev)
 			s.captureLeadTurn(ev)
@@ -1347,6 +1349,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		AndroidSDK:          findAndroidSDK,
 		IOSScreenshot:       s.iosScreenshot,
 		LeadSocketPath:      s.sessionSocketPath,
+		LeadQuiet:           func(a state.Agent) bool { return s.chat != nil && s.chat.LeadQuiet(a) },
 		DesktopTheme:        s.desktopTheme,
 		ImageCacheSocket:    s.imageCacheSocket,
 		PackageCacheDir:     s.packageCacheDir,

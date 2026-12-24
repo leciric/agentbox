@@ -141,6 +141,9 @@ func (q ChatSearch) sql() (from, where, order string, args []any, err error) {
 		where, order = `chat_items_fts MATCH ?`, `chat_items_fts.rank`
 		args = []any{`"` + strings.ReplaceAll(q.Query, `"`, `""`) + `"`}
 	}
+	// What a quiet lead wrote without sending it is its work, folded away like
+	// a thought, which isn't searched either.
+	where += ` AND coalesce(json_extract(i.data, '$.work'), 0) = 0`
 	if q.Project != "" {
 		where += ` AND i.project = ?`
 		args = append(args, q.Project)

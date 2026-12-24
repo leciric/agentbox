@@ -12,7 +12,7 @@ export const chatKey = (ref: string) => ['chat', ref];
 export const pageSize = 20;
 
 // isMessage is what counts towards a page, as in package chat.
-export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden;
+export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden && !it.work;
 
 // advance applies events in order. Events the thread already includes are
 // skipped; a missing one means the thread has to be read again ('gap').

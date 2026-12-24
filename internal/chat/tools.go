@@ -80,10 +80,12 @@ func (c *conversation) restartForTools() {
 	c.startAdapter()
 }
 
-// toolsChanged sets or clears ToolsChanged. Caller holds c.mu.
+// toolsChanged sets or clears ToolsChanged, and says whether the session was
+// started before the quiet lead setting changed (quiet.go). Caller holds c.mu.
 func (c *conversation) toolsChanged(changed bool) {
 	c.toolsRestart = changed
 	c.session.ToolsChanged = changed
+	c.session.QuietChanged = c.quietStale()
 }
 
 // ToolsChanged is told that the MCP servers of a project's chats changed: of
@@ -109,14 +111,20 @@ func (m *Manager) ToolsChanged(project, agent string) {
 	}
 }
 
-// reloadBeforeTurn restarts the adapter before a turn begins, when the tools
-// changed since it started and it can resume. Caller holds c.mu.
+// reloadBeforeTurn restarts the adapter before a turn begins, when the tools,
+// or whether a lead is quiet, changed since it started and it can resume.
+// Caller holds c.mu.
 func (c *conversation) reloadBeforeTurn() bool {
 	ad := c.adapter
-	if !c.toolsRestart || ad == nil || !ad.ready || !ad.resumable || c.rolling || len(c.session.Background) > 0 {
+	moved := c.quietStale()
+	if (!c.toolsRestart && !moved) || ad == nil || !ad.ready || !ad.resumable || c.rolling || len(c.session.Background) > 0 {
 		return false
 	}
-	c.add("notice", c.turn.id).Text = fmt.Sprintf("The tools changed: %s restarts with the new MCP servers and resumes this conversation.", ToolNames[c.agent.AI])
+	text := fmt.Sprintf("The tools changed: %s restarts with the new MCP servers and resumes this conversation.", ToolNames[c.agent.AI])
+	if moved {
+		text = c.quietMoved(!ad.quiet)
+	}
+	c.add("notice", c.turn.id).Text = text
 	c.stopAdapter()
 	c.toolsChanged(false)
 	return true

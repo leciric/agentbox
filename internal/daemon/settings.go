@@ -493,6 +493,15 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.QuietLead != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingQuietLead, *req.QuietLead); err != nil {
+			return err
+		}
+		// A running chat keeps the brief and tools it was started with until
+		// its next turn, which restarts it first (chat/quiet.go): that writes
+		// the brief it starts on, so none is rewritten here.
+		s.chat.QuietChanged()
+	}
 	if req.AdversarialReviewRoute != nil {
 		switch *req.AdversarialReviewRoute {
 		case "", api.AdversarialRouteLead, api.AdversarialRouteAgent:
@@ -819,6 +828,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	quietLead, err := s.store.Flag(r.Context(), state.SettingQuietLead)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	adversarial, err := s.adversarialSettings(r.Context())
 	if err != nil {
 		return api.Settings{}, err
@@ -990,6 +1003,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		AgentGPU:               agentGPU,
 		BlockFullSuite:         blockFullSuite,
 		CockpitMode:            cockpitMode,
+		QuietLead:              quietLead,
 		AdversarialReview:      adversarial.on,
 		AdversarialReviewRoute: adversarial.route,
 		AdversarialReviewModel: adversarial.model,
