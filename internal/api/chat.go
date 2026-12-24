@@ -32,6 +32,10 @@ type ChatSearch struct {
 	Query string          `json:"query"`
 	Hits  []ChatSearchHit `json:"hits"`
 	More  bool            `json:"more,omitempty"` // there were more hits than the limit (limit=, 500 by default)
+	// Authors is whether the hits say who wrote them (ChatSearchHit.Author).
+	// An older AgentBox that shares a project doesn't send it, and then a hit
+	// with no author isn't known to be anybody's.
+	Authors bool `json:"authors,omitempty"`
 }
 
 type ChatSearchHit struct {
@@ -40,9 +44,9 @@ type ChatSearchHit struct {
 	Kind  string `json:"kind"`  // user, aside, assistant, notice or error
 	// At is when the item was created.
 	At *time.Time `json:"at,omitempty"`
-	// Author is who wrote it when it wasn't this app's own user
-	// (ChatItem.Author): their name.
-	Author string `json:"author,omitempty"`
+	// Author is ChatItem.Author, on a message somebody sent: who wrote it when
+	// it wasn't this app's own user.
+	Author *Person `json:"author,omitempty"`
 	// Snippet is the item's text around its first match, cut to a line,
 	// with every match in it marked.
 	Snippet []ChatSnippetPart `json:"snippet"`

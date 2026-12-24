@@ -488,13 +488,16 @@ func (m *Manager) Search(ctx context.Context, a state.Agent, query string, kinds
 	if err != nil {
 		return api.ChatSearch{}, err
 	}
-	out := api.ChatSearch{Query: query, Hits: make([]api.ChatSearchHit, len(hits)), More: more}
+	out := api.ChatSearch{Query: query, Hits: make([]api.ChatSearchHit, len(hits)), More: more, Authors: true}
 	for i, h := range hits {
 		snippet := make([]api.ChatSnippetPart, len(h.Snippet))
 		for j, p := range h.Snippet {
 			snippet[j] = api.ChatSnippetPart{Text: p.Text, Match: p.Match}
 		}
-		out.Hits[i] = api.ChatSearchHit{Agent: a.Ref(), ID: h.ID, Kind: h.Kind, Author: h.Author, Snippet: snippet}
+		out.Hits[i] = api.ChatSearchHit{Agent: a.Ref(), ID: h.ID, Kind: h.Kind, Snippet: snippet}
+		if h.AuthorID != "" && (h.Kind == "user" || h.Kind == "aside") {
+			out.Hits[i].Author = &api.Person{ID: h.AuthorID, Name: h.Author}
+		}
 		if !h.At.IsZero() {
 			out.Hits[i].At = &h.At
 		}

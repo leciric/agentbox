@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ownWords } from '../../shared/chatWords.ts';
+import { isYours, ownWords } from '../../shared/chatWords.ts';
 import * as T from '../../shared/api';
 import { api, isLeadName, sessionRef } from '../lib/api';
 import { matchesIn } from '../lib/chatFind';
@@ -783,7 +783,7 @@ function ChatAround({ hit, query, agentTitle }: { hit: T.SearchHit; query: strin
         const here = it.id === item;
         return (
           <div key={it.id} ref={here ? found : undefined} className={cn('grid gap-1', mine && 'justify-items-end')} data-search-around={here || undefined}>
-            <span className="px-1 text-caption text-subtle">{mine && it.author ? it.author.name : mine ? t('chat.find.from.you') : it.kind === 'assistant' ? ai : t('chat.find.notice')}</span>
+            <span className="px-1 text-caption text-subtle">{isYours(it) ? t('chat.find.from.you') : mine ? it.author?.name : it.kind === 'assistant' ? ai : t('chat.find.notice')}</span>
             <div
               className={cn(
                 'max-w-[92%] whitespace-pre-wrap break-words rounded-xl px-3 py-2',

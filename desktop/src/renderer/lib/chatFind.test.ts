@@ -73,9 +73,25 @@ test('hitsByDay lists the newest first, a group per day, the undated last', () =
   assert.equal(localDay(new Date(2026, 0, 5, 23)), '2026-01-05');
 });
 
-test("what is from you leaves out somebody else's messages", () => {
-  const hits = [{ agent: 'p/a', id: '1', kind: 'user', snippet: [] }, { agent: 'p/a', id: '2', kind: 'user', author: '@ana', snippet: [] }];
-  const found = { query: 'x', hits };
-  assert.deepEqual(foundFrom(found, 'you').hits.map((h) => h.id), ['1']);
-  assert.equal(foundFrom(found, 'anyone').hits.length, 2);
+// Whose a message is reaches the app as its own daemon says it: no author is
+// this app's user's, on the computer with the project and on a paired one
+// (TestWhoseAMessageIsOnBothSides, internal/daemon).
+const carol = { id: 'github:7', name: '@carol' };
+const sides = {
+  owner: { alice: undefined, ana: { id: 'peer_1', name: 'Ana' }, carol },
+  peer: { alice: { id: 'r1', name: 'Alice' }, ana: undefined, carol },
+};
+
+test('what is from you is your own messages, on the owner and on a peer', () => {
+  for (const [side, yours] of [['owner', 'alice'], ['peer', 'ana']] as const) {
+    const hits = Object.entries(sides[side]).map(([id, author]) => ({ agent: 'p/a', id, kind: 'user', author, snippet: [] }));
+    const found = { query: 'x', authors: true, hits };
+    assert.deepEqual(foundFrom(found, 'you').hits.map((h) => h.id), [yours], side);
+    assert.equal(foundFrom(found, 'anyone').hits.length, 3, side);
+  }
+});
+
+test('an older owner says nobody wrote its hits, and all of them stay', () => {
+  const hits = ['1', '2'].map((id) => ({ agent: 'r1~p/a', id, kind: 'user', snippet: [] }));
+  assert.equal(foundFrom({ query: 'x', hits }, 'you').hits.length, 2);
 });

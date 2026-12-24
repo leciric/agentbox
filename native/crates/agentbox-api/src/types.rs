@@ -7089,6 +7089,8 @@ pub struct ChatSearch {
     pub hits: Vec<ChatSearchHit>,
     #[serde(skip_serializing_if = "is_empty")]
     pub more: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub authors: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7099,8 +7101,8 @@ pub struct ChatSearchHit {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<Person>,
     #[serde(deserialize_with = "nullable")]
     pub snippet: Vec<ChatSnippetPart>,
 }

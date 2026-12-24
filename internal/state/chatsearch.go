@@ -56,9 +56,9 @@ type ChatHit struct {
 	// Snippet is the item's text around the first match, cut to a line's
 	// length, with every match in it marked.
 	Snippet []SnippetPart
-	// Author is who wrote it when that wasn't this machine's user
-	// (api.ChatItem.Author): their name.
-	Author string
+	// Author and AuthorID are who wrote a message when that wasn't this
+	// machine's user (api.ChatItem.Author): their name and their id.
+	Author, AuthorID string
 }
 
 // SnippetPart is a piece of a snippet: a match, or the text between.
@@ -86,7 +86,7 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.QueryContext(ctx, `SELECT i.project, i.agent, i.id, i.position, json_extract(i.data, '$.kind'), json_extract(i.data, '$.createdAt'), i.search_text,
-		coalesce(json_extract(i.data, '$.author.name'), ''), json_extract(i.data, '$.steer.text')
+		coalesce(json_extract(i.data, '$.author.name'), ''), coalesce(json_extract(i.data, '$.author.id'), ''), json_extract(i.data, '$.steer.text')
 		FROM `+from+` WHERE `+where+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, false, err
@@ -99,7 +99,7 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 		// (api.ChatItem.Steer): the index has the text AgentBox wraps it in.
 		var steer sql.NullString
 		var at sql.NullString
-		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text, &h.Author, &steer); err != nil {
+		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text, &h.Author, &h.AuthorID, &steer); err != nil {
 			return nil, false, err
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at.String); err == nil && at.Valid {

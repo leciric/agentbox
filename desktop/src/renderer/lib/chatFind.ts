@@ -3,6 +3,7 @@
 // daemon's index does — ignoring case and accents — so that what it marks is
 // what was found.
 import type * as T from '../../shared/api';
+import { isYours } from '../../shared/chatWords.ts';
 
 // fold is text as a find compares it: lower case, without accents, and with
 // each run of whitespace one space. at[i] is the index in text that
@@ -67,10 +68,11 @@ export function findKinds(from: FindFrom): string[] {
 }
 
 // foundFrom is a search as a find from someone shows it: the kinds asked for
-// don't tell your messages from somebody else's in the same chat (T.ChatItem
-// author), so those are left out of what is from you.
+// don't tell your messages from somebody else's in the same chat, so those are
+// left out of what is from you. An older AgentBox that shares the project
+// doesn't say whose its hits are (T.ChatSearch.authors): all of them stay.
 export function foundFrom(found: T.ChatSearch, from: FindFrom): T.ChatSearch {
-  return from === 'you' ? { ...found, hits: found.hits.filter((hit) => !hit.author) } : found;
+  return from === 'you' ? { ...found, hits: found.hits.filter(isYours) } : found;
 }
 
 // hitsByDay is a find's hits for its list: newest first, in a group per day

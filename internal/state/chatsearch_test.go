@@ -411,7 +411,7 @@ func TestSearchChatsReadsASteersOwnWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits, _, err := s.SearchChats(ctx, ChatSearch{Query: "empty list", Project: "p"})
-	if err != nil || len(hits) != 1 || len(hits[0].Snippet) != 2 || hits[0].Author != "@ana" || hits[0].Snippet[0].Text != "check the " || !hits[0].Snippet[1].Match {
+	if err != nil || len(hits) != 1 || len(hits[0].Snippet) != 2 || hits[0].Author != "@ana" || hits[0].AuthorID != "github:1" || hits[0].Snippet[0].Text != "check the " || !hits[0].Snippet[1].Match {
 		t.Errorf("hits = %+v, %v", hits, err)
 	}
 	if got := searchIDs(t, s, ChatSearch{Query: "@ana", Project: "p"}); len(got) != 1 {

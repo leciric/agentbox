@@ -4268,6 +4268,7 @@ export interface ChatSearch {
   query: string;
   hits: ChatSearchHit[];
   more?: boolean;
+  authors?: boolean;
 }
 
 export interface ChatSearchHit {
@@ -4275,7 +4276,7 @@ export interface ChatSearchHit {
   id: string;
   kind: string;
   at?: string;
-  author?: string;
+  author?: Person;
   snippet: ChatSnippetPart[];
 }
 
