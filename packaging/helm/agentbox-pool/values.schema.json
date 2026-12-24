@@ -151,7 +151,7 @@
         "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
         "readinessPeriodSeconds": { "type": "integer", "minimum": 1 },
         "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
-        "encryption": {
+        "diskEncryption": {
           "type": "object",
           "additionalProperties": false,
           "properties": {

@@ -124,7 +124,7 @@ func makeUnit(args []string) (string, runnerFlags, error) {
 	if err != nil {
 		return "", runnerFlags{}, err
 	}
-	rf := runnerFlags{max: max, memory: get("runner-memory"), data: get("runner-data"), encryption: get("runner-encryption"), image: get("runner-image"), hubURL: get("runner-hub-url"), pool: get("runner-pool"), key: get("runner-key-file")}
+	rf := runnerFlags{max: max, memory: get("runner-memory"), data: get("runner-data"), encryption: get("runner-disk-encryption"), image: get("runner-image"), hubURL: get("runner-hub-url"), pool: get("runner-pool"), key: get("runner-key-file")}
 	if rf.max > 0 {
 		if err := rf.check(get("url")); err != nil {
 			return "", rf, err

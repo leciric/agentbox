@@ -37,7 +37,7 @@ func (f *runnerFlags) add(fs *pflag.FlagSet) {
 	fs.IntVar(&f.max, "runners", 0, "run the agent pool's runners on this machine with its Docker, this many at once at most: no Kubernetes needed. Each is a privileged container, so whoever places agents here is trusted with the machine (default: $AGENTBOX_HUB_RUNNERS; none: something else, like KEDA, starts runners)")
 	fs.StringVar(&f.data, "runner-data", "", "with --runners, the directory agents' files go in, on a disk with room for them (default: $AGENTBOX_HUB_RUNNER_DATA)")
 	fs.StringVar(&f.memory, "runner-memory", "4g", "with --runners, the memory each runner has, without swap (default: $AGENTBOX_HUB_RUNNER_MEMORY, or 4g)")
-	fs.StringVar(&f.encryption, "runner-encryption", runners.EncryptionRequired, "with --runners, required: agents' files are encrypted on disk, each agent's with a key of its own that is only in memory, and no runner starts on a machine that can't; or off (default: $AGENTBOX_HUB_RUNNER_ENCRYPTION, or required)")
+	fs.StringVar(&f.encryption, "runner-disk-encryption", runners.EncryptionRequired, "with --runners, required: agents' files are encrypted on disk, each agent's with a key of its own that is only in memory, and no runner starts on a machine that can't; or off (default: $AGENTBOX_HUB_RUNNER_DISK_ENCRYPTION, or required)")
 	fs.StringVar(&f.image, "runner-image", "", "with --runners, the runner image (default: $AGENTBOX_HUB_RUNNER_IMAGE, or "+runnerImage+" of the hub's own version)")
 	fs.StringVar(&f.hubURL, "runner-hub-url", "", "with --runners, where the runners' containers reach the hub (default: $AGENTBOX_HUB_RUNNER_HUB_URL, or --url)")
 	fs.StringVar(&f.pool, "runner-pool", "", "with --runners, which of --pools they serve (default: $AGENTBOX_HUB_RUNNER_POOL, or the default pool)")
@@ -52,7 +52,7 @@ func (f *runnerFlags) fromEnv(changed func(flag string) bool) error {
 	}{
 		{"runner-data", "AGENTBOX_HUB_RUNNER_DATA", &f.data},
 		{"runner-memory", "AGENTBOX_HUB_RUNNER_MEMORY", &f.memory},
-		{"runner-encryption", "AGENTBOX_HUB_RUNNER_ENCRYPTION", &f.encryption},
+		{"runner-disk-encryption", "AGENTBOX_HUB_RUNNER_DISK_ENCRYPTION", &f.encryption},
 		{"runner-image", "AGENTBOX_HUB_RUNNER_IMAGE", &f.image},
 		{"runner-hub-url", "AGENTBOX_HUB_RUNNER_HUB_URL", &f.hubURL},
 		{"runner-pool", "AGENTBOX_HUB_RUNNER_POOL", &f.pool},
@@ -141,6 +141,9 @@ func (f *runnerFlags) runners(ctx context.Context, s *hub.Server, replicas bool)
 	}
 	if _, err := s.PoolPending(ctx, f.pool); err != nil {
 		return nil, fmt.Errorf("--runner-pool: %w", err)
+	}
+	if f.key != "" {
+		s.EncryptPool(f.pool)
 	}
 	c := f.config(s.URL)
 	var err error

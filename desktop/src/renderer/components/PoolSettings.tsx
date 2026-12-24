@@ -208,6 +208,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const t = useT();
   const [hub, setHub] = useState('');
   const [token, setToken] = useState('');
+  const [key, setKey] = useState('');
   const [visible, setVisible] = useState(false);
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const pools = usePools();
@@ -217,6 +218,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const reset = () => {
     setHub('');
     setToken('');
+    setKey('');
     setVisible(false);
     setOffers(null);
   };
@@ -228,7 +230,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
     mutationFn: async (chosen: Offer[]) => {
       const done: string[] = [];
       for (const o of chosen) {
-        await api.connectPool(o.name, { hub: hub.trim(), token: token.trim(), hubPool: o.info.name || undefined });
+        await api.connectPool(o.name, { hub: hub.trim(), token: token.trim(), hubPool: o.info.name || undefined, key: key.trim() || undefined });
         done.push(o.name);
       }
       return done;
@@ -273,6 +275,10 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
             </div>
           </Field>
         </div>
+        {/* Open still once the pools are listed: one that is encrypted says then that it needs it. */}
+        <Field label={t('pools.connect.key')} htmlFor="pool-key" hint={t('pools.connect.keyHint')}>
+          <Input id="pool-key" type={visible ? 'text' : 'password'} className="font-mono text-ui" placeholder="abx_ck_…" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />
+        </Field>
         {offers && (
           <div className="grid gap-2" data-pool-offers={offers.length}>
             <span className="text-caption text-subtle">{t('pools.connect.choose', { count: offers.length, hub: hubHost(hub) })}</span>

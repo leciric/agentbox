@@ -110,7 +110,7 @@ func New(cfg Config) (*Runners, error) {
 	case !filepath.IsAbs(cfg.Data) || filepath.Clean(cfg.Data) == "/" || strings.ContainsAny(cfg.Data, ":,"):
 		return nil, fmt.Errorf("the runners' data directory is %q: a full path of its own, like /data/agentbox-runners, with no : or , in it", cfg.Data)
 	case cfg.Encryption != EncryptionRequired && cfg.Encryption != EncryptionOff:
-		return nil, fmt.Errorf("the runners' encryption is %q: %s or %s", cfg.Encryption, EncryptionRequired, EncryptionOff)
+		return nil, fmt.Errorf("the runners' disk encryption is %q: %s or %s", cfg.Encryption, EncryptionRequired, EncryptionOff)
 	case cfg.KeyFile != "" && (!filepath.IsAbs(cfg.KeyFile) || strings.ContainsAny(cfg.KeyFile, ":,")):
 		return nil, fmt.Errorf("the runner key's file is %q: a full path, with no : or , in it", cfg.KeyFile)
 	case cfg.HubURL == "":
@@ -495,7 +495,7 @@ func (r *Runners) runArgs(name, secrets string) []string {
 		{hubapi.PoolRunnerPoolEnv, r.cfg.Pool},
 		{"AGENTBOX_RUNNER_DOCKER", "1"},
 		{"AGENTBOX_RUNNER_DISK", "/agentbox/disk"},
-		{"AGENTBOX_RUNNER_ENCRYPTION", r.cfg.Encryption},
+		{"AGENTBOX_RUNNER_DISK_ENCRYPTION", r.cfg.Encryption},
 	} {
 		args = append(args, "-e", e[0]+"="+e[1])
 	}

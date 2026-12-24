@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ func (h *poolHub) sessionReq(method, token, id string, body []byte) (int, []byte
 	return resp.StatusCode, got
 }
 
+// sealed is a session as a runner sends it, as far as the hub can tell.
+func sealed(s string) []byte { return []byte(hubapi.PoolSessionSealed + s) }
+
 // A runner keeps its agent's session on the hub, and the agent's next runner
 // — a new placement of the same pool token, repository and branch — gets it
 // back; another agent's runner doesn't.
@@ -42,10 +46,10 @@ func TestPoolRunnerSession(t *testing.T) {
 		if code, _ := h.sessionReq("GET", first.RunnerToken, "s1", nil); code != http.StatusNotFound {
 			t.Fatalf("before any save: %d, want 404", code)
 		}
-		if code, _ := h.sessionReq("PUT", first.RunnerToken, "s1", []byte("one")); code != http.StatusNoContent {
+		if code, _ := h.sessionReq("PUT", first.RunnerToken, "s1", sealed("one")); code != http.StatusNoContent {
 			t.Fatalf("save = %d", code)
 		}
-		if code, _ := h.sessionReq("PUT", first.RunnerToken, "s1", []byte("two")); code != http.StatusNoContent {
+		if code, _ := h.sessionReq("PUT", first.RunnerToken, "s1", sealed("two")); code != http.StatusNoContent {
 			t.Fatalf("save again = %d", code)
 		}
 
@@ -53,7 +57,7 @@ func TestPoolRunnerSession(t *testing.T) {
 		h.place(h.token, "a-again")
 		h.sql(`UPDATE pool_placements SET branch = ? WHERE idempotency_key = ?`, "agentbox/a", "a-again")
 		next := h.claim("pod-2", 0)
-		if code, got := h.sessionReq("GET", next.RunnerToken, "s1", nil); code != http.StatusOK || string(got) != "two" {
+		if code, got := h.sessionReq("GET", next.RunnerToken, "s1", nil); code != http.StatusOK || !bytes.Equal(got, sealed("two")) {
 			t.Fatalf("next runner gets %d %q, want the latest save", code, got)
 		}
 
@@ -78,6 +82,7 @@ func TestPoolRunnerSession(t *testing.T) {
 			{h.secret, "s1", []byte("x"), http.StatusUnauthorized},
 			{hubapi.RunnerTokenPrefix + "nope", "s1", []byte("x"), http.StatusUnauthorized},
 			{next.RunnerToken, "a.b", []byte("x"), http.StatusBadRequest},
+			{next.RunnerToken, "clear", []byte("\x1f\x8bgzip"), http.StatusNotFound}, // an older runner's
 			{next.RunnerToken, "s1", []byte{}, http.StatusBadRequest},
 			{next.RunnerToken, "big", make([]byte, hubapi.PoolSessionMax+1), http.StatusRequestEntityTooLarge},
 		} {
@@ -122,5 +127,37 @@ func TestPoolSessionStoreKeepsTheLatest(t *testing.T) {
 		if _, err := s.PoolSession(ctx, "t", "r", "b", "s1"); err != nil {
 			t.Errorf("a recent one was pruned: %v", err)
 		}
+	})
+}
+
+// Sessions an older hub kept in the clear are gone once this one ran, and so
+// is one a replica still on the older version saves during an upgrade.
+func TestPoolSessionsInTheClearAreDeleted(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+		h.sql(`INSERT INTO pool_sessions (token_id, repo, branch, id, data, size, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			"t", "r", "b", "s", []byte("in the clear"), 12, time.Now().UnixMilli())
+		if err := s.PrunePoolSessions(context.Background(), time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := s.(*SQLStore).queryRow(context.Background(), `SELECT COUNT(*) FROM pool_sessions`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%d sessions in the clear are left, %v", n, err)
+		}
+	})
+}
+
+// An encrypted pool takes only daemons that say they are, before a machine
+// starts for one that its runner would refuse.
+func TestEncryptedPoolRefusesClearPlacements(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+		h.server.Pools = []HubPool{{Name: "safe", PoolDescriptor: hubapi.PoolDescriptor{Encrypted: true}}}
+		req := hubapi.PoolPlacementRequest{IdempotencyKey: "a", Repo: "https://github.com/o/r.git", Branch: "b"}
+		if e := decode[hubapi.Error](t, h.do("POST", hubapi.PathPoolPlacements, h.token, req), http.StatusBadRequest); !strings.Contains(e.Error, "connect key") {
+			t.Fatalf("a placement in the clear is refused with %q, want what it needs", e.Error)
+		}
+		req.Encrypted = true
+		decode[hubapi.PoolPlacement](t, h.do("POST", hubapi.PathPoolPlacements, h.token, req), http.StatusCreated)
 	})
 }

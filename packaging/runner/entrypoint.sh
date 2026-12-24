@@ -258,13 +258,13 @@ fi
 
 # AGENTBOX_RUNNER_DISK is a directory on the machine's disk (a mount) for all
 # this container writes: agentbox runner-disk moves the container's root there,
-# encrypted with a key of its own unless AGENTBOX_RUNNER_ENCRYPTION is off, and
+# encrypted with a key of its own unless AGENTBOX_RUNNER_DISK_ENCRYPTION is off, and
 # starts this script again on it. Where it can't, the runner ends before it
 # claims a placement: it never goes on with plain files. Needs privilege.
 if [[ -n ${AGENTBOX_RUNNER_DISK:-} ]]; then
   disk=$AGENTBOX_RUNNER_DISK
   unset AGENTBOX_RUNNER_DISK
-  args=(--encryption "${AGENTBOX_RUNNER_ENCRYPTION:-required}")
+  args=(--encryption "${AGENTBOX_RUNNER_DISK_ENCRYPTION:-required}")
   if [[ -n ${AGENTBOX_RUNNER_DISK_LIMIT:-} ]]; then
     if ! limit=$(quantity_bytes "$AGENTBOX_RUNNER_DISK_LIMIT"); then
       log "error: AGENTBOX_RUNNER_DISK_LIMIT=$AGENTBOX_RUNNER_DISK_LIMIT is not a size"

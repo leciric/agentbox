@@ -220,6 +220,11 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 			return httpError{http.StatusConflict, "no agent can start here: " + why}
 		}
 	}
+	if hp.Encrypted && !req.Encrypted {
+		// Its runner would refuse the daemon, once a machine had started
+		// for it: said now, in words an older daemon shows as they are.
+		return httpError{http.StatusBadRequest, "this pool is encrypted end to end: update AgentBox, and connect the pool again with its connect key (abx_ck_…), from whoever runs the pool"}
+	}
 	p, created, err := s.Store.CreatePlacement(r.Context(), Placement{
 		ID: newID("plc_"), Pool: hp.Name, TokenID: tok.ID, IdempotencyKey: req.IdempotencyKey, Label: req.Label,
 		Repo: req.Repo, Branch: req.Branch, Ref: req.Ref, Commit: req.Commit, CreatedAt: time.Now(),

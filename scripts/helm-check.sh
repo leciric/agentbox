@@ -133,18 +133,18 @@ runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-docker.
 grep -A1 -- '- name: AGENTBOX_DOCKER_SIZE_LIMIT$' <<<"$runner" | grep -q 'value: "40Gi"' \
   || fail "the runner pods lack AGENTBOX_DOCKER_SIZE_LIMIT from runner.docker.sizeLimit"
 
-# runner.encryption.enabled: privileged, required, and one volume for all the pod
+# runner.diskEncryption.enabled: privileged, required, and one volume for all the pod
 # writes: a workspace or Docker volume beside it would be in the clear.
-runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-encryption.yaml" -s templates/runner.yaml)
-has '^ +privileged: true$' 'privileged with runner.encryption.enabled'
+runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-disk-encryption.yaml" -s templates/runner.yaml)
+has '^ +privileged: true$' 'privileged with runner.diskEncryption.enabled'
 has '^ +mountPath: /agentbox/disk$' 'the encrypted disk'"'"'s mount'
-grep -A1 -- '- name: AGENTBOX_RUNNER_ENCRYPTION$' <<<"$runner" | grep -q 'value: required' \
-  || fail "the runner pods don't require encryption with runner.encryption.enabled"
+grep -A1 -- '- name: AGENTBOX_RUNNER_DISK_ENCRYPTION$' <<<"$runner" | grep -q 'value: required' \
+  || fail "the runner pods don't require encryption with runner.diskEncryption.enabled"
 if grep -qE 'mountPath: (/workspace|/var/lib/docker)$|name: (workspace|docker)$' <<<"$runner"; then
   fail "the encrypted runner pods still have a volume in the clear"
 fi
-runner=$(render --set runnerSecret.existingSecret=x --set runner.encryption.enabled=true -s templates/runner.yaml)
-has '^ +privileged: true$' 'privileged with runner.encryption.enabled and no Docker'
+runner=$(render --set runnerSecret.existingSecret=x --set runner.diskEncryption.enabled=true -s templates/runner.yaml)
+has '^ +privileged: true$' 'privileged with runner.diskEncryption.enabled and no Docker'
 
 # The runner image's entrypoint.sh: where Docker's storage goes (Kata's
 # virtio-fs gets a loop-mounted ext4 image, runc nothing new).
@@ -261,5 +261,26 @@ expect_refusal '/runner/pools/0/default' --set 'runner.pools[0].name=a' --set-st
 expect_refusal 'named twice' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=a'
 expect_refusal '/runner/pools/0/name' --set 'runner.pools[0].name=Kata'
 expect_refusal 'have the ScaledJob' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=default' --set 'runner.pools[0].scaledJobName=ci-agentbox-pool-runner'
+
+# End-to-end encryption: off unless there is a runner key; with one, only an init
+# container of the runner's pod has it, the hub is told the pool is encrypted
+# and given no key, and a server needs a connect key of its own.
+plain=$(render --set runnerSecret.existingSecret=x)
+if grep -qE 'AGENTBOX_RUNNER_KEY|initContainers|"encrypted' <<<"$plain"; then fail 'encryption is on with no runner key'; fi
+runner=$(render --set runnerSecret.existingSecret=x --set encryption.existingSecret=rk -s templates/runner.yaml)
+init=$(sed -n '/^ *initContainers:/,/^ *containers:/p' <<<"$runner")
+main=$(sed -n '/^ *containers:/,$p' <<<"$runner")
+grep -qE '^ +name: rk$' <<<"$init" || fail "the init container doesn't get the runner key"
+grep -qF '"32400s"' <<<"$init" || fail "a runner's identity doesn't last as long as its pod may"
+if grep -qE 'name: rk$|AGENTBOX_RUNNER_KEY$' <<<"$main"; then fail "the agent's container gets the pool's runner key"; fi
+grep -q 'name: AGENTBOX_RUNNER_KEY_FILE$' <<<"$main" || fail 'the runner gets no identity'
+hub=$(render --set runnerSecret.existingSecret=x --set encryption.existingSecret=rk -s templates/hub.yaml)
+if grep -qE 'name: rk$|AGENTBOX_POOL_KEY' <<<"$hub"; then fail 'the hub gets a key'; fi
+grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF '\"encrypted\":true' || fail "the hub isn't told that the pool is encrypted"
+expect_refusal 'encryption.server.existingSecret' --set encryption.existingSecret=rk -f "$chart/ci/server.yaml"
+render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set encryption.existingSecret=rk --set encryption.server.existingSecret=ck -s templates/hub.yaml \
+  | grep -A4 'name: AGENTBOX_POOL_KEY$' | grep -qE '^ +name: ck$' || fail "the server's AgentBox gets no connect key"
+render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" -s templates/hub.yaml \
+  | grep -A1 'name: AGENTBOX_POOL_KEY$' | grep -qE '^ +value: none$' || fail "a server isn't told that its pool is not encrypted"
 
 echo "helm-check: ok"

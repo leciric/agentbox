@@ -53,6 +53,24 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## End-to-end encryption
+
+`encryption.existingSecret` names a Secret with the pool's runner key (`abx_rk_…`, under
+`encryption.key`), which `agentbox pool key new` makes on your computer. Everything
+between a user's computer and its agents' pods is then encrypted past the hub and the
+ingress, and the runners refuse a computer with no connect key: how to make those, and what
+the hub still sees, is in [docs/hub.md](../../../docs/hub.md#encrypt-a-pool-end-to-end).
+
+- Only an init container of each runner pod reads the key: it makes the pod an identity
+  that lasts `runner.activeDeadlineSeconds` and an hour, on a memory volume.
+- The hub gets no key: it is only told `"encrypted": true` for its pools, and refuses a
+  computer that has none before a pod starts.
+- With `server.enabled`, set `encryption.server.existingSecret` too: a connect key for the
+  server's own AgentBox.
+- To turn it off, stop the pool's agents and unset `encryption.existingSecret`: computers
+  connected with a key then refuse the pool until they disconnect it and connect it
+  without one. A server's own AgentBox follows the chart by itself.
+
 ## Upgrades without downtime
 
 On Postgres (`database.mode` `postgres` or `external`) the hub runs as
@@ -180,14 +198,14 @@ level allows privileged pods. See `ci/runner-docker.yaml`.
 
 ## Encrypted runner disks
 
-`runner.encryption.enabled` (off by default) encrypts everything a runner pod
+`runner.diskEncryption.enabled` (off by default) encrypts everything a runner pod
 writes to its node's disk with a key made in the pod for that one agent, which
 only the node kernel's memory holds: with fscrypt when the node's disk has it,
 else with dm-crypt on a file in the pod's `emptyDir`. A pod on a node that can
 do neither ends before it claims an agent, with the reason in its log; it never
 runs in the clear. It also makes the runner pods **privileged**: the same
-advice as for Docker applies. See `runner.encryption` in `values.yaml`,
-`ci/runner-encryption.yaml`, and "Encrypted disks" in docs/hub.md for what it
+advice as for Docker applies. See `runner.diskEncryption` in `values.yaml`,
+`ci/runner-disk-encryption.yaml`, and "Encrypted disks" in docs/hub.md for what it
 doesn't protect.
 
 ## Several runner pools

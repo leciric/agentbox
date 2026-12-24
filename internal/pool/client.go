@@ -43,7 +43,8 @@ type Client struct {
 	// HTTP is the client for the hub; http.DefaultClient when nil.
 	HTTP *http.Client
 	// NoMux reaches the runner the old way, a WebSocket or request through
-	// the hub for each, rather than on its mux (mux.go).
+	// the hub for each, rather than on its mux (mux.go). An encrypted pool
+	// has no old way, and ignores it.
 	NoMux bool
 }
 
@@ -112,7 +113,7 @@ func (c *Client) doURL(ctx context.Context, cl *http.Client, method, u string, h
 // answer is the error an answer that isn't a success means.
 func (c *Client) answer(resp *http.Response) error {
 	err := c.answerErr(resp)
-	return statusError{resp.StatusCode, err}
+	return statusError{resp.StatusCode, resp.Header.Get(runnerapi.HeaderRunner) != "", err}
 }
 
 // transient is whether err is worth trying again: the hub is unreachable
@@ -146,6 +147,8 @@ func (c *Client) answerErr(resp *http.Response) error {
 		return fmt.Errorf("%w (%s)", ErrNoPlacement, msg)
 	case http.StatusServiceUnavailable:
 		return fmt.Errorf("%w (%s)", ErrNotConnected, msg)
+	case runnerapi.StatusSecureOnly:
+		return fmt.Errorf("the pool %s: %w", c.Pool.Name, ErrEncryptedOnly)
 	}
 	return fmt.Errorf("the pool %s answered %s: %s", c.Pool.Name, resp.Status, msg)
 }
@@ -157,6 +160,7 @@ func (c *Client) Place(ctx context.Context, req hubapi.PoolPlacementRequest) (hu
 	if req.Pool == "" {
 		req.Pool = c.Pool.HubPool
 	}
+	req.Encrypted = c.Pool.Encrypted()
 	var out hubapi.PoolPlacement
 	h := http.Header{hubapi.PoolIdempotencyHeader: {req.IdempotencyKey}}
 	return out, c.do(ctx, http.MethodPost, hubapi.PathPoolPlacements, h, req, &out)
@@ -296,7 +300,10 @@ func urlPathEscape(s string) string { return url.PathEscape(s) }
 
 // runner sends a JSON request to the placement's runner.
 func (c *Client) runner(ctx context.Context, method, id, path string, in, out any) error {
-	cl, base, _ := c.runnerHTTP(ctx, id)
+	cl, base, err := c.runnerHTTP(ctx, id)
+	if err != nil {
+		return err
+	}
 	return c.doURL(ctx, cl, method, base+path, nil, in, out)
 }
 
@@ -340,7 +347,10 @@ func (c *Client) Restore(ctx context.Context, id string, in runnerapi.Restore) (
 	if err != nil {
 		return out, err
 	}
-	cl, base, _ := c.runnerHTTP(ctx, id)
+	cl, base, err := c.runnerHTTP(ctx, id)
+	if err != nil {
+		return out, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+runnerapi.PathRestore, bytes.NewReader(b))
 	if err != nil {
 		return out, err
@@ -364,7 +374,10 @@ func (c *Client) Restore(ctx context.Context, id string, in runnerapi.Restore) (
 // WriteFile writes content to path in the runner's pod.
 func (c *Client) WriteFile(ctx context.Context, id, path string, content []byte, uid, gid int, mode uint32) error {
 	q := url.Values{"path": {path}, "mode": {strconv.FormatUint(uint64(mode), 8)}, "uid": {strconv.Itoa(uid)}, "gid": {strconv.Itoa(gid)}}
-	cl, base, _ := c.runnerHTTP(ctx, id)
+	cl, base, err := c.runnerHTTP(ctx, id)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, withQuery(base+runnerapi.PathFiles, q), bytes.NewReader(content))
 	if err != nil {
 		return err
@@ -388,7 +401,10 @@ func (c *Client) ReadFile(ctx context.Context, id, path string, dir bool) (io.Re
 	if dir {
 		q.Set("dir", "1")
 	}
-	cl, base, _ := c.runnerHTTP(ctx, id)
+	cl, base, err := c.runnerHTTP(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, withQuery(base+runnerapi.PathFiles, q), nil)
 	if err != nil {
 		return nil, err
@@ -424,6 +440,9 @@ func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*webs
 // request: what a resumable stream (hubapi.DialResumable) dials again with.
 func (c *Client) dialer(id, path string, q url.Values) hubapi.ResumeDialer {
 	return func(ctx context.Context, header http.Header) (*websocket.Conn, *http.Response, error) {
+		if c.Pool.Encrypted() && path != runnerapi.PathSecure {
+			return nil, nil, fmt.Errorf("the pool %s is encrypted, and %s isn't", c.Pool.Name, path) // never sent
+		}
 		header.Set("Authorization", "Bearer "+c.Pool.Token)
 		conn, resp, err := websocket.Dial(ctx, hubapi.WebSocketURL(c.runnerURL(id, path, q)), &websocket.DialOptions{
 			HTTPClient: c.http(),
@@ -475,7 +494,7 @@ func (c *Client) Dial(ctx context.Context, id string, port int) (net.Conn, error
 // the runner goes. It is how the agent's socket in the pod reaches the
 // daemon.
 func (c *Client) Listen(ctx context.Context, id, path string, dial func() (net.Conn, error)) error {
-	conn, config, err := c.dialResumable(ctx, id, runnerapi.PathListen, url.Values{"path": {path}})
+	conn, config, err := c.dialListen(ctx, id, path)
 	if err != nil {
 		return err
 	}
@@ -493,7 +512,7 @@ func (c *Client) Listen(ctx context.Context, id, path string, dial func() (net.C
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("the runner's socket %s closed: %w", path, err)
+			return fmt.Errorf("the runner's socket %s closed: %w", path, refusal(conn, err))
 		}
 		go func() {
 			defer func() { _ = stream.Close() }()

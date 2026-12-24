@@ -914,3 +914,46 @@ func TestPoolClaimNobodyReceived(t *testing.T) {
 		}
 	})
 }
+
+// A pool whose machine can start no runner refuses an agent with the reason,
+// rather than queue it for ever, and other pools go on.
+func TestPoolRefuses(t *testing.T) {
+	h := newPoolHub(t, nil)
+	why := "this machine can't encrypt agents' files"
+	h.server.PoolRefuses = func(pool string) string {
+		if h.server.SamePool(pool, "") {
+			return why
+		}
+		return ""
+	}
+	if _, code := h.place(h.token, "k1"); code != http.StatusConflict {
+		t.Fatalf("placing = %d, want 409", code)
+	}
+	if n, err := h.server.PoolPending(context.Background(), ""); err != nil || n != 0 {
+		t.Fatalf("%d queued, %v", n, err)
+	}
+	why = ""
+	if _, code := h.place(h.token, "k1"); code != http.StatusCreated {
+		t.Fatalf("placing once it can = %d", code)
+	}
+}
+
+// Which runners ever claimed is told by their hostname, ended or not.
+func TestRunnersClaimed(t *testing.T) {
+	h := newPoolHub(t, nil)
+	ctx := context.Background()
+	p, _ := h.place(h.token, "k1")
+	h.claim("runner-a", 0)
+	for _, ended := range []bool{false, true} {
+		got, err := h.store.RunnersClaimed(ctx, []string{"runner-a", "runner-b"})
+		if err != nil || !got["runner-a"] || got["runner-b"] {
+			t.Fatalf("ended %v: %v, %v", ended, got, err)
+		}
+		if _, err := h.store.EndPlacement(ctx, p.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := h.store.RunnersClaimed(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatalf("none: %v, %v", got, err)
+	}
+}

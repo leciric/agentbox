@@ -5868,6 +5868,37 @@ type Pool struct {
 	// itself); InfoError says why, when it is an error.
 	Info      *HubPoolInfo `json:"info,omitempty"`
 	InfoError string       `json:"infoError,omitempty"`
+	// Encryption says whether what goes between this machine and the pool's
+	// is encrypted end to end, past the hub. Nil from a daemon older than
+	// that, whose pools are all in the clear.
+	Encryption *PoolEncryption `json:"encryption,omitempty"`
+}
+
+// What a pool's encryption is (PoolEncryption.State).
+const (
+	// PoolEncrypted: the pool was connected with its connect key, and its
+	// machines are reached only encrypted.
+	PoolEncrypted = "encrypted"
+	// PoolEncryptionFailing: it was, and a machine can't be reached that way:
+	// Reason says why. Nothing was sent to it in the clear.
+	PoolEncryptionFailing = "failing"
+	// PoolInTheClear: it was connected with no key. It works, and its hub, and
+	// any proxy that ends TLS on the way, can read what goes through.
+	PoolInTheClear = "clear"
+	// PoolNeedsKey: it was connected with no key, and its machines take only
+	// encrypted connections: agents can't run there until it is connected
+	// again with its connect key.
+	PoolNeedsKey = "needs-key"
+)
+
+// PoolEncryption is a pool's encryption (Pool.Encryption).
+type PoolEncryption struct {
+	State string `json:"state"`
+	// Reason is why, in words, when it is failing or needs a key.
+	Reason string `json:"reason,omitempty"`
+	// Fingerprint names the runner key the pool's machines must have, for
+	// comparing with what agentbox pool key new said; "" with no key.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // HubPoolsRequest is POST /v1/pools/discover: the pools a hub serves to a
@@ -5950,6 +5981,10 @@ type PoolConnectRequest struct {
 	// HubPool is the hub's pool to place on; "" is its default. The hub must
 	// serve it.
 	HubPool string `json:"hubPool,omitempty"`
+	// Key is the pool's connect key (abx_ck_…), for one that is encrypted end
+	// to end; "" connects it in the clear, which a pool connected with a key
+	// before refuses.
+	Key string `json:"key,omitempty"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.
