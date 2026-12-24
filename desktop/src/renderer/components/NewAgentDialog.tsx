@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, LoaderCircle, MessageSquare, Split, SquareTerminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { projectLabel } from '../lib/projectName';
@@ -214,7 +215,12 @@ export function NewAgentDialog({
         ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
-      setJob(started);
+      if (started.machine) {
+        // That computer's job, which can't be followed here.
+        const name = placeOptions.find((o) => o.value === 'machine:' + started.machine)?.name ?? t('placement.otherComputer');
+        toast.success(t('project.newAgent.onComputer', { name }), { description: t('project.newAgent.onComputerDetail') });
+        onClose();
+      } else setJob(started);
       // The next agent starts where this one did, in a project that names
       // no tool of its own (startingPick).
       const model = form.ai === 'none' || form.ai === 'codex' ? '' : form.model;

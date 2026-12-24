@@ -25,9 +25,9 @@ export function usePools() {
   return useQuery({ queryKey: ['pools'], queryFn: api.pools });
 }
 
-// useComputers lists the account's other computers on AgentBox Connect as
-// places for a project, each asked whether it has the project; none when this
-// one isn't linked, or no project is chosen yet.
+// useComputers lists the user's other computers, on AgentBox Connect and on the
+// hub account, as places for a project, each asked whether it has the project;
+// none when this one is on neither, or no project is chosen yet.
 export function useComputers(project: string | undefined, enabled = true) {
   const q = useQuery({
     queryKey: ['project-machines', project],

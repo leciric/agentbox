@@ -56,6 +56,14 @@ function NewAgent({ project, todo, onClose }: { project: string; todo?: T.Todo; 
           : api.createAgent({ project, task: words, ...(title.trim() ? { title: title.trim() } : {}), ...chosen }),
       );
       if (!made) return;
+      if (made.machine) {
+        // Another computer's job, which can't be followed here.
+        setSending(false);
+        Alert.alert(t('web.phone.newAgent.elsewhere'), t('project.newAgent.onComputerDetail'));
+        void queryClient.invalidateQueries({ queryKey: ['agents'] });
+        onClose();
+        return;
+      }
       setJob(made);
       setSending(false);
       watchJob(queryClient, made, (ended) => {

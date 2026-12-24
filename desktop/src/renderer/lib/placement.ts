@@ -141,7 +141,8 @@ export function poolDetail(pool: Pick<T.Pool, 'hub' | 'info'>): string {
 // lets the project onto it (the daemon grants it in the same save), so every
 // connected pool is offered, and only a missing GitHub origin greys one out.
 //
-// computers are other computers of the account (computerPlaces), offered only where an agent is created: a project's default can't be one.
+// computers are the user's other computers (computerPlaces), offered where an
+// agent is created. A project's default may be one: withDefault adds it.
 //
 // On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
 // it has no machine of its own for agents, and refuses any other pool.

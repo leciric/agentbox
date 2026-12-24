@@ -1436,7 +1436,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if strings.TrimSpace(req.Machine) != "" {
-		return s.createAgentOnMachine(w, r, req) // connectlead.go
+		return s.createAgentOnMachine(w, r, req, false) // connectlead.go
 	}
 	return s.createAgentFrom(w, r, req, false)
 }
@@ -1448,7 +1448,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 // how its task went (D87).
 func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byLead bool) error {
 	if s.goesToDefaultMachine(r.Context(), &req) {
-		return s.createOnDefaultMachine(w, r, req) // places.go
+		return s.createAgentOnMachine(w, r, req, true) // connectlead.go
 	}
 	j, err := s.createAgentJob(r.Context(), req, byLead)
 	if err != nil {

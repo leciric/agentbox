@@ -337,7 +337,19 @@ func TestPlacesOnAConnectComputer(t *testing.T) {
 	if _, err := m.lead.ProjectFanOut(ctx, api.FanOutRequest{Title: "x", Task: "y", Variants: []api.FanOutVariant{{}, {}}}); err == nil || !strings.Contains(err.Error(), "another computer by default") {
 		t.Errorf("a group on another computer = %v", err)
 	}
-	if p := laptop(); p.State != api.PlaceOnline || !p.CanOpen || p.Load == nil || p.Load.Running != 1 || !p.Profiles[0].Default {
+	for what, req := range map[string]api.CreateAgentRequest{"an issue": {Project: "hello-stack", Issue: 7}, "a base's refresh": {Project: "hello-stack", CatchUp: true}} {
+		if s := req; m.desk.srv.goesToDefaultMachine(ctx, &s) || s.Machine != "" {
+			t.Errorf("%s goes to another computer", what)
+		}
+	}
+	// One that names the computer is that computer's job too, and says so.
+	named := api.CreateAgentRequest{Project: "hello-stack", Machine: "connect:mB", Title: "Settings", Task: "add it"}
+	if j, err := m.desk.client.CreateAgent(ctx, named); err != nil || j.Machine != "connect:mB" || j.Notice != "" {
+		t.Errorf("the reply to a create that names Laptop = %+v, %v", j, err)
+	} else if err := m.laptop.client.FollowJobLog(ctx, j.ID, io.Discard); err != nil {
+		t.Error(err)
+	}
+	if p := laptop(); p.State != api.PlaceOnline || !p.CanOpen || p.Load == nil || p.Load.Running == 0 || !p.Profiles[0].Default {
 		t.Errorf("Laptop = %+v, load %+v", p, p.Load)
 	}
 	m.off.Store(true)
