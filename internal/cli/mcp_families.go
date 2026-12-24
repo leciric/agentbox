@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"agentbox/hubapi"
@@ -651,8 +651,8 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"one precisely (\"the Stripe key is in $STRIPE_SECRET_KEY\"), how each is delivered and which you manage. connectors: remote MCP servers like Notion, each one's " +
 			"status and agents; the connected ones are your tools too (mcp__<name>__*). A missing connector is the user's to add, in " +
 			"the project's Settings; so is a secret, unless another project has it (secrets ask): never ask for a value in this chat. issues: open GitHub issues and which agent has each. " +
-			"machines: your hub account's other machines, and the computers of paired AgentBoxes this project is shared with, and whether each is reachable and has this project. " +
-			"pools: the pools this project's agents may run on, by hub, each with its arch, isolation (Kata or runc), Spot, node size and load. " +
+			"machines: the user's other computers and those of paired AgentBoxes this project is shared with, whether each is reachable, has this project and may run its agents. " +
+			"pools: the pools, by hub, each with its arch, isolation (Kata or runc), Spot, node size and load, and whether this project may use it. " +
 			"features: what AgentBox does, where it is and its tool or command, matching query; offer, before suggesting one, says if it was already.",
 		Schema: object([]string{"kind"}, map[string]any{
 			"kind":  choiceOf("what to list", "accounts", "secrets", "connectors", "issues", "machines", "pools", "features"),
@@ -708,7 +708,11 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 				if err != nil {
 					return "", err
 				}
-				return describeMachines(machines), nil
+				p, err := c.ProjectSelf(ctx)
+				if err != nil {
+					return "", err
+				}
+				return describeMachines(machines, p), nil
 			case "pools":
 				pools, err := c.ProjectPools(ctx)
 				if err != nil {
@@ -733,11 +737,7 @@ func describePools(pools []api.Pool, p api.Project) string {
 		return "No pool is connected: agents run on this machine (\"local\")."
 	}
 	var b strings.Builder
-	def := p.Placement
-	if def == "" {
-		def = "local"
-	}
-	fmt.Fprintf(&b, "This project's default placement: %s.\n", def)
+	fmt.Fprintf(&b, "This project's default place: %s.\n", cmp.Or(p.Places.Default, api.PlaceLocal))
 	byHub := map[string][]api.Pool{}
 	var hubs []string
 	for _, pl := range pools {
@@ -758,8 +758,8 @@ func describePools(pools []api.Pool, p api.Project) string {
 			} else if pl.InfoError != "" {
 				b.WriteString(": the hub didn't say what it is (" + pl.InfoError + ")")
 			}
-			if !slices.Contains(pl.Projects, p.Name) {
-				b.WriteString("; not open to this project (the user chooses it in the project's settings)")
+			if !p.Places.Allows(api.PlacePoolPrefix + pl.Name) {
+				b.WriteString("; not for this project: " + placesOwner(p) + " doesn't allow it")
 			}
 			b.WriteString("\n")
 		}
@@ -806,8 +806,10 @@ func poolDescriptor(info *api.HubPoolInfo) string {
 
 // describeMachines lists the other machines a lead can direct agents on, for
 // list_resources: the hub account's, the AgentBox Connect account's other
-// computers, and paired AgentBoxes' computers, each saying where it is from.
-func describeMachines(machines []api.Machine) string {
+// computers, and paired AgentBoxes' computers, each saying where it is from
+// and whether the project's places leave it out (a paired AgentBox's follows
+// how the project is shared, not its places).
+func describeMachines(machines []api.Machine, p api.Project) string {
 	if len(machines) == 0 {
 		return "There is no other machine: no hub account's, no other computer of this AgentBox Connect account, and no paired AgentBox runs agents for this project. Agents run here."
 	}
@@ -830,6 +832,9 @@ func describeMachines(machines []api.Machine) string {
 			state = "reachable, doesn't have this project yet (create_agent with machine clones it)"
 		}
 		fmt.Fprintf(&b, ": %s", state)
+		if m.From != api.MachineFromShare && !p.Places.Allows(api.PlaceMachinePrefix+m.ID) {
+			b.WriteString("; not for this project: " + placesOwner(p) + " doesn't allow it")
+		}
 		b.WriteString("\n")
 	}
 	return b.String()

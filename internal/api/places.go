@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -179,6 +181,11 @@ type ProjectPlaces struct {
 	// its places no longer allow. An agent that names no place is refused
 	// with it.
 	Problem string `json:"problem,omitempty"`
+}
+
+// Allows reports whether the project's agents may run on the place id.
+func (p ProjectPlaces) Allows(id string) bool {
+	return p.AllComputers && !strings.HasPrefix(id, PlacePoolPrefix) || slices.Contains(p.Allowed, id)
 }
 
 // UpdateProfilePlaces changes a profile's places

@@ -21,11 +21,10 @@ func newPoolCmd(a *app) *cobra.Command {
 		Use:   "pool",
 		Short: "Pools of machines on a hub that agents can run on",
 		Long: `A pool is a Kubernetes cluster behind a hub, whose admin gives out a pool
-token (abx_k_…). Connect it, then choose it as a project's placement with
-agentbox project placement <project> pool:<name> (or in the project's
-settings): that is what lets the project's agents onto it. A project that
-chose a pool can also put one agent there with agentbox create --placement
-pool:<name>.`,
+token (abx_k_…). A pool you connect is in no profile, so no agent goes there
+until you allow it: agentbox profile places <profile> --allow pool:<name>. The
+profile's projects can then put an agent there with agentbox create --placement
+pool:<name>, or all of their new ones with it as the default place.`,
 	}
 	var token, hubPool string
 	var tokenStdin bool
@@ -76,7 +75,7 @@ you want under its own name, with --hub-pool.`,
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. Place a project's agents on it with agentbox project placement <project> %s%s.\n", p.Name, p.Hub, pool.PoolPrefix, p.Name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. No profile may use it yet: agentbox profile places <profile> --allow %s%s.\n", p.Name, p.Hub, pool.PoolPrefix, p.Name)
 			return nil
 		},
 	}
@@ -86,7 +85,7 @@ you want under its own name, with --hub-pool.`,
 
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List the connected pools, the projects they serve and those placed on them",
+		Short: "List the connected pools, the projects that may use them and those whose default they are",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client(cmd)
@@ -143,15 +142,13 @@ you want under its own name, with --hub-pool.`,
 	}
 	projects := &cobra.Command{
 		Use:   "projects <pool> [add|remove <project>]",
-		Short: "List the projects a pool serves",
-		Long: `A pool serves the projects that chose it as their placement: set that with
-agentbox project placement <project> pool:<name>, or in the project's settings,
-which is the way to give a project a pool. Placing any other project's agents
-on it is refused. With no action, lists the projects it serves.
+		Short: "List the projects that may use a pool",
+		Long: `Which projects may use a pool is their profile's to say (agentbox profile
+places), or their own (agentbox project places). With no action, lists them.
 
-add and remove still work, for scripts written before: add gives a project
-access without making the pool its placement, and remove takes access away,
-leaving its agents already on the pool running; nothing new is placed there.`,
+add and remove change it for one project, which then has its own list of places
+instead of its profile's. Removed, its agents already on the pool keep running;
+nothing new is placed there.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 || (len(args) == 3 && (args[1] == "add" || args[1] == "remove")) {
 				return nil
@@ -190,7 +187,7 @@ leaving its agents already on the pool running; nothing new is placed there.`,
 				}
 			}
 			if len(p.Projects) == 0 {
-				_, _ = fmt.Fprintf(out, "Pool %s serves no project: agentbox project placement <project> %s%s\n", p.Name, pool.PoolPrefix, p.Name)
+				_, _ = fmt.Fprintf(out, "Pool %s serves no project: agentbox profile places <profile> --allow %s%s\n", p.Name, pool.PoolPrefix, p.Name)
 				return nil
 			}
 			_, _ = fmt.Fprintf(out, "Pool %s serves %s.\n", p.Name, strings.Join(p.Projects, ", "))
