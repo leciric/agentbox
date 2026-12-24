@@ -526,6 +526,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if err := s.setAutoApprove(r.Context(), req); err != nil {
+		return err
+	}
 	if req.BlockFullSuite != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingBlockFullSuite, *req.BlockFullSuite); err != nil {
 			return err
@@ -840,6 +843,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	autoApprove, err := s.autoApproveScope(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	vmGPU := s.vmGPU(agentGPU)
 	errorReports, err := s.store.FlagOn(r.Context(), state.SettingErrorReports)
 	if err != nil {
@@ -1012,6 +1019,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		AdversarialReview:      adversarial.on,
 		AdversarialReviewRoute: adversarial.route,
 		AdversarialReviewModel: adversarial.model,
+		AutoApproveBypass:      autoApprove.On,
+		AutoApproveAgents:      autoApprove.Agents,
+		AutoApproveLeads:       autoApprove.Leads,
+		AutoApproveExcluded:    autoApprove.Excluded,
 		VMGPU:                  vmGPU,
 		ErrorReports:           errorReports,
 		PRWatch:                prWatch,

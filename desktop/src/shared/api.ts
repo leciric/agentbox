@@ -388,6 +388,10 @@ export interface Settings {
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
+  autoApproveBypass: boolean;
+  autoApproveAgents: boolean;
+  autoApproveLeads: boolean;
+  autoApproveExcluded: string[];
   vmGPU: VMGPU;
   errorReports: boolean;
   prWatch: boolean;
@@ -519,6 +523,10 @@ export interface UpdateSettingsRequest {
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
+  autoApproveBypass?: boolean;
+  autoApproveAgents?: boolean;
+  autoApproveLeads?: boolean;
+  autoApproveExcluded?: string[];
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
@@ -4427,6 +4435,7 @@ export interface ChatPermission {
   diffs?: ChatDiff[];
   secret?: ChatSecretApproval;
   planApprove?: string;
+  autoApproved?: boolean;
 }
 
 export interface ChatPermissionOption {

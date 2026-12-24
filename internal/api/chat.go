@@ -557,6 +557,10 @@ type ChatPermission struct {
 	// the option that approves it and runs on the permission mode chosen
 	// beside Plan, bypass included.
 	PlanApprove string `json:"planApprove,omitempty"`
+	// AutoApproved is set when AgentBox answered by itself, the chat being on
+	// bypass permissions (Settings.AutoApproveBypass): the request never
+	// waited on anybody. Detail is then the command it was about, if any.
+	AutoApproved bool `json:"autoApproved,omitempty"`
 }
 
 // ChatAgentPermission is an agent's permission request as its lead's chat

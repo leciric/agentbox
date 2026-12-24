@@ -39,11 +39,13 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
                 name: "team".into(),
                 hub: "https://hub.acme.dev".into(),
                 projects: vec![],
+                ..Default::default()
             },
             Pool {
                 name: "gpu-lab".into(),
                 hub: "https://agents.k8s.example.com".into(),
                 projects: vec![],
+                ..Default::default()
             },
         ],
         placement: "pool:team".into(),
@@ -180,6 +182,7 @@ pub async fn route(
                 name: name.to_string(),
                 hub: req.hub.trim_end_matches('/').into(),
                 projects: vec![],
+                ..Default::default()
             };
             with(|st| {
                 st.pools.retain(|p| p.name != *name);

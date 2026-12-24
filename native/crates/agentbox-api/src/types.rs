@@ -696,6 +696,14 @@ pub struct Settings {
     pub adversarial_review_route: String,
     #[serde(rename = "adversarialReviewModel")]
     pub adversarial_review_model: String,
+    #[serde(rename = "autoApproveBypass")]
+    pub auto_approve_bypass: bool,
+    #[serde(rename = "autoApproveAgents")]
+    pub auto_approve_agents: bool,
+    #[serde(rename = "autoApproveLeads")]
+    pub auto_approve_leads: bool,
+    #[serde(rename = "autoApproveExcluded", deserialize_with = "nullable")]
+    pub auto_approve_excluded: Vec<String>,
     #[serde(rename = "vmGPU")]
     pub vm_gpu: VMGPU,
     #[serde(rename = "errorReports")]
@@ -973,6 +981,17 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub adversarial_review_model: Option<String>,
+    #[serde(rename = "autoApproveBypass", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_bypass: Option<bool>,
+    #[serde(rename = "autoApproveAgents", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_agents: Option<bool>,
+    #[serde(rename = "autoApproveLeads", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_leads: Option<bool>,
+    #[serde(
+        rename = "autoApproveExcluded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_approve_excluded: Option<Vec<String>>,
     #[serde(rename = "errorReports", skip_serializing_if = "Option::is_none")]
     pub error_reports: Option<bool>,
     #[serde(rename = "prWatch", skip_serializing_if = "Option::is_none")]
@@ -7369,6 +7388,8 @@ pub struct ChatPermission {
     pub secret: Option<ChatSecretApproval>,
     #[serde(rename = "planApprove", skip_serializing_if = "is_empty")]
     pub plan_approve: String,
+    #[serde(rename = "autoApproved", skip_serializing_if = "is_empty")]
+    pub auto_approved: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -942,6 +942,7 @@ mod tests {
                                 insertions: 10,
                                 deletions: 1,
                                 dirty: false,
+                                unpushed: false,
                             }),
                         ),
                         fa("web/agent-5", pr(|p| p.number = 10), None),
