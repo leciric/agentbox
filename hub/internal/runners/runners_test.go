@@ -109,6 +109,7 @@ type fixture struct {
 	log     *bytes.Buffer
 	pending int
 	claimed map[string]bool
+	failed  string
 }
 
 func newFixture(t *testing.T, limit int) *fixture {
@@ -117,8 +118,9 @@ func newFixture(t *testing.T, limit int) *fixture {
 	r, err := New(Config{
 		Max: limit, Memory: "2g", Data: "/data/ab", Encryption: EncryptionRequired, Image: "reg/runner:1.2.3", HubURL: "http://hub",
 		Secret: "abx_q_topsecret", SecretDir: t.TempDir(), Log: f.log, Docker: f.docker.do,
-		Pending: func(context.Context) (int, error) { return f.pending, nil },
-		Claimed: func(_ context.Context, names []string) (map[string]bool, error) { return f.claimed, nil },
+		Pending:    func(context.Context) (int, error) { return f.pending, nil },
+		Claimed:    func(_ context.Context, names []string) (map[string]bool, error) { return f.claimed, nil },
+		FailQueued: func(_ context.Context, why string) error { f.failed = why; return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +224,9 @@ func TestRefusesToRunUnencrypted(t *testing.T) {
 	<-done
 	if f.Refused() != f.docker.cantEnc || len(f.docker.names()) != 0 {
 		t.Fatalf("refused %q, with %v running", f.Refused(), f.docker.names())
+	}
+	if f.failed != f.docker.cantEnc {
+		t.Errorf("what was queued ended with %q", f.failed)
 	}
 	f.cfg.Encryption = EncryptionOff
 	if err := f.prepare(context.Background()); err != nil {

@@ -54,6 +54,19 @@ lets us redistribute them; their sources: [moby](https://github.com/moby/moby),
 The chart's `runner.docker.enabled` sets all three. A privileged pod can reach
 its node: see the chart's README.
 
+## The disk
+
+With `AGENTBOX_RUNNER_DISK` naming a directory (a mount from the machine's disk),
+`entrypoint.sh` first runs `agentbox runner-disk enter` (`internal/runnerdisk`):
+everything the container writes goes in that directory, encrypted with a key made
+there for it, unless `AGENTBOX_RUNNER_DISK_ENCRYPTION=off`; a container that can't
+encrypt exits before it claims a placement. `AGENTBOX_RUNNER_DISK_LIMIT` caps it
+when it is a file (dm-crypt). It needs a **privileged** container. The hub's
+`--runners` and the chart's `runner.diskEncryption` set it.
+
+`entrypoint.sh --bake-tools` installs the agent tools and exits: a hub that runs its
+own runners makes its machine's image with it, once. Never push such an image.
+
 ## Build
 
 From the repository root:

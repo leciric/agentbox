@@ -559,6 +559,20 @@ func (s *Server) PoolPending(ctx context.Context, pool string) (int, error) {
 	return s.Store.CountQueued(ctx, hp.Name)
 }
 
+// FailQueued ends the agents queued in the pool named ("" is the default one)
+// with the reason, which their daemons show: no runner will ever come.
+func (s *Server) FailQueued(ctx context.Context, pool, why string) error {
+	hp, err := s.hubPool(pool)
+	if err != nil {
+		return err
+	}
+	n, err := s.Store.FailQueued(ctx, hp.Name, why, time.Now())
+	if n > 0 {
+		s.logf("ended %d queued placements of pool %s: %s", n, hp.Name, why)
+	}
+	return err
+}
+
 // runnerConnect accepts a runner's tunnel as connect accepts an
 // environment's: the hub is the yamux client, and opens a stream for every
 // request it passes through. A runner whose tunnel dropped dials again with

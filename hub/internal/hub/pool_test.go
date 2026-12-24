@@ -933,8 +933,15 @@ func TestPoolRefuses(t *testing.T) {
 		t.Fatalf("%d queued, %v", n, err)
 	}
 	why = ""
-	if _, code := h.place(h.token, "k1"); code != http.StatusCreated {
+	p, code := h.place(h.token, "k1")
+	if code != http.StatusCreated {
 		t.Fatalf("placing once it can = %d", code)
+	}
+	if err := h.server.FailQueued(context.Background(), "", "no encryption"); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.placement(p.ID); p.Status != hubapi.PoolFailed || p.Error != "no encryption" {
+		t.Fatalf("queued before it was known: %+v", p)
 	}
 }
 

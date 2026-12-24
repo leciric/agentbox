@@ -310,7 +310,7 @@ it fails at once with the reason; nothing goes on unencrypted unless you say `of
    sudo umount /data && sudo tune2fs -O encrypt /dev/sdb && sudo mount /data
    ```
 
-   Docker also needs a kernel that can use it under overlayfs. Linux 6.12 can; the hub checks yours.
+   Docker also needs a kernel that can use it under overlayfs. Linux 6.1 and 6.12 can; the hub checks yours.
 2. **dm-crypt**, on a file in the same directory, for other filesystems. It needs the kernel to have dm-crypt
    and loop devices, as most distributions' do.
 

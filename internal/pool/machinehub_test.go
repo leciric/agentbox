@@ -18,8 +18,10 @@ import (
 // (agentbox-hub --runners), at $AGENTBOX_TEST_MACHINE_HUB with a pool token in
 // $AGENTBOX_TEST_MACHINE_TOKEN, two at once, and works in each as an agent
 // would, in Docker too. $AGENTBOX_TEST_MACHINE_DISK is how their files should
-// be encrypted: fscrypt when unset, dm-crypt or off. $AGENTBOX_TEST_MACHINE_HOLD
-// keeps them that long, to look at the machine's disk meanwhile.
+// be encrypted: fscrypt when unset, dm-crypt or off. A hub with
+// --runner-key-file is reached with the connect key in
+// $AGENTBOX_TEST_MACHINE_KEY. $AGENTBOX_TEST_MACHINE_HOLD keeps the agents
+// that long, to look at the machine's disk meanwhile.
 func TestMachineHub(t *testing.T) {
 	url := os.Getenv("AGENTBOX_TEST_MACHINE_HUB")
 	if url == "" {
@@ -28,7 +30,7 @@ func TestMachineHub(t *testing.T) {
 	want := cmp.Or(os.Getenv("AGENTBOX_TEST_MACHINE_DISK"), "fscrypt")
 	hold, _ := time.ParseDuration(os.Getenv("AGENTBOX_TEST_MACHINE_HOLD"))
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "machine", Hub: url, Token: os.Getenv("AGENTBOX_TEST_MACHINE_TOKEN")}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "machine", Hub: url, Token: os.Getenv("AGENTBOX_TEST_MACHINE_TOKEN"), Key: os.Getenv("AGENTBOX_TEST_MACHINE_KEY")}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2 {
@@ -43,7 +45,7 @@ func TestMachineHub(t *testing.T) {
 			start := time.Now()
 			const repo = "https://github.com/octocat/Hello-World"
 			branch := fmt.Sprintf("agentbox/machine-%d", i+1)
-			p, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: fmt.Sprint(start.UnixNano(), i), Label: branch, Repo: repo, Branch: branch, Ref: "refs/heads/master"})
+			p, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: fmt.Sprint(start.UnixNano(), i), Label: branch, Repo: repo, Branch: branch, Ref: "refs/heads/master", Encrypted: c.Pool.Key != ""})
 			if err != nil {
 				t.Fatal(err)
 			}

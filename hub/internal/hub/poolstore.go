@@ -136,6 +136,9 @@ type PoolStore interface {
 	// fails those that had maxAttempts runners already. It answers how
 	// many it queued again.
 	RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error)
+	// FailQueued ends a pool's queued placements as failed, with why, and
+	// answers how many.
+	FailQueued(ctx context.Context, pool, why string, now time.Time) (int, error)
 	// MoveQueued moves the placements queued in pool from to pool to's
 	// queue, where they keep their place by age, answering how many.
 	MoveQueued(ctx context.Context, from, to string) (int, error)
@@ -428,6 +431,16 @@ func (s *SQLStore) RequeueClaims(ctx context.Context, claimedBefore, now time.Ti
 	}
 	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, runner = '', runner_version = '', runner_arch = '', runner_token_hash = '',
 		claimed_at = 0, attempts = attempts + 1 WHERE `+stale, hubapi.PoolQueued, millis(claimedBefore))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (s *SQLStore) FailQueued(ctx context.Context, pool, why string, now time.Time) (int, error) {
+	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, error = ?, ended_at = ? WHERE pool = ? AND status = ?`,
+		hubapi.PoolFailed, why, millis(now), pool, hubapi.PoolQueued)
 	if err != nil {
 		return 0, err
 	}

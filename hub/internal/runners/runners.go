@@ -78,6 +78,9 @@ type Config struct {
 	Pending func(ctx context.Context) (int, error)
 	// Claimed answers which of the runners named have ever claimed one.
 	Claimed func(ctx context.Context, names []string) (map[string]bool, error)
+	// FailQueued ends the agents queued in the pool with a reason, when the
+	// machine can't encrypt their files: they would wait for ever.
+	FailQueued func(ctx context.Context, why string) error
 
 	Every  time.Duration // 2 seconds when zero
 	Docker Docker        // the docker command when nil
@@ -156,6 +159,14 @@ func (r *Runners) Run(ctx context.Context) {
 			break
 		}
 		r.refuse(err.Error())
+		var cant cannotEncryptError
+		if errors.As(err, &cant) {
+			// Not for the other reasons, which pass: Docker still starting,
+			// a disk not mounted yet.
+			if err := r.cfg.FailQueued(ctx, err.Error()); err != nil {
+				r.logf("ending what is queued: %v", err)
+			}
+		}
 		r.logf("starting none on this machine: %v (trying again in %s)", err, wait)
 		if !sleep(ctx, wait) {
 			return
@@ -208,7 +219,11 @@ func (r *Runners) prepare(ctx context.Context) error {
 	if r.cfg.Encryption == EncryptionRequired {
 		how, err := r.disk(ctx, "check", mounted)
 		if err != nil {
-			return err
+			var exit *exec.ExitError
+			if errors.As(err, &exit) { // docker itself failed
+				return err
+			}
+			return cannotEncryptError{err}
 		}
 		r.logf("agents' files are encrypted on disk with %s, each agent's with a key of its own", strings.TrimSpace(how))
 	} else {
@@ -216,6 +231,9 @@ func (r *Runners) prepare(ctx context.Context) error {
 	}
 	return r.sweep(ctx)
 }
+
+// cannotEncryptError is what runner-disk check says of a machine that can't.
+type cannotEncryptError struct{ error }
 
 // prepareImage makes this machine's own image of the runner image, once: with
 // the AI tools installed, which the published one may not carry and would
@@ -549,8 +567,11 @@ func (r *Runners) reap(ctx context.Context, c container) {
 
 // disk runs `agentbox runner-disk` on the data directory, in a container.
 func (r *Runners) disk(ctx context.Context, args ...string) (string, error) {
+	limit := cmp.Or(r.cfg.Memory, "1g")
 	out, err := r.docker(ctx, "", append([]string{
 		"run", "--rm", "--privileged", "--network", "none", "--log-driver", "none",
+		// As the runners have it: the check looks at whether it could swap.
+		"--memory", limit, "--memory-swap", limit,
 		// Not -v, which makes a directory that isn't there: with its disk
 		// not mounted, agents' files would go on the system disk.
 		"--mount", "type=bind,src=" + r.cfg.Data + ",dst=" + mounted, "--entrypoint", "agentbox", r.image, "runner-disk",

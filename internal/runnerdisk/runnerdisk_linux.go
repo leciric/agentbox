@@ -175,8 +175,8 @@ func (c Config) imageBytes() (int64, error) {
 }
 
 // overlayWorks tries what Docker and the container's root need of the disk:
-// an overlay that is written to, over a layer that is on it as well. Kernels
-// before 6.9 or so refuse one on fscrypt.
+// an overlay that is written to, over a layer that is on it as well. Linux 6.1
+// and 6.12 can on fscrypt; not every kernel could.
 func overlayWorks(dir string) error {
 	try, err := os.MkdirTemp(dir, ".try-")
 	if err != nil {
@@ -313,7 +313,8 @@ func mountPoints(mountinfo string) ([]string, error) {
 }
 
 // noSwap makes sure the container's memory is never written to a swap on
-// disk, which no agent's key covers.
+// disk, which no agent's key covers. A container can't change its own limit:
+// whoever starts it does (docker run --memory-swap equal to --memory).
 func noSwap() error {
 	swaps, err := os.ReadFile("/proc/swaps")
 	if err != nil {
@@ -322,14 +323,10 @@ func noSwap() error {
 	if !swapOnDisk(string(swaps)) {
 		return nil
 	}
-	const limit = "/sys/fs/cgroup/memory.swap.max"
-	if cur, err := os.ReadFile(limit); err == nil && strings.TrimSpace(string(cur)) == "0" {
+	if limit, err := os.ReadFile("/sys/fs/cgroup/memory.swap.max"); err == nil && strings.TrimSpace(string(limit)) == "0" {
 		return nil
 	}
-	if err := os.WriteFile(limit, []byte("0"), 0); err != nil {
-		return fmt.Errorf("this machine has swap on disk, which would hold an agent's memory unencrypted, and the runner can't be kept off it (%w): turn it off with swapoff -a", err)
-	}
-	return nil
+	return errors.New("this machine has swap on disk, which would hold an agent's memory unencrypted, and the runner's container may use it: turn it off with swapoff -a, or for the container")
 }
 
 // swapOnDisk reports whether /proc/swaps lists any but compressed memory.

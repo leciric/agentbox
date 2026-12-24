@@ -158,6 +158,7 @@ func (f *runnerFlags) runners(ctx context.Context, s *hub.Server, replicas bool)
 	c.Log = s.Log
 	c.Pending = func(ctx context.Context) (int, error) { return s.PoolPending(ctx, f.pool) }
 	c.Claimed = s.Store.RunnersClaimed
+	c.FailQueued = func(ctx context.Context, why string) error { return s.FailQueued(ctx, f.pool, why) }
 	r, err := runners.New(c)
 	if err != nil {
 		return nil, err
