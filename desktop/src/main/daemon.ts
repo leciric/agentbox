@@ -116,7 +116,8 @@ async function probe(): Promise<Probe> {
   return found;
 }
 
-async function answers(): Promise<boolean> {
+// daemonAnswers is whether this machine's daemon answers now.
+export async function daemonAnswers(): Promise<boolean> {
   return (await probe()) === 'up';
 }
 
@@ -279,7 +280,7 @@ async function checkStale(): Promise<void> {
 // answers false when the daemon is busy with jobs, which are left alone.
 export async function restartDaemon(): Promise<boolean> {
   if (!isLocal()) return false;
-  if (!(await answers())) {
+  if (!(await daemonAnswers())) {
     await ensureDaemon();
     return true;
   }
@@ -291,15 +292,15 @@ export async function restartDaemon(): Promise<boolean> {
 // and vm init won't switch while this one does. A daemon running jobs is left
 // alone, and the switch waits.
 export async function stopHostDaemon(onOutput: (text: string) => void): Promise<void> {
-  if (!(await answers())) return;
+  if (!(await daemonAnswers())) return;
   const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   if (jobs.some((job) => job.status === 'running')) {
     throw new Error(t('web.main.daemonRunningJobs'));
   }
   onOutput("$ agentbox daemon stop    # this machine's own daemon, for the VM's\n");
   await request('POST', '/v1/shutdown', undefined, local);
-  for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-  if (await answers()) throw new Error(t('web.main.daemonDidntStop'));
+  for (let i = 0; i < 300 && (await daemonAnswers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  if (await daemonAnswers()) throw new Error(t('web.main.daemonDidntStop'));
 }
 
 async function runningJobs(): Promise<number> {
@@ -312,7 +313,7 @@ async function runningJobs(): Promise<number> {
 async function restart(force = false): Promise<boolean> {
   if (!force && (await runningJobs()) > 0) return false;
   await request('POST', '/v1/shutdown', undefined, local);
-  for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 300 && (await daemonAnswers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   await ensureDaemon();
   return true;
 }
