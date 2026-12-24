@@ -228,7 +228,7 @@ func printChecks(out io.Writer, got api.SelfPullRequest) error {
 
 // forgeTextTag can't be written inside the fence, so nothing in a comment can
 // close it early and go on as if AgentBox or the user were speaking.
-var forgeTextTag = regexp.MustCompile(`(?i)<\s*/?\s*pr-(comment|description)\b[^>]*>?`)
+var forgeTextTag = regexp.MustCompile(`(?i)<[ \t]*/?[ \t]*pr-(comment|description)\b[^>\n]*>?`)
 
 // fencedForgeText is text somebody wrote on the forge as an agent reads it:
 // between tags, which the text can't hold itself.

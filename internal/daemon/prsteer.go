@@ -243,8 +243,9 @@ func steerID(project, key string) string {
 }
 
 // steerTag can't be written inside the fence, so a comment can't close it and
-// go on as if AgentBox, or the user, were speaking.
-var steerTag = regexp.MustCompile(`(?i)<\s*/?\s*(pr-comment|quoted)\b[^>]*>?`)
+// go on as if AgentBox, or the user, were speaking. It stays on one line, so
+// taking a tag out never joins a quoted line to the author's own.
+var steerTag = regexp.MustCompile(`(?i)<[ \t]*/?[ \t]*(pr-comment|quoted)\b[^>\n]*>?`)
 
 // steerMessage is what the agent reads: whose words these are, what they can't
 // do, and the words, fenced. What the comment quotes is somebody else's, and

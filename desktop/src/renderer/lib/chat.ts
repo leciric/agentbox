@@ -2,6 +2,7 @@
 // chat events, and the rows the timeline derives from it.
 import type { QueryClient } from '@tanstack/react-query';
 import { diffLines } from 'diff';
+import { ownWords } from '../../shared/chatWords.ts';
 import type * as T from '../../shared/api';
 import { formatNumber, t } from '../../shared/i18n/index.ts';
 import { api, isProjectChat } from './api.ts';
@@ -339,8 +340,8 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
 // lastLineOf is a chat item as a chat's last line, when it is one: a message
 // the user or the AI tool wrote, finished, that the timeline shows.
 export function lastLineOf(it: T.ChatItem | undefined): T.ChatLine | undefined {
-  if (!it || (it.kind !== 'user' && it.kind !== 'assistant') || !isMessage(it) || it.streaming || it.woken || !it.text?.trim()) return undefined;
-  return { kind: it.kind, text: it.text.trim(), at: it.updatedAt || it.createdAt };
+  if (!it || (it.kind !== 'user' && it.kind !== 'assistant') || !isMessage(it) || it.streaming || it.woken || !ownWords(it).trim()) return undefined;
+  return { kind: it.kind, text: ownWords(it).trim(), at: it.updatedAt || it.createdAt };
 }
 
 // advance applies events in order. Events the thread already includes are

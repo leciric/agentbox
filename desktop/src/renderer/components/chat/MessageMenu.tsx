@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, GitFork } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ownWords } from '../../../shared/chatWords';
+import { ownWords } from '../../../shared/chatWords.ts';
 import type * as T from '../../../shared/api';
 import { api, sessionOfRef } from '../../lib/api';
 import { forgetThread } from '../../lib/chat';

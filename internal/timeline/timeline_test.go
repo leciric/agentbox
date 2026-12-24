@@ -234,3 +234,13 @@ func TestBuildLifecycle(t *testing.T) {
 		t.Errorf("restored step = %+v", st)
 	}
 }
+
+// A pull request comment that steered the agent is shown as its author's
+// words, not as the text AgentBox wraps them in for the agent.
+func TestASteerIsItsAuthorsWords(t *testing.T) {
+	steer := &api.ChatSteer{Login: "ana", Number: 9, Text: "call it --quiet\nlike the others"}
+	tl := Build([]api.ChatItem{{ID: "u1", Kind: "aside", Text: "Message from @ana, in a comment on your pull request", Steer: steer}}, nil)
+	if len(tl.Steps) != 1 || tl.Steps[0].Title != "@ana on pull request #9: call it --quiet" || len(tl.Steps[0].Lines) != 2 || tl.Steps[0].Lines[1] != "like the others" {
+		t.Errorf("steps = %+v", tl.Steps)
+	}
+}

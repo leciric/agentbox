@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Chat: a conversation with an agent's AI tool, which runs inside the agent and
 // is driven over the Agent Client Protocol.
@@ -620,6 +623,19 @@ type TellResult struct {
 	// Woke is "started" or "resumed" when the agent's machine wasn't
 	// running and had to be, before its chat could take the message.
 	Woke string `json:"woke,omitempty"`
+}
+
+// Words is what a message says, for showing it to a person: Text, except for a
+// pull request comment (Steer), whose Text is what the agent reads around it.
+// Those are its author's words, headed by who wrote them and where.
+func (it ChatItem) Words() string {
+	if it.Steer == nil {
+		return it.Text
+	}
+	if it.Steer.Text == "" {
+		return "" // withdrawn
+	}
+	return fmt.Sprintf("@%s on pull request #%d: %s", it.Steer.Login, it.Steer.Number, it.Steer.Text)
 }
 
 // ChatSteer is a pull request comment that steered an agent.

@@ -164,7 +164,7 @@ func (s *Server) lastChatLine(ctx context.Context, a state.Agent) *api.ChatLine 
 	if json.Unmarshal(row.Data, &item) != nil {
 		return nil
 	}
-	text := strings.TrimSpace(item.Text)
+	text := strings.TrimSpace(item.Words())
 	if len(text) > lastChatLineMax {
 		cut := lastChatLineMax
 		for cut > 0 && !utf8.RuneStart(text[cut]) {

@@ -132,6 +132,7 @@ export interface Project {
   reviewRounds: number;
   placement?: string;
   prWatching: boolean;
+  prSteering: boolean;
   createdAt: string;
   iconVersion: number;
   remote?: ProjectRemote;

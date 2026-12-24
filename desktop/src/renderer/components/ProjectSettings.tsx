@@ -322,6 +322,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               description: t('defaults.project.prSteeringDescription', { prefix: '/agentbox' }),
               label: t('defaults.project.prSteeringLabel'),
               keywords: t('defaults.project.prSteeringKeywords'),
+              modified: project.prSteering,
               render: () => <PRSteering project={project} />,
             },
             {

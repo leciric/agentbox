@@ -10,7 +10,7 @@ import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
 import { formatDateTime, formatTime, useT, type MessageKey } from '../../lib/i18n';
-import { ownWords } from '../../../shared/chatWords';
+import { ownWords } from '../../../shared/chatWords.ts';
 import { atTarget } from '../../../shared/messageTarget';
 import { composeIn, getDraft } from '../../lib/drafts';
 import { requestSessionFocus } from '../../lib/newTask';

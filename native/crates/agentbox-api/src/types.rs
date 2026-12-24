@@ -222,6 +222,8 @@ pub struct Project {
     pub placement: String,
     #[serde(rename = "prWatching")]
     pub pr_watching: bool,
+    #[serde(rename = "prSteering")]
+    pub pr_steering: bool,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "iconVersion")]
