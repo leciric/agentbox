@@ -2575,6 +2575,12 @@ var migrations = []string{
 	// read for each agent they show: by project alone, each of those reads
 	// went through all of its project's.
 	`CREATE INDEX agent_events_by_agent ON agent_events (project, agent, created_at)`,
+	// Every job ever run stays in jobs, with its log: the newest ones
+	// (Jobs), the last of a target (JobActivityFor, asked about each running
+	// agent every few minutes) and those running now were each a read of it all.
+	`CREATE INDEX jobs_by_time ON jobs (created_at)`,
+	`CREATE INDEX jobs_by_target ON jobs (target, created_at)`,
+	`CREATE INDEX jobs_running ON jobs (kind, target) WHERE status = 'running'`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
