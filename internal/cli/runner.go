@@ -75,6 +75,15 @@ $` + runnerapi.SecureKeyFileEnv + ` names, it serves only computers with a conne
 of the same pool, encrypted from end to end: the hub can't read any of it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if os.Getenv(runnerdisk.MethodEnv) == runnerdisk.Fscrypt {
+				// The runner over, however it ends: the agent's key goes
+				// before its container does.
+				defer func() {
+					if err := runnerdisk.ForgetKey(cfg.Workspace); err != nil {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "the agent's disk: %v\n", err)
+					}
+				}()
+			}
 			var err error
 			if cfg.Secret, err = runnerSecret(); err != nil {
 				return err
@@ -99,12 +108,6 @@ of the same pool, encrypted from end to end: the hub can't read any of it.`,
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 			defer stop()
 			err = runner.Run(ctx, cfg)
-			if os.Getenv(runnerdisk.MethodEnv) == runnerdisk.Fscrypt {
-				// The agent is over: its key goes before its container does.
-				if err := runnerdisk.ForgetKey(cfg.Workspace); err != nil {
-					_, _ = fmt.Fprintf(cfg.Log, "the agent's disk: %v\n", err)
-				}
-			}
 			if errors.Is(err, runner.ErrNothingToClaim) {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Nothing to claim: another runner took the placement this one was started for.")
 				return nil

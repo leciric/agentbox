@@ -1,0 +1,12 @@
+# Runners whose files are encrypted on the node's disk, with Docker: privileged
+# pods with one emptyDir for all they write (runner.encryption in values.yaml).
+database:
+  mode: sqlite
+runnerSecret:
+  value: abx_q_ci
+runner:
+  encryption:
+    enabled: true
+    sizeLimit: 60Gi
+  docker:
+    enabled: true

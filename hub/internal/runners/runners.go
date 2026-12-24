@@ -147,7 +147,7 @@ func (r *Runners) refuse(why string) {
 // Run starts and cleans up after runners until ctx ends. Those running go on.
 func (r *Runners) Run(ctx context.Context) {
 	defer r.reaps.Wait()
-	for wait := 15 * time.Second; ; wait = min(2*wait, 5*time.Minute) {
+	for wait := 5 * time.Second; ; wait = min(2*wait, 5*time.Minute) {
 		err := r.prepare(ctx)
 		if ctx.Err() != nil {
 			return
@@ -197,6 +197,12 @@ func (r *Runners) prepare(ctx context.Context) error {
 		return fmt.Errorf("this machine's Docker doesn't answer: %w", err)
 	}
 	if err := r.prepareImage(ctx); err != nil {
+		return err
+	}
+	if _, err := r.disk(ctx, "list", mounted); err != nil {
+		if strings.Contains(err.Error(), "bind source path does not exist") {
+			return fmt.Errorf("the runners' data directory, %s, isn't there: mount its disk, or make it", r.cfg.Data)
+		}
 		return err
 	}
 	if r.cfg.Encryption == EncryptionRequired {
@@ -545,7 +551,9 @@ func (r *Runners) reap(ctx context.Context, c container) {
 func (r *Runners) disk(ctx context.Context, args ...string) (string, error) {
 	out, err := r.docker(ctx, "", append([]string{
 		"run", "--rm", "--privileged", "--network", "none", "--log-driver", "none",
-		"-v", r.cfg.Data + ":" + mounted, "--entrypoint", "agentbox", r.image, "runner-disk",
+		// Not -v, which makes a directory that isn't there: with its disk
+		// not mounted, agents' files would go on the system disk.
+		"--mount", "type=bind,src=" + r.cfg.Data + ",dst=" + mounted, "--entrypoint", "agentbox", r.image, "runner-disk",
 	}, args...)...)
 	// What it says itself is for people, not that it ran in Docker (whose own
 	// failures end with 125 and up).

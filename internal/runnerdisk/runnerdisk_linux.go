@@ -80,6 +80,11 @@ func Enter(c Config, env, command []string) error {
 		if err := noSwap(); err != nil {
 			return err
 		}
+		// A core dump is an agent's memory, which the machine's own handler
+		// (systemd-coredump) would keep on its disk.
+		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
+			return fmt.Errorf("turning core dumps off: %w", err)
+		}
 	}
 	// What is mounted here stays here, and goes with the container.
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {

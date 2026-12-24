@@ -168,6 +168,18 @@ spec:
                 value: {{ $pool.docker.sizeLimit | quote }}
               {{- end }}
               {{- end }}
+              {{- if $.Values.runner.encryption.enabled }}
+              # entrypoint.sh moves all the container writes there first, or
+              # ends the pod if it can't be encrypted.
+              - name: AGENTBOX_RUNNER_DISK
+                value: /agentbox/disk
+              - name: AGENTBOX_RUNNER_ENCRYPTION
+                value: required
+              {{- with $.Values.runner.encryption.sizeLimit }}
+              - name: AGENTBOX_RUNNER_DISK_LIMIT
+                value: {{ . | quote }}
+              {{- end }}
+              {{- end }}
               {{- with $.Values.runner.extraEnv }}
               {{- toYaml . | nindent 14 }}
               {{- end }}
@@ -178,9 +190,9 @@ spec:
                 command: [test, -f, /run/agentbox/ready]
               periodSeconds: {{ $.Values.runner.readinessPeriodSeconds }}
               failureThreshold: 1
-            {{- if $pool.docker.enabled }}
-            # dockerd needs it, and it lets the pod reach its node: see
-            # runner.docker in values.yaml.
+            {{- if or $pool.docker.enabled $.Values.runner.encryption.enabled }}
+            # dockerd needs it, and so does encrypting the disk; it lets the
+            # pod reach its node: see runner.docker in values.yaml.
             securityContext:
               privileged: true
             {{- end }}
@@ -191,11 +203,17 @@ spec:
               # Credentials the daemon sends: in memory, never on the node's disk.
               - name: secrets
                 mountPath: /run/agentbox/secrets
+              {{- if $.Values.runner.encryption.enabled }}
+              # The workspace and Docker's storage are in it, encrypted.
+              - name: disk
+                mountPath: /agentbox/disk
+              {{- else }}
               - name: workspace
                 mountPath: /workspace
+              {{- end }}
               - name: shm
                 mountPath: /dev/shm
-              {{- if $pool.docker.enabled }}
+              {{- if and $pool.docker.enabled (not $.Values.runner.encryption.enabled) }}
               - name: docker
                 mountPath: /var/lib/docker
               {{- end }}
@@ -203,6 +221,15 @@ spec:
           - name: secrets
             emptyDir:
               medium: Memory
+          {{- if $.Values.runner.encryption.enabled }}
+          - name: disk
+            emptyDir:
+              {{- if $.Values.runner.encryption.sizeLimit }}
+              sizeLimit: {{ $.Values.runner.encryption.sizeLimit }}
+              {{- else }}
+              {}
+              {{- end }}
+          {{- else }}
           - name: workspace
             emptyDir:
               {{- if $.Values.runner.workspace.sizeLimit }}
@@ -210,13 +237,14 @@ spec:
               {{- else }}
               {}
               {{- end }}
+          {{- end }}
           - name: shm
             emptyDir:
               medium: Memory
               {{- with $.Values.runner.shm.sizeLimit }}
               sizeLimit: {{ . }}
               {{- end }}
-          {{- if $pool.docker.enabled }}
+          {{- if and $pool.docker.enabled (not $.Values.runner.encryption.enabled) }}
           # Docker's storage: overlayfs needs a real filesystem under it, not
           # the container's own overlay. On Kata this emptyDir is virtio-fs,
           # and entrypoint.sh loop-mounts an ext4 image file made on it.

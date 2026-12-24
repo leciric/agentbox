@@ -63,6 +63,11 @@ flags: agents at work go on. agentbox-hub uninstall undoes it.`,
 				if _, err := user.LookupGroup("docker"); err != nil {
 					return errors.New("--runners needs Docker on this machine, and its docker group: install Docker Engine first")
 				}
+				// The hub doesn't make it: at a start with its disk not
+				// mounted, it would be on the system disk.
+				if err := os.MkdirAll(rf.data, 0o700); err != nil {
+					return err
+				}
 			}
 			if _, err := user.Lookup(serviceUser); err != nil {
 				if err := runCmd("useradd", "--system", "--home-dir", "/var/lib/agentbox-hub", "--shell", "/usr/sbin/nologin", serviceUser); err != nil {

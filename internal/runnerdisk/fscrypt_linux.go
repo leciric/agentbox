@@ -91,7 +91,9 @@ func fscryptError(err error) error {
 	case errors.Is(err, unix.ENOTTY):
 		return errors.New("its filesystem has no fscrypt (ext4 and f2fs do)")
 	case errors.Is(err, unix.EOPNOTSUPP):
-		return errors.New("fscrypt is off for its filesystem: on ext4, turn it on with `tune2fs -O encrypt <device>` (the kernel needs CONFIG_FS_ENCRYPTION)")
+		// Unmounted: tune2fs changes a mounted one too, but a crash before it
+		// is next unmounted replays the journal over the change.
+		return errors.New("fscrypt is off for its filesystem: on ext4, unmount the disk and turn it on with `tune2fs -O encrypt <device>` (the kernel needs CONFIG_FS_ENCRYPTION)")
 	}
 	return fmt.Errorf("fscrypt: %w", err)
 }
