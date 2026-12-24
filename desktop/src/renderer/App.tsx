@@ -61,6 +61,7 @@ import { NewModelNotice } from "./components/NewModelNotice";
 import { StartingNotice } from "./components/StartingNotice";
 import { RestartHoldNotice } from "./components/RestartHoldNotice";
 import { StaleDaemonNotice, useStaleDaemon } from "./components/StaleDaemonNotice";
+import { UncopiedMigrationNotice } from "./components/UncopiedMigrationNotice";
 import { api, isProjectChat } from "./lib/api";
 import { t as tNow, useT } from "./lib/i18n";
 import { useReadyAlerts } from "./lib/useReadyAlerts";
@@ -853,6 +854,7 @@ export function App({ initial }: { initial?: View } = {}) {
             {!fullPage && connection.state === "connected" && <RestartHoldNotice />}
             {!fullPage && connection.state !== "disconnected" && <BuiltWithBadgeOffer />}
             {!fullPage && connection.state !== "disconnected" && <NewModelNotice />}
+            {!fullPage && connection.state !== "disconnected" && <UncopiedMigrationNotice />}
             {!fullPage && (
               <div key={viewKey} className="min-h-0 flex-1 animate-fade-in">
                 {/* Home is one page: the chat (homeChat) and its Dashboard

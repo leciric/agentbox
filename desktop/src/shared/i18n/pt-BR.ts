@@ -108,6 +108,7 @@ export const ptBR: Messages = {
   'shell.app.view': 'Ver',
   'shell.app.asksPermission': '{ai} pede permissão.',
   'shell.app.daemonUnreachable': 'Não foi possível alcançar o daemon do AgentBox: {error}. Tentando de novo…',
+  'shell.app.uncopiedMigration': 'O AgentBox atualizou seu banco de dados em {date} sem fazer uma cópia antes, então não há uma à qual voltar se algo parecer errado. O motivo: {reason}. Está tudo aqui; libere espaço para que a próxima atualização possa fazer a cópia.',
   'shell.app.daemonStarting': 'Iniciando o AgentBox… {elapsed}',
   'shell.app.daemonStartingSlow': 'O primeiro início depois de uma atualização pode levar alguns minutos no Windows.',
   'shell.app.restartHoldUnexpected': 'O AgentBox parou inesperadamente; os agentes esperam por você.',

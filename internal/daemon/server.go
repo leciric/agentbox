@@ -726,7 +726,14 @@ func New(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	store, err := state.Open(cfg.Paths.StateDB())
+	// Opening the database may migrate it, which isn't for a daemon to do under
+	// another that's still running or, more likely, stopping (lockDaemon).
+	if socket := cfg.Paths.Socket(); !WaitStopped(socket, StopWait) {
+		return nil, fmt.Errorf("another AgentBox daemon%s is still running for %s", pidNote(socket), socket)
+	}
+	starting := newStartingNote(cfg.Paths.Data)
+	defer starting.done()
+	store, err := state.OpenWith(cfg.Paths.StateDB(), state.Options{Logf: logTo(cfg.Log), Starting: starting.say})
 	if err != nil {
 		return nil, err
 	}
@@ -1372,6 +1379,13 @@ func (s *Server) logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	_, _ = fmt.Fprintf(s.cfg.Log, "%s %s\n", time.Now().Format(time.DateTime), line)
 	s.noteLog(line)
+}
+
+// logTo is logf before there's a Server.
+func logTo(w io.Writer) func(format string, args ...any) {
+	return func(format string, args ...any) {
+		_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().Format(time.DateTime), fmt.Sprintf(format, args...))
+	}
 }
 
 // projectBySlug lets every request name a project by what it is called as

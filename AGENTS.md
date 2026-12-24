@@ -46,7 +46,9 @@ Details, VM disks and worktrees: [`internal/hostvm/AGENTS.md`](internal/hostvm/A
 - **The app's text is translated**: every user-visible string is a key in `en-US.ts` and `pt-BR.ts`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
 - **The look is one set of tokens for both apps**: `desktop/src/shared/design-tokens.json`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
 - **Migrations are appended, never edited**: `migrations` in
-  [`internal/state/state.go`](internal/state/state.go), tracked with `PRAGMA user_version`.
+  [`internal/state/state.go`](internal/state/state.go), tracked with `PRAGMA user_version`. One that does
+  more than add a table, a column or an index has the daemon copy the database first
+  (`internal/state/copy.go`), and goes on `TestMigrationsThatCopy`'s list.
 - **Decisions and features are explained in their pull request**: context, what was decided and
   rejected, what was checked, where the code is, what it still can't do. The code cites decisions by
   number (D1–D95); their records aren't in this repository.
