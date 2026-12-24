@@ -3482,6 +3482,7 @@ export const ptBR: Messages = {
   'chat.permission.projectApproval': 'O chat do projeto quer falar com o de outro projeto',
   'chat.permission.homeApproval': 'O chat do projeto quer pedir algo ao chat Início, que pode rodá-lo no seu computador',
   'chat.permission.agentApproval': 'O chat do projeto quer destruir um agente com trabalho sem commit',
+  'chat.permission.profileApproval': 'Este chat quer mudar seus perfis de contas',
   'chat.permission.secretApproval': 'O chat do projeto quer mudar para onde um segredo vai',
   'chat.permission.secretManagedApproval': 'O chat do projeto quer ativar “Gerenciado pelo líder” em um segredo',
   'chat.permission.secret.name': 'Segredo',

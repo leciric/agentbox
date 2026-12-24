@@ -3482,6 +3482,7 @@ export const enUS = {
   'chat.permission.projectApproval': 'The project’s chat wants to talk to another project’s',
   'chat.permission.homeApproval': 'The project’s chat wants to ask the Home chat, which may run it on your computer',
   'chat.permission.agentApproval': 'The project’s chat wants to destroy an agent’s uncommitted work',
+  'chat.permission.profileApproval': 'This chat wants to change your account profiles',
   'chat.permission.secretApproval': 'The project’s chat wants to change where a secret goes',
   'chat.permission.secretManagedApproval': 'The project’s chat wants to turn on “Managed by the lead” for a secret',
   'chat.permission.secret.name': 'Secret',
