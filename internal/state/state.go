@@ -2571,6 +2571,10 @@ var migrations = []string{
 		at      INTEGER NOT NULL,
 		PRIMARY KEY (project, comment)
 	)`,
+	// An agent's own events (AgentEventsOf), which the review and work lists
+	// read for each agent they show: by project alone, each of those reads
+	// went through all of its project's.
+	`CREATE INDEX agent_events_by_agent ON agent_events (project, agent, created_at)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
