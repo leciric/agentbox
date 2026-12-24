@@ -1741,6 +1741,8 @@ type conversation struct {
 	// missed says the next events leave a gap, for every client to read the
 	// conversation again (quietrun.go, showHeld).
 	missed bool
+	// runsShown is Attention.RunsShown.
+	runsShown int
 	// permissionsTold is when a lead's model was last told about the
 	// permission requests its agents' cards show (permissionNote).
 	permissionsTold time.Time

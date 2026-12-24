@@ -217,3 +217,90 @@ func TestQuietRunLostToARestart(t *testing.T) {
 		t.Errorf("run = %+v, chips %+v", ran, chips)
 	}
 }
+
+// The apps say that a session finished when it goes from working to idle, in
+// what the daemon publishes. A quiet run never does; one that turns out to
+// have something to show does, once, however quick it was.
+func TestQuietRunsNotifyNobody(t *testing.T) {
+	t.Parallel()
+	d, lead := oneProject(t)
+	ctx := context.Background()
+	tool := &scheduleTool{}
+	d.srv.chat.Launch = tool.launch
+	on := true
+	sc, err := d.client.AddSchedule(ctx, "web", api.ScheduleRequest{Task: str("Watch CI."), Every: str("1h"), QuietIfNothing: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, stop := d.srv.events.subscribe()
+	defer stop()
+	last := ""
+	// finished reads what is published until it has been silent for longer
+	// than the daemon gathers a change for, and counts what an app would say.
+	finished := func() (n int, seen []string) {
+		quiet := time.NewTimer(4 * sessionStatusDelay)
+		defer quiet.Stop()
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type != api.EventLeadSessionStatus {
+					continue
+				}
+				var change api.LeadSessionStatusChange
+				if err := json.Unmarshal(ev.Data, &change); err != nil {
+					t.Fatal(err)
+				}
+				now := change.Sessions[0].Status
+				if last == api.SessionWorking && now == api.SessionIdle {
+					n++
+				}
+				last = now
+				seen = append(seen, now)
+				quiet.Reset(4 * sessionStatusDelay)
+			case <-quiet.C:
+				return n, seen
+			}
+		}
+	}
+	finished()
+	for _, tc := range []struct {
+		name string
+		want int
+		do   func(string) (string, *acp.Error)
+	}{
+		{"quiet", 0, func(string) (string, *acp.Error) {
+			time.Sleep(2 * sessionStatusDelay) // long enough to be seen at work
+			return "Nothing to report.", nothingFrom(t, lead)
+		}},
+		{"a report", 1, func(string) (string, *acp.Error) {
+			time.Sleep(2 * sessionStatusDelay)
+			return "CI is red.", nil
+		}},
+		{"a quick report", 1, func(string) (string, *acp.Error) { return "CI is red.", nil }},
+		{"a failure", 1, func(string) (string, *acp.Error) {
+			return "", &acp.Error{Code: acp.CodeInternalError, Message: "the API said no"}
+		}},
+		{"an agent told, and at work a while", 1, func(string) (string, *acp.Error) {
+			_, _ = lead.TellAgent(ctx, "agent-99", "look")
+			time.Sleep(2 * sessionStatusDelay)
+			return "Told it.", nil
+		}},
+		{"quiet again", 0, func(string) (string, *acp.Error) { return "", nothingFrom(t, lead) }},
+	} {
+		tool.do = tc.do
+		if _, err := d.client.RunSchedule(ctx, "web", sc.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitRun(t, d.client, sc.ID)
+		if n, seen := finished(); n != tc.want {
+			t.Errorf("%s: an app says %d times that it finished, want %d, from %q", tc.name, n, tc.want, seen)
+		}
+	}
+}
+
+func nothingFrom(t *testing.T, lead *api.Client) *acp.Error {
+	if err := lead.LeadNothingToReport(context.Background()); err != nil {
+		t.Error(err)
+	}
+	return nil
+}

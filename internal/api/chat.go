@@ -857,7 +857,9 @@ const (
 	SessionNeedsYou = "needsYou"
 	// SessionFailed: its chat stopped on an error, or its turn stalled.
 	SessionFailed = "failed"
-	// SessionWorking: its lead is in a turn, or starting one.
+	// SessionWorking: its lead is in a turn, or starting one. Not for a
+	// scheduled run that isn't in the chat (ChatItem.Held): clients tell the
+	// user when a session stops working.
 	SessionWorking = "working"
 	// SessionIdle: none of these.
 	SessionIdle = "idle"

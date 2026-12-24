@@ -213,6 +213,18 @@ func TestQuietRun(t *testing.T) {
 			<-answered
 			return done
 		}},
+		// The user is told of a stall, so the run is there to be found.
+		{name: "a stall", want: last, turn: func(t *testing.T, m *Manager, f *fakeTool, s string) acp.PromptResponse {
+			p, _ := m.Progress(quietTestLead.Ref())
+			if !m.SetStalled(quietTestLead, p.Turn, &p.LastProgress) {
+				t.Error("the turn wasn't marked stalled")
+			}
+			if att := m.Attention(quietTestLead.Ref()); att.Held || !att.Stalled {
+				t.Errorf("stalled, its attention is %+v", att)
+			}
+			f.update(s, textChunk("m2", "Nothing to report."))
+			return done
+		}},
 		{name: "the call asks first", quiet: true, turn: func(t *testing.T, m *Manager, f *fakeTool, s string) acp.PromptResponse {
 			if got := f.ask(s, `{"toolCallId":"n1","title":"mcp__agentbox__schedules","rawInput":{"action":"nothing_to_report"}}`); got != "allow-once" {
 				t.Errorf("nothing_to_report asked, and got %q", got)
@@ -240,6 +252,9 @@ func TestQuietRun(t *testing.T) {
 				})
 				startRun(t, m, "r1")
 				th, _ := m.Thread(quietTestLead)
+				if att := m.Attention(quietTestLead.Ref()); !att.Held || att.RunsShown != 0 {
+					t.Errorf("while it goes on, its attention is %+v", att)
+				}
 				if got := shows(th.Items); !slices.Equal(got, before) || th.Session.TurnStartedAt == nil {
 					t.Errorf("while it goes on, the chat shows %q, at work since %v", got, th.Session.TurnStartedAt)
 				}
@@ -247,6 +262,9 @@ func TestQuietRun(t *testing.T) {
 				end := waitEnd(t, ends)
 				th = turnOver(t, m)
 				got := shows(th.Items)
+				if att := m.Attention(quietTestLead.Ref()); att.Held || (att.RunsShown == 0) != tc.quiet {
+					t.Errorf("once over, its attention is %+v", att)
+				}
 				if end.Run != "r1" || end.Quiet != tc.quiet || (end.Error != "") != tc.failed || (end.ChatItem == "") != tc.quiet {
 					t.Errorf("end = %+v", end)
 				}
@@ -323,6 +341,9 @@ func TestQuietRunTheUserWritesInto(t *testing.T) {
 					waitThread(t, m, quietTestLead, "its delivery", func(th api.ChatThread) bool {
 						return find(th, "aside", 0).Delivery == api.ChatAsideSent
 					})
+					if m.Attention(quietTestLead.Ref()).Held {
+						t.Error("a lead with the user's message to answer isn't seen at work")
+					}
 					if answers {
 						f.update(s, textChunk("m2", "It is noon."))
 					}

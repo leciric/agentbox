@@ -24,11 +24,13 @@ import (
 // rather than shown and taken away again: a chip that came and went every
 // hour would move the chat under whoever reads it, and would already have
 // marked it unread, been its last line and been read by the phone. The
-// session still says it is working, so the run can be stopped.
+// chat itself still says it is working, so the run can be stopped; where its
+// session stands doesn't (Attention.Held), as every client tells the user of
+// a session that stops working.
 //
 // It is shown at once, not at its end, when the lead writes to the user
 // (SayToUser), needs a permission or an approval, starts an agent or puts a
-// request in front of the user (ShowRun, from the daemon), or fails. A
+// request in front of the user (ShowRun, from the daemon), stalls, or fails. A
 // message the user sends meanwhile shows as ever, with what the lead writes
 // once it has it; the run itself stays held until it ends.
 
@@ -209,7 +211,7 @@ func (m *Manager) NothingToReport(a state.Agent) error {
 		return errors.New("this turn isn't a scheduled run that may end without a report: write your reply as usual")
 	}
 	if c.turn.run.shown {
-		return errors.New("this run is in the user's chat already, because it wrote to them, asked something or started an agent: end it with a short report")
+		return errors.New("this run is in the user's chat already (it wrote to them, asked something, started an agent or stalled): end it with a short report")
 	}
 	head := c.byID[c.turn.id]
 	head.ScheduledRun.Nothing = true
@@ -253,6 +255,7 @@ func (c *conversation) endRun(t *turn, result *api.ChatTurnResult, err error) {
 	if !end.Quiet {
 		c.showRun()
 		end.ChatItem = r.chip.ID
+		c.runsShown++
 	}
 	c.runEnded(end)
 }
