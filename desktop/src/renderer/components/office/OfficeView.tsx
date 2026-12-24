@@ -22,6 +22,7 @@ import type { BoardScreen, Screen } from '../../office/textures';
 import { ChatTab } from '../chat/ChatTab';
 import { ProjectChatPanel } from '../ProjectChatPanel';
 import { PullRequestModal } from '../PullRequestModal';
+import { RiskReason } from '../ReviewOrder';
 import { Button } from '../ui/button';
 import { useOpenReview } from '../v2/ReviewV2';
 
@@ -905,6 +906,7 @@ function WalkRow({ item, sub, label, onClick, active }: { item: BoardItem; sub?:
       <span className="min-w-0 flex-1">
         <RowTitle item={item} />
         {sub && <span className="line-clamp-2 text-caption text-muted">{sub}</span>}
+        <RiskReason risk={item.risk} className="text-caption" />
       </span>
       <ArrowRight className="mt-1 size-3.5 shrink-0 text-faint transition group-hover:translate-x-0.5 group-hover:text-primary" />
     </button>

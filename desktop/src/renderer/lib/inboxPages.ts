@@ -18,6 +18,7 @@ export const questionsKey = ['notifications', 'unseen'] as const;
 export const reviewPagesKey = ['review', 'pages'] as const;
 export const reviewedPagesKey = ['reviewed', 'pages'] as const;
 export const reviewHeadKey = ['review', 'head'] as const;
+const reviewQueueKey = ['review', 'queue'] as const;
 // UI v2's one agent's review item (components/v2/ReviewV2.tsx), refetched with the lists.
 export const agentReviewPrefix = 'agentReview';
 
@@ -59,6 +60,12 @@ function newestFirst(q: URLSearchParams): URLSearchParams {
 // reviewed isn't mistaken for one that just arrived.
 export function useReviewHead(enabled: boolean) {
   return useQuery({ queryKey: reviewHeadKey, queryFn: () => api.readyToReviewPage(newestFirst(query(watchSize))), refetchInterval: 60_000, enabled });
+}
+
+// useReviewQueue is what's ready to review in the order the user chose, in one
+// page: for a screen that lists it all at once, as the Office does.
+export function useReviewQueue(enabled: boolean) {
+  return useQuery({ queryKey: reviewQueueKey, queryFn: () => api.readyToReviewPage(query(watchSize)), refetchInterval: 60_000, enabled });
 }
 
 export function pageItems<P extends { items: unknown[] }>(data: InfiniteData<P, unknown> | undefined): P['items'] {

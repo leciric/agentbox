@@ -1,7 +1,7 @@
 // The order of what's ready to review (internal/daemon/revieworder.go): the
 // switch between riskiest and newest first, which the daemon keeps for every
 // client, and why an item ranks where it does. The Work page's To review, the
-// review and the phone's web app show them.
+// review, the panel's agents and the phone's web app show them.
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownWideNarrow, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
