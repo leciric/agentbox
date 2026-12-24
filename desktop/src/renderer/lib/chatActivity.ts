@@ -15,6 +15,8 @@ export type Activity =
   | { kind: 'permission'; title: string }
   | { kind: 'compacting' }
   | { kind: 'thinking'; since?: string }
+  // working is a quiet lead's turn, whose work is folded away in its chat.
+  | { kind: 'working'; since?: string }
   | { kind: 'tool'; label: string; command?: string; since?: string }
   | { kind: 'subagent'; label: string; since?: string }
   | { kind: 'writing'; since?: string }
@@ -36,6 +38,7 @@ export function liveActivity(thread: T.ChatThread | undefined): Activity | undef
   const running = !!head && !head.result;
   if (running || session.state === 'running') {
     const since = running ? head.createdAt : session.turnStartedAt;
+    if (running && head.quiet) return { kind: 'working', since };
     const body = running ? thread.items.filter((it) => it.turn === head.id && !it.parent && !isSilent(it)) : [];
     // Tool calls can run side by side: the one that started last is news.
     const active = body.findLast(isActive);
@@ -74,6 +77,8 @@ export function activityStatus(activity: Activity): ChatStatus {
       return { text: t('chat.activity.compacting'), tone: 'live', live: true };
     case 'thinking':
       return { text: t('chat.activity.thinking'), tone: 'live', live: true, since: activity.since };
+    case 'working':
+      return { text: t('chat.activity.working'), tone: 'live', live: true, since: activity.since };
     case 'writing':
       return { text: t('chat.activity.writing'), tone: 'live', live: true, since: activity.since };
     case 'subagent':
@@ -115,7 +120,7 @@ export function leadChatStatus(chat: string | undefined, thread: T.ChatThread | 
 
 // lastReply is when the chat last said something to you: an answer, an
 // error, or a turn ending. What you sent doesn't count, nor what its work
-// was.
+// was; and a quiet lead's turn (T.ChatItem.quiet) only says what it sent you.
 export function lastReply(thread: T.ChatThread | undefined): string | undefined {
   let latest: string | undefined;
   const later = (at: string | undefined) => {
@@ -123,8 +128,8 @@ export function lastReply(thread: T.ChatThread | undefined): string | undefined 
   };
   for (const it of thread?.items ?? []) {
     if (it.parent || isSilent(it)) continue;
-    if (it.kind === 'assistant' || it.kind === 'error') later(it.updatedAt);
-    else if (it.kind === 'user') later(it.result?.endedAt);
+    if ((it.kind === 'assistant' && !it.work) || it.kind === 'error') later(it.updatedAt);
+    else if (it.kind === 'user' && !it.quiet) later(it.result?.endedAt);
   }
   return latest;
 }

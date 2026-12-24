@@ -170,6 +170,10 @@ func (q ChatSearch) sql() (from, where, order string, args []any, err error) {
 		where += ` AND julianday(json_extract(i.data, '$.createdAt')) >= julianday(?)`
 		args = append(args, q.Since.UTC().Format(time.RFC3339Nano))
 	}
+	// What a quiet lead wrote without sending it is its work, folded away like
+	// a thought, which isn't searched either. Last, so that only what the
+	// conditions above leave has its JSON read for it.
+	where += ` AND coalesce(json_extract(i.data, '$.work'), 0) = 0`
 	return from, where, order, args, nil
 }
 

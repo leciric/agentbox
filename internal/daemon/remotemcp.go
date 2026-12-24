@@ -785,7 +785,8 @@ func writeMessages(b *strings.Builder, items []api.ChatItem) int {
 		case "error":
 			who = "Error"
 		}
-		if who == "" || it.Hidden || strings.TrimSpace(it.Text) == "" {
+		// A quiet lead's work isn't what it said (api.ChatItem.Work).
+		if who == "" || it.Hidden || it.Work || strings.TrimSpace(it.Text) == "" {
 			continue
 		}
 		fmt.Fprintf(b, "\n[%s]\n%s\n", who, clipText(strings.TrimSpace(it.Text), remoteMCPTextMax))
@@ -809,7 +810,7 @@ func (m *remoteMCP) readLead(ctx context.Context, project string, wait float64, 
 	}
 	var shown []api.ChatItem
 	for i := len(thread.Items) - 1; i >= 0 && len(shown) < messages; i-- {
-		if k := thread.Items[i].Kind; (k == "user" || k == "assistant" || k == "error") && !thread.Items[i].Hidden && strings.TrimSpace(thread.Items[i].Text) != "" {
+		if k := thread.Items[i].Kind; (k == "user" || k == "assistant" || k == "error") && !thread.Items[i].Hidden && !thread.Items[i].Work && strings.TrimSpace(thread.Items[i].Text) != "" {
 			shown = append(shown, thread.Items[i])
 		}
 	}

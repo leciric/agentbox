@@ -726,7 +726,14 @@ func New(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	store, err := state.Open(cfg.Paths.StateDB())
+	// Opening the database may migrate it, which isn't for a daemon to do under
+	// another that's still running or, more likely, stopping (lockDaemon).
+	if socket := cfg.Paths.Socket(); !WaitStopped(socket, StopWait) {
+		return nil, fmt.Errorf("another AgentBox daemon%s is still running for %s", pidNote(socket), socket)
+	}
+	starting := newStartingNote(cfg.Paths.Data)
+	defer starting.done()
+	store, err := state.OpenWith(cfg.Paths.StateDB(), state.Options{Logf: logTo(cfg.Log), Starting: starting.say})
 	if err != nil {
 		return nil, err
 	}
@@ -847,8 +854,10 @@ func New(cfg Config) (*Server, error) {
 			}
 			return names
 		},
-		Launch:  s.launchChat,
-		Prepare: s.prepareChatModel,
+		Launch:    s.launchChat,
+		Prepare:   s.prepareChatModel,
+		QuietLead: s.quietLead,
+		ReadyLead: func(ctx context.Context, a state.Agent) error { return s.manager(s.cfg.Log).ReadyLead(ctx, a) },
 		Publish: func(ev api.ChatEvent) {
 			s.events.publish(api.EventChat, ev)
 			s.captureLeadTurn(ev)
@@ -1080,6 +1089,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sweepMemories(ctx) })
 	loops.Go(func() { s.sweepIdleAgents(ctx) })
 	loops.Go(func() { s.sweepSessions(ctx) })
+	loops.Go(func() { s.runPackChats(ctx) })
 	loops.Go(func() { s.runUsage(ctx) })
 	// The VM's memory, disk and cgroups are an AgentBox server's pod's, which
 	// Kubernetes looks after.
@@ -1347,6 +1357,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		AndroidSDK:          findAndroidSDK,
 		IOSScreenshot:       s.iosScreenshot,
 		LeadSocketPath:      s.sessionSocketPath,
+		LeadQuiet:           func(a state.Agent) bool { return s.chat != nil && s.chat.LeadQuiet(a) },
 		DesktopTheme:        s.desktopTheme,
 		ImageCacheSocket:    s.imageCacheSocket,
 		PackageCacheDir:     s.packageCacheDir,
@@ -1372,6 +1383,13 @@ func (s *Server) logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	_, _ = fmt.Fprintf(s.cfg.Log, "%s %s\n", time.Now().Format(time.DateTime), line)
 	s.noteLog(line)
+}
+
+// logTo is logf before there's a Server.
+func logTo(w io.Writer) func(format string, args ...any) {
+	return func(format string, args ...any) {
+		_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().Format(time.DateTime), fmt.Sprintf(format, args...))
+	}
 }
 
 // projectBySlug lets every request name a project by what it is called as
@@ -1783,6 +1801,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/usage", s.usage)
 	h("GET /v1/usage/disk", s.diskUsage)
 	h("POST /v1/usage/disk/trim", s.trimDisk)
+	h("GET /v1/usage/disk/database", s.databaseSpace)
+	h("POST /v1/usage/disk/database/reclaim", s.reclaimDatabase)
 	h("GET /v1/usage/disk/reclaim", s.reclaimPlanRoute)
 	h("POST /v1/usage/disk/reclaim", s.reclaimRoute)
 	h("GET /v1/disk", s.getDiskGuard)

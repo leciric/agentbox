@@ -333,6 +333,87 @@ const turns = (n: number, from = 0): T.ChatItem[] =>
     return [user, item({ id: `a${from + i}`, kind: 'assistant', turn: user.id, createdAt: at })];
   }).flat();
 
+// quietTurn is a quiet lead's turn (ChatItem.quiet) with everything that can
+// be in one; result, once it has ended.
+const quietTurn = (result?: T.ChatTurnResult): T.ChatItem[] => [
+  item({ id: 'u1', kind: 'user', turn: 'u1', text: 'how is it going?', quiet: true, result }),
+  item({ id: 'th', kind: 'thought', turn: 'u1', text: 'hm', work: true }),
+  item({ id: 'a1', kind: 'assistant', turn: 'u1', text: 'Let me look.', work: true }),
+  item({ id: 't1', kind: 'tool', turn: 'u1', work: true, tool: { callId: 't1', title: 'list_agents', kind: 'other', status: 'completed' } }),
+  item({ id: 'say', kind: 'tool', turn: 'u1', work: true, hidden: true, tool: { callId: 'say', title: 'message_user', kind: 'other', status: 'completed' } }),
+  item({ id: 'sub', kind: 'subagent', turn: 'u1', work: true, subagent: { name: 'Explore', task: 'look', state: 'completed' } }),
+  item({ id: 'm1', kind: 'assistant', turn: 'u1', text: 'All merged.', toUser: true }),
+  item({ id: 'as', kind: 'aside', turn: 'u1', text: 'and the docs?' }),
+  item({ id: 'st', kind: 'status', turn: 'u1', text: 'done?', status: { state: 'answered', answer: 'nearly' } }),
+  item({ id: 'fin', kind: 'notice', turn: 'u1', hidden: true, finished: ['p/agent-01'] }),
+  item({ id: 'ask', kind: 'notice', turn: 'u1', agentPermission: {} as T.ChatAgentPermission }),
+  item({ id: 'pm', kind: 'notice', turn: 'u1', text: 'hello', projectMessage: {} as T.ChatProjectMessage }),
+  item({ id: 'run', kind: 'notice', turn: 'u1', text: 'check CI', scheduledRun: {} as T.ChatScheduledRun }),
+  item({ id: 'err', kind: 'error', turn: 'u1', text: 'boom' }),
+  item({ id: 'a2', kind: 'assistant', turn: 'u1', text: 'Told them.', work: true }),
+];
+const always = ['m1', 'as', 'st', 'fin', 'ask', 'pm', 'run', 'err'];
+
+test('timelineRows keeps a quiet lead\'s work behind its fold, during the turn and after it', () => {
+  const ended = { state: 'completed', endedAt: '2026-09-19T00:01:00Z' };
+  const running = timelineRows(thread(quietTurn()), new Set());
+  assert.deepEqual(running.map((r) => r.key), ['u1', 'working:u1', ...always, 'thinking:u1']);
+  const working = running[1];
+  assert.ok(working.type === 'working' && working.work?.open === false && working.work.turn === 'u1');
+  const waiting = running.at(-1)!;
+  assert.ok(waiting.type === 'thinking' && waiting.quiet);
+
+  const settled = timelineRows(thread(quietTurn(ended)), new Set());
+  assert.deepEqual(settled.map((r) => r.key), ['u1', 'fold:u1', ...always]);
+  assert.ok(settled[1].type === 'fold' && settled[1].quiet && !settled[1].open);
+  // The message it sent is the turn's answer, not what it wrote after it.
+  assert.ok(settled.some((r) => r.type === 'assistant' && r.key === 'm1' && r.final && !r.work));
+
+  const all = ['work:th', 'a1', 'work:t1', 'sub', ...always, 'a2'];
+  const open = timelineRows(thread(quietTurn(ended)), new Set(['u1']));
+  assert.deepEqual(open.map((r) => r.key), ['u1', 'fold:u1', ...all]);
+  assert.ok(open.some((r) => r.type === 'assistant' && r.key === 'a2' && r.work && !r.final));
+  assert.deepEqual(timelineRows(thread(quietTurn()), new Set(['u1'])).map((r) => r.key), ['u1', 'working:u1', ...all, 'thinking:u1']);
+});
+
+test('a running quiet turn never folds what waits on you, and says it works only while it does', () => {
+  const head = item({ id: 'u1', kind: 'user', turn: 'u1', quiet: true });
+  const credential = item({ id: 'c1', kind: 'tool', turn: 'u1', work: true, tool: { callId: 'c1', title: 'mcp__memory__request_credential', kind: 'other', status: 'in_progress' } });
+  assert.deepEqual(timelineRows(thread([head, credential]), new Set()).map((r) => r.type), ['user', 'working', 'credential', 'thinking']);
+  const permission = item({ id: 'p1', kind: 'permission', turn: 'u1', permission: { callId: 'c1', title: 'Push', options: [] } });
+  const waits = thread([head, credential, permission]);
+  assert.deepEqual(timelineRows(waits, new Set()).map((r) => r.type), ['user', 'working', 'credential']);
+  assert.deepEqual(pendingPermissions(waits).map((it) => it.id), ['p1']);
+  // Nothing done yet: nothing to show.
+  const first = timelineRows(thread([head]), new Set())[1];
+  assert.ok(first.type === 'working' && !first.work);
+});
+
+test('a page you published in a quiet turn stays in view: it is not the lead\'s work', () => {
+  const page = item({ id: 'pg', kind: 'tool', turn: 'u1', tool: { callId: '', title: 'publish_page', kind: 'other', status: 'completed' } });
+  for (const result of [undefined, { state: 'completed', endedAt: '2026-09-19T00:01:00Z' }]) {
+    const rows = timelineRows(thread([...quietTurn(result), page]), new Set());
+    assert.ok(rows.some((r) => r.type === 'work' && r.items.length === 1 && r.items[0].id === 'pg'));
+  }
+});
+
+test('timelineRows is what it was for a turn that isn\'t quiet', () => {
+  const plain = quietTurn({ state: 'completed', endedAt: '2026-09-19T00:01:00Z' }).map(({ quiet: _q, work: _w, toUser: _t, ...it }) => it as T.ChatItem);
+  const rows = timelineRows(thread(plain), new Set());
+  assert.deepEqual(rows.map((r) => r.key), ['u1', 'fold:u1', 'a1', ...always, 'a2']);
+  for (const r of rows) for (const field of ['quiet', 'work']) assert.ok(!(field in r), `${r.key} has ${field}`);
+  const running = timelineRows(thread([item({ id: 'u1', kind: 'user', turn: 'u1' }), plain[3]]), new Set());
+  assert.deepEqual(running.map((r) => r.key), ['u1', 'working:u1', 'work:t1', 'thinking:u1']);
+  for (const r of running) for (const field of ['quiet', 'work']) assert.ok(!(field in r), `${r.key} has ${field}`);
+});
+
+test('a quiet lead\'s own text is no message and no last line', () => {
+  const [, , mine, , , , message] = quietTurn();
+  assert.deepEqual([isMessage(mine), isMessage(message)], [false, true]);
+  assert.equal(lastLineOf(mine), undefined);
+  assert.equal(lastLineOf(message)?.text, 'All merged.');
+});
+
 test('isMessage counts what the timeline shows as a message, as the daemon pages', () => {
   assert.ok(isMessage(item({ kind: 'user' })));
   assert.ok(isMessage(item({ kind: 'aside' })));

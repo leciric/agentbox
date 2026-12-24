@@ -180,6 +180,10 @@ type LeadData struct {
 	// CanSpawn is true once the lead has the tools to create and follow this
 	// project's agents itself.
 	CanSpawn bool
+	// Quiet is whether the lead writes to the user with its message_user
+	// tool, the rest of its turn being folded away (Settings → Experimental).
+	// Only ever true when it has that tool.
+	Quiet bool
 	// AgentPRs is whether the project's agents push their own branch and open
 	// their own pull request, so the lead doesn't do it for them and retires
 	// one once its PR is open.

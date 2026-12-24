@@ -335,6 +335,7 @@ export interface InstructionsRequest {
 }
 
 export interface Settings {
+  uncopiedMigration?: UncopiedMigration;
   defaultClaudeModel: string;
   defaultAgentContextWindow: string;
   enforceAgentDefaults: boolean;
@@ -383,6 +384,7 @@ export interface Settings {
   agentGPU: boolean;
   blockFullSuite: boolean;
   cockpitMode: boolean;
+  quietLead: boolean;
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
@@ -430,6 +432,11 @@ export interface Settings {
   localNodeModules: boolean;
   claudeCodeUpdate: ToolAutoUpdate;
   codexUpdate: ToolAutoUpdate;
+}
+
+export interface UncopiedMigration {
+  at: string;
+  reason: string;
 }
 
 export interface AgentPick {
@@ -508,6 +515,7 @@ export interface UpdateSettingsRequest {
   agentGPU?: boolean;
   blockFullSuite?: boolean;
   cockpitMode?: boolean;
+  quietLead?: boolean;
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
@@ -1126,6 +1134,22 @@ export interface DiskTrim {
   at: string;
   bytes: number;
   error?: string;
+}
+
+export interface DatabaseSpace {
+  bytes: number;
+  free: number;
+  needed: number;
+  available: number;
+  givesBack?: boolean;
+  compressed: number;
+  toCompress: number;
+  reclaiming?: boolean;
+}
+
+export interface DatabaseReclaimed {
+  before: number;
+  after: number;
 }
 
 export interface DiskUsage {
@@ -4288,6 +4312,7 @@ export interface ChatSession {
   background?: string[];
   backgroundTasks?: ChatBackgroundTask[];
   toolsChanged?: boolean;
+  quietChanged?: boolean;
   noResume?: boolean;
 }
 
@@ -4327,6 +4352,9 @@ export interface ChatItem {
   delivery?: string;
   woken?: boolean;
   hidden?: boolean;
+  quiet?: boolean;
+  work?: boolean;
+  toUser?: boolean;
   lifecycle?: string;
   to?: string;
   author?: Person;

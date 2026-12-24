@@ -1131,6 +1131,26 @@ func TestClientMethodsEncodeRequestsAndDecodeResponses(t *testing.T) {
 			},
 		},
 		{
+			name: "DatabaseSpace", method: http.MethodGet, path: "/v1/usage/disk/database",
+			resp: `{"bytes":1024,"free":512}`,
+			run: func(t *testing.T, c *Client) {
+				space, err := c.DatabaseSpace(context.Background())
+				if err != nil || space.Bytes != 1024 || space.Free != 512 {
+					t.Errorf("DatabaseSpace() = %+v, %v; want 1024 bytes, 512 free", space, err)
+				}
+			},
+		},
+		{
+			name: "ReclaimDatabase", method: http.MethodPost, path: "/v1/usage/disk/database/reclaim",
+			resp: `{"before":1024,"after":512}`,
+			run: func(t *testing.T, c *Client) {
+				got, err := c.ReclaimDatabase(context.Background())
+				if err != nil || got != (DatabaseReclaimed{Before: 1024, After: 512}) {
+					t.Errorf("ReclaimDatabase() = %+v, %v; want 1024 to 512", got, err)
+				}
+			},
+		},
+		{
 			name: "MemoryUsage", method: http.MethodGet, path: "/v1/usage/memory",
 			resp: `{"hostTotal":1024}`,
 			run: func(t *testing.T, c *Client) {

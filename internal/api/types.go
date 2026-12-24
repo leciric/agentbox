@@ -714,8 +714,19 @@ type AddClaudeModel struct {
 	Name  string `json:"name,omitempty"`
 }
 
+// UncopiedMigration is when AgentBox updated its database without a copy made
+// first, and why there was none, such as too little free space.
+type UncopiedMigration struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
 // Settings belong to this installation rather than to one project.
 type Settings struct {
+	// UncopiedMigration is the last update of AgentBox's database that changed
+	// what was in it without a copy made first, which the app warns of. Absent
+	// when the last one had its copy.
+	UncopiedMigration *UncopiedMigration `json:"uncopiedMigration,omitempty"`
 	// DefaultClaudeModel is the model new Claude Code agents start on. Empty
 	// means AgentBox's own default. Agents that already exist keep whatever
 	// they have: this only sets the starting point for the next one.
@@ -916,6 +927,12 @@ type Settings struct {
 	// agent, and one project's agent on a big stage. Experimental, off unless
 	// turned on.
 	CockpitMode bool `json:"cockpitMode"`
+	// QuietLead says whether projects' chats are quiet: the lead writes to the
+	// user with a tool, and the rest of its turn sits behind "Show work"
+	// (ChatItem.Quiet). It reaches a running chat before its next turn. The
+	// Home chat and the agents' own chats never are. Experimental, off unless
+	// turned on.
+	QuietLead bool `json:"quietLead"`
 	// AdversarialReview says whether an agent's finish with commits on its
 	// branch gets an adversarial review (AdversarialReview). Experimental,
 	// off unless turned on.
@@ -1203,6 +1220,8 @@ type UpdateSettingsRequest struct {
 	BlockFullSuite *bool `json:"blockFullSuite,omitempty"`
 	// CockpitMode turns offering cockpit mode on or off.
 	CockpitMode *bool `json:"cockpitMode,omitempty"`
+	// QuietLead turns quiet leads on or off.
+	QuietLead *bool `json:"quietLead,omitempty"`
 	// AdversarialReview turns the adversarial review on or off.
 	AdversarialReview *bool `json:"adversarialReview,omitempty"`
 	// AdversarialReviewRoute sets where a failing verdict goes
@@ -2275,6 +2294,36 @@ type DiskTrim struct {
 	At    time.Time `json:"at"`
 	Bytes int64     `json:"bytes"`
 	Error string    `json:"error,omitempty"`
+}
+
+// DatabaseSpace is what AgentBox's database (state.db) takes on disk, and what
+// rebuilding it would give back: GET /v1/usage/disk/database.
+type DatabaseSpace struct {
+	Bytes int64 `json:"bytes"`
+	// Free is how much of it holds nothing: at least what reclaiming gives
+	// back, which also closes gaps this doesn't count.
+	Free int64 `json:"free"`
+	// Needed is the free disk space reclaiming takes while it runs, and
+	// Available what there is.
+	Needed    int64 `json:"needed"`
+	Available int64 `json:"available"`
+	// GivesBack says the database gives its free space back by itself, as one
+	// that was made or reclaimed by an AgentBox that does.
+	GivesBack bool `json:"givesBack,omitempty"`
+	// Compressed is how many past agents' chats have their tool calls
+	// compressed, and ToCompress how many are still to be.
+	Compressed int `json:"compressed"`
+	ToCompress int `json:"toCompress"`
+	// Reclaiming says it is being rebuilt now.
+	Reclaiming bool `json:"reclaiming,omitempty"`
+}
+
+// DatabaseReclaimed is the database's size before and after POST
+// /v1/usage/disk/database/reclaim rebuilt it. Until that answers, nothing
+// AgentBox would save is saved: it waits.
+type DatabaseReclaimed struct {
+	Before int64 `json:"before"`
+	After  int64 `json:"after"`
 }
 
 // DiskUsage is what AgentBox uses on disk, broken down by kind, largest

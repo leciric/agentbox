@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentbox/internal/api"
+	"agentbox/internal/state"
 )
 
 // Most of what is exported is rows of state.db, carried as they are: a table's
@@ -61,7 +62,9 @@ type column struct {
 }
 
 // columns is a table's ordinary columns, generated ones left out (SQLite
-// computes those).
+// computes those), and chat_items' pack, which names a row of this database:
+// what leaves it is whole (dumpChats), and what an older AgentBox let out with
+// one doesn't bring it in.
 func columns(ctx context.Context, q querier, table string) ([]column, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name, pk, hidden FROM pragma_table_xinfo(?)`, table)
 	if err != nil {
@@ -75,7 +78,7 @@ func columns(ctx context.Context, q querier, table string) ([]column, error) {
 		if err := rows.Scan(&c.name, &c.pk, &hidden); err != nil {
 			return nil, err
 		}
-		if hidden == 0 {
+		if hidden == 0 && (table != chatItems || c.name != state.PackedColumn) {
 			cols = append(cols, c)
 		}
 	}
@@ -132,26 +135,84 @@ func dumpWhere(ctx context.Context, q querier, spec tableSpec, args ...any) (tab
 			t.Key = append(t.Key, c.name)
 		}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT `+quoteAll(t.Columns)+` FROM `+spec.table+` WHERE `+spec.where+orderBy(t.Key), args...)
+	query := func(extra string) string {
+		return `SELECT ` + quoteAll(t.Columns) + extra + ` FROM ` + spec.table + ` WHERE ` + spec.where + orderBy(t.Key)
+	}
+	if spec.table == chatItems {
+		return t, dumpChats(ctx, q, &t, query(`, coalesce(`+state.PackedColumn+`, 0)`), args...)
+	}
+	rows, err := q.QueryContext(ctx, query(""), args...)
 	if err != nil {
 		return t, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		vals := make([]any, len(t.Columns))
-		ptrs := make([]any, len(vals))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
+		vals, ptrs := scanned(len(t.Columns))
 		if err := rows.Scan(ptrs...); err != nil {
 			return t, err
 		}
-		for i, v := range vals {
-			vals[i] = encodeValue(maskText(spec.table, t.Columns[i], t.Key, v))
-		}
-		t.Rows = append(t.Rows, vals)
+		t.add(vals)
 	}
 	return t, rows.Err()
+}
+
+func scanned(n int) (vals, ptrs []any) {
+	vals, ptrs = make([]any, n), make([]any, n)
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	return vals, ptrs
+}
+
+// add adds a row as read, masked and encoded.
+func (t *tableRows) add(vals []any) {
+	for i, v := range vals {
+		vals[i] = encodeValue(maskText(t.Table, t.Columns[i], t.Key, v))
+	}
+	t.Rows = append(t.Rows, vals)
+}
+
+const chatItems = "chat_items"
+
+// dumpChats reads chat_items' rows with query, whose last column is the row's
+// pack, making whole those that are packed.
+func dumpChats(ctx context.Context, q querier, t *tableRows, query string, args ...any) error {
+	id, data := slices.Index(t.Columns, "id"), slices.Index(t.Columns, "data")
+	var read [][]any
+	whole := map[int]*[]byte{}
+	if err := state.Unpacked(ctx, q, func() ([]*state.PackedItem, error) {
+		read = nil
+		clear(whole)
+		rows, err := q.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		var packed []*state.PackedItem
+		for rows.Next() {
+			vals, ptrs := scanned(len(t.Columns))
+			var pack int64
+			if err := rows.Scan(append(ptrs, &pack)...); err != nil {
+				return nil, err
+			}
+			if pack != 0 {
+				stub := []byte(vals[data].(string))
+				whole[len(read)] = &stub
+				packed = append(packed, &state.PackedItem{Pack: pack, ID: vals[id].(string), Data: &stub})
+			}
+			read = append(read, vals)
+		}
+		return packed, rows.Err()
+	}); err != nil {
+		return err
+	}
+	for i, vals := range read {
+		if b := whole[i]; b != nil {
+			vals[data] = string(*b)
+		}
+		t.add(vals)
+	}
+	return nil
 }
 
 // orderBy keeps an export of unchanged data byte for byte the same, which a
@@ -248,6 +309,41 @@ func commandRow(ctx context.Context, tx execer, table string, row map[string]any
 	return n > 0, err
 }
 
+// wholeChats reads this instance's packed chat items for merge, a chat at a
+// time: an archive's rows come chat by chat, and each pack holds many.
+type wholeChats struct {
+	chat  string
+	items map[string]string
+}
+
+// whole is the data of the chat item with key, a whole one, which is data
+// unless the item is packed.
+func (w *wholeChats) whole(ctx context.Context, q querier, vals []any, key []string, data any) (any, error) {
+	at := func(col string) string {
+		s, _ := vals[slices.Index(key, col)].(string)
+		return s
+	}
+	for _, col := range []string{"project", "agent", "id"} {
+		if !slices.Contains(key, col) {
+			return data, nil
+		}
+	}
+	if chat := at("project") + "/" + at("agent"); w.chat != chat || w.items == nil {
+		t := tableRows{Table: chatItems, Columns: []string{"id", "data"}}
+		if err := dumpChats(ctx, q, &t, `SELECT id, data, pack FROM chat_items WHERE project = ? AND agent = ? AND pack IS NOT NULL`, at("project"), at("agent")); err != nil {
+			return nil, err
+		}
+		w.chat, w.items = chat, make(map[string]string, len(t.Rows))
+		for _, row := range t.Rows {
+			w.items[row[0].(string)] = row[1].(string)
+		}
+	}
+	if s, ok := w.items[at("id")]; ok {
+		return s, nil
+	}
+	return data, nil
+}
+
 // merge writes a table's imported rows that this instance doesn't have.
 func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c *Counts) error {
 	cols, err := columns(ctx, tx, t.Table)
@@ -280,6 +376,7 @@ func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c
 	} else {
 		match = `SELECT 1 FROM ` + t.Table + ` WHERE ` + conditions(names, " IS ?", " AND ")
 	}
+	var mine wholeChats
 	for _, raw := range t.Rows {
 		if len(raw) != len(t.Columns) {
 			return fmt.Errorf("%s: a row has %d values for %d columns", t.Table, len(raw), len(t.Columns))
@@ -317,6 +414,11 @@ func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c
 			}
 			err := tx.QueryRowContext(ctx, match, keyVals...).Scan(ptrs...)
 			if err == nil {
+				if i := slices.Index(names, "data"); t.Table == chatItems && i >= 0 && !same(have[i], vals[i]) {
+					if have[i], err = mine.whole(ctx, tx, keyVals, t.Key, have[i]); err != nil {
+						return err
+					}
+				}
 				var differ []int
 				for i, name := range names {
 					if !c.how.isLocal(t.Table, name) && !same(have[i], vals[i]) {

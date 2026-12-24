@@ -350,19 +350,22 @@ async function start(): Promise<void> {
   // may have to boot first, systemd and Incus with it.
   setProgress({ since: Date.now(), step: '' });
   try {
-    await runStart(bin, vm);
+    await runStart(bin);
   } finally {
     setProgress(null);
   }
 }
 
-function runStart(bin: string, vm: boolean): Promise<void> {
+function runStart(bin: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     // A first start after an update takes minutes on Windows, and
     // agentbox.exe gives up by itself, saying why, on a WSL that's stuck
     // (hostwsl's listTimeout and execTimeout) or a daemon that doesn't
-    // answer (daemonStartWait): this only catches what's left.
-    const timeout = onWindows ? 15 * 60_000 : process.platform === 'darwin' || vm ? 300_000 : 30_000;
+    // answer (daemonStartWait): this only catches what's left. Elsewhere
+    // `daemon start` gives up ten seconds after the daemon last said what it's
+    // busy with, and copying a large database before an update takes minutes
+    // on a slow disk.
+    const timeout = 15 * 60_000;
     const child = execFile(bin, ['daemon', 'start'], { timeout, windowsHide: true }, (err, stdout, stderr) => {
       if (!err) return resolve();
       reject(new Error(startFailure(err, stdout, stderr, bin, timeout)));

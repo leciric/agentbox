@@ -36,6 +36,9 @@ const (
 	// flushDelay batches streamed text: changes go out this long after the first one.
 	flushDelay   = 50 * time.Millisecond
 	saveInterval = time.Second
+	// maxSaveRetry is the longest a save that keeps failing waits before it is
+	// tried again: saveInterval at first, twice as long each time (saveDone).
+	maxSaveRetry = time.Minute
 	// startTimeout covers starting the adapter and its session; installing the
 	// adapter in an older agent has its own limit.
 	startTimeout = 2 * time.Minute
@@ -172,6 +175,14 @@ type Manager struct {
 	// (idle.go). applies is false for a chat that never sleeps; after 0 is
 	// sleeping turned off for now. Off the conversation's lock.
 	IdleStop func(a state.Agent) (after time.Duration, applies bool)
+	// QuietLead, when set, is whether a project's lead is to be quiet
+	// (quiet.go): the setting is on, and it can be given the tool it writes to
+	// the user with. Called under the conversation's lock.
+	QuietLead func(a state.Agent) bool
+	// ReadyLead, when set, is called before a project's lead's AI tool
+	// launches, to have the brief and tools it reads then say what LeadQuiet
+	// does. Off the conversation's lock.
+	ReadyLead func(ctx context.Context, a state.Agent) error
 	// GoalOf is an agent's goal as the daemon keeps it, read once when its
 	// chat first needs it. Called under the conversation's lock.
 	GoalOf func(a state.Agent) (api.AgentGoal, bool)
@@ -184,8 +195,9 @@ type Manager struct {
 	StayUp func(a state.Agent) bool
 	// StatusFacts, when set, is what the daemon knows of an agent's work
 	// beyond its chat — its diff stat, its pull request and CI — for the
-	// side responder's snapshot (status.go). It must not reach into the
-	// agent's machine.
+	// side responder's snapshot (status.go), or for a project's lead, how its
+	// agents stand, in at most StatusLeadFacts bytes. It must not reach into
+	// an agent's machine.
 	StatusFacts func(ctx context.Context, a state.Agent) string
 	// StatusAsk, when set, replaces the cheap model's throwaway session for
 	// the side responder: for tests.
@@ -557,7 +569,7 @@ func turnStart(items []*api.ChatItem, i int) int {
 // message of yours or the AI tool's own answer, shown in the conversation.
 // The app counts the same way to ask for as much as it already has.
 func isMessage(it api.ChatItem) bool {
-	return (it.Kind == "user" || it.Kind == "aside" || it.Kind == "assistant") && it.Parent == "" && !it.Hidden
+	return (it.Kind == "user" || it.Kind == "aside" || it.Kind == "assistant") && it.Parent == "" && !it.Hidden && !it.Work
 }
 
 // LastMessage returns the text of the last thing an agent's AI tool said: the
@@ -579,8 +591,8 @@ func (m *Manager) LastMessage(a state.Agent) string {
 			return "" // back at the start of the turn, with nothing said in it
 		}
 		// A subagent's words are its report to the agent, not the agent's
-		// summary of the turn.
-		if it.Kind == "assistant" && it.Parent == "" {
+		// summary of the turn, and a quiet lead's work isn't its answer.
+		if it.Kind == "assistant" && it.Parent == "" && !it.Work {
 			if text := strings.TrimSpace(it.Text); text != "" {
 				return text
 			}
@@ -710,7 +722,8 @@ func (m *Manager) Record(a state.Agent, tool api.ChatTool) (api.ChatItem, error)
 	}
 	defer c.mu.Unlock()
 	it := c.add("tool", c.lastTurn())
-	it.Tool = &tool
+	// The user's own doing, not a quiet lead's work.
+	it.Tool, it.Work = &tool, false
 	c.flush(true)
 	return clone(*it), nil
 }
@@ -838,6 +851,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 	c.reloadBeforeTurn()
 	c.restartAccountBeforeTurn()
 	ad := c.startAdapter()
+	it.Quiet = ad.quiet
 	if !ad.ready {
 		// Taken, and waiting for the tool to start: said on the message, so
 		// a session still starting never looks like one that ignored it.
@@ -1458,8 +1472,15 @@ func (m *Manager) Clear(a state.Agent) error {
 	}
 	defer c.mu.Unlock()
 	c.stopAdapter()
-	c.dropBehind()
-	if err := m.Store.ClearChat(context.Background(), a.Project, a.Name); err != nil {
+	// Dropped once the items are gone: refused, the clear leaves the
+	// conversation as it was, with what it has waiting to be stored.
+	c.writing.Lock()
+	err = m.Store.ClearChat(context.Background(), a.Project, a.Name)
+	if err == nil {
+		c.dropBehind()
+	}
+	c.writing.Unlock()
+	if err != nil {
 		return err
 	}
 	m.removeImages(a.Project, a.Name)
@@ -1514,7 +1535,9 @@ func (m *Manager) Forget(ref string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = true
+	c.writing.Lock()
 	c.dropBehind()
+	c.writing.Unlock()
 	c.outbox = nil // the agent is going, and its conversation with it
 	c.cancelResume()
 	c.stopCacheClock()
@@ -1787,12 +1810,17 @@ type conversation struct {
 	lastSave     time.Time
 	timer        *time.Timer
 
-	// behind is what saveBehind took to store, by item, waiting for writing,
-	// which one writer holds at a time: the store sees the snapshots in the
-	// order they were taken, the newest of an item last.
+	// behind is what queueUnsaved took and the store doesn't have yet, by
+	// item: waiting for writing, being written, or waiting for a retry.
+	// writing is held by one writer at a time: the store sees the snapshots
+	// in the order they were taken, the newest of an item last.
 	behindMu sync.Mutex
-	behind   map[string]state.ChatItem
+	behind   map[string]*state.ChatItem
 	writing  sync.Mutex
+	// saveFails counts the retries since a save last left nothing waiting,
+	// and retry is the wait before the next one (saveDone).
+	saveFails int
+	retry     *time.Timer
 }
 
 // queuedNotice is something that arrived while a turn was running.
@@ -1951,7 +1979,10 @@ func generationMS(t *turn) int64 {
 
 type adapter struct {
 	proc *Process
-	conn *acp.Conn
+	// quiet says the session was started as a quiet lead's, with the brief
+	// and the tool for it (quiet.go). Set before anything launches.
+	quiet bool
+	conn  *acp.Conn
 	// given is the process to run on instead of launching one: one an
 	// earlier daemon started (Manager.Adopt).
 	given *Process
@@ -2088,12 +2119,14 @@ func (c *conversation) load() error {
 // settle ends what a previous daemon left running: its session is gone.
 func (c *conversation) settle() {
 	var unfinished *api.ChatItem
+	var turns []string
 	lost := false
 	for _, it := range c.items {
 		changed := false
 		switch {
 		case it.Kind == "user" && it.Result == nil:
 			unfinished = it
+			turns = append(turns, it.ID)
 			it.Result = &api.ChatTurnResult{State: "failed", EndedAt: it.UpdatedAt}
 			changed = true
 		case it.Streaming:
@@ -2136,6 +2169,9 @@ func (c *conversation) settle() {
 			c.unsaved[it.ID] = true
 		}
 	}
+	for _, id := range turns {
+		c.messageLast(id)
+	}
 	if unfinished != nil {
 		c.add("error", unfinished.ID).Text = "AgentBox stopped while this turn was running."
 	}
@@ -2148,7 +2184,7 @@ func (c *conversation) startAdapter() *adapter {
 	if c.adapter != nil {
 		return c.adapter
 	}
-	ad := &adapter{started: make(chan struct{}), tried: map[string]string{}}
+	ad := &adapter{started: make(chan struct{}), tried: map[string]string{}, quiet: c.m.wantsQuiet(c.agent)}
 	c.adapter = ad
 	c.asleep = false
 	c.session.Error = ""
@@ -2326,6 +2362,12 @@ func (c *conversation) connect(ad *adapter) error {
 	// It reads the MCP servers its configuration has now.
 	c.toolsChanged(false)
 	c.mu.Unlock()
+	if c.m.ReadyLead != nil && a.IsLead() && !a.IsHome() && ad.given == nil {
+		// Before the model below, which some tools keep in the same files.
+		if err := c.m.ReadyLead(context.Background(), a); err != nil {
+			return fmt.Errorf("writing the chat's brief: %w", err)
+		}
+	}
 	tool := ToolNames[a.AI]
 	status := func(detail string) {
 		c.mu.Lock()
@@ -2755,7 +2797,9 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	// A session started after a rollback or a fork hasn't seen the
 	// conversation: its first prompt carries it (timeline.go).
 	handoff := c.stored.Handoff
-	if c.stored.SessionID != sessionID {
+	// A new session has only ever read the brief it has now.
+	resumed := c.stored.SessionID == sessionID
+	if !resumed {
 		// The first prompt of a new session: now it has a transcript to resume.
 		c.stored.SessionID = sessionID
 		c.stored.SessionCost = 0
@@ -2775,6 +2819,11 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 		}
 		if note := c.toldNote(t); note != "" {
 			text = note + "\n\n" + text
+		}
+		if resumed {
+			if note := c.quietNote(t); note != "" {
+				text = note + "\n\n" + text
+			}
 		}
 	} else {
 		handoff = "" // not carried, so not cleared once the prompt is answered
@@ -2966,6 +3015,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	}
 	c.started(t)
 	c.closeOpen()
+	c.messageLast(t.id)
 	// The tool calls still running as the turn ends: Codex and OpenCode don't
 	// report background work, but a command they left going shows here.
 	var open []string
@@ -3433,8 +3483,11 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 			}
 		}
 	}
-	if option, ok := c.autoAllow(req.Options); ok {
-		// Planning on bypass permissions (plan.go).
+	option, ok := c.autoAllow(req.Options) // planning on bypass permissions (plan.go)
+	if !ok {
+		option, ok = c.allowMessageUser(req) // a quiet lead writing to the user (quiet.go)
+	}
+	if ok {
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}, nil)
 		return
 	}
@@ -3537,6 +3590,11 @@ func (c *conversation) updateTool(u acp.SessionUpdate) {
 	}
 	open := toolOpen(it.Tool)
 	applyTool(it.Tool, u)
+	if it.Work && isMessageUser(it.Tool) {
+		// The message itself is in the chat (SayToUser): the call says
+		// nothing more, unless it failed.
+		it.Hidden = it.Tool.Status != "failed"
+	}
 	if t := c.turn; t != nil {
 		if t.clocks == nil {
 			t.clocks = map[string]*toolClock{}
@@ -3668,6 +3726,7 @@ func (c *conversation) add(kind, turn string) *api.ChatItem {
 		id = newID()
 	}
 	it := &api.ChatItem{ID: id, Turn: turn, Kind: kind, CreatedAt: now, UpdatedAt: now}
+	it.Work = isWorkKind(kind) && c.quietTurn(turn)
 	c.items = append(c.items, it)
 	c.byID[it.ID] = it
 	c.touch(it)
@@ -3763,9 +3822,12 @@ func (c *conversation) flush(save bool) {
 		c.sessionDirty = false
 	}
 	switch {
-	case len(c.unsaved) == 0:
 	case save:
-		c.save()
+		if len(c.unsaved) > 0 || c.unstored() {
+			c.save()
+		}
+	case len(c.unsaved) == 0:
+	case c.saveFails > 0: // stored after what failed, once a retry stores that (saveDone)
 	case time.Since(c.lastSave) >= saveInterval:
 		c.saveBehind()
 	default:
@@ -3791,10 +3853,7 @@ func (c *conversation) save() {
 		return
 	}
 	c.queueUnsaved()
-	if err := c.writeBehind(c.agent); err != nil {
-		c.m.logf("chat %s: storing the conversation: %v", c.agent.Ref(), err)
-		c.schedule(saveInterval)
-	}
+	c.saveDone(c.writeBehind(c.agent))
 }
 
 // saveBehind is save for a flush that doesn't need the items stored before
@@ -3809,15 +3868,77 @@ func (c *conversation) saveBehind() {
 		return
 	}
 	c.queueUnsaved()
+	c.startWrite()
+}
+
+// startWrite stores what waits, in a goroutine of its own. The conversation
+// is locked, but not while it writes.
+func (c *conversation) startWrite() {
 	a := c.agent
 	c.m.background.Go(func() {
-		if err := c.writeBehind(a); err != nil {
-			c.m.logf("chat %s: storing the conversation: %v", a.Ref(), err)
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.schedule(saveInterval)
+		err := c.writeBehind(a)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.saveDone(err)
+	})
+}
+
+// saveDone follows up on a write that ended with err: what it failed to store
+// is tried again, whether or not anything else happens in the chat, and later
+// each time it fails. The conversation is locked.
+func (c *conversation) saveDone(err error) {
+	if err != nil {
+		c.m.logf("chat %s: storing the conversation: %v", c.agent.Ref(), err)
+	}
+	if !c.unstored() {
+		failed := c.saveFails > 0
+		c.endRetry()
+		if failed && len(c.unsaved) > 0 {
+			c.schedule(flushDelay) // flush left them for after the retry
+		}
+		return
+	}
+	if err == nil || c.retry != nil {
+		return // what waits was taken since, and has a write or a retry coming
+	}
+	wait := saveRetryWait(c.saveFails)
+	c.saveFails++
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.retry == timer {
+			c.retry = nil
+			c.startWrite()
 		}
 	})
+	c.retry = timer
+}
+
+// saveRetryWait is how long a failed save waits after fails retries.
+func saveRetryWait(fails int) time.Duration {
+	wait := saveInterval
+	for ; fails > 0 && wait < maxSaveRetry; fails-- {
+		wait *= 2
+	}
+	return min(wait, maxSaveRetry)
+}
+
+// endRetry forgets that saves failed, with nothing left to retry. The
+// conversation is locked.
+func (c *conversation) endRetry() {
+	if c.retry != nil {
+		c.retry.Stop()
+		c.retry = nil
+	}
+	c.saveFails = 0
+}
+
+// unstored is whether something queueUnsaved took isn't in the store yet.
+func (c *conversation) unstored() bool {
+	c.behindMu.Lock()
+	defer c.behindMu.Unlock()
+	return len(c.behind) > 0
 }
 
 // queueUnsaved takes the items not stored yet for writeBehind. The
@@ -3826,7 +3947,7 @@ func (c *conversation) queueUnsaved() {
 	c.behindMu.Lock()
 	defer c.behindMu.Unlock()
 	if c.behind == nil {
-		c.behind = map[string]state.ChatItem{}
+		c.behind = map[string]*state.ChatItem{}
 	}
 	for i, it := range c.items {
 		if !c.unsaved[it.ID] {
@@ -3836,51 +3957,51 @@ func (c *conversation) queueUnsaved() {
 		if err != nil {
 			continue
 		}
-		c.behind[it.ID] = state.ChatItem{ID: it.ID, Position: int64(i), Data: data}
+		c.behind[it.ID] = &state.ChatItem{ID: it.ID, Position: int64(i), Data: data}
 	}
 	c.unsaved = map[string]bool{}
 	c.lastSave = time.Now()
 }
 
 // writeBehind stores what queueUnsaved took for a's conversation, after
-// whatever is being stored already. What fails to be stored goes back, unless
-// something newer of the same item has been taken since. It doesn't need the
-// conversation's lock.
+// whatever is being stored already. An item waits in behind until it is
+// stored, and longer if something newer of it has been taken since. It
+// doesn't need the conversation's lock.
 func (c *conversation) writeBehind(a state.Agent) error {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.behindMu.Lock()
-	queued := c.behind
-	c.behind = nil
+	queued := maps.Clone(c.behind)
 	c.behindMu.Unlock()
 	if len(queued) == 0 {
 		return nil
 	}
-	rows := slices.SortedFunc(maps.Values(queued), func(a, b state.ChatItem) int { return int(a.Position - b.Position) })
-	err := c.m.Store.SaveChatItems(context.Background(), a.Project, a.Name, rows)
-	if err != nil {
-		c.behindMu.Lock()
-		if c.behind == nil {
-			c.behind = map[string]state.ChatItem{}
-		}
-		for id, row := range queued {
-			if _, newer := c.behind[id]; !newer {
-				c.behind[id] = row
-			}
-		}
-		c.behindMu.Unlock()
+	rows := make([]state.ChatItem, 0, len(queued))
+	for _, row := range queued {
+		rows = append(rows, *row)
 	}
-	return err
+	slices.SortFunc(rows, func(a, b state.ChatItem) int { return int(a.Position - b.Position) })
+	if err := c.m.Store.SaveChatItems(context.Background(), a.Project, a.Name, rows); err != nil {
+		return err
+	}
+	c.behindMu.Lock()
+	defer c.behindMu.Unlock()
+	for id, row := range queued {
+		if c.behind[id] == row {
+			delete(c.behind, id)
+		}
+	}
+	return nil
 }
 
-// dropBehind forgets what is waiting to be stored, once what is being
-// stored now has been, for a conversation whose items are going.
+// dropBehind forgets what is waiting to be stored, for a conversation whose
+// items are going. The conversation is locked and writing is held, so nothing
+// is being stored, and no write that waited its turn finds anything to store.
 func (c *conversation) dropBehind() {
 	c.behindMu.Lock()
 	c.behind = nil
 	c.behindMu.Unlock()
-	c.writing.Lock()
-	defer c.writing.Unlock()
+	c.endRetry()
 }
 
 func toOptions(options []acp.ConfigOption) []api.ChatOption {

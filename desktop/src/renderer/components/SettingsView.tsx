@@ -62,6 +62,7 @@ import { offersRemake } from "../lib/krunkit";
 import type { SettingSection } from "../lib/settingsSearch";
 import { appendOutput, cn, errorMessage, timeAgo } from "../lib/utils";
 import { ImageDownloads } from "./ImageDownloads";
+import { DatabaseSpace } from "./DatabaseSpace";
 import { StorageUsage } from "./StorageUsage";
 import { JobProgress } from "./JobProgress";
 import { ReportDialog } from "./ReportDialog";
@@ -1389,6 +1390,14 @@ function InstalledSettings({
               modified: changed((s) => s.cockpitMode),
               render: () => <CockpitModeSetting />,
             },
+            {
+              id: "quiet-lead",
+              description: t("settings.quietLead.description"),
+              label: t("settings.entry.quiet-lead.label"),
+              keywords: t("settings.entry.quiet-lead.keywords"),
+              modified: changed((s) => s.quietLead),
+              render: () => <QuietLeadSetting />,
+            },
           ],
         },
         {
@@ -2004,6 +2013,13 @@ function InstalledSettings({
               label: t("settings.entry.disk-usage.label"),
               keywords: t("settings.entry.disk-usage.keywords"),
               render: () => <StorageUsage inVM={!!(vm?.exists || chv)} />,
+            },
+            {
+              id: "database-space",
+              description: t("storage.database.description"),
+              label: t("settings.entry.database-space.label"),
+              keywords: t("settings.entry.database-space.keywords"),
+              render: () => <DatabaseSpace />,
             },
             {
               id: "disk-floor",
@@ -2890,6 +2906,38 @@ export function CockpitModeSetting() {
           aria-label={t("settings.entry.cockpit-mode.label")}
           disabled={save.isPending || settings.data === undefined}
           checked={settings.data?.cockpitMode ?? false}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// QuietLeadSetting has projects' leads write to you with a tool, the rest of
+// their turns behind "Show work" (internal/chat/quiet.go). Experimental, off
+// unless turned on; a running lead takes it up before its next turn.
+export function QuietLeadSetting() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (quietLead: boolean) => api.updateSettings({ quietLead }),
+    onSuccess: (next) => queryClient.setQueryData(["settings"], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <SettingRow
+      label={t("settings.entry.quiet-lead.label")}
+      htmlFor="quiet-lead"
+      description={t("settings.quietLead.description")}
+      details={t("settings.quietLead.details")}
+      control={
+        <Switch
+          id="quiet-lead"
+          data-quiet-lead
+          aria-label={t("settings.entry.quiet-lead.label")}
+          disabled={save.isPending || settings.data === undefined}
+          checked={settings.data?.quietLead ?? false}
           onCheckedChange={(next) => save.mutate(next)}
         />
       }

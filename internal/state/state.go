@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"testing"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -43,6 +45,8 @@ func (e settledError) Error() string        { return string(e) }
 func (e settledError) Is(target error) bool { return target == ErrSettled }
 
 // migrations run in order and are tracked with PRAGMA user_version. Append only.
+// Before one that does more than add a table, a column or an index, the
+// database is copied (changesData): add its number to TestMigrationsThatCopy.
 var migrations = []string{
 	`CREATE TABLE projects (
 		name       TEXT PRIMARY KEY,
@@ -2494,6 +2498,40 @@ var migrations = []string{
 		command_id TEXT NOT NULL,
 		listing    TEXT NOT NULL
 	)`,
+
+	// Past agents' tool calls and thoughts, compressed many together
+	// (chatpack.go). A chat_items row whose heavy parts are in a pack names
+	// it, and its data is a stub: the same item, valid JSON, without them. No
+	// migration packs anything: the daemon does, a little at a time.
+	`CREATE TABLE chat_packs (
+		id   INTEGER PRIMARY KEY AUTOINCREMENT,
+		data BLOB NOT NULL
+	)`,
+	`ALTER TABLE chat_items ADD COLUMN pack INTEGER`,
+	`CREATE INDEX chat_items_pack ON chat_items (pack) WHERE pack IS NOT NULL`,
+	// The past agents packed, each by when it was archived: one restored and
+	// archived again is packed again.
+	`CREATE TABLE chat_packed (
+		project     TEXT NOT NULL,
+		agent       TEXT NOT NULL,
+		archived_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	// A packed row that anyone gives other data isn't packed any more. The
+	// code clears pack itself: this is for an older AgentBox on this
+	// database, which has never heard of packs, as are the next two.
+	`CREATE TRIGGER chat_items_unpacked AFTER UPDATE OF data ON chat_items
+		WHEN new.pack IS NOT NULL AND new.pack IS old.pack AND new.data IS NOT old.data BEGIN
+		UPDATE chat_items SET pack = NULL WHERE rowid = new.rowid;
+	END`,
+	// A pack goes with the last row that is in it.
+	`CREATE TRIGGER chat_items_pack_deleted AFTER DELETE ON chat_items WHEN old.pack IS NOT NULL BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
+	`CREATE TRIGGER chat_items_pack_left AFTER UPDATE OF pack ON chat_items
+		WHEN old.pack IS NOT NULL AND new.pack IS NOT old.pack BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
 	// The commit a watched pull request's checks were last seen failing on:
 	// passing there since makes them flaky (PRWatch.FailedSHA).
 	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
@@ -2523,9 +2561,57 @@ type Store struct {
 	stopped   chan struct{}
 	closeOnce sync.Once
 	timing    timingBuffer
+	path      string
+	// freeSpace measures the disk's free space, which tests replace.
+	freeSpace  func(dir string) (int64, error)
+	reclaiming atomic.Bool // Reclaim is running
 }
 
+// Options is how OpenWith tells of a migration as it goes, and whether it
+// copies the database first.
+type Options struct {
+	// Logf logs what a migration is doing; nil logs nothing. SetLog is for
+	// what the open store logs.
+	Logf func(format string, args ...any)
+	// Starting is told what a migration that may take a while is doing, for
+	// whoever waits for the daemon to start; nil tells nobody.
+	Starting func(what string)
+	// NoCopy migrates without copying the database first (copy.go).
+	NoCopy bool
+
+	// free measures the free space, for tests; nil is freeSpace.
+	free func(dir string) (int64, error)
+}
+
+func (o Options) logf(format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	}
+}
+
+func (o Options) starting(what string) {
+	if o.Starting != nil {
+		o.Starting(what)
+	}
+}
+
+func (o Options) freeSpace(dir string) (int64, error) {
+	if o.free != nil {
+		return o.free(dir)
+	}
+	return freeSpace(dir)
+}
+
+// Open is OpenWith with nobody told, and in tests no copy: they open
+// databases at old versions by the hundred.
 func Open(path string) (*Store, error) {
+	return OpenWith(path, Options{NoCopy: testing.Testing()})
+}
+
+// OpenWith opens the database at path, making it if it isn't there and
+// migrating it to the current version, after copying it when that changes
+// what's in it (copy.go).
+func OpenWith(path string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -2553,6 +2639,9 @@ func Open(path string) (*Store, error) {
 	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)" +
 		fmt.Sprintf("&_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()) +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=journal_size_limit(67108864)"
+	if err := makeAutoVacuum(path); err != nil {
+		return nil, err
+	}
 	registered, err := sql.Open("sqlite", "")
 	if err != nil {
 		return nil, err
@@ -2563,13 +2652,31 @@ func Open(path string) (*Store, error) {
 	db := sql.OpenDB(&gatedConnector{dsn: dsn, drv: drv, gate: gate})
 	db.SetMaxIdleConns(idleConns)
 	db.SetConnMaxIdleTime(idleConnsFor)
-	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
-	if err := s.migrate(context.Background()); err != nil {
+	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{}), path: path, freeSpace: opts.freeSpace}
+	if err := s.migrate(context.Background(), path, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	go s.checkpoints()
 	return s, nil
+}
+
+// makeAutoVacuum makes the database at path, when there is none there yet, as
+// one whose freed pages can be given back a few at a time (GiveBackSpace).
+// That is settled as its first page is written: Reclaim converts one made
+// before this. It isn't a pragma of every connection because it takes the
+// write lock each time, behind the gate's back.
+func makeAutoVacuum(path string) error {
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+fmt.Sprintf("?_pragma=busy_timeout(%d)", busyTimeout.Milliseconds())+
+		"&_pragma=auto_vacuum(incremental)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	return db.Ping()
 }
 
 // idleConns is how many connections stay open between queries, and
@@ -2604,7 +2711,7 @@ func (s *Store) checkpoints() {
 		case <-t.C:
 			start := time.Now()
 			var busy, logPages, done int
-			if err := s.db.QueryRow(`PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
+			if err := s.db.QueryRow(checkpointPragma+`(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
 				s.gate.log("sqlite: checkpointing the WAL: %v", err)
 			} else if took := time.Since(start); took > 5*time.Second {
 				s.gate.log("sqlite: checkpointing %d pages of the WAL took %s", done, took.Round(time.Millisecond))
@@ -2619,7 +2726,7 @@ func (s *Store) Close() error {
 		close(s.stop)
 		<-s.stopped
 		var a, b, c int
-		_ = s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&a, &b, &c)
+		_ = s.db.QueryRow(checkpointPragma+`(TRUNCATE)`).Scan(&a, &b, &c)
 	})
 	return s.db.Close()
 }
@@ -2636,7 +2743,7 @@ func (s *Store) DB() *sql.DB { return s.db }
 // It is also what an upgrade should be: one that fails part of the way through
 // rolls back whole, leaving the database at the version it was, not between
 // two. SQLite's schema changes are transactional, user_version included.
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, path string, opts Options) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -2644,7 +2751,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version >= len(migrations) {
 		return nil
 	}
-	tx, err := trace.BeginTx(ctx, s.db)
+	tx, err := s.beginMigration(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -2654,9 +2761,26 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
+	if version >= len(migrations) {
+		return nil
+	}
+	needsCopy := version > 0 && !opts.NoCopy && slices.ContainsFunc(migrations[version:], changesData)
+	var uncopied error
+	if needsCopy {
+		uncopied = s.copyFirst(ctx, tx, path, version, opts)
+	}
+	if version > 0 {
+		opts.starting("Updating AgentBox's database")
+		opts.logf("state.db: updating it from schema version %d to %d", version, len(migrations))
+	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+	}
+	if needsCopy {
+		if err := noteCopy(ctx, tx, uncopied); err != nil {
+			return err
 		}
 	}
 	// Version 0 is a database made just now: only it gets the fresh-install
@@ -3466,8 +3590,9 @@ var projectOwned = []string{
 	"timing",
 	// What its tools' workers take: learned again if it comes back.
 	"worker_memory",
-	"chat_items",
+	"chat_items", // and its packs, by trigger
 	"chats",
+	"chat_packed",
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",

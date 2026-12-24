@@ -97,6 +97,24 @@ tables below are the core ones — project memory's tables (`events`, `memories`
 `task_dependencies`) are covered in [Project memory](memory.md), and `token_usage` and
 `claude_limits` in [The token ledger](tokens.md).
 
+Before an update that changes or removes what's in the database, the daemon copies it beside itself,
+as `state.db.copy-v<N>` in the data folder (`~/.local/share/agentbox`, inside the VM), and keeps only
+the newest copy. If there's no room for one it updates anyway, and the app says so. To go back: quit
+the app, run `agentbox daemon stop`, delete `state.db-wal` and `state.db-shm`, copy
+`state.db.copy-v<N>` over `state.db`, and install the AgentBox version you had before opening it
+again. What happened since the update is lost.
+
+A day after an agent is archived, the daemon compresses its tool calls and thoughts, a little at a
+time and slower while agents work. Nothing is lost: its chat opens, is searched, exported, restored
+and continued as before. An AgentBox from before this opens the same database, but shows
+`[compressed by a newer AgentBox]` in place of a compressed call's output and diffs, and of a
+compressed thought, and exports them so. Update again and they are back.
+
+The file itself only shrinks when its free space is given back. A database made by this version or a
+later one does that by itself. For an older one, use Settings → Storage and machine → AgentBox's database →
+Reclaim space, which rebuilds it: it needs about twice the database's size of free disk space, and
+until it is done nothing can be saved, though chats can be read. AgentBox never does that by itself.
+
 ```mermaid
 erDiagram
     projects ||--o{ agents : "has"
@@ -104,6 +122,7 @@ erDiagram
     projects ||--o{ chats : "one per agent"
     agents ||--|| chats : "has"
     chats ||--o{ chat_items : "contains"
+    chat_packs ||--o{ chat_items : "compresses"
     projects ||--o{ questions : "asks"
     projects ||--o{ agent_events : "logs"
     projects ||--o{ media : "stores"
@@ -159,6 +178,11 @@ erDiagram
         string id PK
         int position
         string data
+        int pack FK
+    }
+    chat_packs {
+        int id PK
+        blob data
     }
     questions {
         string id PK
@@ -199,7 +223,8 @@ erDiagram
   `"cancelled"` (`internal/api/types.go`: `JobRunning`, `JobSucceeded`, `JobFailed`,
   `JobCancelled`).
 - **chats** / **chat_items** — one chat session per agent (including the lead), and its ordered
-  transcript. See [Chat over ACP](chat.md).
+  transcript. See [Chat over ACP](chat.md). A row with a `pack` holds only the start of its item; the
+  whole is in **chat_packs**, compressed.
 - **questions** — an agent's `agentbox ask` to the lead, and its answer.
 - **media**, **secrets**, **project_sections** — screenshots/recordings, per-project/per-agent
   secrets, and the app's project grouping. **secret_shares** links a project's secret to another

@@ -2287,6 +2287,7 @@ let defaultsSettings = {
   agentGPU: false,
   blockFullSuite: false,
   cockpitMode: false,
+  quietLead: false,
   adversarialReview: false,
   adversarialReviewRoute: 'lead',
   adversarialReviewModel: '',
@@ -2373,6 +2374,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.mergeWhenGreen !== undefined) next.mergeWhenGreen = req.mergeWhenGreen;
   if (req.firstRunDone) next.firstRun = false;
   if (req.cockpitMode !== undefined) next.cockpitMode = req.cockpitMode;
+  if (req.quietLead !== undefined) next.quietLead = req.quietLead;
   if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
   if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
   if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;
@@ -3290,6 +3292,13 @@ export function installDevBridge(): void {
         const trim = { at: new Date().toISOString(), bytes: 2.4 * 1024 ** 3 };
         if (devState.diskUsage) devState.diskUsage = { ...devState.diskUsage, trim };
         return { status: 200, body: JSON.stringify(trim), contentType: 'application/json' };
+      }
+      if (method === 'GET' && path === '/v1/usage/disk/database') {
+        const space: T.DatabaseSpace = { bytes: 1423 * 1024 ** 2, free: 268 * 1024 ** 2, needed: 2566 * 1024 ** 2, available: 41 * 1024 ** 3, compressed: 912, toCompress: 238 };
+        return { status: 200, body: JSON.stringify(space), contentType: 'application/json' };
+      }
+      if (method === 'POST' && path === '/v1/usage/disk/database/reclaim') {
+        return { status: 200, body: JSON.stringify({ before: 1423 * 1024 ** 2, after: 911 * 1024 ** 2 } satisfies T.DatabaseReclaimed), contentType: 'application/json' };
       }
       if (method === 'GET' && path === '/v1/usage/disk/reclaim') {
         const day = 86400_000;

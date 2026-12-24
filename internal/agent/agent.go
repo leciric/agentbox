@@ -341,6 +341,10 @@ type Manager struct {
 	// LeadSocketPath, when set, returns the socket a project's chat reaches
 	// AgentBox through. Its tools are registered against it.
 	LeadSocketPath func(project, session string) string
+	// LeadQuiet, when set, is whether a project's lead gets a quiet lead's
+	// brief and its message_user tool (leadquiet.go): what its running session
+	// was started with, so neither changes under it.
+	LeadQuiet func(a state.Agent) bool
 	// DesktopTheme, when set, is the palette each agent's desktop is painted
 	// in — the host's Omarchy theme, when AgentBox is following one. Unset is
 	// BrandDesktopTheme, which is what the command-line tool gets.
