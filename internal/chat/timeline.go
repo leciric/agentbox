@@ -97,7 +97,9 @@ func (m *Manager) UpTo(a state.Agent, turn string) ([]api.ChatItem, error) {
 	}
 	out := make([]api.ChatItem, 0, end)
 	for _, it := range c.items[:end] {
-		out = append(out, clone(*it))
+		if !it.Held { // a scheduled run that isn't in the chat
+			out = append(out, clone(*it))
+		}
 	}
 	return out, nil
 }
@@ -118,7 +120,7 @@ func (m *Manager) Through(a state.Agent, id string) ([]api.ChatItem, error) {
 	}
 	out := make([]api.ChatItem, 0, end+1)
 	for _, it := range c.items[:end+1] {
-		if it.Permission != nil && it.Permission.Outcome == "" {
+		if it.Held || it.Permission != nil && it.Permission.Outcome == "" {
 			continue
 		}
 		cp := clone(*it)

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -278,11 +279,21 @@ func removeChatItems(ctx context.Context, db *sql.DB, project, agent string) err
 	return err
 }
 
+// heldMark is in the JSON of an item of a scheduled run that isn't in the
+// chat (api.ChatItem.Held), and of no other: a quote inside any string of an
+// item's is escaped.
+const heldMark = `"held":true`
+
+// HeldChatItem reports whether it is such an item, which nobody but the
+// chat's own computer has a use for.
+func HeldChatItem(it ChatItem) bool { return bytes.Contains(it.Data, []byte(heldMark)) }
+
 // ChatFingerprint is cheap to read and changes whenever an agent's
 // conversation does: how many items, the last one's position, and their
-// size together.
+// size together. A scheduled run that isn't in the chat (HeldChatItem) is no
+// change to it.
 func (s *Store) ChatFingerprint(ctx context.Context, project, agent string) (string, error) {
 	var n, last, size sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ?`, project, agent).Scan(&n, &last, &size)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ? AND instr(data, ?) = 0`, project, agent, heldMark).Scan(&n, &last, &size)
 	return fmt.Sprintf("%d:%d:%d", n.Int64, last.Int64, size.Int64), err
 }

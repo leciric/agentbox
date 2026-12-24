@@ -122,6 +122,93 @@ func client(t *testing.T, m *Manager, rec *recorded) []api.ChatItem {
 	return items
 }
 
+// sameForEveryReader checks that each way there is to read the chat (the
+// phone's, a page around an item, a copy for another session) gives what want
+// says a client draws, and nothing held.
+func sameForEveryReader(t *testing.T, m *Manager, want []string) {
+	t.Helper()
+	a := quietTestLead
+	th, err := m.Thread(a)
+	if err != nil || len(th.Items) == 0 {
+		t.Fatalf("Thread() = %d items, %v", len(th.Items), err)
+	}
+	first, last := th.Items[0].ID, th.Items[len(th.Items)-1].ID
+	pages := map[string]func() (api.ChatThread, error){
+		"Thread":     func() (api.ChatThread, error) { return m.Thread(a) },
+		"Page":       func() (api.ChatThread, error) { return m.Page(a, "", 50) },
+		"Reread":     func() (api.ChatThread, error) { return m.Reread(a, first, 1) },
+		"Around":     func() (api.ChatThread, error) { return m.Around(a, last, 50) },
+		"LeanPage":   func() (api.ChatThread, error) { return m.LeanPage(a, "", 50) },
+		"LeanReread": func() (api.ChatThread, error) { return m.LeanReread(a, first, 1) },
+		"UpTo": func() (api.ChatThread, error) {
+			items, err := m.UpTo(a, "")
+			return api.ChatThread{Items: items}, err
+		},
+		"Through": func() (api.ChatThread, error) {
+			items, err := m.Through(a, last)
+			return api.ChatThread{Items: items}, err
+		},
+	}
+	for name, read := range pages {
+		page, err := read()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if i := slices.IndexFunc(page.Items, func(it api.ChatItem) bool { return it.Held }); i >= 0 {
+			t.Errorf("%s has a held %s: %q", name, page.Items[i].Kind, page.Items[i].Text)
+		}
+		if got := shows(page.Items); !slices.Equal(got, want) {
+			t.Errorf("%s shows %q, want %q", name, got, want)
+		}
+	}
+	// After the first item, which it is read from.
+	if page, err := m.PageAfter(a, first, 50); err != nil || !slices.Equal(shows(page.Items), want[1:]) {
+		t.Errorf("PageAfter shows %q, %v, want %q", shows(page.Items), err, want[1:])
+	}
+	c := m.existing(a.Ref())
+	c.mu.Lock()
+	var held []string
+	for _, it := range c.items {
+		if it.Held {
+			held = append(held, it.ID)
+		}
+	}
+	c.mu.Unlock()
+	for _, id := range held {
+		if it, err := m.Item(a, id); err == nil {
+			t.Errorf("Item gives a held %s", it.Kind)
+		}
+	}
+}
+
+// However many quiet runs came after, the phone's newest page is the
+// conversation: they take no place in it.
+func TestQuietRunsTakeNoPlaceInALeanPage(t *testing.T) {
+	t.Parallel()
+	items := []*api.ChatItem{{ID: "u1", Turn: "u1", Kind: "user", Text: "hi"}, {ID: "a1", Turn: "u1", Kind: "assistant", Text: "Hello"}}
+	for i := range 3 * leanItems {
+		items = append(items, &api.ChatItem{ID: fmt.Sprint("h", i), Turn: "h0", Kind: "tool", Held: true, Hidden: true})
+	}
+	if start, end := leanPageOf(items, "", 20); start != 0 || end != len(items) {
+		t.Errorf("the newest page is items[%d:%d] of %d, want the conversation in it", start, end, len(items))
+	}
+	// What does show still counts, whatever is between.
+	for i := range leanItems {
+		items = append(items, &api.ChatItem{ID: fmt.Sprint("t", i), Turn: "u1", Kind: "tool"}, &api.ChatItem{ID: fmt.Sprint("i", i), Turn: "h0", Kind: "tool", Held: true, Hidden: true})
+	}
+	start, end := leanPageOf(items, "", 20)
+	shown := 0
+	for _, it := range items[start:end] {
+		if !it.Held {
+			shown++
+		}
+	}
+	if shown != leanItems {
+		t.Errorf("a page holds %d items that show, want %d", shown, leanItems)
+	}
+}
+
 // The ways a run that may end without a word goes, with quiet lead on and
 // off: only the lead saying there was nothing to report, and nothing speaking
 // against it, leaves the chat as it was.
@@ -258,6 +345,7 @@ func TestQuietRun(t *testing.T) {
 				if got := shows(th.Items); !slices.Equal(got, before) || th.Session.TurnStartedAt == nil {
 					t.Errorf("while it goes on, the chat shows %q, at work since %v", got, th.Session.TurnStartedAt)
 				}
+				sameForEveryReader(t, m, before)
 				close(held)
 				end := waitEnd(t, ends)
 				th = turnOver(t, m)
@@ -271,6 +359,7 @@ func TestQuietRun(t *testing.T) {
 				if replayed := shows(client(t, m, rec)); !slices.Equal(replayed, got) {
 					t.Errorf("a client following shows %q, one that opens the chat %q", replayed, got)
 				}
+				sameForEveryReader(t, m, got)
 				if tc.quiet {
 					if !slices.Equal(got, before) || m.LastMessage(quietTestLead) != "Hello" {
 						t.Errorf("a quiet run shows: %q, last message %q", got, m.LastMessage(quietTestLead))

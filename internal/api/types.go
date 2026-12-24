@@ -246,7 +246,8 @@ type Project struct {
 type ProjectActivity struct {
 	Project string `json:"project"`
 	// LastActivity is the newest chat item of any kind in the project's
-	// lead's or any of its agents' chats.
+	// lead's or any of its agents' chats, but for a scheduled run that had
+	// nothing to report.
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
 	// LastMessage is the newest message the user wrote to the lead or any of
 	// its agents: not one AgentBox woke a chat with, nor a hidden prompt.

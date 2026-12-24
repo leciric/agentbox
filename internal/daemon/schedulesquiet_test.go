@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -303,4 +304,53 @@ func nothingFrom(t *testing.T, lead *api.Client) *acp.Error {
 		t.Error(err)
 	}
 	return nil
+}
+
+// A quiet run is no activity either: the project keeps its place among the
+// most recent, the session goes on towards settling, and nothing is synced to
+// another computer. A run that reports is.
+func TestAQuietRunIsNoActivity(t *testing.T) {
+	t.Parallel()
+	h := newHeldRuns(t)
+	ctx := context.Background()
+	if _, err := h.d.srv.chat.ShowProjectMessage(state.Agent{Project: "web", Name: state.LeadName, Role: state.RoleLead, AI: "claude"}, "We moved the API.", api.ChatProjectMessage{Project: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	activity := func() string {
+		t.Helper()
+		projects, err := h.d.client.ProjectActivity(ctx)
+		if err != nil || len(projects) != 1 {
+			t.Fatalf("ProjectsActivity() = %+v, %v", projects, err)
+		}
+		sessions, err := h.d.client.LeadSessions(ctx, "web")
+		if err != nil || len(sessions) != 1 {
+			t.Fatalf("LeadSessions() = %+v, %v", sessions, err)
+		}
+		synced, err := h.d.srv.syncItems(ctx, "web", state.LeadName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, err := h.d.srv.store.ChatFingerprint(ctx, "web", state.LeadName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(projects[0].LastActivity, sessions[0].ActiveAt, len(synced), fp)
+	}
+	before := activity()
+	if ran := h.during(t, func() {
+		if got := activity(); got != before {
+			t.Errorf("during a quiet run, activity went from %s to %s", before, got)
+		}
+	}); ran.Outcome != state.ScheduleRunNothing {
+		t.Fatalf("the run went %+v", ran)
+	}
+	if got := activity(); got != before {
+		t.Errorf("after a quiet run, activity went from %s to %s", before, got)
+	}
+	if ran := h.during(t, func() { h.d.srv.chat.ShowRun(h.ref) }); ran.Outcome != state.ScheduleRunSent {
+		t.Fatalf("the run went %+v", ran)
+	}
+	if got := activity(); got == before {
+		t.Errorf("after a run that shows, activity is still %s", got)
+	}
 }
