@@ -17,8 +17,11 @@ import (
 // checks, whether they conflict with their base and their review decision, in
 // one GraphQL request: the REST API would take one request for the list, and
 // another two for each open pull request (its checks, and whether it
-// conflicts), on every look. A GraphQL query like this one costs a single
-// point of the account's 5,000 an hour.
+// conflicts), on every look. GitHub charges it 2 points of the account's 5,000
+// an hour (measured: 50 pull requests with their review requests, commit and
+// checks are 151 connections, a point per hundred). Reading comments
+// (WatchOptions.Comments) adds 12 connections per pull request asked for by
+// number: still 2 points up to about six of them, 3 points at ten.
 
 // watchPageSize is how many open pull requests one look reads, most recently
 // updated first. Past it, a pull request the watch already follows is still
@@ -38,7 +41,20 @@ type WatchOptions struct {
 	Events bool
 	// Labels reads the open issues carrying any of them into Events.Issues.
 	Labels []string
+	// Comments reads the newest comments of the pull requests asked for by
+	// number (WatchedPR.Comments), never of the whole page of open ones.
+	Comments bool
 }
+
+// How many of a pull request's newest comments a look reads: in its
+// conversation, its reviews (GitHub makes one for every comment on the diff,
+// a reply included), and each review's own comments. A review is a
+// connection of its own in what GitHub charges, so there are few.
+const (
+	watchCommentsLimit       = 20
+	watchReviewsLimit        = 10
+	watchReviewCommentsLimit = 20
+)
 
 // watchIssuesLimit is how many labelled issues one look reads.
 const watchIssuesLimit = 30
@@ -58,6 +74,16 @@ fragment commit on Commit { oid url messageHeadline statusCheckRollup { state
       checkSuite { workflowRun { runNumber workflow { id } } } }
     ... on StatusContext { context state targetUrl } } } } }`
 
+// commentFragments reads what a steering comment is judged by. An account's
+// databaseId is its number, which only a User (a person) is asked for.
+const commentFragments = `
+fragment said on Comment { body createdAt lastEditedAt createdViaEmail viewerDidAuthor author { __typename login ... on User { databaseId } } }
+fragment talk on PullRequest {
+  comments(last: %d) { nodes { fullDatabaseId url isMinimized ...said } }
+  reviews(last: %d) { nodes { fullDatabaseId url state isMinimized ...said
+    comments(first: %d) { nodes { fullDatabaseId url path line state isMinimized ...said } } } }
+}`
+
 // watchQuery is the whole look: the page of open pull requests, and each
 // number asked for by an alias of its own; with opts.Events, who the account
 // is and the default branch's head, and with opts.Labels the issues carrying
@@ -70,8 +96,12 @@ func watchQuery(numbers []int, opts WatchOptions) string {
 	}
 	b.WriteString("  repository(owner: $owner, name: $name) {\n")
 	fmt.Fprintf(&b, "    open: pullRequests(states: OPEN, first: %d, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...pr } }\n", watchPageSize)
+	talk := ""
+	if opts.Comments {
+		talk = " ...talk"
+	}
 	for _, n := range numbers {
-		fmt.Fprintf(&b, "    pr%d: pullRequest(number: %d) { ...pr }\n", n, n)
+		fmt.Fprintf(&b, "    pr%d: pullRequest(number: %d) { ...pr%s }\n", n, n, talk)
 	}
 	if opts.Events {
 		b.WriteString("    defaultBranchRef { name target { ...commit } }\n")
@@ -83,6 +113,9 @@ func watchQuery(numbers []int, opts WatchOptions) string {
 	}
 	b.WriteString("  }\n}\n")
 	fmt.Fprintf(&b, watchFragment, watchChecksLimit)
+	if opts.Comments && len(numbers) > 0 { // GitHub refuses a fragment nothing uses
+		fmt.Fprintf(&b, commentFragments, watchCommentsLimit, watchReviewsLimit, watchReviewCommentsLimit)
+	}
 	return b.String()
 }
 
@@ -118,6 +151,72 @@ type gqlPR struct {
 			Commit gqlCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	Comments struct {
+		Nodes []gqlComment `json:"nodes"`
+	} `json:"comments"`
+	Reviews struct {
+		Nodes []struct {
+			gqlComment
+			Comments struct {
+				Nodes []gqlComment `json:"nodes"`
+			} `json:"comments"`
+		} `json:"nodes"`
+	} `json:"reviews"`
+}
+
+// gqlComment is a comment in the conversation, a review, or a comment on the
+// diff. State is a review's or a diff comment's: PENDING is a draft only its
+// author sees.
+type gqlComment struct {
+	ID        string     `json:"fullDatabaseId"`
+	URL       string     `json:"url"`
+	Body      string     `json:"body"`
+	Path      string     `json:"path"`
+	Line      int        `json:"line"`
+	State     string     `json:"state"`
+	Minimized bool       `json:"isMinimized"`
+	Mine      bool       `json:"viewerDidAuthor"`
+	CreatedAt time.Time  `json:"createdAt"`
+	EditedAt  *time.Time `json:"lastEditedAt"`
+	ByEmail   bool       `json:"createdViaEmail"`
+	Author    *struct {
+		Type  string `json:"__typename"`
+		Login string `json:"login"`
+		ID    int64  `json:"databaseId"`
+	} `json:"author"`
+}
+
+func (c gqlComment) watched(kind string) WatchedComment {
+	out := WatchedComment{
+		Key: kind + ":" + c.ID, URL: c.URL, Body: c.Body, Path: c.Path, Line: c.Line, Mine: c.Mine,
+		Edited: c.EditedAt != nil, Hidden: c.Minimized || c.State == "PENDING", CreatedAt: c.CreatedAt, ByEmail: c.ByEmail,
+	}
+	if a := c.Author; a != nil {
+		out.Author, out.AuthorID, out.Person = a.Login, a.ID, a.Type == "User" && a.ID != 0
+	}
+	return out
+}
+
+// comments is every comment that has text and a number to know it by, oldest
+// first.
+func (pr gqlPR) comments() []WatchedComment {
+	var out []WatchedComment
+	add := func(kind string, c gqlComment) {
+		if c.ID != "" && c.Body != "" {
+			out = append(out, c.watched(kind))
+		}
+	}
+	for _, c := range pr.Comments.Nodes {
+		add("comment", c)
+	}
+	for _, r := range pr.Reviews.Nodes {
+		add("review", r.gqlComment)
+		for _, c := range r.Comments.Nodes {
+			add("line", c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
 }
 
 type gqlCommit struct {
@@ -169,7 +268,7 @@ func (pr gqlPR) watched() WatchedPR {
 		Number: pr.Number, Title: pr.Title, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft,
 		HeadSHA: pr.HeadRefOid, HeadBranch: pr.HeadRefName, BaseBranch: pr.BaseRefName, Fork: pr.IsCrossRepo, UpdatedAt: pr.UpdatedAt,
 		Mergeable: strings.ToLower(pr.Mergeable), Review: strings.ToLower(pr.ReviewDecision),
-		Author: pr.Author.login(), CreatedAt: pr.CreatedAt,
+		Author: pr.Author.login(), CreatedAt: pr.CreatedAt, Comments: pr.comments(),
 	}
 	for _, n := range pr.ReviewRequests.Nodes {
 		if r := n.RequestedReviewer; r != nil && r.Type == "User" && r.Login != "" {
@@ -323,6 +422,9 @@ func (c Client) WatchRepository(ctx context.Context, repo Repo, numbers []int, o
 		return Watch{}, err
 	}
 	w := Watch{Asked: map[int]WatchedPR{}, Remaining: -1}
+	if at, err := http.ParseTime(header.Get("Date")); err == nil {
+		w.At = at
+	}
 	if rl := out.Data.RateLimit; rl != nil {
 		w.Remaining, w.Reset = rl.Remaining, rl.ResetAt
 	} else if n, err := strconv.Atoi(header.Get("X-RateLimit-Remaining")); err == nil {

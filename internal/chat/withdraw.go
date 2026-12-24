@@ -33,6 +33,9 @@ func (m *Manager) EditWaiting(a state.Agent, item, text string) (api.ChatItem, e
 	if err != nil {
 		return api.ChatItem{}, err
 	}
+	if it.Steer != nil {
+		return api.ChatItem{}, errors.New("a message from a pull request comment is somebody else's words: it can be withdrawn, not edited")
+	}
 	if o.command {
 		// Whether it is a command was decided when it was sent, and it decides
 		// how it is delivered: edit it and the tool would get something else.
@@ -69,6 +72,11 @@ func (m *Manager) WithdrawWaiting(a state.Agent, item string) (api.ChatItem, err
 		c.touch(c.compaction)
 	}
 	it.Text, it.Images, it.Files, it.Delivery = "", nil, nil, api.ChatAsideWithdrawn
+	if it.Steer != nil {
+		steer := *it.Steer // shared with the clones already given out
+		steer.Text = ""
+		it.Steer = &steer
+	}
 	c.touch(it)
 	c.flush(true)
 	return clone(*it), nil

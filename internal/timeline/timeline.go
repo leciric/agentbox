@@ -108,15 +108,16 @@ func (b *builder) add(it api.ChatItem) {
 			Item:   it.ID,
 		})
 	case "user", "aside":
-		if it.Woken || strings.TrimSpace(it.Text) == "" {
+		words := it.Words()
+		if it.Woken || strings.TrimSpace(words) == "" {
 			return
 		}
 		b.steps = append(b.steps, api.TimelineStep{
 			Kind:  api.TimelineKindTask,
-			Title: firstLine(it.Text),
+			Title: firstLine(words),
 			Start: it.CreatedAt,
 			End:   it.CreatedAt,
-			Lines: clip(strings.Split(strings.TrimSpace(it.Text), "\n")),
+			Lines: clip(strings.Split(strings.TrimSpace(words), "\n")),
 			Item:  it.ID,
 		})
 	case "plan":

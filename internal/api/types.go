@@ -230,7 +230,10 @@ type Project struct {
 	// pool connected with PUT /v1/pools/{name}, absent for this machine.
 	Placement string `json:"placement,omitempty"`
 	// PRWatching is what that comes to: whether they are watched now.
-	PRWatching bool      `json:"prWatching"`
+	PRWatching bool `json:"prWatching"`
+	// PRSteering is whether comments on its agents' pull requests may steer
+	// them, by whoever is listed (GET …/pr-steering).
+	PRSteering bool      `json:"prSteering"`
 	CreatedAt  time.Time `json:"createdAt"`
 	// IconVersion changes whenever the project's icon does (GET
 	// /v1/projects/{project}/icon): when it was last changed, in unix ms, 0

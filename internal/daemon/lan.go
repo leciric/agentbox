@@ -1435,6 +1435,12 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
+	{"Who may steer agents from pull request comments, which only the computer's user says, from the computer", []string{
+		"GET /v1/projects/{project}/pr-steering",
+		"PUT /v1/projects/{project}/pr-steering",
+		"POST /v1/projects/{project}/pr-steering/users",
+		"DELETE /v1/projects/{project}/pr-steering/users/{user}",
+	}},
 	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
 		"GET /v1/projects/{project}/machines",
 	}},

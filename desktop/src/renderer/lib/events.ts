@@ -335,6 +335,7 @@ export function connectEvents(queryClient: QueryClient): void {
       }
       case T.EventProject: {
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
+        void queryClient.invalidateQueries({ queryKey: ['prSteering'] });
         // A project just added has its first chat session once this is
         // sent: a list read before that, empty or not found, is read again.
         const change = event.data as T.ProjectChange | undefined;

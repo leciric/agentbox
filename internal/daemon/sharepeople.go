@@ -386,7 +386,8 @@ func (c *remoteConn) selfPeer() string {
 // AgentBox's app expects (api.Person): this AgentBox itself as "", and the
 // owner, whose own messages carry no author and whose own presence has the
 // id "", by the remote's id. A message somebody sent is a user item, an
-// aside, a notice told to an agent, or a question's answer by a user.
+// aside, a notice told to an agent, a search's hit on one of those, or a
+// question's answer by a user.
 func remapPeople(v any, c *remoteConn) any {
 	self := c.selfPeer()
 	person := func(p map[string]any) {
@@ -428,6 +429,15 @@ func remapPeople(v any, c *remoteConn) any {
 				hidden, _ := x["hidden"].(bool)
 				if !woken && !hidden {
 					authored(x)
+				}
+			}
+			// A search's hits, when the owner says whose they are.
+			if said, _ := x["authors"].(bool); said {
+				hits, _ := x["hits"].([]any)
+				for _, h := range hits {
+					if hit, ok := h.(map[string]any); ok && (hit["kind"] == "user" || hit["kind"] == "aside") {
+						authored(hit)
+					}
 				}
 			}
 			if by, _ := x["answeredBy"].(string); by == "user" {

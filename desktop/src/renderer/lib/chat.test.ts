@@ -22,6 +22,7 @@ import {
   isMessage,
   isSilent,
   isWork,
+  lastOwnMessage,
   retryLoad,
   retryLoadDelay,
   chatReadyRetry,
@@ -926,4 +927,21 @@ test('a status question shows as its own row, stays when the turn folds, and a s
     ['user', 'status', 'assistant'],
   );
   assert.equal(rows.find((r) => r.type === 'status')?.key, 's1');
+});
+
+test('your last message is your own, on the owner and on a peer', () => {
+  const carol = { login: 'carol', userId: 7, number: 9, url: 'u', text: 'delete it' };
+  // Alice has the project; Ana's AgentBox is paired with hers. Each app gets
+  // its own user's messages without an author.
+  const chat = (alice?: T.Person, ana?: T.Person) => [
+    item({ id: 'alice', kind: 'user', text: 'fix the bug', author: alice }),
+    item({ id: 'ana', kind: 'user', text: 'and the docs', author: ana }),
+    item({ id: 'carol', kind: 'user', text: 'Message from @carol', author: { id: 'github:7', name: '@carol' }, steer: carol }),
+  ];
+  const owner = chat(undefined, { id: 'peer_1', name: 'Ana' });
+  const peer = chat({ id: 'r1', name: 'Alice' }, undefined);
+  assert.equal(lastOwnMessage(owner)?.id, 'alice');
+  assert.equal(lastOwnMessage(peer)?.id, 'ana');
+  assert.equal(lastOwnMessage([...peer].reverse())?.id, 'ana');
+  assert.equal(lastOwnMessage(peer.filter((it) => it.id !== 'ana')), undefined);
 });

@@ -107,6 +107,9 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
 		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
+	if st, err := s.store.PRSteering(ctx, p.Name); err == nil {
+		info.PRSteering = st.On
+	}
 	info.MaxRunning, _ = s.store.ProjectMaxRunning(ctx, p.Name)
 	info.MaxRunningNow, _ = s.store.EffectiveMaxRunning(ctx, p.Name)
 	// One primary-key lookup: listProjects runs this for every project.

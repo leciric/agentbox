@@ -132,9 +132,33 @@ export interface Project {
   reviewRounds: number;
   placement?: string;
   prWatching: boolean;
+  prSteering: boolean;
   createdAt: string;
   iconVersion: number;
   remote?: ProjectRemote;
+}
+
+export interface PRSteering {
+  on: boolean;
+  prefix: string;
+  watching: boolean;
+  problem?: string;
+  users: PRSteerUser[];
+  own: string[];
+}
+
+export interface PRSteerUser {
+  id: number;
+  login: string;
+  addedAt: string;
+}
+
+export interface UpdatePRSteeringRequest {
+  on: boolean;
+}
+
+export interface AddPRSteerUserRequest {
+  login: string;
 }
 
 export interface ProjectActivity {
@@ -2959,6 +2983,9 @@ export interface PullRequestComment {
   body: string;
   createdAt: string;
   url?: string;
+  review?: string;
+  path?: string;
+  line?: number;
 }
 
 export interface PullRequestComments {
@@ -4284,6 +4311,7 @@ export interface ChatSearch {
   query: string;
   hits: ChatSearchHit[];
   more?: boolean;
+  authors?: boolean;
 }
 
 export interface ChatSearchHit {
@@ -4291,6 +4319,7 @@ export interface ChatSearchHit {
   id: string;
   kind: string;
   at?: string;
+  author?: Person;
   snippet: ChatSnippetPart[];
 }
 
@@ -4366,6 +4395,7 @@ export interface ChatItem {
   lifecycle?: string;
   to?: string;
   author?: Person;
+  steer?: ChatSteer;
   streaming?: boolean;
   tool?: ChatTool;
   plan?: ChatPlanEntry[];
@@ -4456,6 +4486,16 @@ export interface ChatPermission {
   secret?: ChatSecretApproval;
   planApprove?: string;
   autoApproved?: boolean;
+}
+
+export interface ChatSteer {
+  login: string;
+  userId: number;
+  number: number;
+  url: string;
+  path?: string;
+  line?: number;
+  text: string;
 }
 
 export interface ChatPermissionOption {

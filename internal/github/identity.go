@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -90,4 +91,24 @@ func (c Client) Identity(ctx context.Context) (Identity, error) {
 		}
 	}
 	return id, nil
+}
+
+// Account is a GitHub account anybody can look up: ID is its number, which it
+// keeps when its login changes, and Type User for a person's.
+type Account struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
+// Account looks an account up by its login.
+func (c Client) Account(ctx context.Context, login string) (Account, error) {
+	var out Account
+	if err := c.get(ctx, "/users/"+url.PathEscape(login), &out); err != nil {
+		return Account{}, err
+	}
+	if out.ID == 0 || out.Login == "" {
+		return Account{}, fmt.Errorf("GitHub gave no account for %s", login)
+	}
+	return out, nil
 }

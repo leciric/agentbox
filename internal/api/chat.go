@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Chat: a conversation with an agent's AI tool, which runs inside the agent and
 // is driven over the Agent Client Protocol.
@@ -29,6 +32,10 @@ type ChatSearch struct {
 	Query string          `json:"query"`
 	Hits  []ChatSearchHit `json:"hits"`
 	More  bool            `json:"more,omitempty"` // there were more hits than the limit (limit=, 500 by default)
+	// Authors is whether the hits say who wrote them (ChatSearchHit.Author).
+	// An older AgentBox that shares a project doesn't send it, and then a hit
+	// with no author isn't known to be anybody's.
+	Authors bool `json:"authors,omitempty"`
 }
 
 type ChatSearchHit struct {
@@ -37,6 +44,9 @@ type ChatSearchHit struct {
 	Kind  string `json:"kind"`  // user, aside, assistant, notice or error
 	// At is when the item was created.
 	At *time.Time `json:"at,omitempty"`
+	// Author is ChatItem.Author, on a message somebody sent: who wrote it when
+	// it wasn't this app's own user.
+	Author *Person `json:"author,omitempty"`
 	// Snippet is the item's text around its first match, cut to a line,
 	// with every match in it marked.
 	Snippet []ChatSnippetPart `json:"snippet"`
@@ -211,7 +221,12 @@ type ChatItem struct {
 	// Author, on a message somebody sent (user, aside, or a notice with
 	// To), is who sent it when it wasn't this app's own user: someone on a
 	// paired AgentBox, or on the AgentBox that shares the project.
-	Author     *Person         `json:"author,omitempty"`
+	Author *Person `json:"author,omitempty"`
+	// Steer, on a message to an agent, marks one that came from a comment on
+	// its pull request (Project settings → "Steer from pull request
+	// comments"): who wrote it, where, and their words. Text is what the
+	// agent reads, which wraps those words; Author names them too.
+	Steer      *ChatSteer      `json:"steer,omitempty"`
 	Streaming  bool            `json:"streaming,omitempty"` // more text is coming
 	Tool       *ChatTool       `json:"tool,omitempty"`
 	Plan       []ChatPlanEntry `json:"plan,omitempty"`
@@ -626,6 +641,32 @@ type TellResult struct {
 	Woke string `json:"woke,omitempty"`
 }
 
+// Words is what a message says, for showing it to a person: Text, except for a
+// pull request comment (Steer), whose Text is what the agent reads around it.
+// Those are its author's words, headed by who wrote them and where.
+func (it ChatItem) Words() string {
+	if it.Steer == nil {
+		return it.Text
+	}
+	if it.Steer.Text == "" {
+		return "" // withdrawn
+	}
+	return fmt.Sprintf("@%s on pull request #%d: %s", it.Steer.Login, it.Steer.Number, it.Steer.Text)
+}
+
+// ChatSteer is a pull request comment that steered an agent.
+type ChatSteer struct {
+	// Login is the GitHub account that wrote it, and UserID its number.
+	Login  string `json:"login"`
+	UserID int64  `json:"userId"`
+	Number int    `json:"number"` // the pull request
+	URL    string `json:"url"`    // the comment
+	// Path and Line are where on the diff it was left, when it was.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
+	Text string `json:"text"` // what they wrote, without the prefix
+}
+
 type ChatMessageRequest struct {
 	// ID, when set, becomes the message's ChatItem.ID: 16 to 64 lower-case hex
 	// digits the sender made up. Sent again with the same ID, as a phone does
@@ -646,6 +687,8 @@ type ChatMessageRequest struct {
 	// Author is who sent it, set by the daemon for a message a paired
 	// AgentBox sent (ChatItem.Author); never read from the request.
 	Author *Person `json:"-"`
+	// Steer is ChatItem.Steer, set by the daemon; never read from the request.
+	Steer *ChatSteer `json:"-"`
 	// RunOn, on a message a paired AgentBox sends a shared project's chat, is
 	// where the agents that chat makes for it are to run: RunOnOwner (the
 	// default) or RunOnPeer, its own computer. It lasts for the session,

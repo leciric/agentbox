@@ -12,7 +12,7 @@ export const canWithdraw = (it: T.ChatItem): boolean => it.kind === 'aside' && c
 
 // A queued command (/compact, a skill) can only be withdrawn: edited, it
 // could be something that isn't a command.
-export const canEdit = (it: T.ChatItem): boolean => canWithdraw(it) && it.delivery !== 'queued';
+export const canEdit = (it: T.ChatItem): boolean => canWithdraw(it) && it.delivery !== 'queued' && !it.steer; // nor are a commenter's words yours to change
 
 // canEditHere says a message is still only on the phone. One that went out
 // without an answer may have arrived, and AgentBox takes its ID once: sent

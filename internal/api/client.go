@@ -21,6 +21,10 @@ import (
 // runs, to the lead's ref; LeadHeader is how the agentbox command among them
 // says so to the daemon, which can't tell it from the user's otherwise. It
 // grants nothing: a change made this way shows the scheduled run it is made in.
+//
+// LeadEnv, with any value, also marks the processes a project's chat starts,
+// for the daemon to tell them from the user's own (internal/daemon/peer.go),
+// whatever parent they end up with.
 const (
 	LeadEnv    = "AGENTBOX_LEAD"
 	LeadHeader = "X-Agentbox-Lead"

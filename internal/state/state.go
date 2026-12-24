@@ -2549,6 +2549,28 @@ var migrations = []string{
 	// The commit a watched pull request's checks were last seen failing on:
 	// passing there since makes them flaky (PRWatch.FailedSHA).
 	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
+	// Who may steer a project's agents with a comment on their pull request
+	// (daemon's prsteer.go). A row in pr_steering is the setting being on, and
+	// since when: a comment older than that never counts. A person is GitHub's
+	// numeric account id; login is only what to call them. pr_steers is every
+	// steering comment already judged, whatever came of it: each is judged once.
+	`CREATE TABLE pr_steering (
+		project TEXT PRIMARY KEY,
+		since   INTEGER NOT NULL
+	)`,
+	`CREATE TABLE pr_steer_users (
+		project  TEXT NOT NULL,
+		user_id  INTEGER NOT NULL,
+		login    TEXT NOT NULL,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (project, user_id)
+	)`,
+	`CREATE TABLE pr_steers (
+		project TEXT NOT NULL,
+		comment TEXT NOT NULL,
+		at      INTEGER NOT NULL,
+		PRIMARY KEY (project, comment)
+	)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3574,6 +3596,9 @@ var projectOwned = []string{
 	"agent_groups",
 	"pr_watches",
 	"pr_merge_when_green",
+	"pr_steering",
+	"pr_steer_users",
+	"pr_steers",
 	"todos",
 	"agent_goals",
 	"agent_tasks",

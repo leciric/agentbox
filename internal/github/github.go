@@ -57,6 +57,7 @@ type (
 	PullFile          = forge.PullFile
 	PRState           = forge.PRState
 	WatchedPR         = forge.WatchedPR
+	WatchedComment    = forge.WatchedComment
 	FailingCheck      = forge.FailingCheck
 	Watch             = forge.Watch
 	RateLimitError    = forge.RateLimitError

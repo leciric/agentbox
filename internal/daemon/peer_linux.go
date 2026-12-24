@@ -1,0 +1,67 @@
+package daemon
+
+import (
+	"bytes"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"agentbox/internal/api"
+)
+
+// peerPID is the process that connected a Unix socket, 0 when it can't
+// be told or is in a process namespace this one can't see into.
+func peerPID(c net.Conn) (int, bool) {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return 0, false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return 0, true
+	}
+	var cred *unix.Ucred
+	var credErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil || credErr != nil {
+		return 0, true
+	}
+	return int(cred.Pid), true
+}
+
+// processEnv is the HOME a process was started with, and whether a project's
+// chat started it (api.LeadEnv).
+func processEnv(pid int) (home string, lead bool) {
+	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	if err != nil {
+		return "", false
+	}
+	for kv := range bytes.SplitSeq(env, []byte{0}) {
+		if v, ok := bytes.CutPrefix(kv, []byte("HOME=")); ok {
+			home = string(v)
+		}
+		if v, ok := bytes.CutPrefix(kv, []byte(api.LeadEnv+"=")); ok {
+			lead = lead || len(v) > 0
+		}
+	}
+	return home, lead
+}
+
+func parentOf(pid int) (int, bool) {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false
+	}
+	// The command's name, in brackets, may hold spaces and brackets itself.
+	_, rest, ok := strings.Cut(string(stat[bytes.LastIndexByte(stat, ')')+1:]), " ")
+	fields := strings.Fields(rest)
+	if !ok || len(fields) < 2 {
+		return 0, false
+	}
+	parent, err := strconv.Atoi(fields[1])
+	return parent, err == nil
+}

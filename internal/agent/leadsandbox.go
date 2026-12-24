@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/leadsandbox"
 	"agentbox/internal/shim"
@@ -57,7 +58,7 @@ func (m *Manager) leadShellEnv(ctx context.Context, a state.Agent) ([]string, er
 			env = append(env, name+"="+v)
 		}
 	}
-	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1")
+	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1", api.LeadEnv+"="+a.Ref())
 	if m.PoolOnly != "" {
 		env = append(env, "AGENTBOX_FRONT_END=host")
 	}

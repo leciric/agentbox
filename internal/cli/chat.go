@@ -617,7 +617,7 @@ func (p *chatPrinter) item(it api.ChatItem) {
 			}
 			return
 		}
-		p.once(it.ID, "› "+it.Text+"\n\n")
+		p.once(it.ID, "› "+it.Words()+"\n\n")
 	case "aside":
 		if it.Delivery == api.ChatAsideWithdrawn {
 			p.once(it.ID, "\n› (withdrawn before the AI tool read it)\n\n")
@@ -625,7 +625,7 @@ func (p *chatPrinter) item(it api.ChatItem) {
 		}
 		// Sent while the tool was already working, so it reads in the middle of
 		// the turn, where it landed.
-		p.once(it.ID, "\n› "+it.Text+deliveryNote(it.Delivery)+"\n\n")
+		p.once(it.ID, "\n› "+it.Words()+deliveryNote(it.Delivery)+"\n\n")
 	case "assistant":
 		if n := p.printed[it.ID]; n < len(it.Text) {
 			_, _ = fmt.Fprint(p.out, it.Text[n:])

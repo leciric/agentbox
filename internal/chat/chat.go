@@ -504,13 +504,16 @@ func (m *Manager) Search(ctx context.Context, a state.Agent, query string, kinds
 	if err != nil {
 		return api.ChatSearch{}, err
 	}
-	out := api.ChatSearch{Query: query, Hits: make([]api.ChatSearchHit, len(hits)), More: more}
+	out := api.ChatSearch{Query: query, Hits: make([]api.ChatSearchHit, len(hits)), More: more, Authors: true}
 	for i, h := range hits {
 		snippet := make([]api.ChatSnippetPart, len(h.Snippet))
 		for j, p := range h.Snippet {
 			snippet[j] = api.ChatSnippetPart{Text: p.Text, Match: p.Match}
 		}
 		out.Hits[i] = api.ChatSearchHit{Agent: a.Ref(), ID: h.ID, Kind: h.Kind, Snippet: snippet}
+		if h.AuthorID != "" && (h.Kind == "user" || h.Kind == "aside") {
+			out.Hits[i].Author = &api.Person{ID: h.AuthorID, Name: h.Author}
+		}
 		if !h.At.IsZero() {
 			out.Hits[i].At = &h.At
 		}
@@ -830,7 +833,7 @@ func (c *conversation) deliver(text string, opts NoticeOptions) {
 func (c *conversation) startTurn(text string, sent attached) *api.ChatItem {
 	it := c.add("user", "")
 	it.Turn, it.Text, it.Images, it.Files = it.ID, text, sent.images, sent.files
-	it.Author = sent.author
+	sent.from(it)
 	c.beginTurn(it, text, sent)
 	return it
 }
@@ -909,7 +912,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 func (c *conversation) aside(text string, sent attached, command bool) *api.ChatItem {
 	it := c.add("aside", c.turn.id)
 	it.Text, it.Images, it.Files, it.Delivery = text, sent.images, sent.files, api.ChatAsideWaiting
-	it.Author = sent.author
+	sent.from(it)
 	if command {
 		it.Delivery = api.ChatAsideQueued
 	}
@@ -1019,6 +1022,9 @@ func (c *conversation) drainOutbox() {
 			o.sending = true
 		}
 		sessionID, dir, embed := ad.sessionID, c.m.imageDir(c.agent), ad.embedded
+		for i, text := range texts {
+			texts[i] = steerSafe(c.agent.AI, text, func() map[string]bool { return c.m.skillNames(c.agent) })
+		}
 		if len(sent.images) > 0 && !ad.images {
 			// Only possible for pictures taken while the adapter was still
 			// starting, before it said it can't read them.
@@ -2858,11 +2864,15 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 		}
 	}
 	handsTask := false
+	safe := func(text string) string {
+		return steerSafe(c.agent.AI, text, func() map[string]bool { return c.m.skillNames(c.agent) })
+	}
+	text = safe(text)
 	if !command {
 		// Nor has one whose agent's task never reached it (tasks.go).
 		text, handsTask = c.withTask(t, text, handoff)
 		if handoff != "" {
-			text = handoff + "\n\n---\n\n" + text
+			text = safe(handoff) + "\n\n---\n\n" + text
 		}
 		if note := c.permissionNote(); note != "" {
 			text = note + "\n\n" + text
