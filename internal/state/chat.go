@@ -127,26 +127,34 @@ func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatIt
 // thought. ok is false when there is none. Only the last two are ever packed,
 // so it unpacks nothing.
 func (s *Store) LastChatLine(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	return s.lastChatText(ctx, project, agent, `'user', 'assistant'`)
+	return s.lastChatText(ctx, project, agent, lineKinds)
 }
 
 // LastChatAnswer is LastChatLine for what the AI tool said alone, so it too
 // skips a quiet lead's work.
 func (s *Store) LastChatAnswer(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	return s.lastChatText(ctx, project, agent, `'assistant'`)
+	return s.lastChatText(ctx, project, agent, answerKinds)
+}
+
+// The kinds LastChatLine and LastChatAnswer look for.
+const (
+	lineKinds   = `'user', 'assistant'`
+	answerKinds = `'assistant'`
+)
+
+func lastChatTextSQL(kinds string) string {
+	return `SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? AND json_valid(data)
+		AND json_extract(data, '$.kind') IN (` + kinds + `) AND coalesce(json_extract(data, '$.hidden'), 0) = 0
+		AND coalesce(json_extract(data, '$.work'), 0) = 0
+		AND coalesce(json_extract(data, '$.woken'), 0) = 0 AND coalesce(json_extract(data, '$.parent'), '') = ''
+		AND coalesce(json_extract(data, '$.text'), '') != ''
+		ORDER BY position DESC LIMIT 1`
 }
 
 func (s *Store) lastChatText(ctx context.Context, project, agent, kinds string) (ChatItem, bool, error) {
 	var it ChatItem
 	var data string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? AND json_valid(data)
-		AND json_extract(data, '$.kind') IN (`+kinds+`) AND coalesce(json_extract(data, '$.hidden'), 0) = 0
-		AND coalesce(json_extract(data, '$.work'), 0) = 0
-		AND coalesce(json_extract(data, '$.woken'), 0) = 0 AND coalesce(json_extract(data, '$.parent'), '') = ''
-		AND coalesce(json_extract(data, '$.text'), '') != ''
-		ORDER BY position DESC LIMIT 1`,
-		project, agent).Scan(&it.ID, &it.Position, &data)
+	err := s.db.QueryRowContext(ctx, lastChatTextSQL(kinds), project, agent).Scan(&it.ID, &it.Position, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatItem{}, false, nil
 	}
