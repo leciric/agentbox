@@ -225,6 +225,81 @@ func TestLeadRemoteNoticeNewerThanTheList(t *testing.T) {
 	}
 }
 
+// A create that failed on another computer left no agent there: only one that
+// got as far as a branch is listed, as failed.
+func TestLeadRemoteFailedCreateIsNoAgent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	for _, r := range []state.RemoteAgent{
+		{Agent: "agent-01", Title: "Never made"},
+		{Agent: "Lampwright third Oath"},
+		{Agent: "agent-02", Title: "Stopped mid-work", Branch: "agentbox/stopped"},
+	} {
+		r.Project, r.MachineID, r.MachineName = "p", connectOriginPrefix+"k3j2h1g0f9", "Laptop"
+		r.Status, r.UpdatedAt = state.RemoteFailed, time.Now()
+		if err := d.srv.store.SaveRemoteAgent(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := d.srv.leadRemoteAgents(ctx, "p", leadPulls{}, time.Now())
+	if len(got) != 1 || got[0].name != "agent-02" || got[0].rank != rankNeedsUser {
+		t.Errorf("agents = %+v, want only agent-02, needing the user", got)
+	}
+}
+
+// An agent's open pull request goes before one just merged, whatever their
+// numbers: it is the one an agent's single line names, and its diff's base.
+func TestLeadPullsPutOpenOnesFirst(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	p := leadPulls{
+		at:      now.Add(-time.Minute),
+		watches: []state.PRWatch{{Number: 5, Agent: "agent-01", UpdatedAt: now}, {Number: 9, Agent: "agent-01", Checks: "passing", UpdatedAt: now}},
+		prs:     []api.PullRequest{{Number: 5, State: "merged", BaseBranch: "old"}, {Number: 9, State: "open", BaseBranch: "main"}},
+	}
+	lines, open, onto := p.of(state.Agent{Name: "agent-01"}, now)
+	if len(lines) != 2 || lines[0].short != "pull request #9 open, checks passing" || lines[1].short != "pull request #5 merged" || !open {
+		t.Errorf("pull requests = %+v, open %v; want #9 first", lines, open)
+	}
+	if len(onto) != 1 || onto[0] != "main" {
+		t.Errorf("onto = %q, want the open one's base", onto)
+	}
+}
+
+// A second question that joined the first one's read still gets its diff when
+// the first runs out of time waiting for a slot. Not parallel: it takes every
+// slot there is.
+func TestLeadDiffOutlivesTheFirstQuestion(t *testing.T) {
+	for range leadDiffs {
+		statusSlots <- struct{}{}
+	}
+	statuses := []agent.Status{{Agent: state.Agent{Name: "a", Worktree: t.TempDir(), BaseCommit: "c"}}}
+	ask := func(wait time.Duration) string {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		out := make([]leadAgent, 1)
+		readDiffs(ctx, statuses, make([][]string, 1), out, func(agent.Status, ...string) (api.AgentChanges, error) {
+			return api.AgentChanges{Files: 2}, nil
+		})
+		return out[0].diff
+	}
+	first, second := make(chan string, 1), make(chan string, 1)
+	go func() { first <- ask(200 * time.Millisecond) }()
+	time.Sleep(50 * time.Millisecond) // the first one's read is waiting
+	go func() { second <- ask(leadDiffWait) }()
+	if got := <-first; got != "not known: it couldn't be read in time" {
+		t.Errorf("the first question's diff = %q", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	for range leadDiffs {
+		<-statusSlots
+	}
+	if got := <-second; got != "2 files, +0 -0 (read now)" {
+		t.Errorf("the second question's diff = %q, want it read", got)
+	}
+}
+
 // A worktree git is slow on, or can't read, costs its own diff and says so:
 // the others' arrive, and the wait is short.
 func TestLeadDiffsDontWait(t *testing.T) {

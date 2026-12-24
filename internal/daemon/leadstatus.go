@@ -280,19 +280,26 @@ func readDiffs(ctx context.Context, statuses []agent.Status, onto [][]string, ou
 			// What the diff is measured from is in the key: a restack moves
 			// it, and the read before it is no answer.
 			key := strings.Join(append([]string{st.Worktree, st.BaseRef, st.BaseCommit}, onto[i]...), "\x00")
-			got := statusDiffs.DoChan(key, func() (any, error) { return readForStatus(ctx, st, onto[i], read) })
-			select {
-			case r := <-got:
-				switch {
-				case errors.Is(r.Err, context.DeadlineExceeded), errors.Is(r.Err, context.Canceled):
-				case errors.Is(r.Err, fs.ErrNotExist):
-					out[i].diff = "not known: its worktree is missing"
-				case r.Err != nil:
-					out[i].diff = "not known: git couldn't read its worktree"
-				default:
-					out[i].diff = diffWords(r.Val.(api.AgentChanges)) + " (read now)"
+			for ctx.Err() == nil {
+				got := statusDiffs.DoChan(key, func() (any, error) { return readForStatus(ctx, st, onto[i], read) })
+				select {
+				case r := <-got:
+					switch {
+					case errors.Is(r.Err, context.DeadlineExceeded), errors.Is(r.Err, context.Canceled):
+						// The question that started the read ran out of time
+						// before it got a slot. This one asks again while it
+						// has some left.
+						continue
+					case errors.Is(r.Err, fs.ErrNotExist):
+						out[i].diff = "not known: its worktree is missing"
+					case r.Err != nil:
+						out[i].diff = "not known: git couldn't read its worktree"
+					default:
+						out[i].diff = diffWords(r.Val.(api.AgentChanges)) + " (read now)"
+					}
+					return
+				case <-ctx.Done():
 				}
-			case <-ctx.Done():
 			}
 		})
 	}
@@ -356,6 +363,11 @@ func (p leadPulls) age(now time.Time) string {
 // for it, and otherwise the one from its branch. open says one is, and onto
 // is the branch the first would merge into.
 func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, onto []string) {
+	type known struct {
+		pr  api.PullRequest
+		age string
+	}
+	var watched []known
 	for _, w := range p.watches {
 		if w.Agent != a.Name || (w.AgentID != "" && a.ID != "" && w.AgentID != a.ID) {
 			continue
@@ -372,13 +384,23 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 			open, age = true, chat.Ago(now, w.UpdatedAt)
 			pr.Checks, pr.Review, pr.Conflict = w.Checks, w.Review, w.Conflict
 		}
-		if onto == nil {
-			onto = prBase(&pr)
-		}
-		lines = append(lines, prWords(pr, true, age))
+		watched = append(watched, known{pr, age})
 	}
-	if len(lines) > 0 {
-		return lines, open, onto
+	if len(watched) > 0 {
+		// The watch goes by number, and keeps a merged one until its next look.
+		slices.SortStableFunc(watched, func(a, b known) int {
+			switch aOpen, bOpen := a.pr.State == "open", b.pr.State == "open"; {
+			case aOpen == bOpen:
+				return 0
+			case aOpen:
+				return -1
+			}
+			return 1
+		})
+		for _, k := range watched {
+			lines = append(lines, prWords(k.pr, true, k.age))
+		}
+		return lines, open, prBase(&watched[0].pr)
 	}
 	var found *api.PullRequest
 	for i := range p.prs {
@@ -479,6 +501,9 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 	}
 	rows, _ := s.store.RemoteAgents(ctx, project)
 	for _, r := range rows {
+		if !remoteIsAgent(r) {
+			continue // a create that failed there: no agent came of it
+		}
 		key := remoteKey(r.MachineID, r.Agent)
 		said := chat.Glance{Said: r.Summary, SaidAt: r.UpdatedAt}
 		if i, ok := listed[key]; ok {
