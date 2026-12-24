@@ -4576,8 +4576,6 @@ pub struct PullRequest {
     pub review: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub watched: bool,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub flaky: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub labels: Vec<Label>,
     #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]
@@ -4808,8 +4806,6 @@ pub struct PullRequestDetail {
     pub review: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub watched: bool,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub flaky: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub labels: Vec<Label>,
     #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]

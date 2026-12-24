@@ -111,15 +111,15 @@ func TestReviewRiskUnknowns(t *testing.T) {
 		got  *api.ReviewRisk
 		why  string
 	}{
-		{"all read", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, false, true), "clear"},
-		{"no pull request", riskHere(api.ReviewItem{Changes: changes}, api.AgentEvent{}, finishFindings{}, proof, false, true), "clear"},
-		{"no checks set up", riskHere(api.ReviewItem{Changes: changes, PR: &api.PullRequest{Number: 1, Additions: 10}}, api.AgentEvent{}, finishFindings{}, proof, false, true), "clear"},
-		{"in a pool", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, true, true), "unknown(files)"},
-		{"in a pool, branch not back", riskHere(api.ReviewItem{Changes: &api.AgentChanges{}}, api.AgentEvent{}, finishFindings{}, proof, true, true), "unknown(files+size)"},
-		{"files unread at its finish", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{FlaggedUnread: true}, finishFindings{}, proof, false, true), "unknown(files)"},
-		{"pull request from its finish", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, false, false), "unknown(checks)"},
-		{"checks not read", riskHere(api.ReviewItem{Changes: changes, PR: &api.PullRequest{Number: 1}}, api.AgentEvent{}, finishFindings{}, proof, false, true), "unknown(checks)"},
-		{"media unread", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, nil, false, true), "unknown(proof)"},
+		{"all read", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, false, true, false), "clear"},
+		{"no pull request", riskHere(api.ReviewItem{Changes: changes}, api.AgentEvent{}, finishFindings{}, proof, false, true, false), "clear"},
+		{"no checks set up", riskHere(api.ReviewItem{Changes: changes, PR: &api.PullRequest{Number: 1, Additions: 10}}, api.AgentEvent{}, finishFindings{}, proof, false, true, false), "clear"},
+		{"in a pool", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, true, true, false), "unknown(files)"},
+		{"in a pool, branch not back", riskHere(api.ReviewItem{Changes: &api.AgentChanges{}}, api.AgentEvent{}, finishFindings{}, proof, true, true, false), "unknown(files+size)"},
+		{"files unread at its finish", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{FlaggedUnread: true}, finishFindings{}, proof, false, true, false), "unknown(files)"},
+		{"pull request from its finish", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, proof, false, false, false), "unknown(checks)"},
+		{"checks not read", riskHere(api.ReviewItem{Changes: changes, PR: &api.PullRequest{Number: 1}}, api.AgentEvent{}, finishFindings{}, proof, false, true, false), "unknown(checks)"},
+		{"media unread", riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, finishFindings{}, nil, false, true, false), "unknown(proof)"},
 		{"another computer's", riskOf(riskFactsOf(api.ReviewItem{Changes: changes, PR: read}, false)), "unknown(files+checks+proof)"},
 	} {
 		if got := reasonCodes(tt.got); got != tt.why {
@@ -128,7 +128,7 @@ func TestReviewRiskUnknowns(t *testing.T) {
 	}
 	// And a review's findings count only as what they are.
 	found := finishFindings{review: &api.AgentReview{Verdict: api.AgentReviewProblems, Problems: []string{"a", "b"}}, adversarial: &api.AdversarialReview{Verdict: api.AdversarialFail}}
-	if got := reasonCodes(riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, found, proof, false, true)); got != "adversarial problems" {
+	if got := reasonCodes(riskHere(api.ReviewItem{Changes: changes, PR: read}, api.AgentEvent{}, found, proof, false, true, false)); got != "adversarial problems" {
 		t.Errorf("with findings: %q", got)
 	}
 }

@@ -213,7 +213,7 @@ func riskFactsOf(i api.ReviewItem, prRead bool) riskFacts {
 			f.files, f.lines = 1, pr.Additions+pr.Deletions
 		}
 	}
-	f.checks, f.flaky = pr.Checks, pr.Flaky
+	f.checks = pr.Checks
 	// GitHub is asked for the checks and the size of the diff together
 	// (github.openStats), and the list is served without them when it doesn't
 	// answer: no checks is a repository without any only once either was read.
@@ -222,9 +222,11 @@ func riskFactsOf(i api.ReviewItem, prRead bool) riskFacts {
 }
 
 // riskHere is the risk of a live agent's item: what the item says, and what
-// the daemon keeps of its finish, its media and its reviews.
-func riskHere(i api.ReviewItem, ev api.AgentEvent, found finishFindings, proof *caseProof, pool, prRead bool) *api.ReviewRisk {
+// the daemon keeps of its finish, its media, its reviews and, as flaky, its
+// pull request's checks (prWatcher.isFlaky).
+func riskHere(i api.ReviewItem, ev api.AgentEvent, found finishFindings, proof *caseProof, pool, prRead, flaky bool) *api.ReviewRisk {
 	f := riskFactsOf(i, prRead)
+	f.flaky = flaky
 	f.flagged, f.filesKnown = ev.Flagged, !pool && !ev.FlaggedUnread
 	if pool && f.files == 0 {
 		f.sizeKnown = false // its branch isn't back from GitHub yet

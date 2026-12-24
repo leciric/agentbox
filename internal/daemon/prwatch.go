@@ -179,10 +179,21 @@ func (w *prWatcher) overlay(project string, pr *api.PullRequest) {
 	pr.Watched = true
 	pr.Conflict = live.Mergeable == "conflicting"
 	pr.Review = live.Review
-	pr.Flaky = r.flaky[pr.Number]
 	if live.Checks != "" {
 		pr.Checks = live.Checks
 	}
+}
+
+// isFlaky is whether the checks of a pull request overlay just read are flaky
+// (flakyNow).
+func (w *prWatcher) isFlaky(project string, pr *api.PullRequest) bool {
+	if pr == nil || !pr.Watched {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r, ok := w.repos[project]
+	return ok && r.flaky[pr.Number] && r.live[pr.Number].HeadSHA == pr.HeadSHA
 }
 
 // prWatchOn is whether a project's agents' pull requests are watched: the

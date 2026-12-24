@@ -2724,7 +2724,6 @@ export interface PullRequest {
   conflict?: boolean;
   review?: string;
   watched?: boolean;
-  flaky?: boolean;
   labels?: Label[];
   mergeWhenGreen?: MergeWhenGreen;
 }
@@ -2857,7 +2856,6 @@ export interface PullRequestDetail {
   conflict?: boolean;
   review?: string;
   watched?: boolean;
-  flaky?: boolean;
   labels?: Label[];
   mergeWhenGreen?: MergeWhenGreen;
   body: string;

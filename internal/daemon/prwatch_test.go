@@ -330,7 +330,7 @@ func TestPRWatchIgnoresSupersededAndWaitingRuns(t *testing.T) {
 	flaky := func(sha string) bool {
 		pr := &api.PullRequest{Number: 9, State: "open", HeadSHA: sha}
 		d.srv.prWatch.overlay("hello-stack", pr)
-		return pr.Watched && pr.Flaky
+		return pr.Watched && d.srv.prWatch.isFlaky("hello-stack", pr)
 	}
 	if flaky(head) {
 		t.Error("failing checks are flaky")

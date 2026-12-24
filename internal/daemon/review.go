@@ -338,7 +338,7 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 		}
 		if e.finished && e.item.Verdict == "" && !e.ended {
 			prRead := !unknown[a.Name] && (e.item.PR == nil || prs[a.Name] != nil)
-			e.item.Risk = riskHere(e.item, ev, findings[a.Name], proof, onPool(a), prRead)
+			e.item.Risk = riskHere(e.item, ev, findings[a.Name], proof, onPool(a), prRead, s.prWatch.isFlaky(p.Name, e.item.PR))
 		}
 		if h, ok := headlines[a.Name]; ok {
 			e.item.Headline = headlineOf(h)

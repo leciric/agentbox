@@ -2677,9 +2677,6 @@ type PullRequest struct {
 	Conflict bool   `json:"conflict,omitempty"`
 	Review   string `json:"review,omitempty"`
 	Watched  bool   `json:"watched,omitempty"`
-	// Flaky is set when its checks failed and then didn't on the same commit,
-	// as the watch saw them.
-	Flaky bool `json:"flaky,omitempty"`
 	// Labels are the labels on it, with GitHub's colours.
 	Labels []Label `json:"labels,omitempty"`
 	// MergeWhenGreen is set while it waits to be merged when its checks
