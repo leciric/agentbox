@@ -1464,6 +1464,8 @@ export const enUS = {
   'placement.projectDefault': 'The project’s default',
   'placement.savedLocal': '{name}’s new agents run on this machine',
   'placement.computerDetail': 'Another computer of your account, through AgentBox Connect',
+  'placement.hubComputerDetail': 'Another computer of your hub account',
+  'placement.otherComputer': 'Another computer',
   'placement.computerOffline': 'Offline right now',
   'placement.computerNoProject': "Doesn't have this project: add it there from the same repository",
   'placement.savedPool': '{name}’s new agents run on the pool {pool}',

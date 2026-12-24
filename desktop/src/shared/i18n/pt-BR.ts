@@ -1465,6 +1465,8 @@ export const ptBR: Messages = {
   'placement.projectDefault': 'O padrão do projeto',
   'placement.savedLocal': 'Os agentes novos de {name} rodam nesta máquina',
   'placement.computerDetail': 'Outro computador da sua conta, pelo AgentBox Connect',
+  'placement.hubComputerDetail': 'Outro computador da sua conta no hub',
+  'placement.otherComputer': 'Outro computador',
   'placement.computerOffline': 'Offline no momento',
   'placement.computerNoProject': 'Não tem este projeto: adicione-o lá a partir do mesmo repositório',
   'placement.savedPool': 'Os agentes novos de {name} rodam no pool {pool}',

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { computerOf, computerPlaces, onPool, requestPlace, placementValue, places, poolDetail, poolLoad, poolOf, poolQueueLabel, poolTraits, poolUsers, poolsByHub, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { computerOf, computerPlaces, defaultPlaceOf, withDefault, onPool, requestPlace, placementValue, places, poolDetail, poolLoad, poolOf, poolQueueLabel, poolTraits, poolUsers, poolsByHub, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 import { t } from '../../shared/i18n/index.ts';
 
 const pools: T.Pool[] = [
@@ -154,15 +154,37 @@ test('other computers are places, greyed with the reason when off or without the
     { id: 'vps', name: 'vps', online: true, hasProject: true, from: 'hub', state: '' },
   ];
   const got = computerPlaces(machines);
-  assert.deepEqual(got.map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
-  assert.deepEqual(got.map((p) => p.unavailable), [undefined, t('placement.computerNoProject'), t('placement.computerOffline'), 'Den asks for new devices to be approved']);
+  assert.deepEqual(got.map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4', 'machine:vps']);
+  assert.deepEqual(got.map((p) => p.unavailable), [undefined, t('placement.computerNoProject'), t('placement.computerOffline'), 'Den asks for new devices to be approved', undefined]);
   assert.equal(computerOf('machine:connect:m1'), 'm1');
   assert.equal(computerOf('pool:x'), undefined);
   assert.deepEqual(requestPlace('machine:connect:m1'), { machine: 'connect:m1' });
   assert.deepEqual(requestPlace('pool:team'), { placement: 'pool:team' });
   assert.deepEqual(requestPlace(''), {});
   const all = places({ name: 'app', githubRepo: 'a/b' }, pools, false, undefined, got);
-  assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
+  assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4', 'machine:vps']);
+});
+
+test("a project's default is always among the options, a computer of either account included", () => {
+  const project = (place: string) => ({ name: 'app', githubRepo: 'a/b', places: { default: place } as T.ProjectPlaces });
+  const machine = (id: string, from: string, hasProject: boolean) => ({ id, name: id, from, online: true, hasProject, state: '' }) as T.Machine;
+  const computers = computerPlaces([machine('env_1', 'hub', false), machine('connect:m1', 'connect', true), machine('share:p', 'share', true)]);
+  assert.deepEqual(computers.map((p) => [p.value, p.unavailable, p.detail]), [
+    ['machine:env_1', undefined, t('placement.hubComputerDetail')],
+    ['machine:connect:m1', undefined, t('placement.computerDetail')],
+  ]);
+  assert.deepEqual(requestPlace('machine:env_1'), { machine: 'env_1' });
+  for (const value of ['machine:env_1', 'machine:connect:m1', 'local', 'pool:team']) {
+    const p = project(value);
+    const listed = places(p, pools, false, undefined, computers);
+    assert.equal(defaultPlaceOf(p), value);
+    assert.deepEqual(withDefault(listed, p), listed);
+  }
+  // Not listed: named as another computer, never this one.
+  const gone = project('machine:env_9');
+  const found = withDefault(places(gone, pools, false, undefined, computers), gone).find((o) => o.value === 'machine:env_9');
+  assert.equal(found?.name, t('placement.otherComputer'));
+  assert.equal(defaultPlaceOf(undefined), 'local');
 });
 
 test('hubRows lists signed-in hubs and token-only hubs once each, with their pools', async () => {
