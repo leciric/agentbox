@@ -278,6 +278,10 @@ const (
 	// view of every project's lead and agent at once for very wide screens.
 	// Experimental: off until somebody turns it on (Flag).
 	SettingCockpitMode = "cockpit_mode"
+	// SettingQuietLead says whether projects' leads write to the user with a
+	// tool, message_user, and the rest of their turns is folded away
+	// (internal/chat/quiet.go). Experimental, off by default.
+	SettingQuietLead = "quiet_lead"
 	// SettingAdversarialReview says whether an agent's finish with commits
 	// gets an adversarial review (api.AdversarialReview,
 	// daemon/adversarial.go). Experimental: off until somebody turns it on

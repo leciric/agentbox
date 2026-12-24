@@ -49,6 +49,10 @@ test('the status line says what the running turn does', () => {
   assert.equal(running?.tone, 'live');
   assert.equal(running?.since, at(1));
 
+  // A quiet lead's work is folded away in its chat, and here.
+  assert.equal(liveStatus(thread([item('u1', 'user', { quiet: true }), tool], 2, 'running'))?.text, 'Working…');
+  assert.equal(liveStatus(thread([item('u1', 'user', { quiet: true }), tool], 2, 'running'))?.command, undefined);
+
   const perm = item('p3', 'permission', { permission: { callId: 'c', title: 'Edit main.go', options: [] } });
   assert.equal(liveStatus(thread([item('u1', 'user'), perm], 3, 'waiting'))?.tone, 'urgent');
 

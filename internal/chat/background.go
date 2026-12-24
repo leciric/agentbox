@@ -576,7 +576,7 @@ func (c *conversation) wakes(ad *adapter, u acp.SessionUpdate) bool {
 // locked and no turn is running.
 func (c *conversation) wake(ad *adapter) {
 	it := c.add("user", "")
-	it.Turn, it.Woken = it.ID, true
+	it.Turn, it.Woken, it.Quiet = it.ID, true, ad.quiet
 	it.Text = strings.Join(ad.woke, "\n")
 	ad.woke = nil
 	// What the turn reacts to never passes through AgentBox, so there is no

@@ -75,7 +75,7 @@ export function resetChatEvents(): void {
 export const pageSize = 20;
 
 // isMessage is what counts towards a page, the same as isMessage in package chat.
-export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden;
+export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden && !it.work;
 
 // fetchThread reads a chat's latest page. When the chat is already held, it
 // asks for everything from the oldest item it holds, so reading it again —
@@ -398,11 +398,14 @@ export type Row =
   | { type: 'user'; key: string; item: T.ChatItem }
   | { type: 'woken'; key: string; item: T.ChatItem }
   | { type: 'background'; key: string; tasks: string[]; items: T.ChatBackgroundTask[]; waiting: boolean }
-  | { type: 'assistant'; key: string; item: T.ChatItem; final: boolean }
+  // work is a quiet lead's own text, shown with the rest of its work.
+  | { type: 'assistant'; key: string; item: T.ChatItem; final: boolean; work?: boolean }
   | { type: 'work'; key: string; items: T.ChatItem[]; live: boolean }
-  | { type: 'fold'; key: string; turn: string; label: string; open: boolean; empty?: boolean }
-  | { type: 'working'; key: string; since: string; stalledSince?: string }
-  | { type: 'thinking'; key: string }
+  // quiet is a quiet lead's turn (ChatItem.quiet): the fold says "Show work".
+  | { type: 'fold'; key: string; turn: string; label: string; open: boolean; empty?: boolean; quiet?: boolean }
+  // work is a running quiet turn's, once it has any: folded until opened.
+  | { type: 'working'; key: string; since: string; stalledSince?: string; work?: { turn: string; open: boolean } }
+  | { type: 'thinking'; key: string; quiet?: boolean }
   | { type: 'note'; key: string; item: T.ChatItem }
   | { type: 'subagent'; key: string; item: T.ChatItem; children: T.ChatItem[] }
   | { type: 'compaction'; key: string; item: T.ChatItem }
@@ -558,17 +561,21 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
     const { user } = turn;
     const running = !!user && !user.result;
     const body = turn.items.filter((it) => !isSilent(it) && (it.kind === 'assistant' || it.kind === 'subagent' || isWork(it) || isNote(it) || isAside(it) || isStatus(it)));
-    const final = body.findLast((it) => it.kind === 'assistant');
+    const quiet = !!user?.quiet;
+    const final = body.findLast((it) => it.kind === 'assistant' && !it.work);
     const settled = !!user?.result;
-    const hidden = settled ? body.filter(folds).length : 0;
+    // A quiet lead's work is folded from the turn's start, any other's once
+    // the turn has settled.
+    const tucked = quiet ? isQuietWork : folds;
+    const hidden = settled || quiet ? body.filter(tucked).length : 0;
     const open = hidden === 0 || openTurns.has(turn.id);
 
     // A woken turn has no message at its head: the AI tool's session started
     // it, because work it left running in the background ended.
     if (user?.woken) rows.push({ type: 'woken', key: user.id, item: user });
     else if (user && !isSilent(user)) rows.push({ type: 'user', key: user.id, item: user });
-    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: user.createdAt, stalledSince: thread.session?.stalledSince });
-    if (hidden > 0) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user!), open });
+    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: user.createdAt, stalledSince: thread.session?.stalledSince, ...(quiet && hidden > 0 && { work: { turn: turn.id, open } }) });
+    else if (hidden > 0) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user!), open, ...(quiet && { quiet }) });
     // Stopped before it did or said anything: its label alone says it was,
     // where the message would otherwise sit there as if never answered.
     else if (user?.result?.state === 'cancelled' && !final) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user), open: true, empty: true });
@@ -579,7 +586,11 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
       group = [];
     };
     for (const it of body) {
-      if (!open && folds(it)) continue;
+      if (!open && tucked(it)) {
+        // What waits on you is never folded away with a running turn's work.
+        if (isCredentialRequest(it) && isActive(it)) rows.push({ type: 'credential', key: `credential:${it.id}`, item: it });
+        continue;
+      }
       if (isWork(it)) {
         group.push(it);
         // A credential request the agent is still blocked on gets its card
@@ -612,15 +623,19 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
         rows.push({ type: 'goal', key: it.id, item: it });
         continue;
       }
-      rows.push(it.kind === 'assistant' ? { type: 'assistant', key: it.id, item: it, final: settled && it === final } : { type: 'note', key: it.id, item: it });
+      rows.push(it.kind === 'assistant' ? { type: 'assistant', key: it.id, item: it, final: settled && it === final, ...(it.work && { work: true }) } : { type: 'note', key: it.id, item: it });
     }
     endGroup(running);
 
-    if (running) {
+    if (running && !open) {
+      // Its work is folded, so what it is doing now is that it is working:
+      // but not while it waits for your answer.
+      if (!turn.items.some((it) => it.kind === 'permission' && !it.permission?.outcome)) rows.push({ type: 'thinking', key: `thinking:${turn.id}`, quiet: true });
+    } else if (running) {
       const last = body.at(-1);
       if (!(last?.kind === 'assistant' && last.streaming) && !isActive(last)) rows.push({ type: 'thinking', key: `thinking:${turn.id}` });
     }
-    if (settled) {
+    if (settled && (!quiet || open)) {
       // What a subagent edited is as much the turn's change as what the agent
       // did, so it counts too.
       const nested = turn.items.filter((it) => it.kind === 'subagent').flatMap((it) => children.get(it.id) ?? []);
@@ -644,6 +659,11 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
 // tool calls, thoughts, subagents — never what was said. A message you read
 // while the turn ran stays where it was when the turn ends.
 const folds = (it: T.ChatItem) => it.kind !== 'assistant' && !isNote(it) && !isAside(it) && !isStatus(it);
+
+// isQuietWork is folds for a quiet lead's turn: what the daemon marked as its
+// work, and the permissions you answered, which go with the calls they were
+// for. A page you published from the app is a tool call too, but yours.
+const isQuietWork = (it: T.ChatItem) => !!it.work || (it.kind === 'permission' && !!it.permission?.outcome);
 
 function foldLabel(user: T.ChatItem): string {
   const result = user.result!;

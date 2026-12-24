@@ -2287,6 +2287,7 @@ let defaultsSettings = {
   agentGPU: false,
   blockFullSuite: false,
   cockpitMode: false,
+  quietLead: false,
   adversarialReview: false,
   adversarialReviewRoute: 'lead',
   adversarialReviewModel: '',
@@ -2373,6 +2374,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.mergeWhenGreen !== undefined) next.mergeWhenGreen = req.mergeWhenGreen;
   if (req.firstRunDone) next.firstRun = false;
   if (req.cockpitMode !== undefined) next.cockpitMode = req.cockpitMode;
+  if (req.quietLead !== undefined) next.quietLead = req.quietLead;
   if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
   if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
   if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;

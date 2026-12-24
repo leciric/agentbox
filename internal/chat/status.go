@@ -439,7 +439,10 @@ func (c *conversation) snapshot(now time.Time) (string, time.Time) {
 		case "plan":
 			plan = it
 		case "tool":
-			tools = append(tools, it)
+			// A quiet lead's message_user is hidden: its message is here.
+			if !it.Hidden {
+				tools = append(tools, it)
+			}
 		case "assistant":
 			if strings.TrimSpace(it.Text) != "" {
 				said = append(said, it)
@@ -470,10 +473,28 @@ func (c *conversation) snapshot(now time.Time) (string, time.Time) {
 	}
 	if n := len(said); n > 0 {
 		b.WriteString("\n## What it said last, newest first\n")
-		for i := n - 1; i >= max(0, n-statusMessages); i-- {
-			it := said[i]
+		write := func(it *api.ChatItem) {
 			seen(it.UpdatedAt)
-			fmt.Fprintf(&b, "- (%s) %s\n", age(it.UpdatedAt), headText(strings.TrimSpace(it.Text), 700))
+			// What a quiet lead wrote without sending it says how it is
+			// getting on, but nobody was told it (quiet.go).
+			unsent := ""
+			if it.Work {
+				unsent = ", a working note it did not send to the user"
+			}
+			fmt.Fprintf(&b, "- (%s%s) %s\n", age(it.UpdatedAt), unsent, headText(strings.TrimSpace(it.Text), 700))
+		}
+		first := max(0, n-statusMessages)
+		sent := false
+		for i := n - 1; i >= first; i-- {
+			write(said[i])
+			sent = sent || !said[i].Work
+		}
+		// Its notes don't push out the last thing it did tell the user.
+		for i := first - 1; i >= 0 && !sent; i-- {
+			if !said[i].Work {
+				write(said[i])
+				sent = true
+			}
 		}
 	}
 	if n := len(tools); n > 0 {

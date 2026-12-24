@@ -384,6 +384,7 @@ export interface Settings {
   agentGPU: boolean;
   blockFullSuite: boolean;
   cockpitMode: boolean;
+  quietLead: boolean;
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
@@ -514,6 +515,7 @@ export interface UpdateSettingsRequest {
   agentGPU?: boolean;
   blockFullSuite?: boolean;
   cockpitMode?: boolean;
+  quietLead?: boolean;
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
@@ -4275,6 +4277,7 @@ export interface ChatSession {
   background?: string[];
   backgroundTasks?: ChatBackgroundTask[];
   toolsChanged?: boolean;
+  quietChanged?: boolean;
   noResume?: boolean;
 }
 
@@ -4314,6 +4317,9 @@ export interface ChatItem {
   delivery?: string;
   woken?: boolean;
   hidden?: boolean;
+  quiet?: boolean;
+  work?: boolean;
+  toUser?: boolean;
   lifecycle?: string;
   to?: string;
   author?: Person;

@@ -50,12 +50,16 @@ export function Timeline({
   thread,
   onOpenAgent,
   onReveal,
+  onOpenWork,
 }: {
   agent: T.Agent;
   thread: T.ChatThread;
   onOpenAgent?: (ref: string) => void;
   // onReveal scrolls to an item of the chat (useRevealItem's reveal).
   onReveal?: (item: string) => void;
+  // onOpenWork is told as a quiet lead's work is about to open or close, for
+  // the chat to stay on the line clicked instead of following its end.
+  onOpenWork?: () => void;
 }) {
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
@@ -70,13 +74,15 @@ export function Timeline({
   const rows = useMemo(() => latestGroupNotes(timelineRows(thread, openTurns, byTurn)), [thread, openTurns, byTurn, t.lang]);
   const finishes = useMemo(() => latestFinishes(thread.items), [thread.items]);
   const toggleTurn = useCallback(
-    (turn: string) =>
+    (turn: string, quiet?: boolean) => {
+      if (quiet) onOpenWork?.();
       setOpenTurns((open) => {
         const next = new Set(open);
         if (!next.delete(turn)) next.add(turn);
         return next;
-      }),
-    [],
+      });
+    },
+    [onOpenWork],
   );
   // A background subagent's chip goes to its card, which a settled turn
   // keeps behind its fold: that opens first, then the chat scrolls to it.
@@ -107,7 +113,7 @@ export function Timeline({
 }
 
 const TimelineRow = memo(
-  function TimelineRow({ row, chatRef, ai, root, finishes, starting, onToggleTurn, onRevealItem }: { row: Row; chatRef: string; ai?: string; root: string; finishes: Map<string, string>; starting?: string; onToggleTurn: (turn: string) => void; onRevealItem?: (item: string) => void }) {
+  function TimelineRow({ row, chatRef, ai, root, finishes, starting, onToggleTurn, onRevealItem }: { row: Row; chatRef: string; ai?: string; root: string; finishes: Map<string, string>; starting?: string; onToggleTurn: (turn: string, quiet?: boolean) => void; onRevealItem?: (item: string) => void }) {
     const t = useT();
     switch (row.type) {
       case 'user': {
@@ -140,9 +146,10 @@ const TimelineRow = memo(
       case 'assistant':
         return (
           <MessageMenu chatRef={chatRef} item={row.item}>
-            <div className={cn('group min-w-0 px-1', row.final ? 'pb-4' : 'pb-2.5')} data-chat-item="assistant" data-chat-id={row.item.id}>
+            <div className={cn('group min-w-0 px-1', row.final ? 'pb-4' : 'pb-2.5')} data-chat-item="assistant" data-chat-id={row.item.id} data-chat-own-work={row.work}>
               <div data-chat-text>
-                <Markdown rich text={row.item.text ?? ''} streaming={row.item.streaming} className="text-sm leading-relaxed text-tertiary" />
+                {/* A quiet lead's text among its work, not a message to you, reads quieter. */}
+                <Markdown rich text={row.item.text ?? ''} streaming={row.item.streaming} className={row.work ? 'text-ui leading-relaxed text-subtle' : 'text-sm leading-relaxed text-tertiary'} />
               </div>
               {row.final && <Meta item={row.item} className="mt-1.5" />}
             </div>
@@ -175,9 +182,10 @@ const TimelineRow = memo(
               className="flex items-center gap-1 rounded-md px-1 text-sm tabular-nums text-subtle transition-colors hover:text-tertiary"
               aria-expanded={row.open}
               data-chat-fold
-              onClick={() => onToggleTurn(row.turn)}
+              onClick={() => onToggleTurn(row.turn, row.quiet)}
             >
               {row.label}
+              {row.quiet && <WorkLabel open={row.open} />}
               <ChevronRight className={cn('size-3.5 transition-transform', row.open && 'rotate-90')} />
             </button>
           </div>
@@ -191,6 +199,12 @@ const TimelineRow = memo(
                 <span className="font-medium text-rose-300" data-chat-stalled>
                   {t.rich('chat.timeline.stalled', { elapsed: <Elapsed since={row.stalledSince} /> })}
                 </span>
+              )}
+              {row.work && (
+                <button className="ml-1 flex items-center gap-1 rounded-md pr-1 transition-colors hover:text-tertiary" aria-expanded={row.work.open} data-chat-fold onClick={() => onToggleTurn(row.work!.turn, true)}>
+                  <WorkLabel open={row.work.open} />
+                  <ChevronRight className={cn('size-3.5 transition-transform', row.work.open && 'rotate-90')} />
+                </button>
               )}
             </div>
           </div>
@@ -212,7 +226,7 @@ const TimelineRow = memo(
             <span className="flex size-6 items-center justify-center text-subtle">
               <Brain className="size-4" strokeWidth={1.8} />
             </span>
-            <Shine>{starting ?? t('chat.work.thinking')}</Shine>
+            <Shine>{starting ?? t(row.quiet ? 'chat.work.working' : 'chat.work.thinking')}</Shine>
           </div>
         );
       case 'note':
@@ -270,6 +284,17 @@ const TimelineRow = memo(
   (a, b) => a.chatRef === b.chatRef && a.root === b.root && sameFinishes(a, b) && a.starting === b.starting && a.onToggleTurn === b.onToggleTurn && a.onRevealItem === b.onRevealItem && sameRow(a.row, b.row),
 );
 
+// WorkLabel is what opens and closes a quiet lead's work (ChatItem.quiet).
+function WorkLabel({ open }: { open: boolean }) {
+  const t = useT();
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <span data-chat-show-work={open ? 'open' : 'closed'}>{t(open ? 'chat.fold.hideWork' : 'chat.fold.showWork')}</span>
+    </>
+  );
+}
+
 // A finish notice's card depends on whether a later notice has taken its agents.
 function sameFinishes(a: { row: Row; finishes: Map<string, string> }, b: { row: Row; finishes: Map<string, string> }): boolean {
   const refs = a.row.type === 'note' ? a.row.item.finished : undefined;
@@ -288,7 +313,7 @@ function sameRow(a: Row, b: Row): boolean {
     case 'credential':
       return a.item === (b as typeof a).item;
     case 'assistant':
-      return a.item === (b as typeof a).item && a.final === (b as typeof a).final;
+      return a.item === (b as typeof a).item && a.final === (b as typeof a).final && a.work === (b as typeof a).work;
     case 'work': {
       const other = b as typeof a;
       return a.live === other.live && a.items.length === other.items.length && a.items.every((it, i) => it === other.items[i]);
@@ -298,11 +323,11 @@ function sameRow(a: Row, b: Row): boolean {
       return a.item === other.item && a.children.length === other.children.length && a.children.every((it, i) => it === other.children[i]);
     }
     case 'fold':
-      return a.label === (b as typeof a).label && a.open === (b as typeof a).open && a.empty === (b as typeof a).empty;
+      return a.label === (b as typeof a).label && a.open === (b as typeof a).open && a.empty === (b as typeof a).empty && a.quiet === (b as typeof a).quiet;
     case 'working':
-      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince;
+      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince && a.work?.open === (b as typeof a).work?.open;
     case 'thinking':
-      return true;
+      return a.quiet === (b as typeof a).quiet;
     case 'background': {
       const other = b as typeof a;
       return a.waiting === other.waiting && a.items === other.items && a.tasks.length === other.tasks.length && a.tasks.every((task, i) => task === other.tasks[i]);

@@ -73,7 +73,7 @@ func Messages(items []api.ChatItem) []Message {
 	last := map[string]int{} // turn → index in out of its agent message
 	first := true
 	for _, it := range items {
-		if it.Hidden || it.Parent != "" {
+		if it.Hidden || it.Work || it.Parent != "" {
 			continue
 		}
 		text := strings.TrimSpace(it.Text)

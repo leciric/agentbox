@@ -20,8 +20,9 @@ import (
 // background, as claude-agent-acp reports it to a client that declares the
 // asyncTasks capability, and ends. finish ends the command.
 type bgTool struct {
-	mu   sync.Mutex
-	conn *acp.Conn
+	mu      sync.Mutex
+	conn    *acp.Conn
+	handler acp.Handler // answers instead, when set
 }
 
 func (b *bgTool) launch(context.Context, state.Agent, func(string)) (*chat.Process, error) {
@@ -30,7 +31,11 @@ func (b *bgTool) launch(context.Context, state.Agent, func(string)) (*chat.Proce
 	exited := make(chan struct{})
 	var once sync.Once
 	b.mu.Lock()
-	b.conn = acp.NewConn(toTool, fromTool, b)
+	h := b.handler
+	if h == nil {
+		h = b
+	}
+	b.conn = acp.NewConn(toTool, fromTool, h)
 	b.mu.Unlock()
 	return &chat.Process{
 		Stdin: fromChat, Stdout: toChat,

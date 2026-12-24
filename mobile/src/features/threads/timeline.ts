@@ -8,14 +8,31 @@ import { gapKind, isActive, type Held } from './thread.ts';
 export type Row =
   | { kind: 'user' | 'assistant' | 'error' | 'note' | 'status' | 'gap'; id: string; item: T.ChatItem }
   | { kind: 'work'; id: string; items: T.ChatItem[]; live: boolean }
+  // A quiet lead's turn's work (T.ChatItem.quiet), folded away until opened.
+  | { kind: 'fold'; id: string; turn: string; open: boolean }
   | { kind: 'permission' | 'agentPermission'; id: string; item: T.ChatItem };
 
 const isWork = (it: T.ChatItem) => it.kind === 'tool' || it.kind === 'thought' || it.kind === 'subagent' || it.kind === 'plan' || (it.kind === 'permission' && !!it.permission?.outcome);
 
-export function timelineRows(thread: T.ChatThread): Row[] {
+const noTurns: ReadonlySet<string> = new Set();
+
+// openTurns are the quiet turns whose work is shown.
+export function timelineRows(thread: T.ChatThread, openTurns = noTurns): Row[] {
   const rows: Row[] = [];
+  const quiet = new Set(thread.items.filter((it) => it.quiet).map((it) => it.id));
+  const folded = new Set<string>();
   for (const it of thread.items) {
     if (it.parent || it.hidden) continue;
+    // What a quiet lead did beside its messages to you, behind one row where
+    // it began. What waits on you, and what isn't its work, is never in it.
+    if (it.work || (quiet.has(it.turn) && it.kind === 'permission' && it.permission?.outcome)) {
+      const open = openTurns.has(it.turn);
+      if (!folded.has(it.turn)) {
+        folded.add(it.turn);
+        rows.push({ kind: 'fold', id: `fold:${it.turn}`, turn: it.turn, open });
+      }
+      if (!open) continue;
+    }
     // One of the project's agents asking permission, in its lead's chat.
     if (it.agentPermission) {
       rows.push({ kind: 'agentPermission', id: it.id, item: it });
@@ -82,6 +99,7 @@ export function stableRows(before: Row[] | undefined, rows: Row[]): Row[] {
 }
 
 function sameRow(a: Row, b: Row): boolean {
+  if (a.kind === 'fold' || b.kind === 'fold') return a.kind === 'fold' && b.kind === 'fold' && a.open === b.open;
   if (a.kind === 'work' || b.kind === 'work') return a.kind === 'work' && b.kind === 'work' && a.live === b.live && a.items.length === b.items.length && a.items.every((it, i) => it === b.items[i]);
   return a.kind === b.kind && a.item === b.item;
 }

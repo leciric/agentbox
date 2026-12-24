@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/mcp"
 	"agentbox/internal/state"
@@ -41,6 +42,9 @@ func newMCPCmd(a *app) *cobra.Command {
 			// name the one they act on (homeTools).
 			if os.Getenv("AGENTBOX_CHAT") == "home" {
 				tools = homeTools
+			}
+			if os.Getenv(agent.QuietEnv) == "1" {
+				tools = quietTools
 			}
 			srv := &mcp.Server{Name: "agentbox", Version: version, LoadTools: func() []mcp.Tool { return tools(cmd.Context(), c) }}
 			return srv.Serve(cmd.InOrStdin(), cmd.OutOrStdout())

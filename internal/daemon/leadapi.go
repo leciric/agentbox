@@ -201,6 +201,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	// Other projects' leads (projectmessages.go): the one boundary a lead
 	// crosses, and only to talk, lead to lead.
 	mux.HandleFunc("GET /v1/project/threads", withProject(s.leadProjectThreads))
+	mux.HandleFunc("POST /v1/project/chat/say", withProject(s.leadSay))
 	mux.HandleFunc("POST /v1/project/threads", withProject(s.leadSendToProject))
 	mux.HandleFunc("POST /v1/project/threads/{thread}/replies", withProject(s.leadReplyToProject))
 	mux.HandleFunc("POST /v1/project/threads/{thread}/settle", withProject(s.leadSettleAlignment))

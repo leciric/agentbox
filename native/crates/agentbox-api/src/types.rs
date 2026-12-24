@@ -688,6 +688,8 @@ pub struct Settings {
     pub block_full_suite: bool,
     #[serde(rename = "cockpitMode")]
     pub cockpit_mode: bool,
+    #[serde(rename = "quietLead")]
+    pub quiet_lead: bool,
     #[serde(rename = "adversarialReview")]
     pub adversarial_review: bool,
     #[serde(rename = "adversarialReviewRoute")]
@@ -957,6 +959,8 @@ pub struct UpdateSettingsRequest {
     pub block_full_suite: Option<bool>,
     #[serde(rename = "cockpitMode", skip_serializing_if = "Option::is_none")]
     pub cockpit_mode: Option<bool>,
+    #[serde(rename = "quietLead", skip_serializing_if = "Option::is_none")]
+    pub quiet_lead: Option<bool>,
     #[serde(rename = "adversarialReview", skip_serializing_if = "Option::is_none")]
     pub adversarial_review: Option<bool>,
     #[serde(
@@ -7109,6 +7113,8 @@ pub struct ChatSession {
     pub background_tasks: Vec<ChatBackgroundTask>,
     #[serde(rename = "toolsChanged", skip_serializing_if = "is_empty")]
     pub tools_changed: bool,
+    #[serde(rename = "quietChanged", skip_serializing_if = "is_empty")]
+    pub quiet_changed: bool,
     #[serde(rename = "noResume", skip_serializing_if = "is_empty")]
     pub no_resume: bool,
 }
@@ -7172,6 +7178,12 @@ pub struct ChatItem {
     pub woken: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub hidden: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub quiet: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub work: bool,
+    #[serde(rename = "toUser", skip_serializing_if = "is_empty")]
+    pub to_user: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub lifecycle: String,
     #[serde(skip_serializing_if = "is_empty")]
