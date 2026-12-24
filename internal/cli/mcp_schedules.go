@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/chat"
 	"agentbox/internal/mcp"
 )
 
@@ -24,13 +25,15 @@ func scheduleTool(ctx context.Context, c *api.Client) mcp.Tool {
 	cancel()
 	type request struct {
 		Title, Task, At, In, Every, Cron, On, Label, Timezone, Target, Session, Model, Effort, Precheck *string
-		GraceMinutes                                                                                    *int `json:"grace_minutes"`
+		GraceMinutes                                                                                    *int  `json:"grace_minutes"`
+		QuietIfNothing                                                                                  *bool `json:"quiet_if_nothing"`
 		ID                                                                                              string
 	}
 	toRequest := func(in request) api.ScheduleRequest {
 		return api.ScheduleRequest{
 			Title: in.Title, Task: in.Task, At: in.At, In: in.In, Every: in.Every, Cron: in.Cron, On: in.On, Label: in.Label, Timezone: in.Timezone,
 			Target: in.Target, Session: in.Session, Model: in.Model, Effort: in.Effort, Precheck: in.Precheck, GraceMinutes: in.GraceMinutes,
+			QuietIfNothing: in.QuietIfNothing,
 		}
 	}
 	read := func(raw json.RawMessage) (request, error) {
@@ -62,28 +65,29 @@ func scheduleTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"(or, with target agent, creates an agent with it); a run missed while AgentBox was off runs once when it is back, marked "+
 			"late. Tell the user, in their words, when it will next run.",
 		"create: task, with one of at, in, every, cron or on. list: each one, its next run, last run and id. edit: id's fields that "+
-			"are given (one of at, in, every, cron or on replaces its timing). pause, resume: id; resumed, it carries on from its next "+
-			"time, and what it missed doesn't run. delete: id and its runs' history, when the user asks",
+			"are given (one of at, in, every, cron or on replaces its timing). pause, resume: id; what it missed "+
+			"while paused doesn't run. delete: id and its runs' history, when the user asks. "+chat.NothingToReportAction+": ends the run you are doing, when it says it may",
 		map[string]any{
-			"id":       str("edit, pause, resume, delete: the schedule's id"),
-			"task":     str("what to do when it runs, self-contained for a you who has forgotten this conversation: what to check or do, and what to report"),
+			"id":       str("the schedule's id"),
+			"task":     str("what to do and report when it runs, self-contained for a you who has forgotten this conversation"),
 			"at":       str("once at a time like \"2026-10-19 09:00\" (in " + zone + " unless timezone), RFC 3339, or \"09:00\" for the next time the clock shows it"),
 			"in":       str("once after a while, like \"2h\""),
 			"every":    str("repeat on an interval, like \"6h\" (5m at least), from at or in when given, else from now"),
 			"cron":     str("repeat on a calendar: five-field cron, like \"0 8 * * 1\" for Mondays at 08:00, read in timezone"),
-			"timezone": str("an IANA timezone like Europe/Lisbon; " + zone + " by default"),
+			"timezone": str("an IANA timezone; " + zone + " by default"),
 			"on": choiceOf("instead of a time, each time this happens on GitHub: CI fails on the default branch, a review is asked "+
 				"of the user, an open issue gets label, a pull request opens from a branch that isn't an agent's. Its details follow "+
 				"the task", "ci_failed", "review_requested", "issue_labeled", "pr_opened"),
 			"label":   str("for on issue_labeled: the label, like \"bug\""),
-			"title":   str("a short name; the task's first line by default"),
+			"title":   str("a short name"),
 			"target":  choiceOf("lead (the default) wakes you with the task; agent creates an agent with it as its first message", "lead", "agent"),
-			"session": choiceOf("target agent: fresh (the default) makes a new agent each run; reuse tells the last run's agent, while it is there", "fresh", "reuse"),
-			"model":   str("target agent: its model; the project's default when left out"),
-			"effort":  str("target agent: its effort; the project's default when left out"),
+			"session": choiceOf("target agent: fresh (the default) makes a new agent each run; reuse tells the last run's agent", "fresh", "reuse"),
+			"model":   str("target agent: its model, else the project's"),
+			"effort":  str("target agent: its effort, else the project's"),
 			"precheck": str("a shell command run in the project's checkout before each run, which skips the run when it exits non-zero " +
 				"(e.g. `gh pr list --search 'is:open' | grep -q .`)"),
-			"grace_minutes": map[string]any{"type": "integer", "description": "how late a missed run may still run; however late when left out"},
+			"grace_minutes":    map[string]any{"type": "integer", "description": "how late a missed run may still run; any by default"},
+			"quiet_if_nothing": map[string]any{"type": "boolean", "description": "target lead: a run with nothing for the user leaves nothing in the chat"},
 		},
 		action{"create", func(raw json.RawMessage) (string, error) {
 			var in request
@@ -134,7 +138,21 @@ func scheduleTool(ctx context.Context, c *api.Client) mcp.Tool {
 			}
 			return "Deleted.", nil
 		}},
+		action{chat.NothingToReportAction, func(json.RawMessage) (string, error) {
+			if err := c.LeadNothingToReport(ctx); err != nil {
+				return "", err
+			}
+			return "Done: nothing of this run shows in the chat. End your turn now.", nil
+		}},
 	)
+}
+
+// runOutcome is a run's outcome in words that say it by themselves.
+func runOutcome(outcome string) string {
+	if outcome == "nothing" {
+		return "nothing to report"
+	}
+	return outcome
 }
 
 // describeSchedule is one schedule in a line, for the lead and the command
@@ -162,11 +180,14 @@ func describeSchedule(sc api.Schedule) string {
 	default:
 		b.WriteString("; won't run again")
 	}
+	if sc.QuietIfNothing {
+		b.WriteString("; leaves nothing in the chat when there is nothing to report")
+	}
 	if sc.Precheck != "" {
 		fmt.Fprintf(&b, "; only when `%s` passes", sc.Precheck)
 	}
 	if r := sc.LastRun; r != nil {
-		fmt.Fprintf(&b, "; last ran %s (%s", r.RanAt.In(loc).Format("2 Jan 15:04"), r.Outcome)
+		fmt.Fprintf(&b, "; last ran %s (%s", r.RanAt.In(loc).Format("2 Jan 15:04"), runOutcome(r.Outcome))
 		if r.Late {
 			b.WriteString(", late")
 		}

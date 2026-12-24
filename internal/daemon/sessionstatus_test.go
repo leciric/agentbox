@@ -25,6 +25,8 @@ func TestSessionStanding(t *testing.T) {
 		{"ready", chat.Attention{State: api.ChatReady}, 0, api.SessionIdle, 0},
 		{"off", chat.Attention{State: api.ChatOff}, 0, api.SessionIdle, 0},
 		{"in a turn", chat.Attention{State: api.ChatRunning}, 0, api.SessionWorking, 0},
+		{"in a run that isn't in the chat", chat.Attention{State: api.ChatRunning, Held: true}, 0, api.SessionIdle, 0},
+		{"an agent's permission during one", chat.Attention{State: api.ChatRunning, Held: true, AgentPermissions: 1}, 0, api.SessionNeedsYou, 1},
 		{"starting", chat.Attention{State: api.ChatStarting}, 0, api.SessionWorking, 0},
 		{"stopped on an error", chat.Attention{State: api.ChatError}, 0, api.SessionFailed, 0},
 		{"stalled", chat.Attention{State: api.ChatRunning, Stalled: true}, 0, api.SessionFailed, 0},

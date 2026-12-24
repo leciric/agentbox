@@ -421,6 +421,9 @@ func (c *conversation) snapshot(now time.Time) (string, time.Time) {
 	var tools, said []*api.ChatItem
 	turnID := c.lastTurn()
 	for _, it := range c.items {
+		if it.Held {
+			continue // a scheduled run that isn't in the chat
+		}
 		switch {
 		case it.Kind == "user" && !it.Hidden && !it.Woken && task == nil:
 			task = it
@@ -559,6 +562,9 @@ func glance(items []*api.ChatItem, working bool) (g Glance) {
 	var plan bool
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
+		if it.Held {
+			continue // a scheduled run that isn't in the chat
+		}
 		if it.Kind == "status" {
 			continue // asked of the side responder: the agent never saw it
 		}

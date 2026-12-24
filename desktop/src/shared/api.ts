@@ -388,6 +388,10 @@ export interface Settings {
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
+  autoApproveBypass: boolean;
+  autoApproveAgents: boolean;
+  autoApproveLeads: boolean;
+  autoApproveExcluded: string[];
   vmGPU: VMGPU;
   errorReports: boolean;
   prWatch: boolean;
@@ -519,6 +523,10 @@ export interface UpdateSettingsRequest {
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
+  autoApproveBypass?: boolean;
+  autoApproveAgents?: boolean;
+  autoApproveLeads?: boolean;
+  autoApproveExcluded?: string[];
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
@@ -4371,6 +4379,7 @@ export interface ChatItem {
   cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
+  held?: boolean;
   agentPermission?: ChatAgentPermission;
   finished?: string[];
   group?: string;
@@ -4446,6 +4455,7 @@ export interface ChatPermission {
   diffs?: ChatDiff[];
   secret?: ChatSecretApproval;
   planApprove?: string;
+  autoApproved?: boolean;
 }
 
 export interface ChatPermissionOption {
@@ -4537,6 +4547,7 @@ export interface ChatScheduledRun {
   missed?: number;
   target: string;
   agent?: string;
+  nothing?: boolean;
 }
 
 export interface Schedule {
@@ -4558,6 +4569,7 @@ export interface Schedule {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused: boolean;
   nextRun?: string;
   lastRun?: ScheduleRun;
@@ -4602,6 +4614,7 @@ export interface ScheduleRequest {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused?: boolean;
 }
 

@@ -246,7 +246,8 @@ type Project struct {
 type ProjectActivity struct {
 	Project string `json:"project"`
 	// LastActivity is the newest chat item of any kind in the project's
-	// lead's or any of its agents' chats.
+	// lead's or any of its agents' chats, but for a scheduled run that had
+	// nothing to report.
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
 	// LastMessage is the newest message the user wrote to the lead or any of
 	// its agents: not one AgentBox woke a chat with, nor a hidden prompt.
@@ -944,6 +945,17 @@ type Settings struct {
 	// model finish reviews use for the agent's AI tool, or the tool's own
 	// choice when there is none.
 	AdversarialReviewModel string `json:"adversarialReviewModel"`
+	// AutoApproveBypass says whether AgentBox answers Claude Code's own
+	// permission requests by itself, once each, while the chat is on bypass
+	// permissions. Experimental, off unless turned on.
+	AutoApproveBypass bool `json:"autoApproveBypass"`
+	// AutoApproveAgents and AutoApproveLeads say which chats it covers: the
+	// agents' (on unless turned off) and the leads' (off unless turned on).
+	AutoApproveAgents bool `json:"autoApproveAgents"`
+	AutoApproveLeads  bool `json:"autoApproveLeads"`
+	// AutoApproveExcluded are the projects it leaves out, by name. Every
+	// other one is included, new ones too.
+	AutoApproveExcluded []string `json:"autoApproveExcluded"`
 	// VMGPU is the GPU AgentBox's VM has to give agents.
 	VMGPU VMGPU `json:"vmGPU"`
 	// ErrorReports says whether the app sends a report of each uncaught error
@@ -1230,6 +1242,15 @@ type UpdateSettingsRequest struct {
 	// AdversarialReviewModel sets the reviewer's model; "" goes back to the
 	// default.
 	AdversarialReviewModel *string `json:"adversarialReviewModel,omitempty"`
+	// AutoApproveBypass turns answering Claude Code's own permission
+	// requests on bypass permissions on or off.
+	AutoApproveBypass *bool `json:"autoApproveBypass,omitempty"`
+	// AutoApproveAgents and AutoApproveLeads include or leave out the
+	// agents' and the leads' chats.
+	AutoApproveAgents *bool `json:"autoApproveAgents,omitempty"`
+	AutoApproveLeads  *bool `json:"autoApproveLeads,omitempty"`
+	// AutoApproveExcluded replaces the projects left out.
+	AutoApproveExcluded *[]string `json:"autoApproveExcluded,omitempty"`
 	// ErrorReports turns automatic error reports on or off.
 	ErrorReports *bool `json:"errorReports,omitempty"`
 	// PRWatch turns the pull request watch on or off.

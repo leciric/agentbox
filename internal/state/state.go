@@ -2532,6 +2532,20 @@ var migrations = []string{
 		WHEN old.pack IS NOT NULL AND new.pack IS NOT old.pack BEGIN
 		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
 	END`,
+	// Whether a schedule's run that wakes the lead may end without a trace in
+	// its chat (Schedule.QuietIfNothing).
+	`ALTER TABLE schedules ADD COLUMN quiet_if_nothing INTEGER NOT NULL DEFAULT 0`,
+	// What is in the chats, without the scheduled runs that had nothing to
+	// report (api.ChatItem.Held), which are no activity: a chat's newest item
+	// (leadSessionActivity) and a project's (ProjectsActivity) are one lookup
+	// each, however many quiet runs came after. The queries repeat the WHERE
+	// verbatim, as for chat_items_user_created. chat_items_created, whose place
+	// the second takes, stays: dropping it would have the database copied.
+	`CREATE INDEX chat_items_shown ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
+	`CREATE INDEX chat_items_shown_created ON chat_items (project,
+		julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END))
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
 	// The commit a watched pull request's checks were last seen failing on:
 	// passing there since makes them flaky (PRWatch.FailedSHA).
 	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
@@ -3524,6 +3538,13 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	// A project added again under this name is a new one, so it isn't left out
+	// of automatic approval (SettingAutoApproveExcluded).
+	if _, err := tx.ExecContext(ctx, `UPDATE settings
+		SET value = (SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?)
+		WHERE key = ? AND json_valid(value)`, name, SettingAutoApproveExcluded); err != nil {
+		return err
 	}
 	// The hole it left in its list is closed up, so positions stay 1..n (D79).
 	if err := renumber(ctx, tx); err != nil {

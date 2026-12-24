@@ -158,6 +158,11 @@ test('entryLabel describes a thought, an answered permission, and a tool call', 
     permission: { outcome: 'allow', options: [{ id: 'allow', name: 'Allow', kind: 'allow' }], title: 'run rm -rf' } as T.ChatPermission,
   });
   assert.equal(entryLabel(perm), 'Allowed: run rm -rf');
+  const auto = item({ kind: 'permission', permission: { ...perm.permission!, autoApproved: true } });
+  assert.equal(entryLabel(auto), 'Approved automatically: run rm -rf');
+  assert.equal(isWork(auto), true);
+  assert.deepEqual(pendingPermissions(thread([auto])), []);
+  assert.equal(workSummary([item({ kind: 'tool', tool: tool({ kind: 'execute' }) }), auto]), 'Ran 1 command and approved 1 request automatically');
   const rejected = item({
     kind: 'permission',
     permission: { outcome: 'reject', options: [{ id: 'reject', name: 'Deny', kind: 'reject_once' }], title: 'run rm -rf' } as T.ChatPermission,

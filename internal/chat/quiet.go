@@ -39,12 +39,23 @@ const MessageUserTool = "message_user"
 // agentbox.message_user, agentbox_message_user. The server is part of it: a
 // connector may have a tool of the same name, which is nothing of AgentBox's
 // to allow (allowMessageUser) or to hide.
-var messageUserCall = regexp.MustCompile(`^(?:(?:mcp(?:__|[._/])|tool: ?)?agentbox(?:__|[._/:])` + MessageUserTool +
-	`|` + MessageUserTool + ` \(agentbox mcp server\))$`)
+var messageUserCall = agentboxCall(MessageUserTool)
 
-// isMessageUser reports whether t is a call of AgentBox's message_user. A
-// call's title is only read when it has no name, and no kind of its own.
-func isMessageUser(t *api.ChatTool) bool {
+// schedulesCall matches a call of AgentBox's own schedules tool the same way.
+var schedulesCall = agentboxCall("schedules")
+
+func agentboxCall(tool string) *regexp.Regexp {
+	return regexp.MustCompile(`^(?:(?:mcp(?:__|[._/])|tool: ?)?agentbox(?:__|[._/:])` + tool +
+		`|` + tool + ` \(agentbox mcp server\))$`)
+}
+
+// isMessageUser reports whether t is a call of AgentBox's message_user.
+func isMessageUser(t *api.ChatTool) bool { return isAgentBoxCall(t, messageUserCall) }
+
+// isAgentBoxCall reports whether t is a call of the AgentBox tool that call
+// matches. A call's title is only read when it has no name, and no kind of
+// its own.
+func isAgentBoxCall(t *api.ChatTool, call *regexp.Regexp) bool {
 	if t == nil {
 		return false
 	}
@@ -52,7 +63,7 @@ func isMessageUser(t *api.ChatTool) bool {
 	if said == "" && (t.Kind == "" || t.Kind == "other") {
 		said = t.Title
 	}
-	return messageUserCall.MatchString(strings.ToLower(strings.TrimSpace(said)))
+	return call.MatchString(strings.ToLower(strings.TrimSpace(said)))
 }
 
 // wantsQuiet reports whether a's session should be quiet were it started now:
@@ -123,6 +134,9 @@ func (m *Manager) SayToUser(a state.Agent, text string) (api.ChatItem, error) {
 	}
 	// Between turns too: a subagent left running in the background may be
 	// what the lead reports on. It joins the last turn then.
+	if t := c.turn; t != nil && t.run != nil && !t.run.open {
+		c.showRun() // it reports after all
+	}
 	it := c.add("assistant", c.lastTurn())
 	it.Text, it.ToUser, it.Work = text, true, false
 	c.flush(true)

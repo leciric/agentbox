@@ -12,6 +12,7 @@ import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input, Textarea } from './ui/input';
 import { Select, SelectOption } from './ui/select';
+import { Switch } from './ui/switch';
 
 // ScheduleDialog makes a scheduled task, or edits one: a name and the task,
 // when (once at a time, on days of the week at a time, every so often, or a
@@ -208,6 +209,17 @@ export function ScheduleDialog({
               </Field>
             )}
           </div>
+          {form.target === 'lead' && (
+            <div className="flex min-w-0 items-start justify-between gap-4">
+              <div className="grid min-w-0 gap-1">
+                <label htmlFor="schedule-quiet" className="text-xs font-medium text-muted">
+                  {t('schedules.field.quiet')}
+                </label>
+                <p className="text-caption text-subtle">{t('schedules.field.quietHint')}</p>
+              </div>
+              <Switch id="schedule-quiet" checked={form.quiet} onCheckedChange={(on) => set('quiet', on)} data-schedule-quiet />
+            </div>
+          )}
           <Field label={t('schedules.field.precheck')} htmlFor="schedule-precheck" hint={t('schedules.field.precheckHint')}>
             <Input id="schedule-precheck" className="font-mono" value={form.precheck} onChange={(e) => set('precheck', e.target.value)} />
           </Field>

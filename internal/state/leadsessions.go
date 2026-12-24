@@ -457,13 +457,20 @@ func (s *Store) ClosedLeadSessionActivity(ctx context.Context, project string) (
 	return s.leadSessionActivity(ctx, project, sessions)
 }
 
+// lastShownItemQuery is a chat's newest item, but for the scheduled runs that
+// aren't in it (api.ChatItem.Held): one that had nothing to report is nothing
+// that happened in the session.
+const lastShownItemQuery = `SELECT data FROM chat_items INDEXED BY chat_items_shown
+	WHERE project = ? AND agent = ? AND json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)
+	ORDER BY position DESC LIMIT 1`
+
 func (s *Store) leadSessionActivity(ctx context.Context, project string, sessions []LeadSession) (map[string]time.Time, error) {
 	out := make(map[string]time.Time, len(sessions))
 	for _, ls := range sessions {
 		at := ls.CreatedAt
 		var data string
 		err := s.db.QueryRowContext(ctx,
-			`SELECT data FROM chat_items WHERE project = ? AND agent = ? ORDER BY position DESC LIMIT 1`,
+			lastShownItemQuery,
 			project, LeadSessionName(ls.ID)).Scan(&data)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

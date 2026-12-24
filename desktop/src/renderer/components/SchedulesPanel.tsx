@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, Bot, CircleAlert, ExternalLink, History, LoaderCircle, MessageSquare, Pencil, Play, Plus, RotateCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
+import { AlarmClock, BellOff, Bot, CircleAlert, ExternalLink, History, LoaderCircle, MessageSquare, Pencil, Play, Plus, RotateCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -43,7 +43,7 @@ export function SchedulesPanel({ project, onSelect }: { project: string; onSelec
     onSuccess: (run, s) => {
       refresh();
       if (run.outcome === 'failed' || run.outcome === 'skipped') toast.error(`${s.title}: ${run.error ?? run.outcome}`);
-      else toast.success(t('schedules.ran', { title: s.title }));
+      else toast.success(t(run.outcome === 'running' ? 'schedules.started' : 'schedules.ran', { title: s.title }));
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -107,6 +107,13 @@ export function SchedulesPanel({ project, onSelect }: { project: string; onSelec
                       <Tip label={s.precheck}>
                         <Badge>
                           <ShieldCheck /> {t('schedules.precheckBadge')}
+                        </Badge>
+                      </Tip>
+                    )}
+                    {s.quietIfNothing && (
+                      <Tip label={t('schedules.field.quiet')}>
+                        <Badge data-schedule-quiet>
+                          <BellOff /> {t('schedules.quietBadge')}
                         </Badge>
                       </Tip>
                     )}

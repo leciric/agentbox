@@ -20,7 +20,7 @@ project's GitHub repository — or creates an agent with it. A run missed while 
 The project's chat makes them too, when you ask it to do something later.`,
 	}
 	cmd.AddCommand(newScheduleListCmd(a), newScheduleAddCmd(a), newScheduleRemoveCmd(a),
-		newSchedulePauseCmd(a, true), newSchedulePauseCmd(a, false), newScheduleRunCmd(a))
+		newSchedulePauseCmd(a, true), newSchedulePauseCmd(a, false), newScheduleQuietCmd(a), newScheduleRunCmd(a))
 	return cmd
 }
 
@@ -54,7 +54,7 @@ func newScheduleListCmd(a *app) *cobra.Command {
 
 func newScheduleAddCmd(a *app) *cobra.Command {
 	var at, in, every, cron, on, label, timezone, title, precheck, session string
-	var agent bool
+	var agent, quiet bool
 	var grace int
 	cmd := &cobra.Command{
 		Use:   "add <project> <task>",
@@ -95,6 +95,9 @@ Times are in your timezone, as the app last reported it, unless --tz says.
 			if cmd.Flags().Changed("grace") {
 				req.GraceMinutes = &grace
 			}
+			if quiet {
+				req.QuietIfNothing = &quiet
+			}
 			sc, err := c.AddSchedule(cmd.Context(), args[0], req)
 			if err != nil {
 				return err
@@ -116,6 +119,7 @@ Times are in your timezone, as the app last reported it, unless --tz says.
 	f.StringVar(&session, "session", "", "with --agent: reuse the last run's agent (reuse), or make a new one each time (fresh)")
 	f.StringVar(&precheck, "precheck", "", "a shell command that must pass for a run to go ahead")
 	f.IntVar(&grace, "grace", 0, "minutes a missed run may be late and still run (default: however late)")
+	f.BoolVar(&quiet, "quiet-if-nothing", false, "leave nothing in the chat when the chat says a run had nothing to report")
 	return cmd
 }
 
@@ -163,6 +167,35 @@ func newSchedulePauseCmd(a *app, pause bool) *cobra.Command {
 	}
 }
 
+func newScheduleQuietCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "quiet <project> <id> <on|off>",
+		Short: "Leave nothing in the chat when a run has nothing to report",
+		Long: `With it on, a run leaves nothing in the project's chat when the chat says there
+was nothing to report: only the schedule's history has it. A run that reports,
+fails, asks something, starts agents or changes anything in AgentBox shows as
+usual.`,
+		Args:      cobra.ExactArgs(3),
+		ValidArgs: []string{"on", "off"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			quiet := args[2] == "on"
+			if !quiet && args[2] != "off" {
+				return fmt.Errorf("say on or off, not %q", args[2])
+			}
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			sc, err := c.UpdateSchedule(cmd.Context(), args[0], args[1], api.ScheduleRequest{QuietIfNothing: &quiet})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), describeSchedule(sc))
+			return nil
+		},
+	}
+}
+
 func newScheduleRunCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "run <project> <id>",
@@ -177,7 +210,7 @@ func newScheduleRunCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			msg := "Ran it: " + run.Outcome
+			msg := "Ran it: " + runOutcome(run.Outcome)
 			if run.Error != "" {
 				msg += " (" + strings.TrimSpace(run.Error) + ")"
 			}

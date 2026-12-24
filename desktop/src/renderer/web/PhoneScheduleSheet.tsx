@@ -9,7 +9,7 @@ import { useT } from '../lib/i18n';
 import { initialForm, phoneScheduleRequest, scheduleModes, type Mode, type ScheduleForm, type Unit } from '../../shared/scheduleForm';
 import { dayName, scheduleEvents, templates, type ScheduleEvent } from '../../shared/schedules';
 import { cn } from '../lib/utils';
-import { AreaField, SelectField, SheetForm, TextField } from './PhoneFields';
+import { AreaField, SelectField, SheetForm, SwitchField, TextField } from './PhoneFields';
 import { ModelField } from './PhoneNewAgent';
 import { BottomSheet } from './PhoneSheet';
 
@@ -113,6 +113,7 @@ function Form({ project, schedule, onSaved, onCancel }: Props & { onCancel: () =
         <option value="lead">{t('schedules.target.lead')}</option>
         <option value="agent">{t('schedules.target.agent')}</option>
       </SelectField>
+      {form.target === 'lead' && <SwitchField label={t('schedules.field.quiet')} hint={t('schedules.field.quietHint')} checked={form.quiet} onChange={(on) => set('quiet', on)} data-phone-schedule-quiet />}
       {form.target === 'agent' && (
         <>
           <SelectField label={t('schedules.field.session')} value={form.session} onChange={(e) => set('session', e.target.value as ScheduleForm['session'])}>

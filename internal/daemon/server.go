@@ -459,6 +459,12 @@ type Server struct {
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
+	// quietRuns are the runs that may end without a word (schedules.go) this
+	// daemon started and hasn't heard the end of, by ID.
+	quietRuns sync.Map
+	// connectorHints is which of a connector's tools only read
+	// (connectorReads, quietruns.go).
+	connectorHints sync.Map
 	// archivedPRChecked is when each past agent's open pull request was last
 	// read from GitHub, by ref (archive.go).
 	archivedPRChecked map[string]time.Time
@@ -871,6 +877,8 @@ func New(cfg Config) (*Server, error) {
 		TurnEnded:         s.checkpointTurn,
 		TurnStarted:       func(a state.Agent) { s.wakeIdle(a.Ref()) },
 		TurnFinished:      s.recordTurn,
+		RunEnded:          s.scheduledRunEnded,
+		OwnMCP:            s.leadMCPServers,
 		AuthFailed:        s.claudeAuthFailed,
 		Lost:              s.agentLost,
 		Limits:            s.claudeLimited,
@@ -883,6 +891,7 @@ func New(cfg Config) (*Server, error) {
 		LeadWaiting:       s.leadWaiting,
 		IdleStop:          s.chatSleepAfter,
 		StayUp:            s.leadDueSoon,
+		AutoApprove:       s.autoApprove,
 		GoalOf:            s.chatGoalOf,
 		GoalChanged:       s.goalFromTool,
 		Version:           Version,
@@ -1422,7 +1431,7 @@ func (s *Server) projectBySlug(r *http.Request) {
 
 func (s *Server) routes() http.Handler {
 	mux, _ := s.apiRoutes()
-	return traceAPI("", mux, true)
+	return s.shellShowsRun(mux, traceAPI("", mux, true))
 }
 
 // apiRoutes is the API's mux, and the pattern of every route on it: what

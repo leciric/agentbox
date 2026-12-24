@@ -70,8 +70,8 @@ func TestLANBodyFields(t *testing.T) {
 		{"POST", "/v1/agents", api.CreateAgentRequest{}, "project task title model"},
 		{"POST", "/v1/projects/p/todos/t/start", api.TodoStartRequest{}, "task model"},
 		{"POST", "/v1/archived-agents/p/a/continue", api.ContinueArchivedRequest{}, "message"},
-		{"POST", "/v1/projects/p/schedules", api.ScheduleRequest{}, "title task at every cron on label timezone target session model effort graceMinutes paused"},
-		{"PATCH", "/v1/projects/p/schedules/s", api.ScheduleRequest{}, "title task at every cron on label timezone target session model effort graceMinutes paused"},
+		{"POST", "/v1/projects/p/schedules", api.ScheduleRequest{}, "title task at every cron on label timezone target session model effort graceMinutes quietIfNothing paused"},
+		{"PATCH", "/v1/projects/p/schedules/s", api.ScheduleRequest{}, "title task at every cron on label timezone target session model effort graceMinutes quietIfNothing paused"},
 	} {
 		f := lanFieldsOf(c.method, c.path)
 		if f == nil {

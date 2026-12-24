@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,79 @@ func TestProjectsActivity(t *testing.T) {
 	}
 }
 
+// A scheduled run that had nothing to report (api.ChatItem.Held) is no
+// activity: not the project's, nor its session's, which would otherwise never
+// settle and would be the one that notices nobody owns go to.
+func TestAQuietRunIsNoActivity(t *testing.T) {
+	t.Parallel()
+	s := openSearchStore(t)
+	ctx := context.Background()
+	if err := s.AddProject(ctx, Project{Name: "web", Root: "/src/web"}); err != nil {
+		t.Fatal(err)
+	}
+	day := func(n int) time.Time { return time.Date(2026, 10, n, 9, 0, 0, 0, time.UTC) }
+	old, err := s.AddLeadSession(ctx, "web", "Checks", day(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent, err := s.AddLeadSession(ctx, "web", "Prod", day(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func(id string, at time.Time, held bool) map[string]any {
+		return map[string]any{"id": id, "kind": "assistant", "text": id, "createdAt": at, "updatedAt": at, "held": held, "hidden": held}
+	}
+	if err := s.SaveChatItems(ctx, "web", LeadSessionName(recent.ID), chatRows(t, said("b", day(4), false))); err != nil {
+		t.Fatal(err)
+	}
+	rows := []map[string]any{said("a", day(3), false)}
+	if err := s.SaveChatItems(ctx, "web", LeadSessionName(old.ID), chatRows(t, rows...)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ChatFingerprint(ctx, "web", LeadSessionName(old.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		rows = append(rows, said(fmt.Sprint("held", i), day(5+i), true))
+	}
+	if err := s.SaveChatItems(ctx, "web", LeadSessionName(old.ID), chatRows(t, rows...)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, oldAt time.Time, project time.Time, last string) {
+		t.Helper()
+		activity, err := s.LeadSessionActivity(ctx, "web")
+		if err != nil || !activity[old.ID].Equal(oldAt) || !activity[recent.ID].Equal(day(4)) {
+			t.Errorf("%s: the sessions' activity = %v, %v", what, activity, err)
+		}
+		if got, err := s.ProjectsActivity(ctx); err != nil || len(got) != 1 || got[0].LastActivity != project.Format(time.RFC3339) {
+			t.Errorf("%s: the project's activity = %+v, %v, want %s", what, got, err, project)
+		}
+		if ls, err := s.LastActiveLeadSession(ctx, "web"); err != nil || ls.ID != last {
+			t.Errorf("%s: last active = %+v, %v, want %s", what, ls, err, last)
+		}
+	}
+	check("after quiet runs", day(3), day(4), recent.ID)
+	if after, err := s.ChatFingerprint(ctx, "web", LeadSessionName(old.ID)); err != nil || after != before {
+		t.Errorf("the chat's fingerprint went from %s to %s, %v", before, after, err)
+	}
+	// One that shows after all is.
+	rows[len(rows)-1] = said("held4", day(9), false)
+	if err := s.SaveChatItems(ctx, "web", LeadSessionName(old.ID), chatRows(t, rows...)); err != nil {
+		t.Fatal(err)
+	}
+	check("once one shows", day(9), day(9), old.ID)
+
+	var id, parent, unused int
+	var plan string
+	if err := s.db.QueryRowContext(ctx, `EXPLAIN QUERY PLAN `+lastShownItemQuery, "web", "lead").Scan(&id, &parent, &unused, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "SEARCH chat_items USING INDEX chat_items_shown (project=? AND agent=?") {
+		t.Errorf("a chat's newest item isn't one lookup: %s", plan)
+	}
+}
+
 // Both maxima are index lookups, not scans of chat_items: it is polled.
 func TestProjectsActivityUsesItsIndexes(t *testing.T) {
 	t.Parallel()
@@ -84,7 +158,7 @@ func TestProjectsActivityUsesItsIndexes(t *testing.T) {
 		plan = append(plan, detail)
 	}
 	all := strings.Join(plan, "\n")
-	for _, index := range []string{"chat_items_created", "chat_items_user_created"} {
+	for _, index := range []string{"chat_items_shown_created", "chat_items_user_created"} {
 		if !strings.Contains(all, "SEARCH chat_items USING INDEX "+index+" (project=?") {
 			t.Errorf("the plan doesn't search %s by project:\n%s", index, all)
 		}
