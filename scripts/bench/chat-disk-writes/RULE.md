@@ -54,3 +54,11 @@ Reading a chat, opening the database after kill -9, and the one long checkpoint.
 A power cut loses up to 30 s of chat instead of 10 s whatever these say.
 
 Every run: 1.2 GB of memory, 100 s, killed and thrown away if "some avg60" of memory or io passes 40.
+
+## Step 1's result (22:18 UTC, before any run of step 2)
+
+At 5%, close: `mixed` total 1.27x, longest 1.25x, p99 0.70x, wait 0.77x of the busy medians; `text`, not fitted, 1.03x, 1.44x,
+0.84x, 1.13x; `pieces text`, not fitted, 0.92x, 1.13x, 0.74x, 0.69x. At 33%, not close: `mixed` p99 is 0.38x, `text` longest
+1.50x. So step 2 is run at 5% only (`sched-pairs-5.txt`, the same shuffled order without the 33% runs), and the change, which
+had to pass in all four cells, can at most be "passes where the simulation holds". Runs stop early only once both loads have
+failed by the futility line (six pairs of the ten under 20%).
