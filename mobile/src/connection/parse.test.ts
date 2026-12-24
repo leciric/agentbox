@@ -98,6 +98,11 @@ test('items that make no sense are dropped, and wrong types become zero values',
   assert.equal(page.total, 1);
   assert.equal(page.items[0].pr, undefined);
   assert.equal(page.items[0].changes?.files, 0);
+  assert.equal(page.items[0].risk, undefined);
+  assert.equal(page.order, undefined);
+  const ranked = P.reviewPage({ order: 'risk', items: [{ ref: 'web/a', project: 'web', risk: { score: '9', reasons: [{ code: 'large', count: 2 }, { count: 1 }, null] } }] });
+  assert.equal(ranked.order, 'risk');
+  assert.deepEqual(ranked.items[0].risk, { score: 0, reasons: [{ code: 'large', count: 2, unknown: undefined }] });
 });
 
 test('chat and agent events are checked before they reach the queries', () => {

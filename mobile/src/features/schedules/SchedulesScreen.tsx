@@ -102,6 +102,7 @@ export function SchedulesScreen() {
                 .join(' · ')}
             </Text>
             {s.precheck && <Text style={styles.faint}>{`${t('schedules.precheckBadge')}: ${s.precheck}`}</Text>}
+            {s.quietIfNothing && <Text style={styles.faint}>{t('schedules.field.quiet')}</Text>}
             {s.createdBy === 'lead' && <Text style={styles.faint}>{t('schedules.byLead')}</Text>}
           </View>
         ))}

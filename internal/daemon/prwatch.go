@@ -103,6 +103,14 @@ type prRepo struct {
 	// live is each followed pull request as last read, by number: what the
 	// app's views are overlaid with.
 	live map[int]github.WatchedPR
+	// flaky are the ones of live whose checks are (flakyNow).
+	flaky map[int]bool
+}
+
+// flakyNow is whether a pull request's checks failed and then didn't on the
+// commit they are on now.
+func flakyNow(w state.PRWatch) bool {
+	return w.FailedSHA != "" && w.FailedSHA == w.HeadSHA && w.Checks != "failing"
 }
 
 func newPRWatcher() *prWatcher {
@@ -178,6 +186,18 @@ func (w *prWatcher) overlay(project string, pr *api.PullRequest) {
 	if live.Checks != "" {
 		pr.Checks = live.Checks
 	}
+}
+
+// isFlaky is whether the checks of a pull request overlay just read are flaky
+// (flakyNow).
+func (w *prWatcher) isFlaky(project string, pr *api.PullRequest) bool {
+	if pr == nil || !pr.Watched {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r, ok := w.repos[project]
+	return ok && r.flaky[pr.Number] && r.live[pr.Number].HeadSHA == pr.HeadSHA
 }
 
 // prWatchOn is whether a project's agents' pull requests are watched: the
@@ -394,7 +414,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 		}
 	}
 
-	live := map[int]github.WatchedPR{}
+	live, flaky := map[int]github.WatchedPR{}, map[int]bool{}
 	clock := time.Duration(0)
 	if !watch.At.IsZero() {
 		clock = watch.At.Sub(now)
@@ -424,6 +444,12 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 		live[n] = pr
 		next := prev
 		next.HeadSHA, next.Checks, next.Review, next.UpdatedAt = pr.HeadSHA, pr.Checks, pr.Review, now
+		if pr.Checks == "failing" {
+			next.FailedSHA = pr.HeadSHA
+		}
+		if flakyNow(next) {
+			flaky[n] = true
+		}
 		// Unknown means GitHub hasn't worked it out yet, not that the
 		// conflict went away.
 		if pr.Mergeable != "unknown" {
@@ -472,6 +498,9 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 		next = watch.Reset
 	}
 	schedule(next, interval, live)
+	s.prWatch.mu.Lock()
+	r.flaky = flaky
+	s.prWatch.mu.Unlock()
 	s.fireEventTriggers(ctx, p, repo, triggers, watch, heads)
 	if ended {
 		// What the project remembers as waiting on it may be over too.

@@ -1327,9 +1327,11 @@ func (s *Server) syncItems(ctx context.Context, project, name string) ([]syncIte
 	if err != nil {
 		return nil, err
 	}
-	out := make([]syncItem, len(items))
-	for i, it := range items {
-		out[i] = syncItem{ID: it.ID, Position: it.Position, Data: json.RawMessage(it.Data)}
+	out := make([]syncItem, 0, len(items))
+	for _, it := range items {
+		if !state.HeldChatItem(it) {
+			out = append(out, syncItem{ID: it.ID, Position: it.Position, Data: json.RawMessage(it.Data)})
+		}
 	}
 	return out, nil
 }

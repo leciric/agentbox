@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
@@ -690,8 +691,8 @@ func TestLeadsShellReachesTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := leadEnv(t, f, a)
-	if env[agent.LeadEnv] != "1" {
-		t.Errorf("the lead's chat isn't marked with %s: the daemon can't tell its commands from the user's", agent.LeadEnv)
+	if env[api.LeadEnv] != a.Ref() {
+		t.Errorf("the lead's chat has %s=%q, want %q: the daemon can't tell its commands from the user's", api.LeadEnv, env[api.LeadEnv], a.Ref())
 	}
 	if env["AGENTBOX_SOCKET"] != f.m.Paths.Socket() || env["AGENTBOX_NO_AUTOSTART"] != "1" {
 		t.Errorf("the lead's chat has AGENTBOX_SOCKET=%q, AGENTBOX_NO_AUTOSTART=%q; want %q and 1",
@@ -980,6 +981,9 @@ func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	}
 	if env["HOME"] != f.m.Paths.LeadHome("hello-stack") || env["GH_TOKEN"] != "gho_work" || env["PATH"] == "" || env["AGENTBOX_SOCKET"] == "" {
 		t.Errorf("env = %v", cmd.Env)
+	}
+	if env[api.LeadEnv] != a.Ref() {
+		t.Errorf("the command isn't marked as the lead's: %s=%q, want %q", api.LeadEnv, env[api.LeadEnv], a.Ref())
 	}
 	if _, ok := env["AGENTBOX_HUB_SECRET_TEST"]; ok {
 		t.Error("the hub's environment was passed on")

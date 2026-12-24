@@ -21,14 +21,14 @@ import (
 // request's base branch (what GitHub shows), or with no pull request, with
 // the project's branch. Never from the commit the agent started at: a branch
 // that merged main in would own everything main changed since, workflows
-// included. A worktree that is gone has none.
-func flaggedFilesOf(a state.Agent, pr *api.PullRequest) []api.FlaggedFile {
+// included. The error is a worktree git can't read, or one that is gone.
+func flaggedFilesOf(a state.Agent, pr *api.PullRequest) ([]api.FlaggedFile, error) {
 	base := gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, prBase(pr)...)
 	changed, err := gitrepo.ChangedFiles(a.Worktree, base)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return flagged(changed)
+	return flagged(changed), nil
 }
 
 func flagged(changed []gitrepo.ChangedFile) []api.FlaggedFile {
@@ -47,7 +47,7 @@ func (s *Server) flaggedFiles(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := flaggedFilesOf(a, s.cachedPR(r.Context(), a))
+	out, _ := flaggedFilesOf(a, s.cachedPR(r.Context(), a))
 	if out == nil {
 		out = []api.FlaggedFile{}
 	}

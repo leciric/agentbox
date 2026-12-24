@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -333,11 +334,19 @@ func (c *conversation) settleRolling() {
 // one: three agents finishing at once wake the chat once, not three times.
 // The conversation is locked and nothing runs.
 func (c *conversation) deliverQueued() {
-	queued := c.queued
+	// A scheduled run that may end without a word is never merged: it goes
+	// after the rest, in a turn that is its own to end.
+	runs := slices.Clone(c.queued)
+	runs = slices.DeleteFunc(runs, func(n queuedNotice) bool { return n.opts.Run == nil })
+	queued := slices.DeleteFunc(c.queued, func(n queuedNotice) bool { return n.opts.Run != nil })
+	c.queued = nil
 	if len(queued) == 0 {
+		if len(runs) > 0 {
+			c.queued = runs[1:]
+			c.deliver(runs[0].text, runs[0].opts)
+		}
 		return
 	}
-	c.queued = nil
 	texts := make([]string, 0, len(queued))
 	// One of them wanting a turn is enough to start one. Hiding needs all of
 	// them: the merged item carries every text, so one notice meant to be read
@@ -352,5 +361,9 @@ func (c *conversation) deliverQueued() {
 			merged.Group = n.opts.Group
 		}
 	}
+	c.queued = runs
 	c.deliver(strings.Join(texts, "\n\n---\n\n"), merged)
+	if c.turn == nil {
+		c.deliverQueued() // no turn to wait for
+	}
 }

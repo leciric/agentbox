@@ -227,7 +227,7 @@ func chipsIn(t *testing.T, d testDaemon, lead state.Agent) []api.ChatItem {
 	}
 	var chips []api.ChatItem
 	for _, it := range th.Items {
-		if it.ScheduledRun != nil {
+		if it.Kind == "notice" && it.ScheduledRun != nil {
 			chips = append(chips, it)
 		}
 	}

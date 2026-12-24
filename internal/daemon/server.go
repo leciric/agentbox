@@ -462,6 +462,12 @@ type Server struct {
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
+	// quietRuns are the runs that may end without a word (schedules.go) this
+	// daemon started and hasn't heard the end of, by ID.
+	quietRuns sync.Map
+	// connectorHints is which of a connector's tools only read
+	// (connectorReads, quietruns.go).
+	connectorHints sync.Map
 	// archivedPRChecked is when each past agent's open pull request was last
 	// read from GitHub, by ref (archive.go).
 	archivedPRChecked map[string]time.Time
@@ -874,6 +880,8 @@ func New(cfg Config) (*Server, error) {
 		TurnEnded:         s.checkpointTurn,
 		TurnStarted:       func(a state.Agent) { s.wakeIdle(a.Ref()) },
 		TurnFinished:      s.recordTurn,
+		RunEnded:          s.scheduledRunEnded,
+		OwnMCP:            s.leadMCPServers,
 		AuthFailed:        s.claudeAuthFailed,
 		Lost:              s.agentLost,
 		Limits:            s.claudeLimited,
@@ -886,6 +894,7 @@ func New(cfg Config) (*Server, error) {
 		LeadWaiting:       s.leadWaiting,
 		IdleStop:          s.chatSleepAfter,
 		StayUp:            s.leadDueSoon,
+		AutoApprove:       s.autoApprove,
 		GoalOf:            s.chatGoalOf,
 		GoalChanged:       s.goalFromTool,
 		Version:           Version,
@@ -1092,6 +1101,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sweepMemories(ctx) })
 	loops.Go(func() { s.sweepIdleAgents(ctx) })
 	loops.Go(func() { s.sweepSessions(ctx) })
+	loops.Go(func() { s.runPackChats(ctx) })
 	loops.Go(func() { s.runUsage(ctx) })
 	// The VM's memory, disk and cgroups are an AgentBox server's pod's, which
 	// Kubernetes looks after.
@@ -1424,7 +1434,7 @@ func (s *Server) projectBySlug(r *http.Request) {
 
 func (s *Server) routes() http.Handler {
 	mux, _ := s.apiRoutes()
-	return traceAPI("", mux, true)
+	return s.shellShowsRun(mux, traceAPI("", mux, true))
 }
 
 // apiRoutes is the API's mux, and the pattern of every route on it: what
@@ -1585,6 +1595,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/agent-events", s.projectAgentEvents)
 	h("GET /v1/projects/{project}/review", s.projectReview)
 	h("GET /v1/review", s.allReview)
+	h("PUT /v1/review/order", s.setReviewOrder)
 	h("GET /v1/projects/{project}/work", s.projectWork)
 	h("GET /v1/work", s.allWork)
 	h("POST /v1/agents/{project}/{agent}/review", s.reviewAgent)
@@ -1806,6 +1817,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/usage", s.usage)
 	h("GET /v1/usage/disk", s.diskUsage)
 	h("POST /v1/usage/disk/trim", s.trimDisk)
+	h("GET /v1/usage/disk/database", s.databaseSpace)
+	h("POST /v1/usage/disk/database/reclaim", s.reclaimDatabase)
 	h("GET /v1/usage/disk/reclaim", s.reclaimPlanRoute)
 	h("POST /v1/usage/disk/reclaim", s.reclaimRoute)
 	h("GET /v1/disk", s.getDiskGuard)

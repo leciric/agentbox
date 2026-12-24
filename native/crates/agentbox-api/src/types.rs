@@ -733,6 +733,14 @@ pub struct Settings {
     pub adversarial_review_route: String,
     #[serde(rename = "adversarialReviewModel")]
     pub adversarial_review_model: String,
+    #[serde(rename = "autoApproveBypass")]
+    pub auto_approve_bypass: bool,
+    #[serde(rename = "autoApproveAgents")]
+    pub auto_approve_agents: bool,
+    #[serde(rename = "autoApproveLeads")]
+    pub auto_approve_leads: bool,
+    #[serde(rename = "autoApproveExcluded", deserialize_with = "nullable")]
+    pub auto_approve_excluded: Vec<String>,
     #[serde(rename = "vmGPU")]
     pub vm_gpu: VMGPU,
     #[serde(rename = "errorReports")]
@@ -1010,6 +1018,17 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub adversarial_review_model: Option<String>,
+    #[serde(rename = "autoApproveBypass", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_bypass: Option<bool>,
+    #[serde(rename = "autoApproveAgents", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_agents: Option<bool>,
+    #[serde(rename = "autoApproveLeads", skip_serializing_if = "Option::is_none")]
+    pub auto_approve_leads: Option<bool>,
+    #[serde(
+        rename = "autoApproveExcluded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_approve_excluded: Option<Vec<String>>,
     #[serde(rename = "errorReports", skip_serializing_if = "Option::is_none")]
     pub error_reports: Option<bool>,
     #[serde(rename = "prWatch", skip_serializing_if = "Option::is_none")]
@@ -2059,6 +2078,29 @@ pub struct DiskTrim {
     pub bytes: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseSpace {
+    pub bytes: i64,
+    pub free: i64,
+    pub needed: i64,
+    pub available: i64,
+    #[serde(rename = "givesBack", skip_serializing_if = "is_empty")]
+    pub gives_back: bool,
+    pub compressed: i64,
+    #[serde(rename = "toCompress")]
+    pub to_compress: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reclaiming: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseReclaimed {
+    pub before: i64,
+    pub after: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3243,6 +3285,32 @@ pub struct ReviewPage {
     #[serde(skip_serializing_if = "is_empty")]
     pub next: String,
     pub total: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub order: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewRisk {
+    pub score: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub reasons: Vec<RiskReason>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RiskReason {
+    pub code: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub count: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub unknown: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewOrderRequest {
+    pub order: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3255,6 +3323,8 @@ pub struct WorkPage {
     pub total: i64,
     #[serde(deserialize_with = "nullable")]
     pub counts: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub order: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5311,6 +5381,8 @@ pub struct AgentEvent {
     pub pr: Option<PullRequest>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub flagged: Vec<FlaggedFile>,
+    #[serde(rename = "flaggedUnread", skip_serializing_if = "is_empty")]
+    pub flagged_unread: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub outcome: String,
     #[serde(rename = "resumeAt", skip_serializing_if = "Option::is_none")]
@@ -5441,6 +5513,8 @@ pub struct ReviewItem {
     pub merge_when_green: Option<MergeWhenGreen>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub case: Option<CaseGlance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<ReviewRisk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headline: Option<ReviewHeadline>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -7265,6 +7339,8 @@ pub struct ChatItem {
     pub project_message: Option<ChatProjectMessage>,
     #[serde(rename = "scheduledRun", skip_serializing_if = "Option::is_none")]
     pub scheduled_run: Option<ChatScheduledRun>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub held: bool,
     #[serde(rename = "agentPermission", skip_serializing_if = "Option::is_none")]
     pub agent_permission: Option<ChatAgentPermission>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
@@ -7395,6 +7471,8 @@ pub struct ChatPermission {
     pub secret: Option<ChatSecretApproval>,
     #[serde(rename = "planApprove", skip_serializing_if = "is_empty")]
     pub plan_approve: String,
+    #[serde(rename = "autoApproved", skip_serializing_if = "is_empty")]
+    pub auto_approved: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7556,6 +7634,8 @@ pub struct ChatScheduledRun {
     pub target: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub nothing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7589,6 +7669,8 @@ pub struct Schedule {
     pub precheck: String,
     #[serde(rename = "graceMinutes", skip_serializing_if = "is_empty")]
     pub grace_minutes: i64,
+    #[serde(rename = "quietIfNothing", skip_serializing_if = "is_empty")]
+    pub quiet_if_nothing: bool,
     pub paused: bool,
     #[serde(rename = "nextRun", skip_serializing_if = "Option::is_none")]
     pub next_run: Option<String>,
@@ -7669,6 +7751,8 @@ pub struct ScheduleRequest {
     pub precheck: Option<String>,
     #[serde(rename = "graceMinutes", skip_serializing_if = "Option::is_none")]
     pub grace_minutes: Option<i64>,
+    #[serde(rename = "quietIfNothing", skip_serializing_if = "Option::is_none")]
+    pub quiet_if_nothing: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
 }
@@ -10000,6 +10084,30 @@ pub const EVENT_AGENT_EVENT: &str = "agent.event";
 pub const REACH_ONLINE: &str = "online";
 pub const REACH_OFFLINE: &str = "offline";
 pub const REACH_UNKNOWN: &str = "unknown";
+pub const REVIEW_BY_RISK: &str = "risk";
+pub const REVIEW_NEWEST: &str = "newest";
+pub const RISK_CI_FILES: &str = "ciFiles";
+pub const RISK_HOOK_FILES: &str = "hookFiles";
+pub const RISK_AI_TOOL_FILES: &str = "aiToolFiles";
+pub const RISK_EDITOR_FILES: &str = "editorFiles";
+pub const RISK_CHECKS_FAILING: &str = "checksFailing";
+pub const RISK_CHECKS_FLAKY: &str = "checksFlaky";
+pub const RISK_CHECKS_PENDING: &str = "checksPending";
+pub const RISK_PROBLEMS: &str = "problems";
+pub const RISK_ADVERSARIAL: &str = "adversarial";
+pub const RISK_FAILED_CLAIMS: &str = "failedClaims";
+pub const RISK_LARGE: &str = "large";
+pub const RISK_MEDIUM: &str = "medium";
+pub const RISK_NO_PROOF: &str = "noProof";
+pub const RISK_NO_TESTS: &str = "noTests";
+pub const RISK_NO_MEDIA: &str = "noMedia";
+pub const RISK_UNPROVEN: &str = "unproven";
+pub const RISK_UNKNOWN: &str = "unknown";
+pub const RISK_CLEAR: &str = "clear";
+pub const RISK_OF_FILES: &str = "files";
+pub const RISK_OF_SIZE: &str = "size";
+pub const RISK_OF_CHECKS: &str = "checks";
+pub const RISK_OF_PROOF: &str = "proof";
 pub const REVIEW_REVIEWED: &str = "reviewed";
 pub const REVIEW_DISMISSED: &str = "dismissed";
 pub const EVENT_REVIEW: &str = "review";

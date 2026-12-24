@@ -12,7 +12,7 @@ import (
 // few things only the user may change ask which process connected: one started
 // by a chat's AI tool descends from a process whose HOME is that chat's own
 // (Paths.LeadSessionHome), and carries the mark a chat's processes are
-// started with (agent.LeadEnv), which stays when it is given another HOME or
+// started with (api.LeadEnv), which stays when it is given another HOME or
 // another parent (setsid, nohup).
 //
 // It keeps a chat from changing them with `agentbox`, by mistake or because

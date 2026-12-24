@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2497,6 +2498,57 @@ var migrations = []string{
 		command_id TEXT NOT NULL,
 		listing    TEXT NOT NULL
 	)`,
+
+	// Past agents' tool calls and thoughts, compressed many together
+	// (chatpack.go). A chat_items row whose heavy parts are in a pack names
+	// it, and its data is a stub: the same item, valid JSON, without them. No
+	// migration packs anything: the daemon does, a little at a time.
+	`CREATE TABLE chat_packs (
+		id   INTEGER PRIMARY KEY AUTOINCREMENT,
+		data BLOB NOT NULL
+	)`,
+	`ALTER TABLE chat_items ADD COLUMN pack INTEGER`,
+	`CREATE INDEX chat_items_pack ON chat_items (pack) WHERE pack IS NOT NULL`,
+	// The past agents packed, each by when it was archived: one restored and
+	// archived again is packed again.
+	`CREATE TABLE chat_packed (
+		project     TEXT NOT NULL,
+		agent       TEXT NOT NULL,
+		archived_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	// A packed row that anyone gives other data isn't packed any more. The
+	// code clears pack itself: this is for an older AgentBox on this
+	// database, which has never heard of packs, as are the next two.
+	`CREATE TRIGGER chat_items_unpacked AFTER UPDATE OF data ON chat_items
+		WHEN new.pack IS NOT NULL AND new.pack IS old.pack AND new.data IS NOT old.data BEGIN
+		UPDATE chat_items SET pack = NULL WHERE rowid = new.rowid;
+	END`,
+	// A pack goes with the last row that is in it.
+	`CREATE TRIGGER chat_items_pack_deleted AFTER DELETE ON chat_items WHEN old.pack IS NOT NULL BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
+	`CREATE TRIGGER chat_items_pack_left AFTER UPDATE OF pack ON chat_items
+		WHEN old.pack IS NOT NULL AND new.pack IS NOT old.pack BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
+	// Whether a schedule's run that wakes the lead may end without a trace in
+	// its chat (Schedule.QuietIfNothing).
+	`ALTER TABLE schedules ADD COLUMN quiet_if_nothing INTEGER NOT NULL DEFAULT 0`,
+	// What is in the chats, without the scheduled runs that had nothing to
+	// report (api.ChatItem.Held), which are no activity: a chat's newest item
+	// (leadSessionActivity) and a project's (ProjectsActivity) are one lookup
+	// each, however many quiet runs came after. The queries repeat the WHERE
+	// verbatim, as for chat_items_user_created. chat_items_created, whose place
+	// the second takes, stays: dropping it would have the database copied.
+	`CREATE INDEX chat_items_shown ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
+	`CREATE INDEX chat_items_shown_created ON chat_items (project,
+		julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END))
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
+	// The commit a watched pull request's checks were last seen failing on:
+	// passing there since makes them flaky (PRWatch.FailedSHA).
+	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
 	// Who may steer a project's agents with a comment on their pull request
 	// (daemon's prsteer.go). A row in pr_steering is the setting being on, and
 	// since when: a comment older than that never counts. A person is GitHub's
@@ -2545,6 +2597,10 @@ type Store struct {
 	stopped   chan struct{}
 	closeOnce sync.Once
 	timing    timingBuffer
+	path      string
+	// freeSpace measures the disk's free space, which tests replace.
+	freeSpace  func(dir string) (int64, error)
+	reclaiming atomic.Bool // Reclaim is running
 }
 
 // Options is how OpenWith tells of a migration as it goes, and whether it
@@ -2619,6 +2675,9 @@ func OpenWith(path string, opts Options) (*Store, error) {
 	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)" +
 		fmt.Sprintf("&_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()) +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=journal_size_limit(67108864)"
+	if err := makeAutoVacuum(path); err != nil {
+		return nil, err
+	}
 	registered, err := sql.Open("sqlite", "")
 	if err != nil {
 		return nil, err
@@ -2629,13 +2688,31 @@ func OpenWith(path string, opts Options) (*Store, error) {
 	db := sql.OpenDB(&gatedConnector{dsn: dsn, drv: drv, gate: gate})
 	db.SetMaxIdleConns(idleConns)
 	db.SetConnMaxIdleTime(idleConnsFor)
-	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
+	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{}), path: path, freeSpace: opts.freeSpace}
 	if err := s.migrate(context.Background(), path, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	go s.checkpoints()
 	return s, nil
+}
+
+// makeAutoVacuum makes the database at path, when there is none there yet, as
+// one whose freed pages can be given back a few at a time (GiveBackSpace).
+// That is settled as its first page is written: Reclaim converts one made
+// before this. It isn't a pragma of every connection because it takes the
+// write lock each time, behind the gate's back.
+func makeAutoVacuum(path string) error {
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+fmt.Sprintf("?_pragma=busy_timeout(%d)", busyTimeout.Milliseconds())+
+		"&_pragma=auto_vacuum(incremental)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	return db.Ping()
 }
 
 // idleConns is how many connections stay open between queries, and
@@ -3484,6 +3561,13 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
+	// A project added again under this name is a new one, so it isn't left out
+	// of automatic approval (SettingAutoApproveExcluded).
+	if _, err := tx.ExecContext(ctx, `UPDATE settings
+		SET value = (SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?)
+		WHERE key = ? AND json_valid(value)`, name, SettingAutoApproveExcluded); err != nil {
+		return err
+	}
 	// The hole it left in its list is closed up, so positions stay 1..n (D79).
 	if err := renumber(ctx, tx); err != nil {
 		return err
@@ -3552,8 +3636,9 @@ var projectOwned = []string{
 	"timing",
 	// What its tools' workers take: learned again if it comes back.
 	"worker_memory",
-	"chat_items",
+	"chat_items", // and its packs, by trigger
 	"chats",
+	"chat_packed",
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",

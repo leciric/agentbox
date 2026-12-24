@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
@@ -463,7 +462,7 @@ func TestALeadsProcessMayNotChangeWhoSteers(t *testing.T) {
 	// Out of the chat's processes and with another HOME, as setsid leaves it:
 	// what it was started with still says whose it is.
 	orphan := exec.Command("/bin/sh", "-c", "HOME=/tmp setsid sleep 30 >/dev/null 2>&1 & echo $!")
-	orphan.Env = []string{"HOME=" + d.paths.LeadSessionHome("hello-stack", "main"), "PATH=/usr/bin:/bin", agent.LeadEnv + "=1"}
+	orphan.Env = []string{"HOME=" + d.paths.LeadSessionHome("hello-stack", "main"), "PATH=/usr/bin:/bin", api.LeadEnv + "=hello-stack/main"}
 	out, err := orphan.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -488,5 +487,10 @@ func TestALeadsProcessMayNotChangeWhoSteers(t *testing.T) {
 	err = h(httptest.NewRecorder(), httptest.NewRequest("PUT", "/", nil).WithContext(from(lead)))
 	if err == nil || called {
 		t.Errorf("a lead changed it: %v", err)
+	}
+	// Refused too when only the mark, the lead's ref, says whose it is.
+	err = h(httptest.NewRecorder(), httptest.NewRequest("PUT", "/", nil).WithContext(from(pid)))
+	if err == nil || called {
+		t.Errorf("a lead out of its chat's processes changed it: %v", err)
 	}
 }

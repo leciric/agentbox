@@ -36,6 +36,7 @@ export function phoneWork({ project, agents, agentOf, emit }: Host) {
   ];
   const run = (id: string, schedule: string, title: string, over: Partial<T.ScheduleRun>): T.ScheduleRun => ({ id, schedule, title, trigger: 'schedule', ranAt: at(hour), outcome: 'agent', ...over });
   let runs = [
+    run('r4', 's4', 'Hourly CI check', { outcome: 'nothing', ranAt: at(hour / 2) }),
     run('r1', 's1', 'Nightly dependency audit', { agent: 'agent-20', ranAt: at(9 * hour) }),
     run('r2', 's3', 'Fix CI on main', { trigger: 'event', ranAt: at(26 * hour), outcome: 'failed', error: 'this project already runs 6 agents, and 4 are waiting' }),
     run('r3', 's2', 'Release checks', { outcome: 'sent', chatItem: 'x', ranAt: at(4 * 24 * hour) }),
@@ -43,6 +44,7 @@ export function phoneWork({ project, agents, agentOf, emit }: Host) {
   const schedule = (id: string, over: Partial<T.Schedule>): T.Schedule => ({ id, project, title: '', task: '', kind: 'cron', timezone: 'UTC', describe: '', target: 'agent', paused: false, runs: 0, createdBy: 'user', createdAt: at(hour), updatedAt: at(hour), ...over });
   let schedules = [
     schedule('s1', { title: 'Nightly dependency audit', task: 'Check the dependencies for known vulnerabilities and open a pull request with the fixes.', cron: '0 3 * * *', nextRun: at(-15 * hour), precheck: 'test -f package-lock.json' }),
+    schedule('s4', { title: 'Hourly CI check', task: 'Watch CI on main and tell me what failed.', kind: 'every', everyMinutes: 60, target: 'lead', quietIfNothing: true, nextRun: at(-hour / 2) }),
     schedule('s2', { title: 'Release checks', task: 'Run the release checks.', cron: '0 10 * * 5', target: 'lead', paused: true }),
     schedule('s3', { title: 'Fix CI on main', task: 'Find out why CI failed and fix it.', kind: 'event', event: 'ci_failed' }),
   ];
@@ -66,7 +68,7 @@ export function phoneWork({ project, agents, agentOf, emit }: Host) {
     if (req.on) return { kind: 'event', event: String(req.on), eventLabel: String(req.label ?? '') };
     return {};
   };
-  const said = (req: Json) => Object.fromEntries(['title', 'task', 'target', 'session', 'model', 'effort', 'paused', 'timezone', 'graceMinutes'].flatMap((k) => (k in req ? [[k, req[k]]] : [])));
+  const said = (req: Json) => Object.fromEntries(['title', 'task', 'target', 'session', 'model', 'effort', 'paused', 'timezone', 'graceMinutes', 'quietIfNothing'].flatMap((k) => (k in req ? [[k, req[k]]] : [])));
 
   // answer is what a route here answers with: [status, body], or undefined
   // when it isn't one of these.

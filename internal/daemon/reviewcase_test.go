@@ -329,7 +329,7 @@ func TestCaseEndpointsAndNotes(t *testing.T) {
 	if c, _ = w.client.ReviewCase(ctx, a.Ref()); c.Claims[0].Mark != "n" {
 		t.Errorf("after a mark, claim = %+v", c.Claims[0])
 	}
-	if g := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) == 0 || g.Claims[0].Mark != "n" {
+	if g, _ := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) == 0 || g.Claims[0].Mark != "n" {
 		t.Errorf("glance = %+v", g)
 	}
 
@@ -340,7 +340,7 @@ func TestCaseEndpointsAndNotes(t *testing.T) {
 	if err != nil || c.Source != api.CaseSourceReviewer || c.Model != "sonnet" || len(c.Claims) != 1 || c.Claims[0].Evidence[0].Media != "after" || c.Claims[0].Mark != "n" {
 		t.Fatalf("the kept case = %+v (%v)", c, err)
 	}
-	if g := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) != 1 || g.Gaps != 1 {
+	if g, _ := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) != 1 || g.Gaps != 1 {
 		t.Errorf("glance of the kept case = %+v", g)
 	}
 

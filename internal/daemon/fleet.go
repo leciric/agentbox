@@ -417,6 +417,14 @@ var measureIdleWorktree = gitrepo.MeasureWorktree
 // knownChanges is the last changes measureChanges read for each worktree.
 var knownChanges sync.Map // worktree -> api.AgentChanges
 
+// changesKnown is whether a's changes were ever read. When git can't read its
+// worktree and never could, changesOf and the polled ones answer no changes,
+// which isn't the same as having made none.
+func changesKnown(a state.Agent) bool {
+	_, ok := knownChanges.Load(a.Worktree)
+	return ok
+}
+
 // measuring is the worktrees polledChanges is measuring now.
 var measuring sync.Map // worktree -> true
 

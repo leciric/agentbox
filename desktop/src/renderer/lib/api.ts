@@ -712,6 +712,8 @@ export const api = {
   // looked at since, or every project's, a page at a time (query: limit, cursor);
   // and a verdict on one.
   readyToReviewPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?${query}`),
+  // The order what's ready to review is listed in, in every client: T.ReviewByRisk or T.ReviewNewest.
+  setReviewOrder: (order: string) => call<void>('PUT', '/v1/review/order', { order } satisfies T.ReviewOrderRequest),
   // Reviewed: the agents already looked at or dismissed, the latest first.
   reviewedPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?reviewed=1&${query}`),
   // Work: every agent's work, live and past, of a project or every one,
@@ -987,6 +989,8 @@ export const api = {
   sendClientSpans: (spans: T.TraceSpan[]) => call<void>('POST', clientSpansPath, { spans } satisfies T.ClientSpansRequest),
   diskUsage: () => call<T.DiskUsage>('GET', '/v1/usage/disk'),
   trimDisk: () => call<T.DiskTrim>('POST', '/v1/usage/disk/trim'),
+  databaseSpace: () => call<T.DatabaseSpace>('GET', '/v1/usage/disk/database'),
+  reclaimDatabase: () => call<T.DatabaseReclaimed>('POST', '/v1/usage/disk/database/reclaim'),
   reclaimPlan: () => call<T.ReclaimPlan>('GET', '/v1/usage/disk/reclaim'),
   reclaim: (req: T.ReclaimRequest) => call<T.ReclaimResult>('POST', '/v1/usage/disk/reclaim', req),
   diskGuard: () => call<T.DiskGuard>('GET', '/v1/disk'),

@@ -192,9 +192,10 @@ func (q ChatSearch) sql() (from, where, order string, args []any, err error) {
 		args = append(args, q.Since.UTC().Format(time.RFC3339Nano))
 	}
 	// What a quiet lead wrote without sending it is its work, folded away like
-	// a thought, which isn't searched either. Last, so that only what the
+	// a thought, which isn't searched either, and a scheduled run that had
+	// nothing to report isn't in the chat (api.ChatItem.Held). Last, so that only what the
 	// conditions above leave has its JSON read for it.
-	where += ` AND coalesce(json_extract(i.data, '$.work'), 0) = 0`
+	where += ` AND coalesce(json_extract(i.data, '$.work'), 0) = 0 AND coalesce(json_extract(i.data, '$.held'), 0) = 0`
 	return from, where, order, args, nil
 }
 

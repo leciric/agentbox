@@ -117,6 +117,9 @@ func (m *Manager) SetStalled(a state.Agent, turn string, since *time.Time) bool 
 		return false
 	}
 	c.session.StalledSince = since
+	if since != nil {
+		c.showRun() // the user hears of it, and is to find it in the chat
+	}
 	c.markSession()
 	c.flush(false)
 	return true

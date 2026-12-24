@@ -22,6 +22,7 @@ import { usePullMerge } from './PullRequestsPanel';
 import { AgentDiff, dropFromList, markItemReviewed } from './ReadyToReview';
 import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
+import { RiskReason } from './ReviewOrder';
 import { PageFrame } from './ReviewProof';
 import { barHeight, Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
 import { ComparisonBadge } from './ComparisonBadge';
@@ -301,6 +302,7 @@ export function EvidenceReview({ item, work, onNext, onReopen }: { item: T.Revie
                   {t('review.evidence.updated')}
                 </Badge>
               )}
+              {!item.verdict && <RiskReason risk={item.risk} className="text-ui" />}
               <p className="text-heading font-semibold sm:text-display leading-snug text-title [overflow-wrap:anywhere]" data-review-headline>
                 {said.head || t('review.noSummary')}
               </p>

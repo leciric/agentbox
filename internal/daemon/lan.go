@@ -1084,7 +1084,7 @@ var lanBodies = []lanFields{
 	// checkout, a terminal's power, as a goal's command check is
 	// (lanGoalRefusal). An edit that leaves it out keeps the one it has.
 	{"a schedule", regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules|PATCH /v1/projects/[^/]+/schedules/[^/]+)$`), []string{
-		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "paused",
+		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "quietIfNothing", "paused",
 	}},
 }
 
@@ -1389,6 +1389,8 @@ var lanWrites = []struct {
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), "", false},
+	// The order what waits for that is listed in, which every client shares.
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/review/order$`), "", false},
 	// Marking a claim of its case right or wrong is the same answer, a
 	// claim at a time (L5).
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), "", false},
@@ -1529,6 +1531,8 @@ var lanRefused = []struct {
 		"GET /v1/usage",
 		"GET /v1/usage/disk",
 		"POST /v1/usage/disk/trim",
+		"GET /v1/usage/disk/database",
+		"POST /v1/usage/disk/database/reclaim",
 		"GET /v1/usage/disk/reclaim",
 		"POST /v1/usage/disk/reclaim",
 		"GET /v1/disk",

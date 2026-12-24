@@ -412,6 +412,10 @@ export interface Settings {
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
+  autoApproveBypass: boolean;
+  autoApproveAgents: boolean;
+  autoApproveLeads: boolean;
+  autoApproveExcluded: string[];
   vmGPU: VMGPU;
   errorReports: boolean;
   prWatch: boolean;
@@ -543,6 +547,10 @@ export interface UpdateSettingsRequest {
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
+  autoApproveBypass?: boolean;
+  autoApproveAgents?: boolean;
+  autoApproveLeads?: boolean;
+  autoApproveExcluded?: string[];
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
@@ -1158,6 +1166,22 @@ export interface DiskTrim {
   at: string;
   bytes: number;
   error?: string;
+}
+
+export interface DatabaseSpace {
+  bytes: number;
+  free: number;
+  needed: number;
+  available: number;
+  givesBack?: boolean;
+  compressed: number;
+  toCompress: number;
+  reclaiming?: boolean;
+}
+
+export interface DatabaseReclaimed {
+  before: number;
+  after: number;
 }
 
 export interface DiskUsage {
@@ -1902,6 +1926,22 @@ export interface ReviewPage {
   items: ReviewItem[];
   next?: string;
   total: number;
+  order?: string;
+}
+
+export interface ReviewRisk {
+  score: number;
+  reasons: RiskReason[];
+}
+
+export interface RiskReason {
+  code: string;
+  count?: number;
+  unknown?: string[];
+}
+
+export interface ReviewOrderRequest {
+  order: string;
 }
 
 export interface WorkPage {
@@ -1909,6 +1949,7 @@ export interface WorkPage {
   next?: string;
   total: number;
   counts: Record<string, number>;
+  order?: string;
 }
 
 export interface WorkItem {
@@ -3165,6 +3206,7 @@ export interface AgentEvent {
   changes?: AgentChanges;
   pr?: PullRequest;
   flagged?: FlaggedFile[];
+  flaggedUnread?: boolean;
   outcome?: string;
   resumeAt?: string;
   question?: string;
@@ -3242,6 +3284,7 @@ export interface ReviewItem {
   machineKept?: boolean;
   mergeWhenGreen?: MergeWhenGreen;
   case?: CaseGlance;
+  risk?: ReviewRisk;
   headline?: ReviewHeadline;
   updated?: boolean;
   computer?: OnComputer;
@@ -4366,6 +4409,7 @@ export interface ChatItem {
   cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
+  held?: boolean;
   agentPermission?: ChatAgentPermission;
   finished?: string[];
   group?: string;
@@ -4441,6 +4485,7 @@ export interface ChatPermission {
   diffs?: ChatDiff[];
   secret?: ChatSecretApproval;
   planApprove?: string;
+  autoApproved?: boolean;
 }
 
 export interface ChatSteer {
@@ -4542,6 +4587,7 @@ export interface ChatScheduledRun {
   missed?: number;
   target: string;
   agent?: string;
+  nothing?: boolean;
 }
 
 export interface Schedule {
@@ -4563,6 +4609,7 @@ export interface Schedule {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused: boolean;
   nextRun?: string;
   lastRun?: ScheduleRun;
@@ -4607,6 +4654,7 @@ export interface ScheduleRequest {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused?: boolean;
 }
 
@@ -6096,6 +6144,30 @@ export const EventAgentEvent = "agent.event";
 export const ReachOnline = "online";
 export const ReachOffline = "offline";
 export const ReachUnknown = "unknown";
+export const ReviewByRisk = "risk";
+export const ReviewNewest = "newest";
+export const RiskCIFiles = "ciFiles";
+export const RiskHookFiles = "hookFiles";
+export const RiskAIToolFiles = "aiToolFiles";
+export const RiskEditorFiles = "editorFiles";
+export const RiskChecksFailing = "checksFailing";
+export const RiskChecksFlaky = "checksFlaky";
+export const RiskChecksPending = "checksPending";
+export const RiskProblems = "problems";
+export const RiskAdversarial = "adversarial";
+export const RiskFailedClaims = "failedClaims";
+export const RiskLarge = "large";
+export const RiskMedium = "medium";
+export const RiskNoProof = "noProof";
+export const RiskNoTests = "noTests";
+export const RiskNoMedia = "noMedia";
+export const RiskUnproven = "unproven";
+export const RiskUnknown = "unknown";
+export const RiskClear = "clear";
+export const RiskOfFiles = "files";
+export const RiskOfSize = "size";
+export const RiskOfChecks = "checks";
+export const RiskOfProof = "proof";
 export const ReviewReviewed = "reviewed";
 export const ReviewDismissed = "dismissed";
 export const EventReview = "review";

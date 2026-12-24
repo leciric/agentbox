@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/leadsandbox"
 	"agentbox/internal/shim"
@@ -23,11 +24,6 @@ func (m *Manager) LeadCommand(cmd *exec.Cmd) *exec.Cmd {
 	}
 	return cmd
 }
-
-// LeadEnv marks the processes a project's chat starts, for the daemon to tell
-// them from the user's own (internal/daemon/peer.go), whatever parent they end
-// up with.
-const LeadEnv = "AGENTBOX_LEAD"
 
 // LeadShellCommand is LeadCommand for a shell command the lead wrote, such as
 // a schedule's precheck, run as lead a's. In the leads' sandbox it gets the
@@ -62,7 +58,7 @@ func (m *Manager) leadShellEnv(ctx context.Context, a state.Agent) ([]string, er
 			env = append(env, name+"="+v)
 		}
 	}
-	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1", LeadEnv+"=1")
+	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1", api.LeadEnv+"="+a.Ref())
 	if m.PoolOnly != "" {
 		env = append(env, "AGENTBOX_FRONT_END=host")
 	}

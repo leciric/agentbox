@@ -10,14 +10,17 @@
 // remembers, as the desktop's split Merge button does (#329). One agent shows
 // at a time, with Back and Next between those waiting, "Done reviewing" (which
 // asks whether to merge an open pull request first) and "Request changes",
-// both of the "answer" scope.
+// both of the "answer" scope. The walk is riskiest or newest first, the order
+// every client shares (internal/daemon/revieworder.go), and each agent says why
+// it ranks where it does.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
+import { ArrowDownWideNarrow, ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import type * as T from '../../shared/api.ts';
+import * as T from '../../shared/api.ts';
 import { pairUp, type Pair, type Side } from '../../shared/pairs.ts';
+import { otherOrder, riskStandsOut, riskText } from '../../shared/reviewRisk.ts';
 import { api, ApiError, mediaFilePath } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
@@ -58,11 +61,25 @@ export function ReviewScreen() {
   const [started, setWalk] = useState<Walk | null>(null);
   const [finished, setFinished] = useState(false);
   const walk = finished ? null : (started ?? startWalk(items, agent));
+  // Once the list is read the walk keeps its first agent: a rank that moves
+  // with a later read must not put another's card under the finger.
+  if (walk && !started && !review.isFetching) setWalk(walk);
   const live = items;
   // The agent as the list has it now (its pull request merged, say), or as it
   // was when the walk left it there (reviewed, so gone from the list).
   const current = walk && (items.find((i) => i.ref === walk.item.ref) ?? walk.item);
   const next = walk ? nextPending(walk, live) : undefined;
+  // Switching the order begins the walk again, in the new one.
+  const order = useMutation({
+    mutationFn: api.setReviewOrder,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['review'] });
+      setWalk(null);
+      setFinished(false);
+    },
+    onError: (err) => Alert.alert(t('review.order.failed', { error: err.message })),
+  });
+  const byRisk = review.data?.order === T.ReviewByRisk;
   const go = (w: Walk | null) => (w ? setWalk(w) : setFinished(true));
   return (
     <View style={styles.root}>
@@ -75,9 +92,11 @@ export function ReviewScreen() {
             tintColor={colors.muted}
             onRefresh={() => {
               setRefreshing(true);
-              setWalk(null);
-              setFinished(false);
-              void Promise.all([queryClient.invalidateQueries({ queryKey: ['review', project] }), api.pulls(project, true).then((p) => queryClient.setQueryData(['pulls', project], p))]).finally(() => setRefreshing(false));
+              void Promise.all([queryClient.invalidateQueries({ queryKey: ['review', project] }), api.pulls(project, true).then((p) => queryClient.setQueryData(['pulls', project], p))]).finally(() => {
+                setRefreshing(false);
+                setWalk(null);
+                setFinished(false);
+              });
             }}
           />
         }
@@ -95,7 +114,24 @@ export function ReviewScreen() {
         )}
         {walk && current && (
           <>
-            <Text style={styles.cardSub}>{t('review.agentPosition', position(walk, live))}</Text>
+            <View style={styles.position}>
+              <Text style={styles.cardSub}>{t('review.agentPosition', position(walk, live))}</Text>
+              {mayAnswer && review.data?.order && (
+                <Pressable
+                  onPress={() => order.mutate(otherOrder(review.data?.order))}
+                  disabled={order.isPending}
+                  style={styles.order}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(byRisk ? 'review.order.risk' : 'review.order.newest')}
+                  accessibilityHint={t(byRisk ? 'review.order.toNewest' : 'review.order.toRisk')}
+                  testID="review-order"
+                >
+                  <ArrowDownWideNarrow size={14} color={colors.muted} />
+                  <Text style={styles.orderText}>{t(byRisk ? 'review.order.risk' : 'review.order.newest')}</Text>
+                </Pressable>
+              )}
+            </View>
             <ErrorBoundary key={current.ref} label={t('mobile.error.row')} resetKey={current}>
               <ReviewCard item={current} pulls={pulls.data} mayMerge={mayMerge} mayAnswer={mayAnswer} />
             </ErrorBoundary>
@@ -264,6 +300,11 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
           </Text>
         </View>
       </Pressable>
+      {riskText(t, item.risk) !== '' && (
+        <Text style={[styles.risk, riskStandsOut(item.risk) && { color: colors.amber }]} accessibilityLabel={t('review.risk.hint', { why: riskText(t, item.risk, true) })} testID="review-risk">
+          {riskText(t, item.risk)}
+        </Text>
+      )}
       {item.summary ? <Markdown text={item.summary} /> : <Text style={styles.cardSub}>{t('review.noSummary')}</Text>}
       {item.changes && item.changes.files > 0 && (
         <ChangesLink source={{ project: item.project, agent: item.agent }} label={t('review.changes', { files: item.changes.files })} added={item.changes.insertions} removed={item.changes.deletions} />
@@ -379,6 +420,10 @@ function PullRow({ project, pr, pulls, mayMerge }: { project: string; pr: T.Pull
 
 const styles = StyleSheet.create({
   actions: { gap: 10 },
+  position: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  order: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  orderText: { color: colors.muted, fontSize: 13, fontWeight: '500' },
+  risk: { color: colors.subtle, fontSize: 13, fontWeight: '500' },
   row: { flexDirection: 'row', gap: 10 },
   flex: { flex: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },

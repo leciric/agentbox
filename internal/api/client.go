@@ -11,9 +11,23 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+)
+
+// LeadEnv is set for a project's chat's AI tool, and so for every command it
+// runs, to the lead's ref; LeadHeader is how the agentbox command among them
+// says so to the daemon, which can't tell it from the user's otherwise. It
+// grants nothing: a change made this way shows the scheduled run it is made in.
+//
+// LeadEnv, with any value, also marks the processes a project's chat starts,
+// for the daemon to tell them from the user's own (internal/daemon/peer.go),
+// whatever parent they end up with.
+const (
+	LeadEnv    = "AGENTBOX_LEAD"
+	LeadHeader = "X-Agentbox-Lead"
 )
 
 // Client talks to a daemon: over its unix socket, or through a hub.
@@ -95,6 +109,9 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if lead := os.Getenv(LeadEnv); lead != "" && c.socket != "" {
+		req.Header.Set(LeadHeader, lead)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -210,7 +227,8 @@ func (c *Client) AgentEvents(ctx context.Context, project string) ([]AgentEvent,
 }
 
 // ReadyToReview is a project's agents that finished and haven't been
-// reviewed or dismissed since, newest first; every project's for "".
+// reviewed or dismissed since, in the order the user chose
+// (SetReviewOrder); every project's for "".
 func (c *Client) ReadyToReview(ctx context.Context, project string) ([]ReviewItem, error) {
 	path := "/v1/review"
 	if project != "" {
@@ -246,6 +264,12 @@ func (c *Client) ReviewPage(ctx context.Context, project string, reviewed bool, 
 	}
 	var out ReviewPage
 	return out, c.do(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &out)
+}
+
+// SetReviewOrder is the order ReadyToReview comes in from now on, in every
+// client: ReviewByRisk or ReviewNewest.
+func (c *Client) SetReviewOrder(ctx context.Context, order string) error {
+	return c.do(ctx, http.MethodPut, "/v1/review/order", ReviewOrderRequest{Order: order}, nil)
 }
 
 // Review records the user's verdict on an agent's work, taking it off
@@ -1700,6 +1724,18 @@ func (c *Client) DiskUsage(ctx context.Context) (DiskUsage, error) {
 func (c *Client) TrimDisk(ctx context.Context) (DiskTrim, error) {
 	var out DiskTrim
 	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/trim", nil, &out)
+}
+
+// DatabaseSpace is what AgentBox's database takes, and could give back.
+func (c *Client) DatabaseSpace(ctx context.Context) (DatabaseSpace, error) {
+	var out DatabaseSpace
+	return out, c.do(ctx, http.MethodGet, "/v1/usage/disk/database", nil, &out)
+}
+
+// ReclaimDatabase rebuilds AgentBox's database without its unused space.
+func (c *Client) ReclaimDatabase(ctx context.Context) (DatabaseReclaimed, error) {
+	var out DatabaseReclaimed
+	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/database/reclaim", nil, &out)
 }
 
 // AgentDisk is one agent's machine and worktree sizes, as its info card shows them.

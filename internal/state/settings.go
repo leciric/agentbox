@@ -250,6 +250,9 @@ const (
 	// failing checks, changes requested. On until somebody turns it off
 	// (FlagOn); a project can override it (Project.PRWatch).
 	SettingPRWatch = "pr_watch"
+	// SettingReviewOrder is the order what's ready to review is listed in:
+	// api.ReviewByRisk, which unset means too, or api.ReviewNewest.
+	SettingReviewOrder = "review_order"
 	// SettingMergeWhenGreen says whether the review offers "Resolved — merge
 	// when CI is green" (state.MergeWhenGreen), and whether the daemon acts
 	// on those marks. Off until somebody turns it on (Flag).
@@ -293,6 +296,19 @@ const (
 	// SettingAdversarialReviewModel is the model the adversarial reviewer
 	// runs on; empty means the finish review's model for the agent's tool.
 	SettingAdversarialReviewModel = "adversarial_review_model"
+	// SettingAutoApproveBypass says whether AgentBox answers Claude Code's
+	// own permission requests while a chat is on bypass permissions
+	// (chat/autoapprove.go). Experimental: off until somebody turns it on
+	// (Flag).
+	SettingAutoApproveBypass = "auto_approve_bypass"
+	// SettingAutoApproveAgents and SettingAutoApproveLeads are the chats it
+	// covers: the agents' unless turned off (FlagOn), the leads' only once
+	// turned on (Flag).
+	SettingAutoApproveAgents = "auto_approve_agents"
+	SettingAutoApproveLeads  = "auto_approve_leads"
+	// SettingAutoApproveExcluded is the projects it leaves out, a JSON list
+	// of names. RemoveProject takes a removed one off it.
+	SettingAutoApproveExcluded = "auto_approve_excluded"
 	// SettingMediaRetention is how long a removed agent's media is kept: one
 	// of the api.MediaRetention values, empty meaning
 	// DefaultMediaRetention. It belongs to the installation rather than to a
@@ -882,6 +898,19 @@ func ChoiceValues(raw string) []string {
 		}
 	}
 	return values
+}
+
+// AutoApproveExcluded is the projects SettingAutoApproveExcluded names.
+func (s *Store) AutoApproveExcluded(ctx context.Context) ([]string, error) {
+	raw, err := s.Setting(ctx, SettingAutoApproveExcluded)
+	if err != nil || raw == "" {
+		return []string{}, err
+	}
+	names := []string{}
+	if err := json.Unmarshal([]byte(raw), &names); err != nil {
+		return nil, fmt.Errorf("reading the projects left out of automatic approval: %w", err)
+	}
+	return names, nil
 }
 
 // Setting returns a setting's value, or "" when it was never set.

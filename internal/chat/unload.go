@@ -62,7 +62,7 @@ func (c *conversation) unloadable() bool {
 		c.compaction == nil && c.open == nil && c.plan == nil && len(c.tools) == 0 &&
 		len(c.pending) == 0 && len(c.queued) == 0 && len(c.outbox) == 0 && !c.draining &&
 		c.heldResume == nil && c.resumeTimer == nil &&
-		len(c.appends) == 0 && len(c.dirty) == 0 && len(c.unsaved) == 0 && !c.sessionDirty && c.timer == nil &&
+		len(c.appends) == 0 && len(c.dirty) == 0 && len(c.unsaved) == 0 && !c.unstored() && !c.sessionDirty && c.timer == nil &&
 		!c.asksForAgent()
 }
 

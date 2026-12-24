@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentbox/internal/agentrt"
+	"agentbox/internal/api"
 	"agentbox/internal/cursor"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
@@ -185,7 +186,9 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 	// The `agentbox` the lead runs in its shell (media save, secrets set) finds
 	// the daemon from HOME, which here is the lead's own: without these it
 	// would try to start a second daemon there, and fail.
-	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1", LeadEnv+"=1")
+	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1")
+	// And it says which lead it runs for (api.LeadHeader).
+	env = append(env, api.LeadEnv+"="+a.Ref())
 	// An AgentBox server has no VM, and its lead's HOME holds no state.db:
 	// without this, the `agentbox` the lead's tool starts takes itself for a
 	// front end that must start a VM, and quits (hostvm.Front).
