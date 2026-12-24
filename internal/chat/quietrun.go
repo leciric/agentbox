@@ -3,6 +3,8 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -29,8 +31,11 @@ import (
 // a session that stops working.
 //
 // It is shown at once, not at its end, when the lead writes to the user
-// (SayToUser), needs a permission or an approval, starts an agent or puts a
-// request in front of the user (ShowRun, from the daemon), stalls, or fails. A
+// (SayToUser), needs a permission or an approval, stalls, fails, or changes
+// something: any request to the daemon that may, but for a short list there
+// (ShowRun, daemon/quietruns.go), and what the daemon never sees of it, a file
+// it edits or an MCP server of its own (changesShowRun). One that leaves work
+// running shows too, since what comes of that isn't known yet (leftRunning). A
 // message the user sends meanwhile shows as ever, with what the lead writes
 // once it has it; the run itself stays held until it ends.
 
@@ -63,6 +68,8 @@ type heldRun struct {
 	// shown says the whole run was let into the chat; open, that the user
 	// wrote during it, so what the lead writes from there on shows.
 	shown, open bool
+	// ownMCP is Manager.OwnMCP's answer, asked once a run.
+	ownMCP []string
 }
 
 // deliverRun starts the turn of a run that may end quietly. The conversation
@@ -105,28 +112,20 @@ func (c *conversation) heldRunOf(head *api.ChatItem) *heldRun {
 // is held with it. What says so is the run, not whether the turn's head is
 // still held: something else that joined the turn, an agent's request or a
 // message of the user's, may have let that in, and the lead's work after it is
-// the run's all the same. So is what a subagent it left in the background does
-// once the turn is over. Caller holds c.mu.
+// the run's all the same. Caller holds c.mu.
 func (c *conversation) holdBack(it *api.ChatItem) {
 	head := c.byID[it.Turn]
 	if head == nil || head.ScheduledRun == nil {
 		return
 	}
-	live := c.turn != nil && c.turn.id == head.ID
-	var r *heldRun
-	if live {
-		r = c.turn.run
-	} else {
-		r = c.heldRunOf(head)
-	}
-	if r != nil && !r.shown {
+	if t := c.turn; t != nil && t.id == head.ID && t.run != nil && !t.run.shown {
 		switch {
 		case isWorkKind(it.Kind):
-			if !r.open {
+			if !t.run.open {
 				it.Held, it.Hidden = true, true
 				return
 			}
-		case live && (it.Kind == "permission" || it.Kind == "error"):
+		case it.Kind == "permission" || it.Kind == "error":
 			c.showRun()
 			return
 		}
@@ -184,18 +183,124 @@ func (c *conversation) showHeld(turn string, chip *api.ChatItem) {
 	}
 }
 
-// ShowRun lets the scheduled run a's chat is doing into the chat now, because
-// of something it did that the user is to see: an agent it started, a request
-// it made of them. It does nothing when no such run is going.
-func (m *Manager) ShowRun(a state.Agent) {
-	c := m.existing(a.Ref())
+// ShowRun lets the scheduled run that ref's chat is doing into the chat now,
+// because it did something the user is to know of. With no turn going it is
+// the last turn's, if that was a run that ended quietly: what it left behind,
+// a command of its shell say, did something after all. It does nothing in any
+// other chat, or for no chat.
+func (m *Manager) ShowRun(ref string) {
+	c := m.existing(ref)
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.turn != nil {
+		c.showRun()
+		c.flush(true)
+		return
+	}
+	c.ensureLoaded()
+	for _, it := range slices.Backward(c.items) {
+		if it.Kind != "user" {
+			continue
+		}
+		if r := c.heldRunOf(it); r != nil && !r.shown {
+			c.showHeld(it.ID, r.chip)
+			c.runsShown++
+			c.runEnded(RunEnd{Run: r.run, ChatItem: r.chip.ID})
+			c.markSession()
+			c.flush(true)
+		}
+		return
+	}
+}
+
+// RunHeld says whether ref's chat is doing a scheduled run that isn't in the
+// chat, or did last.
+func (m *Manager) RunHeld(ref string) bool {
+	c := m.existing(ref)
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.turn; t != nil {
+		return t.run != nil && !t.run.shown
+	}
+	c.ensureLoaded()
+	for _, it := range slices.Backward(c.items) {
+		if it.Kind == "user" {
+			r := c.heldRunOf(it)
+			return r != nil && !r.shown
+		}
+	}
+	return false
+}
+
+// mcpCall matches a call of an MCP server's tool, by the names messageUserCall
+// knows each AI tool gives one; its groups are the server and tool, or the
+// server alone.
+var mcpCall = regexp.MustCompile(`^(?:mcp(?:__|[._/])|tool: ?)(.+)$| \(([^()]+) mcp server\)$`)
+
+// changesShowRun shows the run the turn does when the lead, or a subagent of
+// its, uses a tool that may change something and that the daemon won't hear
+// of: a file edited, or a call to an MCP server that isn't AgentBox's own nor
+// relayed by it, whose tools it knows nothing of. A shell command isn't one:
+// most only look, and nothing says which. Caller holds c.mu.
+func (c *conversation) changesShowRun(tool *api.ChatTool) {
+	t := c.turn
+	if t == nil || t.run == nil || t.run.shown || tool == nil {
+		return
+	}
+	switch tool.Kind {
+	case "edit", "delete", "move":
+		c.showRun()
+		return
+	}
+	said := tool.Name
+	if said == "" {
+		said = tool.Title
+	}
+	call := mcpCall.FindStringSubmatch(strings.ToLower(strings.TrimSpace(said)))
+	if call == nil {
+		return
+	}
+	if t.run.ownMCP == nil {
+		t.run.ownMCP = []string{"agentbox"}
+		if c.m.OwnMCP != nil {
+			t.run.ownMCP = c.m.OwnMCP(c.agent)
+		}
+	}
+	server := call[1] + call[2]
+	for _, own := range t.run.ownMCP {
+		rest, ok := strings.CutPrefix(server, strings.ToLower(own))
+		if ok && (rest == "" || strings.HasPrefix(rest, "__") || strings.ContainsAny(rest[:1], "._/:")) {
+			return
+		}
+	}
 	c.showRun()
-	c.flush(true)
+}
+
+// leftRunning is what t's run started and has still going, by name: commands
+// and monitors in the background, and subagents. Caller holds c.mu.
+func (c *conversation) leftRunning(t *turn) []string {
+	if c.adapter == nil {
+		return nil
+	}
+	var out []string
+	for _, task := range c.adapter.tasks {
+		if !task.done && task.kind != taskTurn && task.turn == t.id {
+			out = append(out, task.taskName())
+		}
+	}
+	for _, sa := range c.adapter.subagents {
+		if sa.card.Turn == t.id && sa.card.Subagent.State == subagentRunning {
+			out = append(out, sa.card.Subagent.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // NothingToReport is a lead saying the scheduled run it is doing has nothing
@@ -211,7 +316,10 @@ func (m *Manager) NothingToReport(a state.Agent) error {
 		return errors.New("this turn isn't a scheduled run that may end without a report: write your reply as usual")
 	}
 	if c.turn.run.shown {
-		return errors.New("this run is in the user's chat already (it wrote to them, asked something, started an agent or stalled): end it with a short report")
+		return errors.New("this run is in the user's chat already (it changed something, wrote to them, asked something or stalled): end it with a short report")
+	}
+	if left := c.leftRunning(c.turn); len(left) > 0 {
+		return fmt.Errorf("you left this running: %s. Wait for it or stop it first, or end with a short report", strings.Join(left, ", "))
 	}
 	head := c.byID[c.turn.id]
 	head.ScheduledRun.Nothing = true
@@ -226,9 +334,10 @@ const noReport = "The scheduled task ended without a report, and without saying 
 
 // endRun settles the scheduled run t did: held for good when the lead said
 // there was nothing to report and nothing speaks against it, and otherwise
-// shown. result is the turn's, and err why it failed. Caller holds c.mu, with
-// t still the running turn.
-func (c *conversation) endRun(t *turn, result *api.ChatTurnResult, err error) {
+// shown. result is the turn's, err why it failed, and left whether a tool
+// call was still running as it ended. Caller holds c.mu, with t still the
+// running turn.
+func (c *conversation) endRun(t *turn, result *api.ChatTurnResult, err error, left bool) {
 	r := t.run
 	if r == nil {
 		return
@@ -245,7 +354,7 @@ func (c *conversation) endRun(t *turn, result *api.ChatTurnResult, err error) {
 		end.Error = firstLine(c.turnErrorText(err))
 	case stopNotes[result.StopReason] != "":
 		end.Error = stopNotes[result.StopReason]
-	case nothing && !r.shown && (!r.open || c.answeredUser(t.id)):
+	case nothing && !r.shown && !left && len(c.leftRunning(t)) == 0 && (!r.open || c.answeredUser(t.id)):
 		end.Quiet = true
 	case !nothing && !r.shown && strings.TrimSpace(c.lastSaid(t.id)) == "":
 		c.showRun()

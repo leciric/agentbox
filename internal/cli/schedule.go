@@ -173,7 +173,8 @@ func newScheduleQuietCmd(a *app) *cobra.Command {
 		Short: "Leave nothing in the chat when a run has nothing to report",
 		Long: `With it on, a run leaves nothing in the project's chat when the chat says there
 was nothing to report: only the schedule's history has it. A run that reports,
-fails, asks something or starts agents shows as usual.`,
+fails, asks something, starts agents or changes anything in AgentBox shows as
+usual.`,
 		Args:      cobra.ExactArgs(3),
 		ValidArgs: []string{"on", "off"},
 		RunE: func(cmd *cobra.Command, args []string) error {

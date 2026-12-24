@@ -388,34 +388,6 @@ func (s *Server) settleBegunRun(ctx context.Context, run state.ScheduleRun) bool
 	return false
 }
 
-// nothingToReport is a lead saying the scheduled run it is doing has nothing
-// for the user (its schedules tool).
-func (s *Server) nothingToReport(w http.ResponseWriter, r *http.Request) error {
-	lead, err := s.leadFromPath(r)
-	if err != nil {
-		return err
-	}
-	if err := s.chat.NothingToReport(lead); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
-}
-
-// showsRun wraps a lead's route that starts an agent, or puts something in
-// front of the user: a scheduled run that does so isn't one that had nothing
-// to report, and shows from then on.
-func (s *Server) showsRun(fn func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
-	return func(w http.ResponseWriter, r *http.Request) error {
-		if r.Method != http.MethodGet {
-			if lead, err := s.leadFromPath(r); err == nil {
-				s.chat.ShowRun(lead)
-			}
-		}
-		return fn(w, r)
-	}
-}
-
 // scheduleToAgent gives the task to an agent: the last run's, when the
 // schedule reuses it and it is still there, or a new one.
 func (s *Server) scheduleToAgent(ctx context.Context, sc state.Schedule, run *state.ScheduleRun) error {
@@ -547,7 +519,7 @@ func quietLine(sc state.Schedule) string {
 	if !sc.QuietIfNothing {
 		return ""
 	}
-	return " If there is nothing for the user to review, call schedules with action " + chat.NothingToReportAction +
+	return " If you changed nothing and there is nothing for the user to review, call schedules with action " + chat.NothingToReportAction +
 		" and end your turn: nothing of this run then shows in the chat. Otherwise report as usual."
 }
 

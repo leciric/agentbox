@@ -92,7 +92,7 @@ type Schedule struct {
 	GraceMinutes int `json:"graceMinutes,omitempty"`
 	// QuietIfNothing lets a run that wakes the lead end without a trace in
 	// its chat when the lead says there was nothing to report. A run that
-	// fails, reports, or needs the user shows all the same.
+	// fails, reports, needs the user or changed something shows all the same.
 	QuietIfNothing bool `json:"quietIfNothing,omitempty"`
 	Paused         bool `json:"paused"`
 	// NextRun is when it runs next: absent when paused, or when it never

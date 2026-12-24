@@ -6774,7 +6774,7 @@ export const enUS = {
   'schedules.field.grace': 'Run late for up to (minutes)',
   'schedules.field.graceHint': 'Later than this, a missed run is skipped. Leave it empty to run it however late.',
   'schedules.field.quiet': 'Stay quiet when there’s nothing to report',
-  'schedules.field.quietHint': 'A run where the chat finds nothing for you to review leaves no trace in it, only in the runs listed here. One that fails, asks you something or starts agents always shows.',
+  'schedules.field.quietHint': 'A run where the chat finds nothing for you to review leaves no trace in it, only in the runs listed here. One that fails, asks you something, starts agents or changes anything in AgentBox always shows.',
   'schedules.save': 'Save',
   'schedules.create': 'Schedule it',
   'schedules.saved': 'Scheduled: {title}',

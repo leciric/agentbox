@@ -130,6 +130,10 @@ type Manager struct {
 	// without a word went (NoticeOptions.Run), once for each. Off the lock, in
 	// a goroutine of its own.
 	RunEnded func(a state.Agent, end RunEnd)
+	// OwnMCP, when set, names the MCP servers of a lead whose calls go
+	// through the daemon, which shows a scheduled run for those that change
+	// something (ShowRun). A call to any other server shows it here.
+	OwnMCP func(a state.Agent) []string
 	// AuthFailed, when set, is called when a turn failed because the agent's
 	// AI tool was refused by its provider: an expired or revoked login. The
 	// daemon marks the account rejected, so a dead token is named where it is
@@ -3043,11 +3047,13 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	// The tool calls still running as the turn ends: Codex and OpenCode don't
 	// report background work, but a command they left going shows here.
 	var open []string
+	left := false // but for the call that says a run had nothing to report
 	now := time.Now()
 	for _, it := range c.tools {
 		if it.Tool.Status == "pending" || it.Tool.Status == "in_progress" {
 			if it.Parent == "" {
 				open = append(open, cmp(firstLine(it.Tool.Title), it.Tool.Kind))
+				left = left || !isAgentBoxCall(it.Tool, schedulesCall)
 			}
 			it.Tool.Status = "stopped"
 			c.stopClock(t, it.Tool, now)
@@ -3090,7 +3096,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 			c.add("notice", t.id).Text = note
 		}
 	}
-	c.endRun(t, result, err)
+	c.endRun(t, result, err, left)
 	c.goalTurnEnded(t, result.State == "completed")
 	if c.adapter != nil && err == nil && !t.cancelled && (res.StopReason == "cancelled" || len(open) > 0) {
 		c.adapter.cutAt = time.Now()
@@ -3635,6 +3641,7 @@ func (c *conversation) updateTool(u acp.SessionUpdate) {
 	}
 	c.sawTool(it.Tool)
 	c.touch(it)
+	c.changesShowRun(it.Tool)
 	if open && !toolOpen(it.Tool) {
 		c.toolEnded(u.ToolCallID)
 	}

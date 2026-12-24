@@ -60,6 +60,7 @@ const wokenQuiet = 10 * time.Minute
 // bgTask is one of an adapter's background tasks.
 type bgTask struct {
 	id          string
+	turn        string // the turn that was running as it started, or ""
 	kind        string // api.BackgroundCommand, …
 	description string
 	// callID is the tool call that started it, and outputPath the file on
@@ -97,6 +98,9 @@ func (c *conversation) taskUpdate(ad *adapter, u acp.SessionUpdate) {
 	t := ad.tasks[u.AsyncTaskID]
 	if t == nil {
 		t = &bgTask{id: u.AsyncTaskID, kind: api.BackgroundOther, state: "running", startedAt: c.m.now()}
+		if c.turn != nil {
+			t.turn = c.turn.id
+		}
 		ad.tasks[u.AsyncTaskID] = t
 	}
 	if d := firstLine(cmp(u.Description, u.Name)); d != "" {

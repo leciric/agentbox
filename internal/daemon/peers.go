@@ -533,12 +533,6 @@ func (s *Server) peerCall(ctx context.Context, cfg *remoteConfig, peer, method, 
 func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 	project := r.PathValue("project")
 	route := "/" + r.PathValue("path")
-	if r.Method == http.MethodPost && (route == "/v1/project/agents" || strings.HasSuffix(route, "/chat/messages") || strings.HasSuffix(route, "/escalate")) {
-		// As showsRun does for the same routes here.
-		if lead, err := s.leadFromPath(r); err == nil {
-			s.chat.ShowRun(lead)
-		}
-	}
 	// A paired AgentBox's computer, which the project is shared with
 	// (sharemachines.go), before the hub's machines.
 	if p, sm, ok, err := s.shareMachineFor(r.Context(), project, r.PathValue("machine")); ok {

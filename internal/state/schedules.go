@@ -407,10 +407,12 @@ func (s *Store) FinishScheduleRun(ctx context.Context, run ScheduleRun) error {
 }
 
 // SettleScheduleRun records how a run that was ScheduleRunRunning went, and
-// says whether it still was: whoever hears of its end first records it.
+// says whether it still was: whoever hears of its end first records it. One
+// that had nothing to report may yet turn out to have changed something, and
+// is then recorded as sent.
 func (s *Store) SettleScheduleRun(ctx context.Context, run ScheduleRun) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE schedule_runs SET outcome = ?, chat_item = ?, error = ? WHERE id = ? AND outcome = ?`,
-		run.Outcome, run.ChatItem, run.Error, run.ID, ScheduleRunRunning)
+	res, err := s.db.ExecContext(ctx, `UPDATE schedule_runs SET outcome = ?, chat_item = ?, error = ? WHERE id = ? AND (outcome = ? OR (outcome = ? AND ? = ?))`,
+		run.Outcome, run.ChatItem, run.Error, run.ID, ScheduleRunRunning, ScheduleRunNothing, run.Outcome, ScheduleRunSent)
 	if err != nil {
 		return false, err
 	}

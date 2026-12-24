@@ -6772,7 +6772,7 @@ export const ptBR: Messages = {
   'schedules.field.grace': 'Rodar com atraso de até (minutos)',
   'schedules.field.graceHint': 'Depois disso, uma execução perdida é pulada. Deixe vazio para rodar com qualquer atraso.',
   'schedules.field.quiet': 'Ficar em silêncio quando não houver nada a relatar',
-  'schedules.field.quietHint': 'Uma execução em que o chat não encontra nada para você revisar não deixa rastro nele, só nas execuções listadas aqui. Uma que falha, pergunta algo a você ou inicia agentes sempre aparece.',
+  'schedules.field.quietHint': 'Uma execução em que o chat não encontra nada para você revisar não deixa rastro nele, só nas execuções listadas aqui. Uma que falha, pergunta algo a você, inicia agentes ou muda algo no AgentBox sempre aparece.',
   'schedules.save': 'Salvar',
   'schedules.create': 'Agendar',
   'schedules.saved': 'Agendado: {title}',

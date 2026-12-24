@@ -186,7 +186,7 @@ func TestQuietRun(t *testing.T) {
 			return acp.PromptResponse{StopReason: "cancelled"}
 		}},
 		{name: "an agent started before the call", turn: func(t *testing.T, m *Manager, f *fakeTool, s string) acp.PromptResponse {
-			m.ShowRun(quietTestLead)
+			m.ShowRun(quietTestLead.Ref())
 			if err := m.NothingToReport(quietTestLead); err == nil {
 				t.Error("a run already in the chat was taken as quiet")
 			}
@@ -195,7 +195,7 @@ func TestQuietRun(t *testing.T) {
 		}, want: last},
 		{name: "an agent started after the call", turn: func(t *testing.T, m *Manager, f *fakeTool, s string) acp.PromptResponse {
 			nothing(t, m, f, s)
-			m.ShowRun(quietTestLead)
+			m.ShowRun(quietTestLead.Ref())
 			f.update(s, textChunk("m2", "Nothing to report."))
 			return done
 		}, want: last},
@@ -590,45 +590,104 @@ func TestQuietRunStaysHeldWhenOthersJoinItsTurn(t *testing.T) {
 	}
 }
 
-// A subagent the lead left in the background writes on after a quiet run is
-// over: that goes nowhere, even with the turn's head in the chat, and what is
-// said between turns still shows.
-func TestQuietRunsBackgroundSubagentStaysHeld(t *testing.T) {
+// What a run does that never reaches the daemon shows it too: a file edited, an
+// MCP server AgentBox knows nothing of, and work left running as it ends, all
+// of which the lead said nothing about.
+func TestQuietRunThatChangedOrLeftSomethingShows(t *testing.T) {
 	t.Parallel()
-	var m *Manager
-	f := newFakeTool(nil)
-	session := make(chan string, 1)
-	f.setTurn(func(f *fakeTool, s, _ string) acp.PromptResponse {
-		f.update(s, `{"sessionUpdate":"subagent_spawned","subagentSessionId":"bg-1","name":"general-purpose","task":"run the suite"}`)
-		f.update(s, textChunk("m1", "Left it running."))
-		waitHeld(t, m, "Left it running.")
-		if _, err := m.ShowProjectMessage(quietTestLead, "We moved the API.", api.ChatProjectMessage{Project: "web"}); err != nil {
-			t.Error(err)
-		}
-		if err := m.NothingToReport(quietTestLead); err != nil {
-			t.Error(err)
-		}
-		session <- s
+	const (
+		subagent    = `{"sessionUpdate":"subagent_spawned","subagentSessionId":"bg-1","name":"general-purpose","task":"run the suite"}`
+		subagentEnd = `{"sessionUpdate":"subagent_state_update","subagentSessionId":"bg-1","state":"completed"}`
+		task        = `{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1","taskType":"shell","state":"running","description":"Watch the deploy"}`
+		taskEnd     = `{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","taskType":"shell","state":"completed"}`
+	)
+	call := func(title, kind, status string) string {
+		return fmt.Sprintf(`{"sessionUpdate":"tool_call","toolCallId":"c1","title":%q,"kind":%q,"status":%q}`, title, kind, status)
+	}
+	for _, tc := range []struct {
+		name    string
+		updates []string
+		in      string // the session they are in, the lead's own by default
+		// refused says nothing_to_report is refused, rather than overruled as
+		// the turn ends.
+		shows, refused bool
+	}{
+		{name: "a file read", updates: []string{call("Read main.go", "read", "completed")}},
+		{name: "a command run", updates: []string{call("gh run list", "execute", "completed")}},
+		{name: "a file edited", updates: []string{call("Edit main.go", "edit", "completed")}, shows: true, refused: true},
+		{name: "a file deleted", updates: []string{call("Delete main.go", "delete", "completed")}, shows: true, refused: true},
+		{name: "AgentBox's own tool", updates: []string{call("mcp__agentbox__list_agents", "other", "completed")}},
+		{name: "a connector's", updates: []string{call("mcp__tracker__find", "other", "completed")}},
+		{name: "a connector's, as Codex says it", updates: []string{call("Tool: tracker/find", "other", "completed")}},
+		{name: "a server's of its own", updates: []string{call("mcp__tracker2__create", "other", "completed")}, shows: true, refused: true},
+		{name: "one, as Gemini says it", updates: []string{call("create (deploys MCP Server)", "other", "completed")}, shows: true, refused: true},
+		{name: "a subagent that ended", updates: []string{subagent, subagentEnd}},
+		{name: "a subagent left running", updates: []string{subagent}, shows: true, refused: true},
+		{name: "a background command that ended", updates: []string{task, taskEnd}},
+		{name: "a background command left running", updates: []string{task}, shows: true, refused: true},
+		{name: "a command left running, as Codex does", updates: []string{call("npm run dev", "execute", "in_progress")}, shows: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var m *Manager
+			f := newFakeTool(nil)
+			f.setTurn(func(f *fakeTool, s, _ string) acp.PromptResponse {
+				for _, u := range tc.updates {
+					f.update(s, u)
+				}
+				f.update(s, textChunk("m1", "Nothing to report."))
+				waitThreadOrHeld(t, m, "Nothing to report.")
+				if err := m.NothingToReport(quietTestLead); (err != nil) != tc.refused {
+					t.Errorf("nothing to report: %v, want it refused: %v", err, tc.refused)
+				}
+				return acp.PromptResponse{StopReason: "end_turn"}
+			})
+			m, rec, ends := runManager(t, openStore(t), f, false)
+			m.OwnMCP = func(state.Agent) []string { return []string{"agentbox", "tracker"} }
+			startRun(t, m, "r1")
+			end := waitEnd(t, ends)
+			got := shows(turnOver(t, m).Items)
+			if end.Quiet == tc.shows || end.Error != "" {
+				t.Errorf("end = %+v, want it shown: %v", end, tc.shows)
+			}
+			if tc.shows && (len(got) == 0 || got[0] != "chip" || !slices.Contains(got, "assistant: Nothing to report.")) || !tc.shows && len(got) != 0 {
+				t.Errorf("the chat shows %q, want the run: %v", got, tc.shows)
+			}
+			if replayed := shows(client(t, m, rec)); !slices.Equal(replayed, got) {
+				t.Errorf("a client following shows %q, one that opens the chat %q", replayed, got)
+			}
+		})
+	}
+}
+
+// What a subagent changes is the run's doing as well.
+func TestQuietRunsSubagentThatEditsShowsIt(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(func(f *fakeTool, s, _ string) acp.PromptResponse {
+		f.update(s, `{"sessionUpdate":"subagent_spawned","subagentSessionId":"bg-1","name":"general-purpose","task":"fix it"}`)
+		f.update("bg-1", `{"sessionUpdate":"tool_call","toolCallId":"e1","title":"Edit main.go","kind":"edit","status":"completed"}`)
+		f.update(s, `{"sessionUpdate":"subagent_state_update","subagentSessionId":"bg-1","state":"completed"}`)
+		f.update(s, textChunk("m1", "Nothing to report."))
 		return acp.PromptResponse{StopReason: "end_turn"}
 	})
-	m, rec, ends := runManager(t, openStore(t), f, false)
+	m, _, ends := runManager(t, openStore(t), f, false)
 	startRun(t, m, "r1")
-	if end := waitEnd(t, ends); !end.Quiet {
-		t.Errorf("end = %+v", end)
+	if end := waitEnd(t, ends); end.Quiet || end.ChatItem == "" {
+		t.Errorf("end = %+v, want it shown", end)
 	}
-	turnOver(t, m)
-	<-session
-	f.update("bg-1", textChunk("b1", "Two tests fail."))
-	f.update("bg-1", listAgents)
-	waitHeld(t, m, "Two tests fail.")
-	if _, err := m.ShowProjectMessage(quietTestLead, "And the docs.", api.ChatProjectMessage{Project: "web"}); err != nil {
-		t.Fatal(err)
+}
+
+// waitThreadOrHeld waits for the conversation to have a text, held or not.
+func waitThreadOrHeld(t *testing.T, m *Manager, text string) {
+	t.Helper()
+	c := m.existing(quietTestLead.Ref())
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		c.mu.Lock()
+		has := slices.ContainsFunc(c.items, func(it *api.ChatItem) bool { return it.Text == text })
+		c.mu.Unlock()
+		if has {
+			return
+		}
 	}
-	want := []string{"notice: We moved the API.", "notice: And the docs."}
-	if got := shows(turnOver(t, m).Items); !slices.Equal(got, want) {
-		t.Errorf("the chat shows %q, want %q", got, want)
-	}
-	if got := shows(client(t, m, rec)); !slices.Equal(got, want) {
-		t.Errorf("a client following shows %q, want %q", got, want)
-	}
+	t.Errorf("%q never came", text)
 }

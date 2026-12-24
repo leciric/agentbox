@@ -144,123 +144,134 @@ func (s *Server) closeLeadAPIs() {
 // project, the daemon itself, or the host, except to message another
 // project's lead.
 func (s *Server) leadRoutes(project, session string) http.Handler {
+	mux, _ := s.leadMux(project, session)
+	return traceAPI("lead", mux, false)
+}
+
+// leadMux is a lead's mux, and the pattern of every route on it, which
+// TestEveryLeadRouteShowsItsRun walks. The lead's requests carry no project,
+// nor session: the socket says which they are. One that may change something
+// shows the scheduled run it is made in (quietruns.go).
+func (s *Server) leadMux(project, session string) (*http.ServeMux, []string) {
 	mux := http.NewServeMux()
-	// The lead's requests carry no project, nor session; the socket says which
-	// they are.
-	withProject := func(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+	var patterns []string
+	s.registerLead(func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("project", project)
 			r.SetPathValue("session", session)
 			r = r.WithContext(withLeadSession(r.Context(), session))
+			if s.leadChanges(pattern, r) {
+				s.chat.ShowRun(project + "/" + state.LeadSessionName(session))
+			}
 			if err := fn(w, r); err != nil {
 				writeError(w, err)
 			}
-		}
-	}
-	mux.HandleFunc("GET /v1/project", withProject(s.leadProject))
-	mux.HandleFunc("GET /v1/project/pools", withProject(s.leadPools))
-	mux.HandleFunc("GET /v1/project/settings", withProject(s.leadSettings))
-	mux.HandleFunc("GET /v1/project/agents", withProject(s.fleet))
-	mux.HandleFunc("POST /v1/project/agents", withProject(s.showsRun(s.leadCreateAgent)))
-	mux.HandleFunc("GET /v1/project/issues", withProject(s.leadIssues))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/queue", withProject(s.queuedAgent))
-	mux.HandleFunc("POST /v1/project/groups", withProject(s.showsRun(s.leadFanOut)))
-	mux.HandleFunc("GET /v1/project/groups", withProject(s.leadListGroups))
-	mux.HandleFunc("GET /v1/project/groups/{id}", withProject(s.getGroup))
-	mux.HandleFunc("POST /v1/project/groups/{id}/recommend", withProject(s.leadRecommend))
-	mux.HandleFunc("GET /v1/project/accounts", withProject(s.leadAccounts))
-	mux.HandleFunc("GET /v1/project/tool-accounts", withProject(s.leadToolAccounts))
-	mux.HandleFunc("POST /v1/project/retire", withProject(s.leadRetire))
-	mux.HandleFunc("GET /v1/project/agents/{agent}/chat", withProject(s.leadAgentChat))
-	mux.HandleFunc("GET /v1/project/archived-agents", withProject(s.listArchived))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/chat/messages", withProject(s.showsRun(s.leadTellAgent)))
-	mux.HandleFunc("PUT /v1/project/agents/{agent}/goal", withProject(s.putGoal(s.leadAgent, true)))
-	mux.HandleFunc("DELETE /v1/project/agents/{agent}/goal", withProject(s.deleteGoal(s.leadAgent)))
-	mux.HandleFunc("PUT /v1/project/agents/{agent}/headline", withProject(s.setHeadline(state.HeadlineLead, s.leadAgent)))
-	mux.HandleFunc("GET /v1/project/agents/{agent}/diff", withProject(s.leadAgentDiff))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/run", withProject(s.leadRunInAgent))
-	mux.HandleFunc("GET /v1/project/agents/{agent}/checkpoints", withProject(s.listCheckpoints))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/rollback", withProject(s.rollback))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/fork", withProject(s.showsRun(s.fork)))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/move", withProject(s.move))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/account", withProject(s.leadSwitchAccount))
-	mux.HandleFunc("POST /v1/project/copy", withProject(s.leadCopy))
-	mux.HandleFunc("POST /v1/project/copy-from-host", withProject(s.leadCopyFromHost))
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: "a project's chat can only reach its own project"})
+	})
+	return mux, patterns
+}
+
+// registerLead registers the lead's routes. It is given no mux: handle is the
+// only way to add one, so none is added past what leadMux does for them all.
+func (s *Server) registerLead(handle func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+	handle("GET /v1/project", s.leadProject)
+	handle("GET /v1/project/pools", s.leadPools)
+	handle("GET /v1/project/settings", s.leadSettings)
+	handle("GET /v1/project/agents", s.fleet)
+	handle("POST /v1/project/agents", s.leadCreateAgent)
+	handle("GET /v1/project/issues", s.leadIssues)
+	handle("POST /v1/project/agents/{agent}/queue", s.queuedAgent)
+	handle("POST /v1/project/groups", s.leadFanOut)
+	handle("GET /v1/project/groups", s.leadListGroups)
+	handle("GET /v1/project/groups/{id}", s.getGroup)
+	handle("POST /v1/project/groups/{id}/recommend", s.leadRecommend)
+	handle("GET /v1/project/accounts", s.leadAccounts)
+	handle("GET /v1/project/tool-accounts", s.leadToolAccounts)
+	handle("POST /v1/project/retire", s.leadRetire)
+	handle("GET /v1/project/agents/{agent}/chat", s.leadAgentChat)
+	handle("GET /v1/project/archived-agents", s.listArchived)
+	handle("POST /v1/project/agents/{agent}/chat/messages", s.leadTellAgent)
+	handle("PUT /v1/project/agents/{agent}/goal", s.putGoal(s.leadAgent, true))
+	handle("DELETE /v1/project/agents/{agent}/goal", s.deleteGoal(s.leadAgent))
+	handle("PUT /v1/project/agents/{agent}/headline", s.setHeadline(state.HeadlineLead, s.leadAgent))
+	handle("GET /v1/project/agents/{agent}/diff", s.leadAgentDiff)
+	handle("POST /v1/project/agents/{agent}/run", s.leadRunInAgent)
+	handle("GET /v1/project/agents/{agent}/checkpoints", s.listCheckpoints)
+	handle("POST /v1/project/agents/{agent}/rollback", s.rollback)
+	handle("POST /v1/project/agents/{agent}/fork", s.fork)
+	handle("POST /v1/project/agents/{agent}/move", s.move)
+	handle("POST /v1/project/agents/{agent}/account", s.leadSwitchAccount)
+	handle("POST /v1/project/copy", s.leadCopy)
+	handle("POST /v1/project/copy-from-host", s.leadCopyFromHost)
 	// The account's other machines (peers.go): the lead routes its tools
 	// send there, through this machine's hub.
-	mux.HandleFunc("GET /v1/project/machines", withProject(s.leadMachines))
-	mux.HandleFunc("/v1/project/machines/{machine}/api/{path...}", withProject(s.leadOnMachine))
-	mux.HandleFunc("GET /v1/project/secrets", withProject(s.leadSecrets))
+	handle("GET /v1/project/machines", s.leadMachines)
+	handle("/v1/project/machines/{machine}/api/{path...}", s.leadOnMachine)
+	handle("GET /v1/project/secrets", s.leadSecrets)
 	// Sharing one, asking another project for one, and widening where one
 	// goes wait for the user on a card, which nothing here can answer
 	// (secretshares.go).
-	mux.HandleFunc("PATCH /v1/project/secrets/{name}", withProject(s.showsRun(s.leadChangeSecret)))
-	mux.HandleFunc("POST /v1/project/secrets/{name}/share", withProject(s.showsRun(s.leadShareSecret)))
-	mux.HandleFunc("POST /v1/project/secrets/{name}/ask", withProject(s.showsRun(s.leadAskSecret)))
-	mux.HandleFunc("POST /v1/project/secrets/{name}/unshare", withProject(s.leadUnshareSecret))
+	handle("PATCH /v1/project/secrets/{name}", s.leadChangeSecret)
+	handle("POST /v1/project/secrets/{name}/share", s.leadShareSecret)
+	handle("POST /v1/project/secrets/{name}/ask", s.leadAskSecret)
+	handle("POST /v1/project/secrets/{name}/unshare", s.leadUnshareSecret)
 	// Other projects' leads (projectmessages.go): the one boundary a lead
 	// crosses, and only to talk, lead to lead.
-	mux.HandleFunc("GET /v1/project/threads", withProject(s.leadProjectThreads))
-	mux.HandleFunc("POST /v1/project/chat/say", withProject(s.leadSay))
-	mux.HandleFunc("POST /v1/project/threads", withProject(s.leadSendToProject))
-	mux.HandleFunc("POST /v1/project/threads/{thread}/replies", withProject(s.leadReplyToProject))
-	mux.HandleFunc("POST /v1/project/threads/{thread}/settle", withProject(s.leadSettleAlignment))
+	handle("GET /v1/project/threads", s.leadProjectThreads)
+	handle("POST /v1/project/chat/say", s.leadSay)
+	handle("POST /v1/project/threads", s.leadSendToProject)
+	handle("POST /v1/project/threads/{thread}/replies", s.leadReplyToProject)
+	handle("POST /v1/project/threads/{thread}/settle", s.leadSettleAlignment)
 	// The project's connectors: listed for list_resources, and relayed to
 	// for the chat's own Claude Code, which is given them as MCP servers.
-	mux.HandleFunc("GET /v1/project/connectors", withProject(func(w http.ResponseWriter, r *http.Request) error {
+	handle("GET /v1/project/connectors", func(w http.ResponseWriter, r *http.Request) error {
 		return s.listConnectorsFor(w, r, s.projectConnectorScope, true)
-	}))
-	mux.HandleFunc("GET /v1/self/connectors", withProject(s.leadConnectors))
+	})
+	handle("GET /v1/self/connectors", s.leadConnectors)
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
-		mux.HandleFunc(method+" /v1/self/connectors/{name}/mcp", s.leadConnectorMCP(project))
+		handle(method+" /v1/self/connectors/{name}/mcp", func(w http.ResponseWriter, r *http.Request) error {
+			s.leadConnectorMCP(w, r)
+			return nil
+		})
 	}
-	mux.HandleFunc("GET /v1/project/notes", withProject(s.getNotes))
-	mux.HandleFunc("POST /v1/project/notes", withProject(s.appendNote))
-	mux.HandleFunc("POST /v1/project/notes/edit", withProject(s.editNote))
-	mux.HandleFunc("POST /v1/project/notes/remove", withProject(s.removeNote))
+	handle("GET /v1/project/notes", s.getNotes)
+	handle("POST /v1/project/notes", s.appendNote)
+	handle("POST /v1/project/notes/edit", s.editNote)
+	handle("POST /v1/project/notes/remove", s.removeNote)
 	// The project's memory: everything the user's routes offer but tidying,
 	// on the socket that says which project it is.
 	for _, route := range memoryRoutes {
 		if route.userOnly {
 			continue
 		}
-		mux.HandleFunc(route.method+" /v1/project/memory"+route.path,
-			withProject(s.memoryHandler(route.action, s.leadMemoryScope)))
+		handle(route.method+" /v1/project/memory"+route.path, s.memoryHandler(route.action, s.leadMemoryScope))
 	}
 	// Skills: reading and adding them is the lead's; changing, deleting or
 	// turning off one waits for the user's approval (leadskills.go).
-	mux.HandleFunc("GET /v1/project/skills", withProject(s.listProjectSkills))
-	mux.HandleFunc("POST /v1/project/skills", withProject(s.leadCreateSkill))
-	mux.HandleFunc("GET /v1/project/skills/{name}", withProject(s.getSkill))
-	mux.HandleFunc("PUT /v1/project/skills/{name}", withProject(s.leadEditSkill))
-	mux.HandleFunc("DELETE /v1/project/skills/{name}", withProject(s.leadRemoveSkill))
-	mux.HandleFunc("PUT /v1/project/skills/{name}/switch", withProject(s.leadSwitchSkill))
+	handle("GET /v1/project/skills", s.listProjectSkills)
+	handle("POST /v1/project/skills", s.leadCreateSkill)
+	handle("GET /v1/project/skills/{name}", s.getSkill)
+	handle("PUT /v1/project/skills/{name}", s.leadEditSkill)
+	handle("DELETE /v1/project/skills/{name}", s.leadRemoveSkill)
+	handle("PUT /v1/project/skills/{name}/switch", s.leadSwitchSkill)
 	// Scheduled tasks (schedules.go): the lead's schedules tool.
-	s.scheduleRoutes("/v1/project", "lead", func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.HandleFunc(pattern, withProject(fn))
-	})
-	mux.HandleFunc("POST /v1/project/schedules/nothing-to-report", withProject(s.nothingToReport))
+	s.scheduleRoutes("/v1/project", "lead", handle)
+	handle("POST /v1/project/schedules/nothing-to-report", s.nothingToReport)
 	// The project's todo list (todos.go): the lead's todos tool.
-	s.todoRoutes("/v1/project", true, func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.HandleFunc(pattern, withProject(fn))
-	})
+	s.todoRoutes("/v1/project", true, handle)
 	// Agent lifecycle hooks (hooks.go): the lead's hooks tool.
-	s.hookRoutes("/v1/project", "lead", func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.HandleFunc(pattern, withProject(fn))
-	})
-	mux.HandleFunc("GET /v1/project/questions", withProject(s.leadQuestions))
-	mux.HandleFunc("POST /v1/project/questions/{id}/answer", withProject(s.leadAnswerQuestion))
-	mux.HandleFunc("POST /v1/project/questions/{id}/escalate", withProject(s.showsRun(s.leadEscalateQuestion)))
-	mux.HandleFunc("POST /v1/project/questions/{id}/fulfil", withProject(s.leadFulfilCredential))
+	s.hookRoutes("/v1/project", "lead", handle)
+	handle("GET /v1/project/questions", s.leadQuestions)
+	handle("POST /v1/project/questions/{id}/answer", s.leadAnswerQuestion)
+	handle("POST /v1/project/questions/{id}/escalate", s.leadEscalateQuestion)
+	handle("POST /v1/project/questions/{id}/fulfil", s.leadFulfilCredential)
 	// The app's look, which its appearance tool changes when the user asks
 	// (customization.go): the user's own, at the user's own paths.
-	s.customizationRoutes(func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.HandleFunc(pattern, withProject(fn))
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: "a project's chat can only reach its own project"})
-	})
-	return traceAPI("lead", mux, false)
+	s.customizationRoutes(handle)
 }
 
 // leadAgent finds one agent of the lead's project, refusing the lead itself.

@@ -11,9 +11,19 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+)
+
+// LeadEnv is set for a project's chat's AI tool, and so for every command it
+// runs, to the lead's ref; LeadHeader is how the agentbox command among them
+// says so to the daemon, which can't tell it from the user's otherwise. It
+// grants nothing: a change made this way shows the scheduled run it is made in.
+const (
+	LeadEnv    = "AGENTBOX_LEAD"
+	LeadHeader = "X-Agentbox-Lead"
 )
 
 // Client talks to a daemon: over its unix socket, or through a hub.
@@ -95,6 +105,9 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if lead := os.Getenv(LeadEnv); lead != "" && c.socket != "" {
+		req.Header.Set(LeadHeader, lead)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
