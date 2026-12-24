@@ -26,9 +26,14 @@ func (r *runner) serveMux(w http.ResponseWriter, req *http.Request) {
 	if conn == nil || err != nil {
 		return // or a connection taken over by the stream it resumed
 	}
+	r.serveMuxOn(req.Context(), conn, config)
+}
+
+// serveMuxOn serves a daemon's mux on conn, until it ends.
+func (r *runner) serveMuxOn(ctx context.Context, conn net.Conn, config *yamux.Config) {
 	// The session outlives this request's connection when it resumes on
 	// another: its commands end with it, not with the request.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(req.Context()))
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	session, err := yamux.Server(conn, config)
 	if err != nil {
