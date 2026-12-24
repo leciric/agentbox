@@ -297,12 +297,18 @@ const heldMark = `"held":true`
 // chat's own computer has a use for.
 func HeldChatItem(it ChatItem) bool { return bytes.Contains(it.Data, []byte(heldMark)) }
 
+// chatFingerprintQuery reads no item's text: which are held is known to
+// chat_items_shown (its WHERE, verbatim), and octet_length is in the row's
+// header, where length has to count the characters.
+const chatFingerprintQuery = `SELECT COUNT(*), MAX(position), SUM(octet_length(data)) FROM chat_items INDEXED BY chat_items_shown
+	WHERE project = ? AND agent = ? AND json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`
+
 // ChatFingerprint is cheap to read and changes whenever an agent's
 // conversation does: how many items, the last one's position, and their
 // size together. A scheduled run that isn't in the chat (HeldChatItem) is no
 // change to it.
 func (s *Store) ChatFingerprint(ctx context.Context, project, agent string) (string, error) {
 	var n, last, size sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ? AND instr(data, ?) = 0`, project, agent, heldMark).Scan(&n, &last, &size)
+	err := s.db.QueryRowContext(ctx, chatFingerprintQuery, project, agent).Scan(&n, &last, &size)
 	return fmt.Sprintf("%d:%d:%d", n.Int64, last.Int64, size.Int64), err
 }

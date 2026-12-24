@@ -172,3 +172,43 @@ func TestPageCallsAreIndexed(t *testing.T) {
 		t.Errorf("PageCalls() = %q, %v; want %q", got, err, want)
 	}
 }
+
+// A synced project asks for every live chat's fingerprint twice a minute.
+func TestChatFingerprint(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openRemoveTest(t)
+	if plan := queryPlan(t, s, chatFingerprintQuery, "web", "lead"); !strings.Contains(plan, "chat_items_shown (project=? AND agent=?)") {
+		t.Errorf("the plan doesn't use chat_items_shown:\n%s", plan)
+	}
+	save := func(id string, position int64, data string) {
+		t.Helper()
+		if err := s.SaveChatItems(ctx, "web", "lead", []ChatItem{{ID: id, Position: position, Data: []byte(data)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := ""
+	changed := func(what string, want bool) {
+		t.Helper()
+		fp, err := s.ChatFingerprint(ctx, "web", "lead")
+		if err != nil || (fp != last) != want {
+			t.Errorf("after %s the fingerprint went from %q to %q, %v; want a change: %v", what, last, fp, err, want)
+		}
+		last = fp
+	}
+	changed("nothing", true)
+	save("a", 0, `{"id":"a","kind":"user","text":"hello"}`)
+	changed("a message", true)
+	save("b", 1, `{"id":"b","kind":"notice","text":"nothing to report","held":true}`)
+	changed("a held item", false)
+	save("a", 0, `{"id":"a","kind":"user","text":"hello, you"}`)
+	changed("a longer message", true)
+	save("a", 0, `{"id":"a","kind":"user","text":"hellö, you"}`)
+	changed("as many characters in more bytes", true)
+	save("b", 1, `{"id":"b","kind":"notice","text":"something to report"}`)
+	changed("a held item that shows after all", true)
+	if err := s.SaveChatItems(ctx, "web", "agent-01", []ChatItem{{ID: "c", Data: []byte(`{"id":"c"}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	changed("another chat's item", false)
+}
