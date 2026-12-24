@@ -16,6 +16,7 @@ import { openHubSignIn, useConnect } from './ConnectSettings';
 import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
 import { usePlacesQuery } from './PlaceChips';
 import { usePools } from './Placement';
+import { PoolEncryption } from './PoolEncryption';
 import { ConnectPool, PoolDescriptor, PoolUsers } from './PoolSettings';
 import { openSettingsSection } from './SettingsPage';
 import { StatusDot } from './state';
@@ -348,6 +349,8 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
   const target = useTarget();
   const local = target?.kind === 'local';
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  // Its pools' encryption is said by GET /v1/pools.
+  const pools = usePools();
   const remote = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && !!place.account, refetchInterval: 10_000 });
   const [approving, setApproving] = useState<string | null>(null);
   const [listing, setListing] = useState<string | null>(null);
@@ -377,6 +380,7 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
               <Button size="sm" variant="ghost" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
                 <Unplug className="size-3.5" /> {t('pools.disconnect')}
               </Button>
+              <PoolEncryption pool={pools.data?.find((p) => p.name === pool.name)} onChanged={() => poolsChanged(queryClient)} />
               {place.place && (
                 <p className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 text-caption text-subtle" data-pool-profiles={pool.profiles.length}>
                   <span className="min-w-0 truncate">

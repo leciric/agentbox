@@ -148,7 +148,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       queryClient.setQueryData<T.Project[]>(['projects'], (list) => list?.map((p) => (p.name === updated.name ? { ...p, ...updated } : p)));
       if (patch.default) {
         const name = options.find((o) => o.value === patch.default)?.name ?? patch.default;
-        toast(patch.default === 'local' ? t('placement.savedLocal', { name: projectLabel(updated) }) : t('placement.savedPool', { name: projectLabel(updated), place: name }));
+        toast(patch.default === 'local' ? t('placement.savedLocal', { name: projectLabel(updated) }) : t('placement.savedPool', { name: projectLabel(updated), pool: name }));
       }
       await Promise.all([['projects'], ['places'], ['pools']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
@@ -160,7 +160,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
     <SettingRow
       label={label}
       htmlFor="project-placement"
-      description={t('placement.description', { name: projectLabel(project) })}
+      description={t('placement.description')}
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
           <PlacementPicker id="project-placement" label={label} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(place) => save.mutate({ default: place })} />

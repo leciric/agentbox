@@ -60,7 +60,7 @@ export function PlaceChips({ choices, who, onPatch }: { choices: PlaceChoices; w
         onToggle={toggle && (() => onPatch(toggle))}
         onDefault={() => onPatch({ default: p.id })}
       >
-        {p.away && <span className="text-caption text-faint">{t('computers.route.offline')}</span>}
+        {p.away && <span className="ml-1 text-caption text-subtle">{t('computers.route.offline')}</span>}
       </ChoiceChip>
     );
   };

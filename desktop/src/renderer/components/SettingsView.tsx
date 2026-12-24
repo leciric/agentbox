@@ -1085,7 +1085,7 @@ function InstalledSettings({
               render: () => <OfficeSetting />,
             },
             // Which computer this window manages: the sidebar's switcher too,
-            // and every computer is in Settings → Computers.
+            // and every computer is in Settings → Places.
             {
               id: "environment",
               description: t("settings.environment.description"),

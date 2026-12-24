@@ -154,7 +154,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
           entries: [
             {
               id: 'placement',
-              description: t('placement.description', { name }),
+              description: t('placement.description'),
               label: t('placement.label'),
               keywords: t('settings.entry.pools.keywords'),
               modified: !!(project.places?.ownDefault || project.places?.ownAllowed),

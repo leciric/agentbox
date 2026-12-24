@@ -313,7 +313,7 @@ General, `-` (the key's own) by default. `--tailscale-tag` uses another tag than
 ### On your devices
 
 Install Tailscale on the phone (or the other computer) and sign in to the same tailnet. Pair as
-usual: **Settings → Computers** on the environment shows the tailnet address in its QR code.
+usual: **Settings → Places** on the environment shows the tailnet address in its QR code.
 
 A hub moved from Cloudflare to Tailscale replaces each environment's tunnel the next time it asks,
 and removes the old tunnel from Cloudflare if you leave it its zone and token. Moved back, it makes

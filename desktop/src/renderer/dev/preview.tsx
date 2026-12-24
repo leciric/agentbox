@@ -491,6 +491,7 @@ import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
+import type { EncryptedPool } from '../components/PoolEncryption';
 import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
 import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
@@ -883,11 +884,20 @@ if (chat === 'imagewait') {
 // have no origin on GitHub, so their pools are greyed with the reason.
 // Two hubs: hub.acme.dev serving two of its pools (its default, on Arm with
 // runc, and Kata on x86 Spot nodes), and another hub's GPU pool.
-const poolFixtures: T.Pool[] = [
+// &encryption=1: each says a state of its encryption, as T.Pool.encryption.
+const poolFixtures: EncryptedPool[] = [
   { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', spot: false, nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
   { name: 'aks-kata', hub: 'https://hub.acme.dev', hubPool: 'kata', projects: [], info: { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 } },
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', spot: false, nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
 ];
+if (params.get('encryption')) {
+  const states = [
+    { state: 'encrypted', fingerprint: 'c1f4-90ab-77de' },
+    { state: 'needs-key', reason: 'Its machines take only encrypted connections, and it was connected with no key.' },
+    { state: 'failing', reason: 'The machine agentbox-runner-7x2kq has another key than the one this pool was connected with.', fingerprint: '5b02-e1c9-440f' },
+  ];
+  poolFixtures.forEach((p, i) => (p.encryption = states[i % states.length]));
+}
 // What POST /v1/pools/discover answers for any hub: three pools, two of
 // them connected above.
 const hubPoolOffers: T.PoolInfo[] = [
@@ -968,7 +978,7 @@ if (pool) {
     if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
     // The projects as seeded above, the pool's project on GitHub: the
     // daemon's answer, which the move dialog reads afresh.
-    if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
+    if (method === 'GET' && path === '/v1/projects' && !settingsPage && !appView) return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
     // Continue on another machine: the move is a job that ends a few
     // seconds later, with the agent where it was asked to go.
     const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
@@ -2150,6 +2160,7 @@ function settingsBridge(): void {
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pr-steering$/.test(path)) return answer({ on: false, prefix: '@agentbox', watching: false, users: [], own: [] } satisfies T.PRSteering);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
     // A project's other machines (GET /v1/projects/{project}/machines), for
     // the "Runs on" picker: a Connect computer with the project, one without

@@ -3444,21 +3444,21 @@
   },
   {
     "id": "settings-phone-long-addr-wide-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 1280,
     "height": 1700
   },
   {
     "id": "settings-phone-long-addr-800-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 800 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 800 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 800,
     "height": 1900
   },
   {
     "id": "settings-phone-long-addr-narrow-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 420 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 420 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 420,
     "height": 2300
@@ -3736,8 +3736,8 @@
   },
   {
     "id": "places-hub-dark",
-    "description": "Settings → Places with the first hub unfolded: its pools with traits, load and profiles, and the user’s agents there — dark",
-    "query": "settings=computers&pool=1&connect=linked&theme=dark",
+    "description": "Settings → Places with the first hub unfolded: its pools with traits, load, encryption and profiles, and the user’s agents there — dark",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=dark",
     "width": 1280,
     "height": 1300,
     "click": "[data-place-hub-toggle]"
@@ -3745,7 +3745,7 @@
   {
     "id": "places-hub-light",
     "description": "Same as places-hub-dark, light",
-    "query": "settings=computers&pool=1&connect=linked&theme=light",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
     "width": 1280,
     "height": 1300,
     "click": "[data-place-hub-toggle]"
@@ -3753,7 +3753,7 @@
   {
     "id": "places-hub-narrow",
     "description": "Same as places-hub-light, at a narrow width",
-    "query": "settings=computers&pool=1&connect=linked&theme=light",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
     "width": 480,
     "height": 1500,
     "click": "[data-place-hub-toggle]"
@@ -3904,7 +3904,7 @@
   },
   {
     "id": "server-settings-phone-dark",
-    "description": "Settings → Computers on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "description": "Settings → Places on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
     "query": "app=settings&settings=computers&server=team&lan=server&theme=dark",
     "width": 1280,
     "height": 1000
