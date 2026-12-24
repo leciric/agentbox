@@ -29,6 +29,11 @@ const (
 	PlacePoolPrefix    = "pool:"
 )
 
+// EventProfiles is published, with no data, when an account profile or where
+// projects' agents may run changed: read the profiles, the places and the
+// projects again.
+const EventProfiles = "profiles"
+
 // Place.Kind.
 const (
 	PlaceKindComputer = "computer"

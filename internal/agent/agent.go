@@ -442,7 +442,7 @@ type CreateOptions struct {
 	// rather than From's tip: continuing a past agent starts at its branch,
 	// while From stays the branch its work goes back to.
 	StartAt string
-	// Placement is where the machine runs: local, pool:<name>, or empty for the project's.
+	// Placement is where the machine runs: local, pool:<name>, or empty for the project's default.
 	Placement string
 	// ClaudeAccount picks a stored Claude Code account for this agent;
 	// empty means the project's account, then the machine's default.
@@ -576,7 +576,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			return state.Agent{}, err
 		}
 	}
-	onPool, err := m.placementFor(ctx, p, repo, opts.Placement)
+	onPool, err := m.placementFor(p, repo, opts.Placement)
 	if err != nil {
 		return state.Agent{}, err
 	}
@@ -2493,7 +2493,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 		// Started on purpose: a machine lost later may be replaced again
 		// as many times as ReplaceLost allows.
 		m.Pools.ResetReplaced(a.Instance)
-		if err := m.startOnPool(ctx, a); err != nil {
+		if err := m.startOnPool(ctx, a, false); err != nil {
 			return incus.Instance{}, err
 		}
 		return m.Runtime.Instance(ctx, a.Instance)

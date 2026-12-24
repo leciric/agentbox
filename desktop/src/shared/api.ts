@@ -1084,6 +1084,7 @@ export interface Job {
   finishedAt?: string;
   ai?: string;
   notice?: string;
+  machine?: string;
 }
 
 export interface HostUsage {
@@ -6416,6 +6417,8 @@ export const VMMissing = "missing";
 export const SpanLevelWarn = "warn";
 export const SpanSourceApp = "app";
 export const EventCustomization = "customization";
+export const EventProfiles = "profiles";
+export const PlaceLocal = "local";
 export const EventSpeech = "speech";
 export const SpeechEngineLocal = "local";
 export const SpeechEngineOpenAI = "openai";

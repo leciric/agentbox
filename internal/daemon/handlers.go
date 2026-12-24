@@ -106,7 +106,7 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishCheck: finishCheckOf(p), FinishCheckSet: p.FinishCheckSet, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
-		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
+		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, Places: s.apiProjectPlaces(p), CreatedAt: p.CreatedAt}
 	if st, err := s.store.PRSteering(ctx, p.Name); err == nil {
 		info.PRSteering = st.On
 	}
@@ -818,14 +818,22 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		p.ReviewModel, p.ReviewRounds = model, stored
 	}
 	if req.Placement != nil {
-		placement, err := s.checkPlacement(p, *req.Placement)
+		placement, err := s.checkPlacement(r.Context(), p, *req.Placement)
 		if err != nil {
 			return err
 		}
 		if err := s.store.SetProjectPlacement(r.Context(), p.Name, placement); err != nil {
 			return err
 		}
-		p.Placement = placement
+		if p, err = s.store.Project(r.Context(), p.Name); err != nil {
+			return err
+		}
+		s.profilesChanged()
+	}
+	if req.Places != nil {
+		if err := s.updateProjectPlaces(r.Context(), &p, *req.Places); err != nil {
+			return err
+		}
 	}
 	return writeJSON(w, http.StatusOK, s.projectInfo(r.Context(), p))
 }
@@ -1439,6 +1447,9 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 // byLead says the project's chat asked for the agent, so it is waiting to hear
 // how its task went (D87).
 func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byLead bool) error {
+	if s.goesToDefaultMachine(r.Context(), &req) {
+		return s.createOnDefaultMachine(w, r, req) // places.go
+	}
 	j, err := s.createAgentJob(r.Context(), req, byLead)
 	if err != nil {
 		return err
@@ -1499,18 +1510,11 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			req.From = a.Branch
 		}
 	}
-	// Where the machine runs: the project's, unless the request says.
-	if req.Placement == "" {
-		req.Placement = p.Placement
-	}
-	if req.Placement != "" {
-		placement, err := s.checkAgentPlacement(ctx, p, req.Placement)
-		if err != nil {
-			return fail(err)
-		}
-		// "local" stays said, so that a creator reading "" as the project's
-		// placement doesn't send a local agent to the pool.
-		req.Placement = cmp.Or(placement, pool.Local)
+	// Where the machine runs: the project's default, unless the request says.
+	// "local" stays said, so that a creator reading "" as that default doesn't
+	// send a local agent to the pool.
+	if req.Placement, err = s.checkAgentPlacement(p, req.Placement, req.OriginID != ""); err != nil {
+		return fail(err)
 	}
 	if req.AI == "" {
 		req = s.defaultTool(ctx, p, req)

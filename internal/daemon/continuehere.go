@@ -189,6 +189,11 @@ func (s *Server) startContinueHere(w http.ResponseWriter, r *http.Request, proje
 	if to != "local" && to != "here" {
 		return true, fmt.Errorf("%s runs on %s: it can only be carried on here (\"local\"), from where it is synced", sa.Name, sa.ComputerName)
 	}
+	if p, err := s.store.Project(r.Context(), project); err != nil {
+		return true, err
+	} else if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+		return true, err
+	}
 	if err := s.diskRefusal("continuing " + sa.Name + " here"); err != nil {
 		return true, err
 	}

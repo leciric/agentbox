@@ -1937,7 +1937,7 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN pool_placement TEXT NOT NULL DEFAULT ''`,
-	// The projects each pool serves (pool_projects.go): a pool allows none
+	// The projects each pool serves (until places.go): a pool allows none
 	// until some are chosen, so the projects and agents already placed on one
 	// keep it.
 	`CREATE TABLE pool_projects (
@@ -2571,6 +2571,29 @@ var migrations = []string{
 		at      INTEGER NOT NULL,
 		PRIMARY KEY (project, comment)
 	)`,
+	// Places (places.go): where a profile's projects may run their agents.
+	// Every profile keeps every computer, later ones included, and this one
+	// as its default.
+	`ALTER TABLE account_profiles ADD COLUMN all_computers INTEGER NOT NULL DEFAULT 1`,
+	`ALTER TABLE account_profiles ADD COLUMN places TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE account_profiles ADD COLUMN default_place TEXT NOT NULL DEFAULT 'local'`,
+	// What a project overrides: which places are allowed while own_places is
+	// set, and its default, which is its placement as before ('' now follows
+	// its profile's, which is this computer for every profile here).
+	`ALTER TABLE projects ADD COLUMN own_places INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE projects ADD COLUMN all_computers INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE projects ADD COLUMN places TEXT NOT NULL DEFAULT ''`,
+	// A pool goes only to the profiles whose projects use it now: whose
+	// default it is, which stays theirs, or with an agent on it. Not those
+	// pool_projects still let onto one they left, or never used.
+	`UPDATE account_profiles SET places = COALESCE((SELECT group_concat(place, ',') FROM (
+			SELECT DISTINCT u.place FROM (
+				SELECT name AS project, placement AS place FROM projects
+				UNION SELECT project, placement FROM agents) u
+			JOIN projects p ON p.name = u.project
+			WHERE p.account_profile = account_profiles.id AND u.place LIKE 'pool:%'
+			ORDER BY u.place)), '')`,
+	`DROP TABLE pool_projects`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3005,9 +3028,16 @@ type Project struct {
 	// DefaultReviewRounds, -1 for never, as stored (zero is a new project's
 	// default). RoundsOfReview reads it.
 	ReviewRounds int
-	// Placement is where the project's new agents run: "" for this machine,
-	// or "pool:<name>" (pool.ParsePlacement).
+	// Placement is Places.Default when that is a pool, "pool:<name>"
+	// (pool.ParsePlacement), and "" when it is a computer. AddProject stores
+	// it as the project's own default.
 	Placement string
+	// Places is where the project's agents may run, and go by default: its
+	// profile's (places.go), but for which are allowed when OwnPlaces, and
+	// the default when OwnDefaultPlace.
+	Places          Places
+	OwnPlaces       bool
+	OwnDefaultPlace bool
 	// CommitName and CommitEmail are who the project's commits are by, its
 	// agents', its chat's and its pool runners' alike; either empty follows
 	// the GitHub account they push with (agent.Manager.GitIdentity).
@@ -3496,7 +3526,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides, p.own_places, p.all_computers, p.places
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3506,12 +3536,13 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created int64
-		var allowed, opencode, ports, overrides string
+		var allowed, opencode, ports, overrides, places string
+		var own Places
 		if err := rows.Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides, &p.OwnPlaces, &own.AllComputers, &places); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3520,6 +3551,8 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
 		p.useProfile(profiles[p.AccountProfile], overrides)
+		own.Allowed = splitPlaces(places)
+		p.usePlaces(profiles[p.AccountProfile], own)
 		projects = append(projects, p)
 	}
 	return projects, rows.Err()
@@ -3587,7 +3620,6 @@ var projectOwned = []string{
 	"sync_projects",
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
-	"pool_projects",
 	"pool_chats",
 	// Which agents arrived from a paired AgentBox: of no use once the project is gone.
 	"agent_arrivals",
@@ -4167,13 +4199,14 @@ func (s *Store) SetProjectConsolidationModel(ctx context.Context, name, model st
 func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Project, error) {
 	var p Project
 	var created int64
-	var allowed, opencode, ports, overrides string
-	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, `+projectCommit+`, account_profile, account_overrides FROM projects WHERE `+where, arg).
+	var allowed, opencode, ports, overrides, places string
+	var own Places
+	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, `+projectCommit+`, account_profile, account_overrides, own_places, all_computers, places FROM projects WHERE `+where, arg).
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides, &p.OwnPlaces, &own.AllComputers, &places)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -4190,6 +4223,8 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		return p, err
 	}
 	p.useProfile(profile, overrides)
+	own.Allowed = splitPlaces(places)
+	p.usePlaces(profile, own)
 	return p, nil
 }
 
@@ -4476,34 +4511,6 @@ func (s *Store) SetProjectReviewer(ctx context.Context, name, model string, roun
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return nil
-}
-
-// SetProjectPlacement sets where a project's new agents run: "" for this
-// machine, or "pool:<name>". The caller has checked it. Choosing a pool is
-// also what lets the project's agents onto it (pool_projects.go), in the same
-// transaction, so the project's settings are the one place a pool is given to
-// a project. Moving the project off a pool leaves that access alone: its
-// agents already there must still start again, and rows granted before this
-// rule keep theirs.
-func (s *Store) SetProjectPlacement(ctx context.Context, name, placement string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("project %q: %w", name, ErrNotFound)
-	}
-	if pool, ok := strings.CutPrefix(placement, "pool:"); ok && pool != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pool_projects (pool, project) VALUES (?, ?)`, pool, name); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 func (s *Store) SetAgentTitle(ctx context.Context, project, name, title string) error {

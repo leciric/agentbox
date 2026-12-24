@@ -15,7 +15,7 @@ import (
 )
 
 // Account profiles (state/accountprofiles.go): named sets of AI account
-// choices that projects use, made, changed and assigned under Settings → AI
+// choices, and of places (places.go), that projects use, made, changed and assigned under Settings → AI
 // accounts. Under /v1/auth, so phones never reach them (lan.go). Whatever
 // changes a profile, or which profile a project uses, moves the projects'
 // chats to the accounts they resolve to now, as changing a project's own
@@ -28,7 +28,7 @@ func (s *Server) apiAccountProfile(ctx context.Context, a state.AccountProfile) 
 	}
 	return api.AccountProfile{ID: a.ID, Name: a.Name, Default: a.Default, ClaudeAccount: a.ClaudeAccount, CodexAccount: a.CodexAccount,
 		CursorAccount: a.CursorAccount, GeminiAccount: a.GeminiAccount, CopilotAccount: a.CopilotAccount,
-		OpenCodeAccounts: accountMap(a.OpenCodeAccounts), AllowedAccounts: allowedAccounts(a.Allowed), Projects: nonNil(projects)}, nil
+		OpenCodeAccounts: accountMap(a.OpenCodeAccounts), AllowedAccounts: allowedAccounts(a.Allowed), Places: s.apiProfilePlaces(a.Places), Projects: nonNil(projects)}, nil
 }
 
 // listAccountProfiles answers GET /v1/auth/account-profiles.
@@ -54,15 +54,11 @@ func (s *Server) createAccountProfile(w http.ResponseWriter, r *http.Request) er
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	a, err := s.store.AddAccountProfile(r.Context(), req.Name, req.From)
+	a, err := s.addAccountProfile(r.Context(), req)
 	if err != nil {
 		return err
 	}
-	out, err := s.apiAccountProfile(r.Context(), a)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusCreated, out)
+	return s.writeProfile(w, r, http.StatusCreated, a.ID)
 }
 
 func profileID(r *http.Request) (int64, error) {
@@ -83,8 +79,31 @@ func (s *Server) updateAccountProfile(w http.ResponseWriter, r *http.Request) er
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
+	if err := s.changeAccountProfile(r.Context(), id, req); err != nil {
+		return err
+	}
+	return s.writeProfile(w, r, http.StatusOK, id)
+}
+
+// addAccountProfile makes a profile, for the user or a chat (chatprofiles.go).
+func (s *Server) addAccountProfile(ctx context.Context, req api.CreateAccountProfileRequest) (state.AccountProfile, error) {
+	a, err := s.store.AddAccountProfile(ctx, req.Name, req.From)
+	if err == nil {
+		s.profilesChanged()
+	}
+	return a, err
+}
+
+// changeAccountProfile applies a request to a profile, for the user or a chat.
+func (s *Server) changeAccountProfile(ctx context.Context, id int64, req api.UpdateAccountProfileRequest) error {
+	defer s.profilesChanged()
 	if req.Name != nil {
-		if err := s.store.RenameAccountProfile(r.Context(), id, *req.Name); err != nil {
+		if err := s.store.RenameAccountProfile(ctx, id, *req.Name); err != nil {
+			return err
+		}
+	}
+	if req.Places != nil {
+		if err := s.updateProfilePlaces(ctx, id, *req.Places); err != nil {
 			return err
 		}
 	}
@@ -93,27 +112,20 @@ func (s *Server) updateAccountProfile(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	if len(change.Defaults) > 0 || change.OpenCode != nil || len(change.Allowed) > 0 {
-		if err := s.store.SetAccountProfileAccounts(r.Context(), id, change); err != nil {
-			return err
-		}
-		projects, err := s.store.ProjectsOfAccountProfile(r.Context(), id)
-		if err != nil {
-			return err
-		}
-		_, claudeDefault := change.Defaults["claude"]
-		_, claudeList := change.Allowed["claude"]
-		s.projectAccountsChanged(projects, claudeDefault || claudeList)
+	if len(change.Defaults) == 0 && change.OpenCode == nil && len(change.Allowed) == 0 {
+		return nil
 	}
-	a, err := s.store.AccountProfile(r.Context(), id)
+	if err := s.store.SetAccountProfileAccounts(ctx, id, change); err != nil {
+		return err
+	}
+	projects, err := s.store.ProjectsOfAccountProfile(ctx, id)
 	if err != nil {
 		return err
 	}
-	out, err := s.apiAccountProfile(r.Context(), a)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, out)
+	_, claudeDefault := change.Defaults["claude"]
+	_, claudeList := change.Allowed["claude"]
+	s.projectAccountsChanged(projects, claudeDefault || claudeList)
+	return nil
 }
 
 // accountsChange checks the accounts a request names and gathers them as a
@@ -170,12 +182,20 @@ func (s *Server) deleteAccountProfile(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	moved, err := s.store.RemoveAccountProfile(r.Context(), id)
+	if err := s.removeAccountProfile(r.Context(), id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) removeAccountProfile(ctx context.Context, id int64) error {
+	moved, err := s.store.RemoveAccountProfile(ctx, id)
 	if err != nil {
 		return err
 	}
 	s.projectAccountsChanged(moved, true)
-	w.WriteHeader(http.StatusNoContent)
+	s.profilesChanged()
 	return nil
 }
 
@@ -189,20 +209,30 @@ func (s *Server) assignAccountProfile(w http.ResponseWriter, r *http.Request) er
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
+	if _, err := s.giveAccountProfile(r.Context(), id, req.Projects); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// giveAccountProfile makes the projects named use a profile, and answers their
+// slugs.
+func (s *Server) giveAccountProfile(ctx context.Context, id int64, projects []string) ([]string, error) {
 	var names []string
-	for _, name := range req.Projects {
-		p, err := s.store.Project(r.Context(), name)
+	for _, name := range projects {
+		p, err := s.store.Project(ctx, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		names = append(names, p.Name)
 	}
-	if err := s.store.SetProjectsAccountProfile(r.Context(), id, names); err != nil {
-		return err
+	if err := s.store.SetProjectsAccountProfile(ctx, id, names); err != nil {
+		return nil, err
 	}
 	s.projectAccountsChanged(names, true)
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	s.profilesChanged()
+	return names, nil
 }
 
 // projectAccountsChanged moves each project's chats to the accounts the
@@ -302,5 +332,6 @@ func (s *Server) updateProjectAccountProfile(ctx context.Context, p *state.Proje
 		*p = stored
 	}
 	s.projectAccountsChanged([]string{p.Name}, true)
+	s.profilesChanged()
 	return nil
 }

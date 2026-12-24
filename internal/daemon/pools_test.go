@@ -137,15 +137,15 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	if pl, err := d.client.DisallowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 0 {
 		t.Fatalf("DisallowPoolProject = %+v, %v", pl, err)
 	}
-	// An agent goes only to a pool its project chose: the lead can't send
-	// one to a pool the project doesn't use.
-	if _, err := d.srv.checkAgentPlacement(ctx, mustProject(t, d, p.Name), "pool:gke"); err == nil || !strings.Contains(err.Error(), "doesn't serve project "+p.Name) {
-		t.Errorf("an agent on a pool its project didn't choose: %v", err)
+	// An agent goes only to a place its project may use: the lead can't
+	// send one anywhere else.
+	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); !errors.Is(err, state.ErrPlaceRefused) || !strings.Contains(err.Error(), "the pool gke") {
+		t.Errorf("an agent on a pool its project may not use: %v", err)
 	}
 	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := d.srv.checkAgentPlacement(ctx, mustProject(t, d, p.Name), "pool:gke"); err != nil || got != "pool:gke" {
+	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); err != nil || got != "pool:gke" {
 		t.Errorf("an agent on a pool its project may use: %q, %v", got, err)
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
