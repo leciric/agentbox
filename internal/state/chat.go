@@ -51,9 +51,17 @@ type Chat struct {
 	IdleContext int64
 }
 
+// The reads of one chat in order, which chat_items_by_position answers
+// without sorting (TestChatReadsDoNotSort).
+const (
+	chatRowsSQL       = `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `
+	chatItemsWhere    = `project = ? AND agent = ? ORDER BY position`
+	lastChatItemWhere = `project = ? AND agent = ? ORDER BY position DESC LIMIT 1`
+)
+
 // ChatItems returns an agent's conversation, in order.
 func (s *Store) ChatItems(ctx context.Context, project, agent string) ([]ChatItem, error) {
-	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position`, project, agent)
+	items, err := s.chatRows(ctx, chatItemsWhere, project, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +78,7 @@ func (s *Store) chatRows(ctx context.Context, where string, args ...any) ([]Proj
 	var items []ProjectChatItem
 	err := Unpacked(ctx, s.db, func() ([]*PackedItem, error) {
 		items = nil
-		rows, err := s.db.QueryContext(ctx, `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `+where, args...)
+		rows, err := s.db.QueryContext(ctx, chatRowsSQL+where, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +114,7 @@ func (s *Store) chatRows(ctx context.Context, where string, args ...any) ([]Proj
 // long ago it last did anything. ok is false for an agent that has never
 // been written to.
 func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position DESC LIMIT 1`, project, agent)
+	items, err := s.chatRows(ctx, lastChatItemWhere, project, agent)
 	if err != nil || len(items) == 0 {
 		return ChatItem{}, false, err
 	}
