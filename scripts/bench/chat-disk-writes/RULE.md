@@ -1,5 +1,7 @@
 # Does checkpointing less often shorten lock times on a slow disk? Rules, written before the runs
 
+This judges the checkpoint change's lock times only. The other measures, and saving only the new text, are in `RESULTS.md`.
+
 Written 2026-12-24, before any run on the simulated disk. **The disk is simulated**: no junk writers. The earlier
 40-run plan is void, and its runs (disk load mixed with a memory shortage) are used nowhere here.
 

@@ -1,6 +1,6 @@
 # Fewer disk writes while chats stream: benchmark (work in progress, not for merging)
 
-Neither change shipped. The prototypes are switched on by environment variables and marked
+Neither change ships: every measure and the reasons are in `RESULTS.md`. The prototypes are switched on by environment variables and marked
 `BENCH` in `internal/state` and `internal/chat`; they have no reading side, no migration and no crash test.
 
 - `AB_CKPT=1`: checkpoint after 4,000 new WAL frames or 30 s, instead of every 10 s.
