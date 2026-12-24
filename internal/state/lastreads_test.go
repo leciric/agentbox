@@ -34,7 +34,7 @@ func TestLastReadsAreBounded(t *testing.T) {
 	st := openRemoveTest(t)
 	at := time.UnixMilli(1_700_000_000_000)
 	key := func(owner, k string) LastReadKey { return LastReadKey{"files", LastReadProject(owner), k} }
-	big := make([]byte, 4000) // random, so it doesn't compress
+	big := make([]byte, 6000) // random, so it doesn't compress
 	rand.New(rand.NewSource(1)).Read(big)
 	save := func(k LastReadKey, n int, data []byte) {
 		t.Helper()
@@ -55,15 +55,15 @@ func TestLastReadsAreBounded(t *testing.T) {
 	}
 
 	// Too large to keep: and the older copy, now known to be wrong, goes too.
-	save(key("a", "3"), 4, append(append([]byte{}, big...), big...))
+	save(key("a", "3"), 4, big)
 	if _, _, err := st.LastRead(ctx, key("a", "3")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a read too large to keep left %v", err)
 	}
 
 	// Past the total, the oldest go, whoever's.
-	save(key("b", "1"), 5, big)
-	save(key("c", "1"), 6, big)
-	save(key("d", "1"), 7, big)
+	save(key("b", "1"), 5, big[:4000])
+	save(key("c", "1"), 6, big[:4000])
+	save(key("d", "1"), 7, big[:4000])
 	got = st.lastReadKeys(t)
 	if len(got) != 2 || !got[key("c", "1")] || !got[key("d", "1")] {
 		t.Errorf("past the total, kept %v, want c's and d's", got)

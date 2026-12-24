@@ -12,7 +12,7 @@ import { mergeBlockReason } from '../lib/review';
 import { stackHead, stackOrder } from '../lib/stacks';
 import { cn, errorMessage, githubAccountLabel, githubErrorSentence, timeAgo } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
-import { LastRead } from './LastRead';
+import { errorPastLastRead, LastRead } from './LastRead';
 import { FilterChip } from './media/MediaParts';
 import { Badge, type BadgeVariant } from './ui/badge';
 import { Button } from './ui/button';
@@ -92,6 +92,7 @@ export function PullRequestsPanel({
   if (!data) {
     return <div className="p-6 text-sm text-subtle">{pulls.error ? t('memory.pulls.unavailable') : t('common.loading')}</div>;
   }
+  const readError = errorPastLastRead(data);
 
   // Nothing to read, and the two reasons are different problems with
   // different fixes: a checkout that pushes nowhere, and one that pushes
@@ -150,9 +151,9 @@ export function PullRequestsPanel({
           )}
         </p>
       )}
-      {data.githubError && (
+      {readError && (
         <Notice>
-          {githubErrorSentence(data.githubError)} <GitHubErrorFix err={data.githubError} onOpenAccount={onOpenAccount} onOpenSetup={() => onSelect({ kind: 'settings' })} />
+          {githubErrorSentence(readError)} <GitHubErrorFix err={readError} onOpenAccount={onOpenAccount} onOpenSetup={() => onSelect({ kind: 'settings' })} />
         </Notice>
       )}
       <LastRead of={data} source="GitHub" />

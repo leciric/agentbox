@@ -19,7 +19,7 @@ import (
 // file's diff, and the pictures in its description — everything the user
 // would otherwise open GitHub for. Unlike the list (pulls.go) these are read
 // when asked, since only one pull request is open at a time.
-
+//
 // What it shows comes from the last read (lastreads.go): at once, dated when
 // it is old, with a fresh read behind it that an EventPulls naming the pull
 // request announces.
