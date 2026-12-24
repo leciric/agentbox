@@ -35,6 +35,11 @@ const (
 	agentboxEnvironment = "server"
 	// agentboxTokenLabel labels the pool token the hub makes its daemon.
 	agentboxTokenLabel = "AgentBox server (this hub)"
+	// poolKeyEnv is the pool's connect key, for a pool whose runners have a
+	// runner key. The daemon runs in the hub's own process, so this is for
+	// reaching those runners, and past the proxies between: it hides nothing
+	// from this hub.
+	poolKeyEnv = "AGENTBOX_POOL_KEY"
 	// environmentFile keeps the environment's ID in the data directory, so
 	// it is the same one after a restart, for as long as the data is.
 	environmentFile = "hub-environment"
@@ -84,6 +89,7 @@ func runAgentbox(ctx context.Context, c agentboxConfig) error {
 		PoolOnly:  agentboxPool,
 		PoolHub:   c.hubURL,
 		PoolToken: token,
+		PoolKey:   os.Getenv(poolKeyEnv),
 		PhoneURL:  c.phoneURL,
 		// Where its leads run: a container of their own (the chart's
 		// "leads"), not this one, whose environment and files hold the

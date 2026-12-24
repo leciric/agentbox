@@ -74,7 +74,7 @@ func setupServer(cfg *Config) error {
 		return err
 	}
 	if cfg.PoolHub != "" || cfg.PoolToken != "" {
-		c := pool.Config{Name: name, Hub: cfg.PoolHub, Token: cfg.PoolToken}
+		c := pool.Config{Name: name, Hub: cfg.PoolHub, Token: cfg.PoolToken, Key: cfg.PoolKey}
 		if err := c.Check(); err != nil {
 			return fmt.Errorf("the server's pool %s: %w", name, err)
 		}
@@ -94,7 +94,7 @@ func (s *Server) saveServerPool() error {
 	if !s.onServer() || (s.cfg.PoolHub == "" && s.cfg.PoolToken == "") {
 		return nil
 	}
-	c := pool.Config{Name: s.cfg.PoolOnly, Hub: s.cfg.PoolHub, Token: s.cfg.PoolToken}
+	c := pool.Config{Name: s.cfg.PoolOnly, Hub: s.cfg.PoolHub, Token: s.cfg.PoolToken, Key: s.cfg.PoolKey}
 	if err := pool.Save(s.poolsPath(), c); err != nil {
 		return fmt.Errorf("the server's pool %s: %w", c.Name, err)
 	}

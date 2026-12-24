@@ -116,6 +116,9 @@ type Config struct {
 	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
 	// saved as the pool as the daemon starts, replacing one of that name.
 	PoolHub, PoolToken string
+	// PoolKey is that pool's connect key (pool.Config.Key), when it is
+	// encrypted end to end.
+	PoolKey string
 	// LeadSandbox, when set, is the socket of `agentbox lead-sandbox serve`
 	// (package leadsandbox), where whatever a lead controls runs rather
 	// than in this process's container: its chat, its schedules' prechecks.
