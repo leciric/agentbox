@@ -147,6 +147,27 @@ test('other computers are places, greyed with the reason when off or without the
   assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:vps', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
 });
 
+test("a project's default is always among the options, a computer of either account included", () => {
+  const project = (place: string) => allowing(['pool:team'], {}, { default: place });
+  const machine = (id: string, from: string, hasProject: boolean) => ({ id, name: id, from, online: true, hasProject, state: '' }) as T.Machine;
+  const computers = computerPlaces([machine('env_1', 'hub', false), machine('connect:m1', 'connect', true), machine('share:p', 'share', true)]);
+  assert.deepEqual(computers.map((p) => [p.value, p.unavailable, p.detail]), [
+    ['machine:env_1', undefined, t('placement.hubComputerDetail')],
+    ['machine:connect:m1', undefined, t('placement.computerDetail')],
+  ]);
+  assert.deepEqual(requestPlace('machine:env_1'), { machine: 'env_1' });
+  for (const value of ['machine:env_1', 'machine:connect:m1', 'local', 'pool:team']) {
+    const p = project(value);
+    assert.equal(projectPlace(p), value);
+    assert.equal(places(p, pools, undefined, computers).filter((o) => o.value === value).length, 1);
+  }
+  // Not listed (yet): named as another computer, never this one, and not as gone.
+  const found = places(project('machine:env_9'), pools, undefined, computers).find((o) => o.value === 'machine:env_9');
+  assert.equal(found?.name, t('placement.otherComputer'));
+  assert.equal(found?.unavailable, undefined);
+  assert.equal(projectPlace(undefined), 'local');
+});
+
 test("a hub's pool says what its machines are and how busy, and a pool whose hub didn't say falls back to its hub", () => {
   const kata: T.PoolInfo = { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 3, queued: 2 };
   assert.deepEqual(poolTraits(kata), ['x86', 'Kata', 'Spot', 'Standard_D16ds_v5']);

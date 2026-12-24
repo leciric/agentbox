@@ -163,7 +163,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       description={t('placement.description')}
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
-          <PlacementPicker id="project-placement" label={label} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(place) => save.mutate({ default: place })} />
+          <PlacementPicker id="project-placement" label={label} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(place) => place !== value && save.mutate({ default: place })} />
           {server && <ServerNote server={server} />}
           {!server && own && (
             <OwnOrProfile own={own.ownDefault} profile={profile} disabled={save.isPending} onProfile={() => save.mutate({ ownDefault: false })} />

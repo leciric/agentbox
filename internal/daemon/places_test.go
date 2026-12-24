@@ -348,3 +348,62 @@ func TestPlacesOnAConnectComputer(t *testing.T) {
 		t.Errorf("Laptop, off = %+v", p)
 	}
 }
+
+// The card for a pool is a real one, in the chat whose turn asked, a project's
+// and the Home chat's alike: the tool call waits until the user answers it.
+func TestChatProfilesWaitOnACardInTheirChat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, _ := placesDaemon(t, testConfig{setup: func(s *Server) { s.chat.Launch = (&hangTool{}).launch }})
+	leadReadyToChat(t, d, "hello-stack")
+	for _, project := range []string{"hello-stack", state.HomeProject} {
+		if err := d.srv.serveLeadAPI(project); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.srv.sessionLead(ctx, project, state.MigratedSession); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.client.SendChat(ctx, project, "Let a new profile use gke."); err != nil {
+			t.Fatalf("%s: %v", project, err)
+		}
+		chat := api.NewClient(d.srv.leadSocketPath(project))
+		a, err := chat.CreateAccountProfile(ctx, api.CreateAccountProfileRequest{Name: "For " + project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := chat.UpdateAccountProfile(ctx, a.ID, api.UpdateAccountProfileRequest{Places: &api.UpdateProfilePlaces{Allowed: &[]string{"gke"}}})
+			done <- err
+		}()
+		var card api.ChatItem
+		waitFor(t, "the card in "+project+"'s chat", func() bool {
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the change didn't wait for the user: %v", project, err)
+			default:
+			}
+			th, err := d.client.Chat(ctx, project)
+			if err != nil {
+				return false
+			}
+			i := slices.IndexFunc(th.Items, func(it api.ChatItem) bool { return it.Permission != nil })
+			if i >= 0 {
+				card = th.Items[i]
+			}
+			return i >= 0
+		})
+		if card.Permission.Approval != approvalProfile || card.Permission.Title != "Allow the pool gke in the profile For "+project {
+			t.Errorf("%s: the card = %+v", project, card.Permission)
+		}
+		if _, err := d.client.AnswerChat(ctx, project, card.ID, api.ApproveOption); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Errorf("%s: an approved pool = %v", project, err)
+		}
+		if got, err := d.srv.store.AccountProfile(ctx, a.ID); err != nil || !got.Places.Allows("pool:gke") {
+			t.Errorf("%s: the profile = %+v, %v", project, got.Places, err)
+		}
+	}
+}

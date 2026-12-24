@@ -15,8 +15,8 @@ import (
 )
 
 // Account profiles (state/accountprofiles.go): named sets of AI account
-// choices, and of places (places.go), that projects use, made, changed and assigned under Settings → AI
-// accounts. Under /v1/auth, so phones never reach them (lan.go). Whatever
+// choices, and of places (places.go), that projects use, made, changed and
+// assigned under Settings → AI accounts. Under /v1/auth, so phones never reach them (lan.go). Whatever
 // changes a profile, or which profile a project uses, moves the projects'
 // chats to the accounts they resolve to now, as changing a project's own
 // accounts does.
@@ -96,6 +96,12 @@ func (s *Server) addAccountProfile(ctx context.Context, req api.CreateAccountPro
 
 // changeAccountProfile applies a request to a profile, for the user or a chat.
 func (s *Server) changeAccountProfile(ctx context.Context, id int64, req api.UpdateAccountProfileRequest) error {
+	// Checked before anything is saved, so a mistyped account changes nothing.
+	change, err := s.accountsChange(req.ClaudeAccount, map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount,
+		credentials.ToolGemini: req.GeminiAccount, credentials.ToolCopilot: req.CopilotAccount}, req.OpenCodeAccounts, req.AllowedAccounts)
+	if err != nil {
+		return err
+	}
 	defer s.profilesChanged()
 	if req.Name != nil {
 		if err := s.store.RenameAccountProfile(ctx, id, *req.Name); err != nil {
@@ -106,11 +112,6 @@ func (s *Server) changeAccountProfile(ctx context.Context, id int64, req api.Upd
 		if err := s.updateProfilePlaces(ctx, id, *req.Places); err != nil {
 			return err
 		}
-	}
-	change, err := s.accountsChange(req.ClaudeAccount, map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount,
-		credentials.ToolGemini: req.GeminiAccount, credentials.ToolCopilot: req.CopilotAccount}, req.OpenCodeAccounts, req.AllowedAccounts)
-	if err != nil {
-		return err
 	}
 	if len(change.Defaults) == 0 && change.OpenCode == nil && len(change.Allowed) == 0 {
 		return nil

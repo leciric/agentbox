@@ -17,7 +17,8 @@ const poolPrefix = 'pool:';
 // Another computer of the account is a machine, not a placement: the create
 // request takes it as `machine`, "connect:<ConnectMachine.id>" (the daemon's
 // connectOriginPrefix). The picker's value is "machine:connect:<id>".
-const computerPrefix = 'machine:connect:';
+const machinePrefix = 'machine:';
+const computerPrefix = machinePrefix + 'connect:';
 
 // 'agentbox' is another AgentBox paired with this one: only a move goes there
 // (MoveAgentDialog), and the agent is that AgentBox's from then on.
@@ -58,15 +59,15 @@ export function computerOf(placement: string | undefined): string | undefined {
 
 // computerPlaces are the account's other computers, on AgentBox Connect or a
 // hub, among a project's machines (GET /v1/projects/{project}/machines, whose
-// ids are "connect:<id>" and "<id>") as places. One that is off, that couldn't be asked,
-// or that doesn't have the project — the daemon never clones it there — is
-// listed greyed with the reason.
+// ids are "connect:<id>" and "<id>") as places. One that is off, that couldn't
+// be asked, or a Connect one that doesn't have the project — the daemon clones
+// it only on a hub's — is listed greyed with the reason.
 export function computerPlaces(machines: T.Machine[]): Place[] {
   return machines
     .filter((m) => m.from === 'connect' || m.from === 'hub')
     .map((m) => {
-      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : !m.hasProject ? t('placement.computerNoProject') : undefined;
-      return { kind: 'computer', value: 'machine:' + m.id, name: m.name || m.hostname || m.id, detail: t(m.from === 'hub' ? 'placement.hubComputerDetail' : 'placement.computerDetail'), unavailable };
+      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : m.from === 'connect' && !m.hasProject ? t('placement.computerNoProject') : undefined;
+      return { kind: 'computer', value: machinePrefix + m.id, name: m.name || m.hostname || m.id, detail: t(m.from === 'hub' ? 'placement.hubComputerDetail' : 'placement.computerDetail'), unavailable };
     });
 }
 
@@ -152,7 +153,10 @@ export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placeme
   const saved = projectPlace(project);
   if (!out.some((p) => p.value === saved)) {
     const pool = poolOf(saved);
-    out.push({ kind: pool ? 'pool' : 'computer', value: saved, name: pool ?? saved.replace(/^machine:(connect:)?/, ''), detail: '', unavailable: t('placement.gone') });
+    // A pool that isn't listed is gone. A computer may only not be listed
+    // yet (they are asked over the network), so it isn't called gone: it
+    // shows as another computer, rather than the picker saying this one.
+    out.push(pool ? { kind: 'pool', value: saved, name: pool, detail: '', unavailable: t('placement.gone') } : { kind: 'computer', value: saved, name: t('placement.otherComputer'), detail: '' });
   }
   const checked = out.map((p) => ({ ...p, unavailable: notAllowed(project, p.value) ?? p.unavailable }));
   return [...checked.filter((p) => !p.unavailable), ...checked.filter((p) => p.unavailable)];

@@ -112,7 +112,11 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 			}
 		}
 	}
-	d += ". It may use " + cmp.Or(strings.Join(may, ", "), "neither here")
+	if len(may) > 0 {
+		d += ". It may use " + strings.Join(may, ", ")
+	} else {
+		d += ". It may use no place here, only another computer (create_agent's machine)"
+	}
 	if len(not) > 0 {
 		d += "; not " + strings.Join(not, ", ") + ", which " + placesOwner(p) + " doesn't allow (profiles set_places, if the user wants it)"
 	}
