@@ -15,17 +15,16 @@ import (
 )
 
 // Every migration that has the database copied first (changesData), by its
-// number. A migration you append that only adds a table, a column or an index
-// needs nothing here. Any other is copied for by default, and fails this test
+// number. A migration you append that only adds a table, a column, an index or a
+// trigger needs nothing here. Any other is copied for by default, and fails this test
 // until its number is on the list: the copy takes the daemon some seconds and
 // as much disk as the database, once, on every user's machine, so check that
 // it is needed, and write one that isn't as statements of their own.
 func TestMigrationsThatCopy(t *testing.T) {
 	want := []int{
-		39, 40, 41, 43, 44, 46, 47, // triggers
 		79, 81, 87, 89, 90, 91, 92, 96, 98, 99, 100, 107, 108, 113, 123,
-		138, 139, 140, 141, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-		164, 165, 190, 191, 193, 209, 220, 226, 229, 232, 234, 235, 259, 260, 270, 294, 295, 316, 323, 331, 333, 368,
+		141, 145, 146, 147, 148, 149, 150, 151, 152, 153,
+		190, 191, 193, 209, 220, 226, 229, 232, 234, 235, 259, 270, 294, 295, 316, 323, 331, 333, 368,
 		376, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386, 388, 391, 392, 393, 394, 397, 406, 412,
 	}
 	var got []int
@@ -56,6 +55,9 @@ func TestChangesData(t *testing.T) {
 		"ALTER TABLE a ADD COLUMN y TEXT; UPDATE a SET y = x":         true,
 		"WITH old AS (SELECT 1) DELETE FROM a":                        true,
 		"-- a comment nobody taught it\nCREATE TABLE b (x INTEGER)\n": true,
+		"CREATE TRIGGER t AFTER DELETE ON a BEGIN DELETE FROM b; END": false,
+		"CREATE TRIGGER t AFTER DELETE ON a BEGIN DELETE FROM b; END; DELETE FROM a; CREATE TRIGGER u AFTER DELETE ON a BEGIN DELETE FROM b; END": true,
+		"CREATE TRIGGER t AFTER DELETE ON a BEGIN DELETE FROM b; END; DELETE FROM a":                                                              true,
 		"": true,
 	} {
 		if got := changesData(m); got != want {

@@ -41,11 +41,26 @@ import (
 // or an index, which leaves every row as it was.
 var onlyAdds = regexp.MustCompile(`(?is)^\s*(CREATE\s+(UNIQUE\s+)?INDEX|CREATE\s+(VIRTUAL\s+)?TABLE|ALTER\s+TABLE\s+\w+\s+ADD\s+COLUMN)\b[^;]*;?\s*$`)
 
+// onlyTrigger matches a migration that is one statement adding a trigger. A
+// trigger runs on later writes, not on the rows there are. Its body holds
+// statements of its own, so what follows the first END is what tells one
+// trigger from one with something after it (addsTrigger).
+var (
+	onlyTrigger = regexp.MustCompile(`(?is)^\s*CREATE\s+TRIGGER\b.*\bEND\s*;?\s*$`)
+	ends        = regexp.MustCompile(`(?i)\bEND\b`)
+)
+
+func addsTrigger(migration string) bool {
+	return onlyTrigger.MatchString(migration) && len(ends.FindAllString(migration, 2)) == 1
+}
+
 // changesData reports whether the database is copied before a migration: any
 // that isn't known only to add. One that updates, deletes, drops or rebuilds
 // is, and so is whatever nobody thought about, such as several statements in
 // one. TestMigrationsThatCopy lists them all.
-func changesData(migration string) bool { return !onlyAdds.MatchString(migration) }
+func changesData(migration string) bool {
+	return !onlyAdds.MatchString(migration) && !addsTrigger(migration)
+}
 
 const (
 	// copySuffix, and the schema version, follow the database's name in its

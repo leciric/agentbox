@@ -3293,6 +3293,13 @@ export function installDevBridge(): void {
         if (devState.diskUsage) devState.diskUsage = { ...devState.diskUsage, trim };
         return { status: 200, body: JSON.stringify(trim), contentType: 'application/json' };
       }
+      if (method === 'GET' && path === '/v1/usage/disk/database') {
+        const space: T.DatabaseSpace = { bytes: 1423 * 1024 ** 2, free: 268 * 1024 ** 2, needed: 2566 * 1024 ** 2, available: 41 * 1024 ** 3, compressed: 912, toCompress: 238 };
+        return { status: 200, body: JSON.stringify(space), contentType: 'application/json' };
+      }
+      if (method === 'POST' && path === '/v1/usage/disk/database/reclaim') {
+        return { status: 200, body: JSON.stringify({ before: 1423 * 1024 ** 2, after: 911 * 1024 ** 2 } satisfies T.DatabaseReclaimed), contentType: 'application/json' };
+      }
       if (method === 'GET' && path === '/v1/usage/disk/reclaim') {
         const day = 86400_000;
         const items: T.ReclaimItem[] = [
