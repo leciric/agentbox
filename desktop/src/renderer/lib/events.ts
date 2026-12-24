@@ -476,7 +476,7 @@ export function connectEvents(queryClient: QueryClient): void {
     connection = state;
     notify();
     if (reconnected) {
-      // A restarted daemon numbers chat events from the start again.
+      // What was sent while the stream was away is only in what is read from now on.
       resetChatEvents();
       void queryClient.invalidateQueries();
       loadHere();
