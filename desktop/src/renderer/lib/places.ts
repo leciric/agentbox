@@ -1,8 +1,9 @@
 // Every place agents can run, as one list: the computers this app reaches
 // (lib/computers.ts) and the hubs it knows, whose pools run agents on
 // machines of the hub's. Settings → Places and the list at the sidebar's foot
-// draw it. This file only merges what the caller read, so the list is tested
-// without a page.
+// draw it. The app knows how each is opened, and the daemon what it is and who
+// uses it (GET /v1/places); this file only merges the two, so the list is
+// tested without a page.
 //
 //   - computer: an AgentBox on a computer. Opening it moves this window there.
 //   - hub: known by signing in to it, by a pool connected with a token, or
@@ -11,41 +12,38 @@
 //     not a row beside it.
 import type * as T from '../../shared/api';
 import { hostOf, type Computer } from './computers.ts';
-import { hubRows, poolOf } from './placement.ts';
+import { poolOf } from './placement.ts';
 
-type PlacedAgent = Pick<T.Agent, 'ref' | 'state' | 'placement' | 'computer'>;
+type PlacedAgent = Pick<T.Agent, 'ref' | 'placement' | 'computer'>;
 
-export interface PlaceLoad {
-  running: number;
-  // max is the most the hub's pools run at once, when each of them has one.
-  max?: number;
-  queued: number;
-}
-
-export interface ComputerPlace<A = PlacedAgent> {
-  kind: 'computer';
+interface Row<A> {
   key: string;
+  // online is undefined when nothing has said yet.
   online?: boolean;
   current: boolean;
-  computer: Computer;
-  // The agents this window knows of that run there.
+  // What the daemon says of it; absent until it answers, or when only the
+  // app knows the place.
+  place?: T.Place;
+  // The user's agents this window knows of that run there.
   agents: A[];
 }
 
-export interface HubPlace<A = PlacedAgent> {
+export interface ComputerPlace<A = PlacedAgent> extends Row<A> {
+  kind: 'computer';
+  computer: Computer;
+  // openable is false for a computer only the daemon knows: this app has no
+  // way to it.
+  openable: boolean;
+}
+
+export interface HubPlace<A = PlacedAgent> extends Row<A> {
   kind: 'hub';
-  key: string;
-  // online is undefined when nothing the hub was asked has answered yet.
-  online?: boolean;
-  current: boolean;
   name: string;
   url: string;
   account?: { url: string; email: string };
-  pools: T.Pool[];
-  load?: PlaceLoad;
+  pools: T.PlacePool[];
   // The AgentBox the hub runs itself, which can be opened.
   server?: Computer;
-  agents: A[];
 }
 
 export type PlaceItem<A = PlacedAgent> = ComputerPlace<A> | HubPlace<A>;
@@ -53,43 +51,72 @@ export type PlaceItem<A = PlacedAgent> = ComputerPlace<A> | HubPlace<A>;
 export interface PlaceSources<A> {
   computers: Computer[];
   accounts: { url: string; email: string }[];
-  pools: T.Pool[];
+  // places is what the daemon this window manages lists.
+  places: T.Place[];
   agents: A[];
   // reached: whether each hub signed in to answered, by its URL.
   reached?: Record<string, boolean | undefined>;
   // thisMachineId is this computer's machine on AgentBox Connect, by which
-  // another computer's daemon names the agents mounted from here.
+  // another computer's daemon names it.
   thisMachineId?: string;
 }
 
+const hostKey = (url: string) => hostOf(url).toLowerCase();
+
 export function listPlaces<A extends PlacedAgent>(src: PlaceSources<A>): PlaceItem<A>[] {
-  const hubs = hubRows(src.accounts, src.pools);
-  const server = (c: Computer) => c.kind === 'server' && hubs.some((h) => hostKey(h.url) === hostKey(c.hub ?? ''));
+  const hubs = new Map<string, { url: string; account?: { url: string; email: string }; place?: T.Place }>();
+  for (const account of src.accounts) hubs.set(hostKey(account.url), { url: account.url, account });
+  for (const place of src.places) {
+    if (place.kind !== 'hub') continue;
+    const key = hostKey(place.url ?? place.name);
+    hubs.set(key, { url: place.url ?? place.name, ...hubs.get(key), place });
+  }
+  const isHubs = (c: Computer) => c.kind === 'server' && hubs.has(hostKey(c.hub ?? ''));
+  const byId = new Map(src.places.map((p) => [p.id, p]));
+  const matched = new Set<string>();
   const computers = src.computers
-    .filter((c) => !server(c))
-    .map((c): ComputerPlace<A> => ({ kind: 'computer', key: c.key, online: c.online, current: c.current, computer: c, agents: src.agents.filter((a) => runsOnComputer(a, c, src.thisMachineId)) }));
-  const rows = hubs.map((h): HubPlace<A> => {
-    const own = src.computers.find((c) => server(c) && hostKey(c.hub ?? '') === hostKey(h.url));
-    const names = new Set(h.pools.map((p) => p.name));
+    .filter((c) => !isHubs(c))
+    .map((c): ComputerPlace<A> => {
+      const id = placeId(c, src.thisMachineId);
+      if (id) matched.add(id);
+      return { kind: 'computer', key: c.key, online: c.online, current: c.current, computer: c, openable: true, place: id ? byId.get(id) : undefined, agents: src.agents.filter((a) => runsOnComputer(a, c, src.thisMachineId)) };
+    });
+  for (const c of src.computers) if (isHubs(c)) matched.add(`machine:${c.environmentId}`);
+  const others = src.places
+    .filter((p) => p.kind === 'computer' && !p.self && !matched.has(p.id))
+    .map((p): ComputerPlace<A> => {
+      const online = p.state === 'online';
+      const computer: Computer = { key: p.id, kind: p.from === 'connect' ? 'connect' : 'hub', name: p.name, online, route: p.from === 'connect' ? 'connect' : 'hub', via: p.hostname, current: false, approvalCode: p.approvalCode, lastSeen: p.lastSeenAt };
+      return { kind: 'computer', key: p.id, online, current: false, computer, openable: false, place: p, agents: [] };
+    });
+  const rows = [...hubs.entries()].map(([key, h]): HubPlace<A> => {
+    const server = src.computers.find((c) => c.kind === 'server' && hostKey(c.hub ?? '') === key);
+    const pools = h.place?.pools ?? [];
+    const names = new Set(pools.map((p) => p.name));
     return {
       kind: 'hub',
-      key: `place:${h.key}`,
-      online: hubOnline(h.pools, h.account ? src.reached?.[h.account.url] : undefined, own),
-      current: own?.current ?? false,
+      key: `place:${key}`,
+      online: hubOnline(h.place, h.account && src.reached?.[h.account.url], server),
+      current: server?.current ?? false,
       name: hostOf(h.url),
       url: h.url,
       account: h.account,
-      pools: h.pools,
-      load: hubLoad(h.pools),
-      server: own,
+      pools,
+      place: h.place,
+      server,
       agents: src.agents.filter((a) => !a.computer && names.has(poolOf(a.placement) ?? '')),
     };
   });
-  return [...computers, ...rows];
+  return [...computers, ...others, ...rows];
 }
 
-function hostKey(url: string): string {
-  return hostOf(url).toLowerCase();
+// placeId is what the daemon this window manages calls a computer: itself
+// "local", another one on AgentBox Connect or a hub by its machine.
+export function placeId(c: Computer, thisMachineId?: string): string | undefined {
+  if (c.current) return 'local';
+  if (c.kind === 'this') return thisMachineId && `machine:connect:${thisMachineId}`;
+  if (c.connectId) return `machine:connect:${c.connectId}`;
+  return c.environmentId && `machine:${c.environmentId}`;
 }
 
 // runsOnComputer: an agent mounted from another computer names it; any other
@@ -100,36 +127,34 @@ function runsOnComputer(a: PlacedAgent, c: Computer, thisMachineId?: string): bo
 }
 
 // hubOnline: a hub is up when anything it was asked was answered.
-function hubOnline(pools: T.Pool[], reached: boolean | undefined, server: Computer | undefined): boolean | undefined {
-  if (reached || server?.online || pools.some((p) => p.info)) return true;
-  if (reached === false || pools.some((p) => p.infoError)) return false;
-  return undefined;
-}
-
-// hubLoad adds up what a hub's pools run and queue, everyone's agents and not
-// only the user's. Two names for one of the hub's pools count it once.
-export function hubLoad(pools: T.Pool[]): PlaceLoad | undefined {
-  const infos = [...new Map(pools.flatMap((p) => (p.info ? [[p.hubPool || p.info.name, p.info] as const] : []))).values()];
-  if (infos.length === 0) return undefined;
-  const sum = (of: (i: T.PoolInfo) => number) => infos.reduce((n, i) => n + of(i), 0);
-  return { running: sum((i) => i.running), queued: sum((i) => i.queued), max: infos.every((i) => i.maxRunners) ? sum((i) => i.maxRunners ?? 0) : undefined };
-}
-
-// runningOn is how many of a place's agents have their machine up.
-export function runningOn(agents: Pick<T.Agent, 'state'>[]): number {
-  return agents.filter((a) => a.state === 'running').length;
+function hubOnline(place: T.Place | undefined, reached: boolean | undefined, server: Computer | undefined): boolean | undefined {
+  if (reached || server?.online || place?.state === 'online') return true;
+  return reached === false || place ? false : undefined;
 }
 
 // showPlaces: whether the sidebar shows the list at all. This computer alone
 // leaves nothing to tell apart; one hub beside it does.
-export function showPlaces(places: PlaceItem<never>[] | PlaceItem[]): boolean {
+export function showPlaces(places: { key: string }[]): boolean {
   return places.length > 1;
 }
 
-// placeValues is what a place is called where one is chosen
-// (lib/placement.ts): a hub is as many as it has pools.
-export function placeValues(place: PlaceItem): string[] {
-  if (place.kind === 'hub') return place.pools.map((p) => `pool:${p.name}`);
-  if (place.computer.kind === 'this') return ['local'];
-  return place.computer.connectId ? [`connect:${place.computer.connectId}`] : [];
+// profilesOf are the profiles that may use a place: a hub's are its pools'.
+export function profilesOf(item: { place?: T.Place }): T.PlaceProfile[] {
+  if (!item.place) return [];
+  const all = [...item.place.profiles, ...item.place.pools.flatMap((p) => p.profiles)];
+  return [...new Map(all.map((p) => [p.id, p])).values()];
+}
+
+// hubsFromPools is a hub list made of the pools alone, for a window on another
+// computer whose AgentBox is from before GET /v1/places.
+export function hubsFromPools(pools: T.Pool[]): T.Place[] {
+  const hubs = new Map<string, T.Place>();
+  for (const p of pools) {
+    const key = hostKey(p.hub);
+    const hub = hubs.get(key) ?? { id: `hub:${key}`, kind: 'hub', name: key, url: p.hub, state: 'offline', profiles: [], projects: [], canOpen: false, pools: [] };
+    if (p.info) hub.state = 'online';
+    hub.pools.push({ id: `pool:${p.name}`, name: p.name, hubPool: p.hubPool, state: p.info ? 'online' : 'offline', error: p.infoError, info: p.info, profiles: [], projects: [] });
+    hubs.set(key, hub);
+  }
+  return [...hubs.values()];
 }

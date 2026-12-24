@@ -1,27 +1,18 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, Unplug, Laptop, LoaderCircle, LogIn, LogOut, Monitor, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck } from 'lucide-react';
+import { Cloud, Laptop, Monitor, Server } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { EnvironmentTarget, HubAccount } from '../../preload';
-import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { currentComputer, hostOf, listComputers, showComputers, type Computer } from '../lib/computers';
+import { listComputers, showComputers, type Computer } from '../lib/computers';
 import { formatDate, t, useT } from '../lib/i18n';
-import { hubRows } from '../lib/placement';
 import type { SettingGroup } from '../lib/settingsSearch';
 import { cn, errorMessage } from '../lib/utils';
 import { appsGroups } from './AppsSettings';
-import { ConfirmDialog } from './ConfirmDialog';
-import { ConnectAccount, ConnectApproval, openHubSignIn, useConnect } from './ConnectSettings';
-import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
+import { ConnectAccount, ConnectApproval } from './ConnectSettings';
+import { ConnectHub, PlaceList } from './Places';
 import { PairedPhones, PhoneChat, PhoneTunnel } from './PhoneSettings';
-import { ConnectPool, PoolDescriptor, PoolUsers } from './PoolSettings';
-import { openSettingsSection } from './SettingsPage';
 import { SharePair, ShareSelf } from './ShareSettings';
-import { Button } from './ui/button';
-import { Tip } from './ui/tooltip';
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
-import { SettingNote, SettingRow } from './ui/settings';
 
 // Settings → Places' sections, and the computers in its list (Places.tsx):
 // every AgentBox computer this app reaches (lib/computers.ts), how it is

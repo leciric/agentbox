@@ -44,6 +44,7 @@ import {
   TriangleAlert,
   Wand,
   Wrench,
+  UserRound,
 } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -109,7 +110,6 @@ import { projectSection } from "./ProjectSettings";
 import { SkillsPanel } from "./SkillsPanel";
 import { ConnectorsTab } from "./ConnectorsTab";
 import { SecretsTab } from "./SecretsTab";
-import { PoolSettings } from "./PoolSettings";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
 import { AutoCleanup, RestoreSnapshots } from "./AutoCleanup";
@@ -117,7 +117,8 @@ import { AdversarialReviewSetting } from "./AdversarialReview";
 import { AutoApproveSetting } from "./AutoApproveSetting";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
-import { ComputerSwitcher, computersGroups } from "./Computers";
+import { computersGroups } from "./Computers";
+import { PlaceSwitcher } from "./Places";
 import { JobsView } from "./JobsView";
 import { shareGroups } from "./ShareSettings";
 import { SettingsPage, openSettingsSection, type SectionIcons } from "./SettingsPage";
@@ -1157,21 +1158,6 @@ function InstalledSettings({
           ],
         },
         {
-          id: "pools",
-          title: t("settings.group.pools.title"),
-          description: t("settings.group.pools.description"),
-          cards: true,
-          entries: [
-            {
-              id: "pools",
-              description: t("settings.group.pools.description"),
-              label: t("settings.entry.pools.label"),
-              keywords: t("settings.entry.pools.keywords"),
-              render: () => <PoolSettings />,
-            },
-          ],
-        },
-        {
           id: "commits",
           title: t("settings.group.commits.title"),
           entries: [
@@ -1477,32 +1463,6 @@ function InstalledSettings({
           entries: aiSteps.map((step) => stepEntry(step, ["claude", "codex", "opencode", "cursor", "gemini", "copilot"].includes(step.id), true)),
         },
         {
-          // Account profiles: named sets of accounts across every tool, and
-          // which one each project uses — the one place that sets which
-          // accounts a project may use (AccountProfiles).
-          id: "profiles",
-          title: t("accounts.profiles.groupTitle"),
-          description: t("accounts.profiles.groupDescription"),
-          entries: [
-            {
-              id: "account-profiles",
-              essential: true,
-              label: t("accounts.profiles.label"),
-              description: t("accounts.profiles.groupDescription"),
-              keywords: t("accounts.profiles.keywords"),
-              render: () => <AccountProfiles />,
-            },
-            {
-              id: "project-accounts",
-              essential: true,
-              label: t("accounts.profiles.projectsLabel"),
-              description: t("accounts.profiles.projectsDescription"),
-              keywords: t("accounts.profiles.projectsKeywords"),
-              render: () => <ProjectProfiles />,
-            },
-          ],
-        },
-        {
           id: "github",
           title: t("settings.group.github.title"),
           cards: true,
@@ -1519,6 +1479,46 @@ function InstalledSettings({
               keywords: t("settings.entry.gitlab.keywords"),
               modified: changed((s) => s.forgeGitLab),
               render: () => <GitLabSettings />,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      // Profiles: named sets of accounts across every tool and of places, and
+      // which one each project uses — the one place that sets what a project
+      // may use (AccountProfiles).
+      id: "profiles",
+      title: t("settings.section.profiles.title"),
+      description: t("settings.section.profiles.description"),
+      scope: "installation",
+      nav: t("settings.nav.ai"),
+      groups: [
+        {
+          id: "profiles",
+          title: t("accounts.profiles.label"),
+          entries: [
+            {
+              id: "account-profiles",
+              essential: true,
+              label: t("accounts.profiles.label"),
+              description: t("settings.section.profiles.description"),
+              keywords: t("accounts.profiles.keywords"),
+              render: () => <AccountProfiles />,
+            },
+          ],
+        },
+        {
+          id: "project-profiles",
+          title: t("accounts.profiles.projectsLabel"),
+          description: t("accounts.profiles.projectsDescription"),
+          entries: [
+            {
+              id: "project-accounts",
+              label: t("accounts.profiles.projectsLabel"),
+              description: t("accounts.profiles.projectsDescription"),
+              keywords: t("accounts.profiles.projectsKeywords"),
+              render: () => <ProjectProfiles />,
             },
           ],
         },
@@ -2342,6 +2342,7 @@ const sectionIcons: SectionIcons = {
   secrets: Lock,
   memory: Brain,
   computers: MonitorSmartphone,
+  profiles: UserRound,
   agentboxes: Network,
   agents: Bot,
   resources: Cpu,
@@ -3029,7 +3030,7 @@ function EnvironmentSetting() {
       description={t("settings.environment.description")}
       control={
         <div className="w-60">
-          <ComputerSwitcher />
+          <PlaceSwitcher />
         </div>
       }
     />

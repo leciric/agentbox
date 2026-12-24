@@ -4,7 +4,7 @@
 // so this is the same list as data. settingsCatalog.test.ts reads
 // SettingsView.tsx and fails when a setting there is missing here.
 //
-// Settings → Computers' and a project's settings come from computersGroups() and
+// Settings → Places' and a project's settings come from computersGroups() and
 // projectSettingGroups(), which are plain functions, so they aren't repeated.
 import type { MessageKey } from '../../shared/i18n/en-US.ts';
 
@@ -26,6 +26,7 @@ export const sectionTitles: Record<string, MessageKey> = {
   computers: 'settings.section.computers.title',
   agentboxes: 'settings.section.agentboxes.title',
   accounts: 'settings.section.accounts.title',
+  profiles: 'settings.section.profiles.title',
   models: 'settings.section.models.title',
   agents: 'settings.section.agents.title',
   skills: 'settings.section.skills.title',
@@ -52,7 +53,6 @@ export const catalog: CatalogSetting[] = [
   { section: 'general', group: 'settings.group.working.title', id: 'hidden-nav', label: 'settings.entry.hidden-nav.label', keywords: 'settings.entry.hidden-nav.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'topbar-detailed', label: 'settings.entry.topbar-detailed.label', keywords: 'settings.entry.topbar-detailed.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'pages-stack', label: 'settings.entry.pages-stack.label', keywords: 'settings.entry.pages-stack.keywords' },
-  { section: 'general', group: 'settings.group.pools.title', id: 'pools', label: 'settings.entry.pools.label', keywords: 'settings.entry.pools.keywords' },
   { section: 'general', group: 'settings.group.commits.title', id: 'credit-ai-tool', label: 'settings.entry.credit-ai-tool.label', keywords: 'settings.entry.credit-ai-tool.keywords' },
   { section: 'general', group: 'settings.group.commits.title', id: 'built-with-badge', label: 'settings.entry.built-with-badge.label', keywords: 'settings.entry.built-with-badge.keywords' },
   { section: 'general', group: 'settings.group.updates.title', id: 'update-channel', label: 'settings.entry.update-channel.label', keywords: 'settings.entry.update-channel.keywords' },
@@ -80,8 +80,8 @@ export const catalog: CatalogSetting[] = [
   { section: 'accounts', group: 'settings.group.ai.title', id: 'claude', label: 'settings.setup.title.claude', keywords: 'settings.setup.desc.claude' },
   { section: 'accounts', group: 'settings.group.ai.title', id: 'codex', label: 'settings.setup.title.codex', keywords: 'settings.setup.desc.codex' },
   { section: 'accounts', group: 'settings.group.ai.title', id: 'opencode', label: 'settings.setup.title.opencode', keywords: 'settings.setup.desc.opencode' },
-  { section: 'accounts', group: 'accounts.profiles.groupTitle', id: 'account-profiles', label: 'accounts.profiles.label', keywords: 'accounts.profiles.keywords' },
-  { section: 'accounts', group: 'accounts.profiles.groupTitle', id: 'project-accounts', label: 'accounts.profiles.projectsLabel', keywords: 'accounts.profiles.projectsKeywords' },
+  { section: 'profiles', group: 'accounts.profiles.label', id: 'account-profiles', label: 'accounts.profiles.label', keywords: 'accounts.profiles.keywords' },
+  { section: 'profiles', group: 'accounts.profiles.projectsLabel', id: 'project-accounts', label: 'accounts.profiles.projectsLabel', keywords: 'accounts.profiles.projectsKeywords' },
   { section: 'accounts', group: 'settings.group.ai.title', id: 'cursor', label: 'settings.setup.title.cursor', keywords: 'settings.setup.desc.cursor' },
   { section: 'accounts', group: 'settings.group.github.title', id: 'github', label: 'settings.setup.title.github', keywords: 'settings.setup.desc.github' },
   { section: 'accounts', group: 'settings.group.gitlab.title', id: 'gitlab', label: 'settings.entry.gitlab.label', keywords: 'settings.entry.gitlab.keywords' },

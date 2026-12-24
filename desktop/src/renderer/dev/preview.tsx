@@ -195,7 +195,7 @@
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
 //   ?computers=long         like many, plus computers with a long name and host on Connect and the hub
-//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?computers=many         Settings → Places and the switcher with a hub, its computers and its server
 //   ?mounted=1              another Connect computer's agents and lead sessions,
 //                           mounted in the project: agent-07@k3d9x2m1pq (online),
 //                           agent-08@h5c1v7l9ds (its computer off), and their sessions
@@ -409,7 +409,7 @@
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
 //   ?pool=1                 three pools on two hubs connected (Settings →
-//                           General → Pools), each with its arch, Kata or
+//                           Places), each with its arch, Kata or
 //                           runc, Spot, node size and load; the
 //                           project's agents placed on one, and three agents
 //                           on it: agent-110 in its queue, agent-111 waiting
@@ -491,6 +491,7 @@ import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
+import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
 import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
@@ -875,7 +876,7 @@ if (chat === 'imagewait') {
   const auth = api.auth;
   api.auth = async () => ({ ...(await auth()), claudeAccounts: [signedIn] });
 }
-// ?pool=1: two pools connected (Settings → General → Pools), the project's
+// ?pool=1: two pools connected (Settings → Places), the project's
 // agents placed on one of them, and three agents on it: agent-110 third in
 // the pool's queue, agent-111 queued long enough that the pool waits for a
 // machine in the cluster, agent-112 running in its pod. The other projects
@@ -915,7 +916,7 @@ if (pool) {
     { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17', poolRunner: { pod: 'agentbox-runner-7x2kq', node: 'aks-agents-38212945-vmss000004' } },
   );
   for (const p of fixtures.projects) {
-    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
+    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox', accountProfileName: 'Work', places: { allComputers: true, allowed: ['pool:team', 'pool:aks-kata'], default: 'pool:team', ownAllowed: false, ownDefault: false } });
   }
   const more = Number(params.get('poolprojects') ?? 0);
   const base = fixtures.projects.find((p) => p.name === PROJECT)!;
@@ -1369,6 +1370,10 @@ if (imageUpdate) seedImageUpdate(queryClient);
 // The whole app can open Settings from its sidebar, which needs Setup's
 // checks: the bare { ready: true } the lists answer with has none.
 if (settingsPage || appView) seedSettings(queryClient);
+if (pool) {
+  seedPlaces(queryClient);
+  answerPlaces(queryClient, poolFixtures, params.get('connect') === 'linked');
+}
 if (params.get('signedout') === '1') seedSignedOut(queryClient);
 // &leadtool=gemini: the project's chat's leads on Gemini CLI, as the daemon
 // has them once it is picked (T.ChatSession.tool), with its own models.

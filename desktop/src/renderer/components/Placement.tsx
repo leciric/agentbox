@@ -4,23 +4,25 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
+import { computerPlaces, places, poolOf, projectPlace, type Place, type PlaceKind } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
+import { PlaceChips, placesSummary, usePlaceList } from './PlaceChips';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { selectTrigger } from './ui/select';
-import { SettingRow } from './ui/settings';
+import { SettingNote, SettingRow } from './ui/settings';
 import { ServerNote, useServer } from './ServerOff';
 
-// Where agents run: this machine, or a pool connected in Settings → Agents →
-// Pools (lib/placement.ts). The project's settings choose where its new agents
-// go, and the new agent dialog where one goes.
+// Where agents run: this computer, another one, or a hub's pool, all in
+// Settings → Places (lib/placement.ts). The project's settings choose where its
+// new agents go, and the new agent dialog where one goes.
 
-const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, computer: Laptop, pool: Cloud, agentbox: Laptop };
+const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Laptop, computer: Monitor, pool: Cloud, agentbox: Monitor };
 
-// usePools lists the pools this machine can place agents on.
+// usePools lists the pools this computer can place agents on.
 export function usePools() {
   return useQuery({ queryKey: ['pools'], queryFn: api.pools });
 }
@@ -39,10 +41,10 @@ export function useComputers(project: string | undefined, enabled = true) {
   return computerPlaces(q.data ?? []);
 }
 
-// PlacementPicker is a menu of places, grouped by kind: this machine, then
-// the pools, under the hub each is behind, each
-// with what it is and how busy (lib/placement.ts poolDetail), and a pool the
-// project can't use greyed with the reason.
+// PlacementPicker is a menu of places, grouped by kind: this computer, the
+// others, then the pools, under the hub each is behind, each with what it is
+// and how busy (lib/placement.ts poolDetail). Those that can't be picked follow
+// under "Not offered", greyed, each with its reason.
 export function PlacementPicker({
   id,
   label,
@@ -65,7 +67,29 @@ export function PlacementPicker({
   const t = useT();
   const current = options.find((o) => o.value === value) ?? options[0];
   const Icon = kindIcon[current.kind];
-  const kinds = [...new Set(options.map((o) => o.kind))];
+  const offered = options.filter((o) => !o.unavailable);
+  const others = options.filter((o) => o.unavailable);
+  const kinds = [...new Set(offered.map((o) => o.kind))];
+  const item = (o: Place) => (
+    <MenuItem
+      key={o.value}
+      icon={kindIcon[o.kind]}
+      disabled={!!o.unavailable}
+      onSelect={() => onChange(o.value)}
+      hint={o.value === value ? <Check className="size-3.5 text-brand-300" /> : undefined}
+      data-placement-option={o.value}
+      data-placement-unavailable={o.unavailable ? '' : undefined}
+    >
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-primary">{o.name}</span>
+        {(o.unavailable || o.detail) && (
+          <span className={cn('text-caption leading-snug', o.unavailable ? 'text-amber-300' : 'text-subtle')} title={o.unavailable ?? o.detail}>
+            {o.unavailable ?? o.detail}
+          </span>
+        )}
+      </span>
+    </MenuItem>
+  );
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -77,7 +101,7 @@ export function PlacementPicker({
       </MenuTrigger>
       <MenuContent align={align} className="max-h-80 min-w-[max(var(--radix-popper-anchor-width),17rem)] max-w-[min(26rem,calc(100vw-2rem))] overflow-y-auto">
         {kinds.map((kind, i) => {
-          const ofKind = options.filter((o) => o.kind === kind);
+          const ofKind = offered.filter((o) => o.kind === kind);
           const groups = [...new Set(ofKind.map((o) => o.group))];
           return (
             <div key={kind}>
@@ -85,86 +109,108 @@ export function PlacementPicker({
               {groups.map((group) => (
                 <div key={group ?? ''} data-placement-group={group}>
                   {group && <MenuLabel>{t('placement.hubGroup', { hub: group })}</MenuLabel>}
-                  {ofKind
-                    .filter((o) => o.group === group)
-                    .map((o) => (
-                      <MenuItem
-                        key={o.value}
-                        icon={kindIcon[o.kind]}
-                        disabled={!!o.unavailable}
-                        onSelect={() => onChange(o.value)}
-                        hint={o.value === value ? <Check className="size-3.5 text-brand-300" /> : undefined}
-                        data-placement-option={o.value}
-                        data-placement-unavailable={o.unavailable ? '' : undefined}
-                      >
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate text-primary">{o.name}</span>
-                          {(o.unavailable || o.detail) && (
-                            <span className={cn('text-caption leading-snug', o.unavailable ? 'text-amber-300' : 'text-subtle')} title={o.unavailable ?? o.detail}>
-                              {o.unavailable ?? o.detail}
-                            </span>
-                          )}
-                        </span>
-                      </MenuItem>
-                    ))}
+                  {ofKind.filter((o) => o.group === group).map(item)}
                 </div>
               ))}
             </div>
           );
         })}
+        {others.length > 0 && (
+          <div data-placement-not-offered={others.length}>
+            {offered.length > 0 && <MenuSeparator />}
+            <MenuLabel>{t('placement.notOffered')}</MenuLabel>
+            {others.map(item)}
+          </div>
+        )}
       </MenuContent>
     </Menu>
   );
 }
 
-// ProjectPlacement chooses where a project's new agents run, its default; a
-// new agent can still be put elsewhere. It is also the one place a project is
-// given a pool: choosing one lets the project's agents onto it, in the same
-// save (state.SetProjectPlacement), so every connected pool is offered and one
-// sentence says what choosing it means. With no pool connected yet, it says
-// where to connect one.
+// ProjectPlacement is where a project's agents may run and where its new ones
+// go: its profile's places (T.ProjectPlaces), either part of which it can
+// choose itself instead. The menu offers the places it may use and says why it
+// leaves out the others.
 export function ProjectPlacement({ project }: { project: T.Project }) {
   const t = useT();
   const queryClient = useQueryClient();
   const pools = usePools();
+  const computers = useComputers(project.name);
   // A server's projects all run on its pool, the one place it offers.
   const server = useServer();
-  const options = places(project, pools.data ?? [], true, server);
+  const options = places(project, pools.data ?? [], server, computers);
+  const all = usePlaceList();
+  const own = project.places;
+  const profile = project.accountProfileName;
   const save = useMutation({
-    mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
-    onSuccess: async (updated) => {
-      const pool = poolOf(updated.placement);
-      toast(pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
-      // Choosing a pool gave the project access to it (T.Pool.projects).
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['projects'] }), queryClient.invalidateQueries({ queryKey: ['pools'] })]);
+    mutationFn: (patch: T.UpdateProjectPlaces) => api.updateProject(project.name, { places: patch }),
+    onSuccess: async (updated, patch) => {
+      queryClient.setQueryData<T.Project[]>(['projects'], (list) => list?.map((p) => (p.name === updated.name ? { ...p, ...updated } : p)));
+      if (patch.default) {
+        const name = options.find((o) => o.value === patch.default)?.name ?? patch.default;
+        toast(patch.default === 'local' ? t('placement.savedLocal', { name: projectLabel(updated) }) : t('placement.savedPool', { name: projectLabel(updated), place: name }));
+      }
+      await Promise.all([['projects'], ['places'], ['pools']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const value = save.isPending ? save.variables : placementValue(project.placement);
-  const hasPools = options.some((o) => o.kind === 'pool');
+  const value = save.variables?.default && save.isPending ? save.variables.default : projectPlace(project);
+  const label = t('placement.label');
   return (
     <SettingRow
-      label={t('placement.label')}
+      label={label}
       htmlFor="project-placement"
-      description={t('placement.description')}
+      description={t('placement.description', { name: projectLabel(project) })}
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
-          <PlacementPicker id="project-placement" label={t('placement.label')} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(placement) => save.mutate(placement)} />
+          <PlacementPicker id="project-placement" label={label} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(place) => save.mutate({ default: place })} />
           {server && <ServerNote server={server} />}
-          {hasPools && !server && (
-            <p className={cn('text-caption leading-snug', project.githubRepo ? 'text-subtle' : 'text-amber-300')} data-placement-pool-means>
-              {t('placement.poolMeans')}
-            </p>
+          {!server && own && (
+            <OwnOrProfile own={own.ownDefault} profile={profile} disabled={save.isPending} onProfile={() => save.mutate({ ownDefault: false })} />
           )}
-          {!server && pools.isSuccess && (pools.data?.length ?? 0) === 0 && (
-            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-connect>
+          {!server && options.length === 1 && (
+            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('computers')} data-placement-connect>
               <Plus className="size-3" />
               {t('placement.connectPool')}
             </button>
           )}
         </div>
       }
-    />
+    >
+      {own?.problem && <SettingNote tone="warning">{own.problem}</SettingNote>}
+      {!server && own && all.length > 1 && (
+        <div className="grid min-w-0 gap-2 rounded-lg border border-line-faint px-3 py-2" data-project-places={own.ownAllowed ? 'own' : 'profile'}>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-ui font-medium text-title">{t('placement.allowed')}</span>
+            {own.ownAllowed ? (
+              <Badge variant="info">{t('accounts.profiles.ownChoice')}</Badge>
+            ) : (
+              <span className="min-w-0 truncate text-caption text-subtle">{placesSummary(own, all, t)}</span>
+            )}
+            <Button size="sm" variant="ghost" className="ml-auto" disabled={save.isPending} onClick={() => save.mutate({ ownAllowed: !own.ownAllowed })} data-override="places">
+              {own.ownAllowed ? t('accounts.profiles.useProfile', { profile }) : t('accounts.profiles.chooseHere')}
+            </Button>
+          </div>
+          {own.ownAllowed && <PlaceChips choices={own} who={projectLabel(project)} onPatch={(patch) => save.mutate(patch)} />}
+          {!project.githubRepo && <p className="text-caption leading-snug text-amber-300">{t('placement.needsGitHub')}</p>}
+        </div>
+      )}
+    </SettingRow>
+  );
+}
+
+// OwnOrProfile says whether a project's choice is its own or its profile's,
+// and gives an own one back to the profile.
+function OwnOrProfile({ own, profile, disabled, onProfile }: { own: boolean; profile: string; disabled: boolean; onProfile: () => void }) {
+  const t = useT();
+  if (!own) return <span className="truncate text-caption text-subtle">{t('placement.fromProfile', { profile })}</span>;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      <Badge variant="info">{t('accounts.profiles.ownChoice')}</Badge>
+      <button type="button" disabled={disabled} className="min-w-0 truncate text-caption text-brand-300 hover:underline" onClick={onProfile} data-placement-use-profile>
+        {t('accounts.profiles.useProfile', { profile })}
+      </button>
+    </span>
   );
 }
 

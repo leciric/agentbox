@@ -1004,6 +1004,8 @@ export const api = {
   terminalTails: (project: string, agents: string[], lines?: number) =>
     call<T.TerminalTails>('GET', `/v1/projects/${encodeURIComponent(project)}/terminals?agents=${encodeURIComponent(agents.join(','))}${lines ? `&lines=${lines}` : ''}`),
   auth: () => call<T.AuthStatus>('GET', '/v1/auth'),
+  // Every place agents can run, computers and hubs, with who uses each.
+  places: () => call<T.Places>('GET', '/v1/places'),
   accountProfiles: () => call<T.AccountProfile[]>('GET', '/v1/auth/account-profiles'),
   createAccountProfile: (req: T.CreateAccountProfileRequest) => call<T.AccountProfile>('POST', '/v1/auth/account-profiles', req),
   updateAccountProfile: (id: number, req: T.UpdateAccountProfileRequest) => call<T.AccountProfile>('PATCH', `/v1/auth/account-profiles/${id}`, req),

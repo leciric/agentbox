@@ -288,7 +288,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     action('add-connector', Plug, () => openSetting('connectors', 'connectors', { selector: '[data-settings-section="connectors"] [data-connectors-import]', click: true })),
     action('add-skill', Wand2, () => openSetting('skills', 'skills', { selector: '[data-settings-section="skills"] [data-skills-import]', click: true })),
     ...(phones ? [action('connect-phone', Smartphone, () => openSetting('computers', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
-    action('add-computer', MonitorSmartphone, () => openSetting('computers', 'computers-hubs')),
+    action('add-computer', MonitorSmartphone, () => openSetting('computers', 'connect-account')),
     ...computers
       .filter((c) => !c.current)
       .map(

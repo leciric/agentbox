@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Bot, Check, ChevronDown, ChevronRight, ChevronsUpDown, Cloud, Laptop, LoaderCircle, LogIn, LogOut, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck, Unplug, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -6,14 +6,15 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { currentComputer, type Computer } from '../lib/computers';
 import { t as translate, useT } from '../lib/i18n';
-import { listPlaces, placeValues, runningOn, showPlaces, type ComputerPlace, type HubPlace, type PlaceItem } from '../lib/places';
-import { profilesUsing } from '../lib/profilePlaces';
+import { poolOf } from '../lib/placement';
+import { hubsFromPools, listPlaces, profilesOf, showPlaces, type ComputerPlace, type HubPlace, type PlaceItem } from '../lib/places';
 import { cn } from '../lib/utils';
 import { openAgent } from './chat/AgentPermissionCard';
 import { ComputerIcon, OnlineDot, computerName, routeLine, routeTitle, statusLine, switcherLine, useComputers, useOpenComputer, useTarget } from './Computers';
 import { ConfirmDialog } from './ConfirmDialog';
 import { openHubSignIn, useConnect } from './ConnectSettings';
 import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
+import { usePlacesQuery } from './PlaceChips';
 import { usePools } from './Placement';
 import { ConnectPool, PoolDescriptor, PoolUsers } from './PoolSettings';
 import { openSettingsSection } from './SettingsPage';
@@ -32,12 +33,14 @@ import { Tip } from './ui/tooltip';
 type Tr = typeof translate;
 type Item = PlaceItem<T.Agent>;
 
-// usePlaces merges what the app already reads: no query of its own.
+// usePlaces merges the daemon's places with the computers and hubs this app
+// knows. The pools stand in for a daemon from before GET /v1/places.
 export function usePlaces(): Item[] {
   const { computers, hubs, reached, thisMachineId } = useComputers();
+  const places = usePlacesQuery();
   const pools = usePools();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  return listPlaces({ computers, accounts: hubs, pools: pools.data ?? [], agents: agents.data ?? [], reached, thisMachineId });
+  return listPlaces({ computers, accounts: hubs, places: places.data?.places ?? hubsFromPools(pools.data ?? []), agents: agents.data ?? [], reached, thisMachineId });
 }
 
 // useShowPlaces: whether there is another place than this computer to show.
@@ -45,35 +48,35 @@ export function useShowPlaces(): boolean {
   return showPlaces(usePlaces());
 }
 
-function useProfiles(): T.AccountProfile[] {
-  return useQuery({ queryKey: ['accountProfiles'], queryFn: api.accountProfiles }).data ?? [];
+// useProfileCount: how many profiles there are. With one profile alone, who uses a place says nothing.
+function useProfileCount(): number {
+  return useQuery({ queryKey: ['accountProfiles'], queryFn: api.accountProfiles }).data?.length ?? 0;
 }
 
 function placeName(place: Item, tr: Tr): string {
   return place.kind === 'hub' ? place.name : computerName(place.computer, tr);
 }
 
-// loadLine is how busy a place is: a hub's pools, everyone's agents counted,
-// or the user's own agents running on a computer.
+// loadLine is how busy a place is: the agents a computer runs, or a hub's
+// pools, everyone's agents counted and out of the most they run.
 function loadLine(place: Item, tr: Tr): string | undefined {
-  if (place.kind === 'hub') {
-    if (!place.load) return undefined;
-    const { running, max, queued } = place.load;
-    return max ? tr('pools.loadMax', { running, max, queued }) : tr('pools.load', { running, queued });
-  }
-  const running = runningOn(place.agents);
-  return running > 0 || place.current ? tr('places.running', { count: running }) : undefined;
+  const load = place.place?.load;
+  if (!load) return undefined;
+  if (place.kind === 'computer') return tr('places.running', { count: load.running });
+  return load.max ? tr('pools.loadMax', { running: load.running, max: load.max, queued: load.queued }) : tr('pools.load', { running: load.running, queued: load.queued });
 }
 
-// profilesLine names the profiles that use a place; undefined when there is
-// one profile alone, which says nothing about any place.
-function profilesLine(place: Item, profiles: T.AccountProfile[], tr: Tr): string | undefined {
-  if (profiles.length < 2) return undefined;
-  const values = placeValues(place);
-  if (values.length === 0) return undefined;
-  const using = profilesUsing(profiles, values);
-  if (using.length === profiles.length) return tr('places.everyProfile');
-  return using.length === 0 ? tr('places.noProfile') : using.map((p) => p.name).join(', ');
+// profilesLine names the profiles that may use a place; undefined with one
+// profile alone, and for a place the daemon said nothing of.
+function profilesLine(item: { place?: T.Place }, count: number, tr: Tr): string | undefined {
+  if (count < 2 || !item.place || (item.place.kind === 'hub' && item.place.pools.length === 0)) return undefined;
+  return profileNames(profilesOf(item), count, tr);
+}
+
+function profileNames(using: T.PlaceProfile[], count: number, tr: Tr): string {
+  if (using.length === 0) return tr('places.noProfile');
+  if (using.length === count) return tr('places.everyProfile');
+  return using.map((p) => p.name).join(', ');
 }
 
 function PlaceIcon({ place, className }: { place: Item; className?: string }) {
@@ -96,7 +99,7 @@ export function PlaceSwitcher({ compact = false }: { compact?: boolean }) {
   const t = useT();
   const { computers } = useComputers();
   const places = usePlaces();
-  const profiles = useProfiles();
+  const profiles = useProfileCount();
   const { open, opening } = useOpenComputer();
   const current = currentComputer(computers);
   const web = 'web' in window.agentbox;
@@ -134,7 +137,7 @@ export function PlaceSwitcher({ compact = false }: { compact?: boolean }) {
               data-computer-option={place.key}
               data-place-kind={place.kind}
               data-online={place.online}
-              disabled={c && opening === c.key}
+              disabled={c && (opening === c.key || (place.kind === 'computer' && !place.openable))}
               onSelect={() => (c ? open(c) : openHub(place.key))}
               hint={
                 place.current ? (
@@ -200,10 +203,11 @@ function hubState(place: HubPlace<T.Agent>, tr: Tr): string {
 export function PlaceList() {
   const t = useT();
   const places = usePlaces();
-  const profiles = useProfiles();
+  const profiles = useProfileCount();
   const connect = useConnect();
   const web = 'web' in window.agentbox;
   const opener = useOpenComputer();
+  const errors = usePlacesQuery().data?.errors ?? [];
   const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set(openedHub ? [openedHub] : []));
   useEffect(() => {
     openedHub = undefined;
@@ -231,6 +235,7 @@ export function PlaceList() {
           ),
         )}
       </ul>
+      {errors.length > 0 && <SettingNote tone="warning">{t('places.unlisted', { errors: errors.join(' ') })}</SettingNote>}
       {!web && connect.data && !connect.data.linked && <SettingNote>{t('computers.connectHint')}</SettingNote>}
     </SettingRow>
   );
@@ -261,7 +266,7 @@ function OpenButton({ computer, opener, label }: { computer: Computer; opener: O
   );
 }
 
-function ComputerRow({ place, profiles, opener }: { place: ComputerPlace<T.Agent>; profiles: T.AccountProfile[]; opener: Opener }) {
+function ComputerRow({ place, profiles, opener }: { place: ComputerPlace<T.Agent>; profiles: number; opener: Opener }) {
   const t = useT();
   const c = place.computer;
   const code = opener.waiting[c.key] || c.approvalCode;
@@ -287,12 +292,12 @@ function ComputerRow({ place, profiles, opener }: { place: ComputerPlace<T.Agent
           {used && <ProfilesUsing text={used} />}
         </div>
       </div>
-      {!c.current && <OpenButton computer={c} opener={opener} label={t('computers.switch')} />}
+      {!c.current && place.openable && <OpenButton computer={c} opener={opener} label={t('computers.switch')} />}
     </li>
   );
 }
 
-function HubRow({ place, profiles, opener, open, onToggle }: { place: HubPlace<T.Agent>; profiles: T.AccountProfile[]; opener: Opener; open: boolean; onToggle: () => void }) {
+function HubRow({ place, profiles, opener, open, onToggle }: { place: HubPlace<T.Agent>; profiles: number; opener: Opener; open: boolean; onToggle: () => void }) {
   const t = useT();
   const used = profilesLine(place, profiles, t);
   const load = loadLine(place, t);
@@ -316,7 +321,7 @@ function HubRow({ place, profiles, opener, open, onToggle }: { place: HubPlace<T
         </button>
         {place.server && !place.server.current && <OpenButton computer={place.server} opener={opener} label={t('places.openServer')} />}
       </div>
-      {open && <HubView place={place} profiles={profiles} />}
+      {open && <HubView place={place} />}
     </li>
   );
 }
@@ -337,7 +342,7 @@ const shownAgents = 8;
 
 // HubView is what a hub has: its pools with the projects on each, the user's
 // agents there, the profiles that may use it, and the account on it.
-function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.AccountProfile[] }) {
+function HubView({ place }: { place: HubPlace<T.Agent> }) {
   const t = useT();
   const queryClient = useQueryClient();
   const target = useTarget();
@@ -346,7 +351,7 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
   const remote = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && !!place.account, refetchInterval: 10_000 });
   const [approving, setApproving] = useState<string | null>(null);
   const [listing, setListing] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState<T.Pool | null>(null);
+  const [leaving, setLeaving] = useState<T.PlacePool | null>(null);
   const [all, setAll] = useState(false);
   const logout = useMutation({
     mutationFn: (url: string) => window.agentbox.hubs.logout(url),
@@ -360,7 +365,6 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
       <HubPart icon={Cloud} title={t('places.hubPools')}>
         {place.pools.length === 0 && <p className="text-caption text-subtle">{t('places.hubNoPools')}</p>}
         {place.pools.map((pool) => {
-          const using = profilesUsing(profiles, [`pool:${pool.name}`]);
           return (
             <div key={pool.name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-surface-faint px-2.5 py-2" data-computers-hub-pool={pool.name}>
               <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -373,9 +377,14 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
               <Button size="sm" variant="ghost" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
                 <Unplug className="size-3.5" /> {t('pools.disconnect')}
               </Button>
-              {profiles.length > 1 && (
-                <p className="basis-full truncate text-caption text-subtle" data-pool-profiles={using.length}>
-                  {using.length === profiles.length ? t('places.everyProfile') : using.length === 0 ? t('places.noProfile') : t('places.usedByProfiles', { names: using.map((p) => p.name).join(', ') })}
+              {place.place && (
+                <p className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 text-caption text-subtle" data-pool-profiles={pool.profiles.length}>
+                  <span className="min-w-0 truncate">
+                    {pool.profiles.length === 0 ? t('places.noProfile') : t('places.usedByProfiles', { names: pool.profiles.map((p) => (p.default ? t('places.defaultFor', { name: p.name }) : p.name)).join(', ') })}
+                  </span>
+                  <button type="button" className="shrink-0 text-brand-300 hover:underline" onClick={() => openSettingsSection('profiles', 'account-profiles')}>
+                    {t('places.choose')}
+                  </button>
                 </p>
               )}
               <PoolUsers pool={pool} projects={projects.data ?? []} />
@@ -394,7 +403,7 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
                   <StatusDot state={a.state} />
                   <span className="min-w-0 flex-1 truncate">{a.title || a.name}</span>
                   <span className="max-w-[45%] shrink-0 truncate text-caption text-subtle">
-                    {a.project} · {a.placement.replace(/^pool:/, '')}
+                    {a.project} · {poolOf(a.placement)}
                   </span>
                 </button>
               </li>
@@ -445,11 +454,16 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
           if (!leaving) return;
           await api.disconnectPool(leaving.name);
           toast(t('pools.disconnect.done', { name: leaving.name }));
-          await queryClient.invalidateQueries({ queryKey: ['pools'] });
+          await poolsChanged(queryClient);
         }}
       />
     </div>
   );
+}
+
+// poolsChanged reads the pools again, and the places they are part of.
+function poolsChanged(queryClient: QueryClient) {
+  return Promise.all([['pools'], ['places']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
 // ConnectHub connects a hub with a pool token and no sign-in, as `agentbox
@@ -457,6 +471,6 @@ function HubView({ place, profiles }: { place: HubPlace<T.Agent>; profiles: T.Ac
 // view.
 export function ConnectHub() {
   const queryClient = useQueryClient();
-  return <ConnectPool onConnected={() => queryClient.invalidateQueries({ queryKey: ['pools'] })} />;
+  return <ConnectPool onConnected={() => poolsChanged(queryClient)} />;
 }
 

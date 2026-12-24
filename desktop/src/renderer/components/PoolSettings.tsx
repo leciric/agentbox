@@ -1,14 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ChevronDown, Cloud, Eye, EyeOff, FolderGit2, ListChecks, LoaderCircle, Plug, Server, Unplug } from 'lucide-react';
+import { useMutation } from '@tanstack/react-query';
+import { Activity, ChevronDown, Eye, EyeOff, FolderGit2, ListChecks, LoaderCircle, Plug } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { hubHost, poolLoad, poolOf, poolTraits, poolUsers, poolsByHub } from '../lib/placement';
+import { hubHost, poolLoad, poolTraits } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
-import { ConfirmDialog } from './ConfirmDialog';
 import { openSettingsSection } from './SettingsPage';
 import { usePools } from './Placement';
 import { Button } from './ui/button';
@@ -20,27 +19,20 @@ import { Tip } from './ui/tooltip';
 // form that connects them, and what each is and who uses it. The token is
 // write-only, as the daemon never gives it back.
 
-// PoolUsers lists, read-only, the projects that use a pool. A project gets a
-// pool by choosing it as its placement in its own settings (ProjectPlacement),
-// so each name opens that project's settings at that row; there is nothing to
-// tick here. A handful show at once and the rest unfold, for a pool shared by
-// dozens of projects.
+// PoolUsers lists the projects that chose a pool themselves instead of taking
+// their profile's places (T.PlacePool.projects): each name opens that
+// project's settings at that row, where it is changed. A handful show at once
+// and the rest unfold, for a pool shared by dozens of projects.
 const shownUsers = 6;
-export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) {
+export function PoolUsers({ pool, projects }: { pool: Pick<T.PlacePool, 'name' | 'projects'>; projects: T.Project[] }) {
   const t = useT();
   const [all, setAll] = useState(false);
-  const users = poolUsers(pool, projects);
-  if (users.length === 0) {
-    return (
-      <p className="basis-full text-caption leading-snug text-subtle" data-pool-users="0">
-        {t('pools.users.none')}
-      </p>
-    );
-  }
+  const users = pool.projects.map((p) => ({ name: p.name, inUse: p.default }));
+  if (users.length === 0) return null;
   const shown = all ? users : users.slice(0, shownUsers);
   return (
     <div className="grid min-w-0 basis-full gap-1.5" data-pool-users={users.length}>
-      <span className="text-caption text-subtle">{t('pools.users.count', { count: users.length })}</span>
+      <span className="text-caption text-subtle">{t('pools.users.own')}</span>
       <ul className={`flex min-w-0 flex-wrap gap-1.5 ${all ? 'max-h-48 overflow-y-auto' : ''}`} aria-label={t('pools.users.label', { name: pool.name })}>
         {shown.map((u) => {
           const p = projects.find((pr) => pr.name === u.name);
@@ -77,11 +69,11 @@ export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Projec
 
 // PoolDescriptor is what a hub's pool's machines are, as tags (arch, Kata
 // or runc, Spot, node size), and how busy it is; or why its hub didn't say.
-export function PoolDescriptor({ pool }: { pool: Pick<T.Pool, 'info' | 'infoError'> }) {
+export function PoolDescriptor({ pool }: { pool: Pick<T.PlacePool, 'info' | 'error'> }) {
   const t = useT();
   if (!pool.info) {
-    return pool.infoError ? (
-      <span className="truncate text-caption text-amber-300" title={pool.infoError} data-pool-info-error>
+    return pool.error ? (
+      <span className="truncate text-caption text-amber-300" title={pool.error} data-pool-info-error>
         {t('pools.infoError')}
       </span>
     ) : null;
@@ -123,7 +115,7 @@ const validName = (name: string) => /^[a-z][a-z0-9-]{0,39}$/.test(name);
 // a name of their own (like aks-kata) that maps to the hub and its pool. The
 // daemon checks that the hub answers before it lists or saves anything. A hub
 // that predates naming its pools offers its one pool, the default.
-export function ConnectPool({ onConnected, title, description }: { onConnected: () => Promise<unknown>; title?: string; description?: string }) {
+export function ConnectPool({ onConnected }: { onConnected: () => Promise<unknown> }) {
   const t = useT();
   const [hub, setHub] = useState('');
   const [token, setToken] = useState('');
@@ -167,7 +159,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const change = (i: number, patch: Partial<Offer>) => setOffers((os) => os && os.map((o, j) => (j === i ? { ...o, ...patch } : o)));
   const error = discover.error ?? connect.error;
   return (
-    <Card title={title ?? t('pools.connect.title')} icon={Plug} description={description ?? t('pools.connect.description')}>
+    <Card title={t('pools.connect.title')} icon={Plug} description={t('pools.connect.description')}>
       <form
         className="grid gap-4"
         data-pool-connect={offers ? 'choose' : 'hub'}
