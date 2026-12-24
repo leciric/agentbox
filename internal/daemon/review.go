@@ -409,10 +409,10 @@ func reviewKeyOf(i api.ReviewItem) int64 {
 }
 
 // reviewList is the answer to both review routes: what's ready to review, by
-// risk or newest finish first (reviewOrder), or with ?reviewed=1 what the user already reviewed or
-// dismissed, the latest verdict first. With ?limit= it is a page of that
-// (ReviewPage), after ?cursor=; without, every item as a plain list, the
-// reviewed ones capped at reviewedLimit.
+// risk or newest finish first (reviewOrder), or with ?reviewed=1 what the user
+// already reviewed or dismissed, the latest verdict first. With ?limit= it is
+// a page of that (ReviewPage), after ?cursor=; without, every item as a plain
+// list, the reviewed ones capped at reviewedLimit.
 func (s *Server) reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) error {
 	q := r.URL.Query()
 	reviewed := q.Get("reviewed") != ""
