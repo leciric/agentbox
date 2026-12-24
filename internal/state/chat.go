@@ -177,6 +177,12 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 	if len(items) == 0 {
 		return nil
 	}
+	// Before the transaction, which has every other writer waiting for it.
+	masked := make([]string, len(items))
+	for i, it := range items {
+		data, _ := redact.MaskJSON(it.Data)
+		masked[i] = string(data)
+	}
 	tx, err := trace.BeginTx(ctx, s.db)
 	if err != nil {
 		return err
@@ -189,9 +195,8 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
-	for _, it := range items {
-		data, _ := redact.MaskJSON(it.Data)
-		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, string(data)); err != nil {
+	for i, it := range items {
+		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, masked[i]); err != nil {
 			return err
 		}
 	}
