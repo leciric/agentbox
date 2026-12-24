@@ -40,6 +40,12 @@ type ClaudeLimitWindow struct {
 	// nothing about it.
 	Utilization float64   `json:"utilization"`
 	ResetsAt    time.Time `json:"resetsAt"`
+	// Old is a figure too old to say what is used now, or from before the
+	// window last started again. Only Claude accounts' figures say so.
+	Old bool `json:"old,omitempty"`
+	// LeftAtReset is how much of it, 0 to 1, will probably be left when it
+	// resets, at the recent rate; nil when that isn't known.
+	LeftAtReset *float64 `json:"leftAtReset,omitempty"`
 }
 
 // ToolLimits lists the newest reading for each stored account of a tool other
