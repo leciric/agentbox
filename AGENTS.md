@@ -54,6 +54,17 @@ Details, VM disks and worktrees: [`internal/hostvm/AGENTS.md`](internal/hostvm/A
   titles, so a PR's title is its changelog line: write it for a user. `feat:` is Added, `fix:`/`perf:`
   Fixed, `refactor:` Changed; `test:`, `ci:`, `docs:` and `chore:` don't appear.
 
+## Done means every surface
+
+Before calling a feature or fix done, do what applies here, and name in the PR what doesn't and why.
+
+- **Desktop app** (`desktop/src/renderer`): every screen that shows or starts the same thing.
+- **Phone app** (`mobile/src/features`) and **phone web page** (`desktop/src/renderer/web`): whether
+  each needs it; a new call from the page must be allowed in `internal/daemon/lan.go`.
+- **Linux, Mac, Windows**: paths, shells and the VM front end (`internal/hostvm`, `internal/hostwsl`).
+- **Every AI tool** (`ChatAdapters` in `internal/agent/chat.go`): works with each one listed there.
+- **A way back**: what you added can be undone or turned off.
+
 ## Build and test
 
 ```bash
