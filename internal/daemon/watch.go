@@ -233,6 +233,14 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			flusher.Flush()
 		case ev := <-events:
 			send(ev)
+			// The app reads everything again when its stream comes back,
+			// and polls little of what events carry: so one that lost some
+			// of them ends. A phone's goes on, as a slow link would lose
+			// more by starting over each time.
+			if !phone && s.events.missed(events) {
+				s.logf("events: a client fell behind and missed some; ending its stream, for it to read everything again")
+				return nil
+			}
 		}
 	}
 }
