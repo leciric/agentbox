@@ -66,6 +66,9 @@ type Config struct {
 	HubURL     string // where containers reach the hub
 	Pool       string // the hub's pool they serve; "" is its default
 	Secret     string // the runner secret they claim with
+	// KeyFile holds the pool's runner key, for a pool encrypted from end to
+	// end; "" for one that isn't. Each runner gets an identity made from it.
+	KeyFile string
 	// SecretDir is a directory in memory for the secret on its way to a
 	// container: Docker would keep an environment variable on its disk.
 	SecretDir string
@@ -108,6 +111,8 @@ func New(cfg Config) (*Runners, error) {
 		return nil, fmt.Errorf("the runners' data directory is %q: a full path of its own, like /data/agentbox-runners, with no : or , in it", cfg.Data)
 	case cfg.Encryption != EncryptionRequired && cfg.Encryption != EncryptionOff:
 		return nil, fmt.Errorf("the runners' encryption is %q: %s or %s", cfg.Encryption, EncryptionRequired, EncryptionOff)
+	case cfg.KeyFile != "" && (!filepath.IsAbs(cfg.KeyFile) || strings.ContainsAny(cfg.KeyFile, ":,")):
+		return nil, fmt.Errorf("the runner key's file is %q: a full path, with no : or , in it", cfg.KeyFile)
 	case cfg.HubURL == "":
 		return nil, errors.New("say where the runners reach the hub")
 	}
@@ -423,6 +428,10 @@ func (r *Runners) start(ctx context.Context) error {
 	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte(r.cfg.Secret), 0o600); err != nil {
 		return err
 	}
+	if err := r.identity(ctx, dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
 	if _, err := r.docker(ctx, "", r.runArgs(name, dir)...); err != nil {
 		// Docker may have made the container and failed to start it.
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -434,6 +443,23 @@ func (r *Runners) start(ctx context.Context) error {
 	}
 	r.logf("started %s", name)
 	return nil
+}
+
+// identity makes one runner's identity from the pool's runner key, in a
+// container of its own: an agent is root on its machine, and must not find
+// the key there.
+func (r *Runners) identity(ctx context.Context, dir string) error {
+	if r.cfg.KeyFile == "" {
+		return nil
+	}
+	id, err := r.docker(ctx, "", "run", "--rm", "--network", "none", "--log-driver", "none",
+		"--mount", "type=bind,readonly,src="+r.cfg.KeyFile+",dst=/run/runner-key",
+		"-e", "AGENTBOX_RUNNER_KEY_FILE=/run/runner-key",
+		"--entrypoint", "agentbox", r.image, "runner", "identity")
+	if err != nil {
+		return fmt.Errorf("a runner's identity from %s: %w", r.cfg.KeyFile, err)
+	}
+	return os.WriteFile(filepath.Join(dir, "identity"), []byte(id), 0o600)
 }
 
 // runArgs is the docker command that runs the runner name.
@@ -466,6 +492,9 @@ func (r *Runners) runArgs(name, secrets string) []string {
 		{"AGENTBOX_RUNNER_ENCRYPTION", r.cfg.Encryption},
 	} {
 		args = append(args, "-e", e[0]+"="+e[1])
+	}
+	if r.cfg.KeyFile != "" {
+		args = append(args, "-e", "AGENTBOX_RUNNER_KEY_FILE="+secretDir+"/identity")
 	}
 	return append(args, r.image)
 }

@@ -197,6 +197,6 @@ leaving its agents already on the pool running; nothing new is placed there.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(connect, list, disconnect, projects, newPoolExecCmd(a), newPoolBenchCmd(a))
+	cmd.AddCommand(connect, list, disconnect, projects, newPoolKeyCmd(), newPoolExecCmd(a), newPoolBenchCmd(a))
 	return cmd
 }

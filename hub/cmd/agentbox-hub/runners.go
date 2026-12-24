@@ -29,8 +29,8 @@ const runnersLabel = "this hub's machine (--runners)"
 
 // runnerFlags are --runners and the flags about it.
 type runnerFlags struct {
-	max                                           int
-	memory, data, encryption, image, hubURL, pool string
+	max                                                int
+	memory, data, encryption, image, hubURL, pool, key string
 }
 
 func (f *runnerFlags) add(fs *pflag.FlagSet) {
@@ -41,6 +41,7 @@ func (f *runnerFlags) add(fs *pflag.FlagSet) {
 	fs.StringVar(&f.image, "runner-image", "", "with --runners, the runner image (default: $AGENTBOX_HUB_RUNNER_IMAGE, or "+runnerImage+" of the hub's own version)")
 	fs.StringVar(&f.hubURL, "runner-hub-url", "", "with --runners, where the runners' containers reach the hub (default: $AGENTBOX_HUB_RUNNER_HUB_URL, or --url)")
 	fs.StringVar(&f.pool, "runner-pool", "", "with --runners, which of --pools they serve (default: $AGENTBOX_HUB_RUNNER_POOL, or the default pool)")
+	fs.StringVar(&f.key, "runner-key-file", "", "with --runners, a file with the pool's runner key (agentbox pool key new), for a pool encrypted from end to end, past the hub (default: $AGENTBOX_HUB_RUNNER_KEY_FILE; none: not encrypted)")
 }
 
 // fromEnv takes from the environment what no flag said.
@@ -55,6 +56,7 @@ func (f *runnerFlags) fromEnv(changed func(flag string) bool) error {
 		{"runner-image", "AGENTBOX_HUB_RUNNER_IMAGE", &f.image},
 		{"runner-hub-url", "AGENTBOX_HUB_RUNNER_HUB_URL", &f.hubURL},
 		{"runner-pool", "AGENTBOX_HUB_RUNNER_POOL", &f.pool},
+		{"runner-key-file", "AGENTBOX_HUB_RUNNER_KEY_FILE", &f.key},
 	} {
 		if s := os.Getenv(v.env); s != "" && !changed(v.flag) {
 			*v.to = s
@@ -102,7 +104,7 @@ func published(version string) bool {
 // config is how the runners run, but for the hub they serve.
 func (f *runnerFlags) config(publicURL string) runners.Config {
 	return runners.Config{
-		Max: f.max, Memory: f.memory, Data: f.data, Encryption: f.encryption, Pool: f.pool,
+		Max: f.max, Memory: f.memory, Data: f.data, Encryption: f.encryption, Pool: f.pool, KeyFile: f.key,
 		Image:  cmp.Or(f.image, runnerImage+":"+version),
 		HubURL: strings.TrimRight(cmp.Or(f.hubURL, publicURL), "/"),
 	}
