@@ -53,47 +53,71 @@ type Chat struct {
 
 // ChatItems returns an agent's conversation, in order.
 func (s *Store) ChatItems(ctx context.Context, project, agent string) ([]ChatItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? ORDER BY position`, project, agent)
+	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position`, project, agent)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var items []ChatItem
-	for rows.Next() {
-		var it ChatItem
-		var data string
-		if err := rows.Scan(&it.ID, &it.Position, &data); err != nil {
+	var out []ChatItem
+	for _, it := range items {
+		out = append(out, it.ChatItem)
+	}
+	return out, nil
+}
+
+// chatRows reads the items a WHERE (and what follows it) picks, whole:
+// packed ones are unpacked (chatpack.go).
+func (s *Store) chatRows(ctx context.Context, where string, args ...any) ([]ProjectChatItem, error) {
+	var items []ProjectChatItem
+	err := Unpacked(ctx, s.db, func() ([]*PackedItem, error) {
+		items = nil
+		rows, err := s.db.QueryContext(ctx, `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `+where, args...)
+		if err != nil {
 			return nil, err
 		}
-		it.Data = []byte(data)
-		items = append(items, it)
+		defer func() { _ = rows.Close() }()
+		var packs []int64
+		for rows.Next() {
+			var it ProjectChatItem
+			var data string
+			var pack int64
+			if err := rows.Scan(&it.Agent, &it.ID, &it.Position, &data, &pack); err != nil {
+				return nil, err
+			}
+			it.Data = []byte(data)
+			items, packs = append(items, it), append(packs, pack)
+		}
+		var packed []*PackedItem
+		for i, pack := range packs {
+			if pack != 0 {
+				packed = append(packed, &PackedItem{Pack: pack, ID: items[i].ID, Data: &items[i].Data})
+			}
+		}
+		return packed, rows.Err()
+	})
+	if errors.Is(err, ErrPack) {
+		// The rest of the chat is worth more than none of it.
+		s.gate.log("reading a chat: %v", err)
+		err = nil
 	}
-	return items, rows.Err()
+	return items, err
 }
 
 // LastChatItem returns an agent's most recent conversation item, which is how
 // long ago it last did anything. ok is false for an agent that has never
 // been written to.
 func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	var it ChatItem
-	var data string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? ORDER BY position DESC LIMIT 1`,
-		project, agent).Scan(&it.ID, &it.Position, &data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ChatItem{}, false, nil
-	}
-	if err != nil {
+	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position DESC LIMIT 1`, project, agent)
+	if err != nil || len(items) == 0 {
 		return ChatItem{}, false, err
 	}
-	it.Data = []byte(data)
-	return it, true, nil
+	return items[0].ChatItem, true, nil
 }
 
 // LastChatLine returns an agent's most recent message that someone wrote:
 // the user's or the AI tool's answer, not a hidden one (the prose AgentBox
 // writes a lead), a quiet lead's work, a subagent's, a tool call or a
-// thought. ok is false when there is none.
+// thought. ok is false when there is none. Only the last two are ever packed,
+// so it unpacks nothing.
 func (s *Store) LastChatLine(ctx context.Context, project, agent string) (ChatItem, bool, error) {
 	return s.lastChatText(ctx, project, agent, `'user', 'assistant'`)
 }
@@ -146,24 +170,8 @@ func (s *Store) ToolCallsNamed(ctx context.Context, project string, suffixes ...
 		like := "%" + likeEscaper.Replace(strings.ToLower(suffix))
 		args = append(args, like, like)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent, id, position, data FROM chat_items
-		WHERE project = ? AND json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (`+strings.Join(match, " OR ")+`)
+	return s.chatRows(ctx, `project = ? AND json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (`+strings.Join(match, " OR ")+`)
 		ORDER BY agent, position`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var items []ProjectChatItem
-	for rows.Next() {
-		var it ProjectChatItem
-		var data string
-		if err := rows.Scan(&it.Agent, &it.ID, &it.Position, &data); err != nil {
-			return nil, err
-		}
-		it.Data = []byte(data)
-		items = append(items, it)
-	}
-	return items, rows.Err()
 }
 
 // SaveChatItems adds or replaces items, all of them or none. The secrets
@@ -179,7 +187,7 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 	}
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO chat_items (project, agent, id, position, data) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (project, agent, id) DO UPDATE SET position = excluded.position, data = excluded.data
+		ON CONFLICT (project, agent, id) DO UPDATE SET position = excluded.position, data = excluded.data, pack = NULL
 		WHERE chat_items.position IS NOT excluded.position OR chat_items.data IS NOT excluded.data`)
 	if err != nil {
 		return err

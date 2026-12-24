@@ -26,24 +26,26 @@ import (
 type maskedColumn struct {
 	table, column string
 	json          bool
+	where         string // which rows, "" for all
 }
 
 var maskedColumns = []maskedColumn{
-	{"chat_items", "data", true},
-	{"chats", "handoff", false},
-	{"agent_events", "data", true},
-	{"archived_agents", "title", false},
-	{"archived_agents", "task", false},
-	{"project_messages", "text", false},
-	{"project_threads", "topic", false},
-	{"project_threads", "summary", false},
-	{"questions", "text", false},
-	{"questions", "context", false},
-	{"questions", "answer", false},
-	{"notifications", "data", true},
-	{"agent_goals", "objective", false},
-	{"agent_tasks", "text", false},
-	{"todos", "text", false},
+	// maskPacks does the packed ones.
+	{table: "chat_items", column: "data", json: true, where: "(pack IS NULL OR NOT EXISTS (SELECT 1 FROM chat_packs WHERE id = pack))"},
+	{table: "chats", column: "handoff"},
+	{table: "agent_events", column: "data", json: true},
+	{table: "archived_agents", column: "title"},
+	{table: "archived_agents", column: "task"},
+	{table: "project_messages", column: "text"},
+	{table: "project_threads", column: "topic"},
+	{table: "project_threads", column: "summary"},
+	{table: "questions", column: "text"},
+	{table: "questions", column: "context"},
+	{table: "questions", column: "answer"},
+	{table: "notifications", column: "data", json: true},
+	{table: "agent_goals", column: "objective"},
+	{table: "agent_tasks", column: "text"},
+	{table: "todos", column: "text"},
 }
 
 // maskBatch is how many rows are read at once: a transcript's items run to
@@ -70,6 +72,13 @@ func (s *Store) MaskStoredSecrets(ctx context.Context) (MaskedRows, error) {
 			out[c.table] += n
 		}
 	}
+	n, err := s.maskPacks(ctx)
+	if err != nil {
+		return out, fmt.Errorf("chat_packs: %w", err)
+	}
+	if n > 0 {
+		out["chat_items"] += n
+	}
 	return out, nil
 }
 
@@ -78,10 +87,14 @@ func (s *Store) maskColumn(ctx context.Context, c maskedColumn) (int, error) {
 		rowid    int64
 		old, new string
 	}
+	where := `rowid > ?`
+	if c.where != "" {
+		where += ` AND ` + c.where
+	}
 	changed := 0
 	for after := int64(-1 << 62); ; {
 		rows, err := s.db.QueryContext(ctx,
-			`SELECT rowid, `+c.column+` FROM `+c.table+` WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, maskBatch)
+			`SELECT rowid, `+c.column+` FROM `+c.table+` WHERE `+where+` ORDER BY rowid LIMIT ?`, after, maskBatch)
 		if err != nil {
 			return changed, err
 		}

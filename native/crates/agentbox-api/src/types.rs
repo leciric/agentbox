@@ -2026,6 +2026,29 @@ pub struct DiskTrim {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DatabaseSpace {
+    pub bytes: i64,
+    pub free: i64,
+    pub needed: i64,
+    pub available: i64,
+    #[serde(rename = "givesBack", skip_serializing_if = "is_empty")]
+    pub gives_back: bool,
+    pub compressed: i64,
+    #[serde(rename = "toCompress")]
+    pub to_compress: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reclaiming: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseReclaimed {
+    pub before: i64,
+    pub after: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DiskUsage {
     pub total: i64,
     #[serde(deserialize_with = "nullable")]

@@ -183,6 +183,18 @@ func (m *Manager) Rewind(a state.Agent, turn, intro, notice string) error {
 		return err
 	}
 	c.stopAdapter()
+	// What is still to be stored goes first, so nothing written after the cut
+	// puts back what it dropped. The store is cut before the conversation:
+	// refused, it leaves both whole.
+	c.queueUnsaved()
+	err = c.writeBehind(c.agent)
+	c.saveDone(err)
+	if err != nil {
+		return err
+	}
+	if err := m.Store.TruncateChatItems(context.Background(), a.Project, a.Name, int64(end)); err != nil {
+		return err
+	}
 	for _, it := range c.items[end:] {
 		delete(c.byID, it.ID)
 		delete(c.dirty, it.ID)
@@ -196,15 +208,6 @@ func (m *Manager) Rewind(a state.Agent, turn, intro, notice string) error {
 		}
 	}
 	c.appends = kept
-	// What is still to be stored of the items kept goes first, so nothing
-	// written after the cut puts back what it dropped.
-	c.queueUnsaved()
-	if err := c.writeBehind(c.agent); err != nil {
-		return err
-	}
-	if err := m.Store.TruncateChatItems(context.Background(), a.Project, a.Name, int64(end)); err != nil {
-		return err
-	}
 	c.emit(api.ChatEvent{After: c.items[end-1].ID})
 	if _, err := c.handOff(Handoff(c.items, intro), notice, turn); err != nil {
 		return err

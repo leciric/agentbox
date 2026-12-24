@@ -1136,6 +1136,22 @@ export interface DiskTrim {
   error?: string;
 }
 
+export interface DatabaseSpace {
+  bytes: number;
+  free: number;
+  needed: number;
+  available: number;
+  givesBack?: boolean;
+  compressed: number;
+  toCompress: number;
+  reclaiming?: boolean;
+}
+
+export interface DatabaseReclaimed {
+  before: number;
+  after: number;
+}
+
 export interface DiskUsage {
   total: number;
   categories: DiskUsageCategory[];

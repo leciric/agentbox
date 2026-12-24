@@ -1523,6 +1523,8 @@ var lanRefused = []struct {
 		"GET /v1/usage",
 		"GET /v1/usage/disk",
 		"POST /v1/usage/disk/trim",
+		"GET /v1/usage/disk/database",
+		"POST /v1/usage/disk/database/reclaim",
 		"GET /v1/usage/disk/reclaim",
 		"POST /v1/usage/disk/reclaim",
 		"GET /v1/disk",

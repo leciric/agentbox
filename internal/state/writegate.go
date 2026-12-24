@@ -66,6 +66,9 @@ type writeGate struct {
 	// waiting for it.
 	holder atomic.Pointer[hold]
 	logf   atomic.Pointer[func(format string, args ...any)]
+	// rebuilding is set while Reclaim holds the slot, for as long as that
+	// takes: gateWait is about a holder that's stuck, which that isn't.
+	rebuilding atomic.Bool
 }
 
 func newWriteGate() *writeGate {
@@ -100,17 +103,24 @@ func (g *writeGate) acquire(ctx context.Context) (*hold, error) {
 	default:
 		timer := time.NewTimer(gateWait)
 		defer timer.Stop()
-		select {
-		case g.slot <- struct{}{}:
-			h.gated = true
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-			who := "nobody"
-			if cur := g.holder.Load(); cur != nil {
-				who = fmt.Sprintf("%s, for %s", cur.caller(), time.Since(cur.since).Round(time.Millisecond))
+		for waiting := true; waiting; {
+			select {
+			case g.slot <- struct{}{}:
+				h.gated, waiting = true, false
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-timer.C:
+				if g.rebuilding.Load() {
+					timer.Reset(gateWait)
+					continue
+				}
+				who := "nobody"
+				if cur := g.holder.Load(); cur != nil {
+					who = fmt.Sprintf("%s, for %s", cur.caller(), time.Since(cur.since).Round(time.Millisecond))
+				}
+				g.log("sqlite: %s waited %s for the write lock (held by %s); going ahead without waiting more", h.caller(), gateWait, who)
+				waiting = false
 			}
-			g.log("sqlite: %s waited %s for the write lock (held by %s); going ahead without waiting more", h.caller(), gateWait, who)
 		}
 	}
 	h.since = time.Now()

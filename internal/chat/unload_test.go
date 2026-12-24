@@ -192,7 +192,7 @@ func waitSaved(t *testing.T, c *conversation) {
 		if c.timer != nil {
 			c.flush(true)
 		}
-		done := len(c.unsaved) == 0 && len(c.dirty) == 0 && c.timer == nil && !c.sessionDirty
+		done := len(c.unsaved) == 0 && !c.unstored() && len(c.dirty) == 0 && c.timer == nil && !c.sessionDirty
 		c.mu.Unlock()
 		if done {
 			return
