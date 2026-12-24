@@ -1702,6 +1702,18 @@ func (c *Client) TrimDisk(ctx context.Context) (DiskTrim, error) {
 	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/trim", nil, &out)
 }
 
+// DatabaseSpace is what AgentBox's database takes, and could give back.
+func (c *Client) DatabaseSpace(ctx context.Context) (DatabaseSpace, error) {
+	var out DatabaseSpace
+	return out, c.do(ctx, http.MethodGet, "/v1/usage/disk/database", nil, &out)
+}
+
+// ReclaimDatabase rebuilds AgentBox's database without its unused space.
+func (c *Client) ReclaimDatabase(ctx context.Context) (DatabaseReclaimed, error) {
+	var out DatabaseReclaimed
+	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/database/reclaim", nil, &out)
+}
+
 // AgentDisk is one agent's machine and worktree sizes, as its info card shows them.
 func (c *Client) AgentDisk(ctx context.Context, project, name string) (AgentDisk, error) {
 	var out AgentDisk

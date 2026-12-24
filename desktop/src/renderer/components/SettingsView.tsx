@@ -62,6 +62,7 @@ import { offersRemake } from "../lib/krunkit";
 import type { SettingSection } from "../lib/settingsSearch";
 import { appendOutput, cn, errorMessage, timeAgo } from "../lib/utils";
 import { ImageDownloads } from "./ImageDownloads";
+import { DatabaseSpace } from "./DatabaseSpace";
 import { StorageUsage } from "./StorageUsage";
 import { JobProgress } from "./JobProgress";
 import { ReportDialog } from "./ReportDialog";
@@ -2012,6 +2013,13 @@ function InstalledSettings({
               label: t("settings.entry.disk-usage.label"),
               keywords: t("settings.entry.disk-usage.keywords"),
               render: () => <StorageUsage inVM={!!(vm?.exists || chv)} />,
+            },
+            {
+              id: "database-space",
+              description: t("storage.database.description"),
+              label: t("settings.entry.database-space.label"),
+              keywords: t("settings.entry.database-space.keywords"),
+              render: () => <DatabaseSpace />,
             },
             {
               id: "disk-floor",

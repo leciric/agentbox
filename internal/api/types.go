@@ -2296,6 +2296,36 @@ type DiskTrim struct {
 	Error string    `json:"error,omitempty"`
 }
 
+// DatabaseSpace is what AgentBox's database (state.db) takes on disk, and what
+// rebuilding it would give back: GET /v1/usage/disk/database.
+type DatabaseSpace struct {
+	Bytes int64 `json:"bytes"`
+	// Free is how much of it holds nothing: at least what reclaiming gives
+	// back, which also closes gaps this doesn't count.
+	Free int64 `json:"free"`
+	// Needed is the free disk space reclaiming takes while it runs, and
+	// Available what there is.
+	Needed    int64 `json:"needed"`
+	Available int64 `json:"available"`
+	// GivesBack says the database gives its free space back by itself, as one
+	// that was made or reclaimed by an AgentBox that does.
+	GivesBack bool `json:"givesBack,omitempty"`
+	// Compressed is how many past agents' chats have their tool calls
+	// compressed, and ToCompress how many are still to be.
+	Compressed int `json:"compressed"`
+	ToCompress int `json:"toCompress"`
+	// Reclaiming says it is being rebuilt now.
+	Reclaiming bool `json:"reclaiming,omitempty"`
+}
+
+// DatabaseReclaimed is the database's size before and after POST
+// /v1/usage/disk/database/reclaim rebuilt it. Until that answers, nothing
+// AgentBox would save is saved: it waits.
+type DatabaseReclaimed struct {
+	Before int64 `json:"before"`
+	After  int64 `json:"after"`
+}
+
 // DiskUsage is what AgentBox uses on disk, broken down by kind, largest
 // first, with a total. The "Storage pool" indicator in the top bar opens it,
 // computed when the popover opens rather than kept warm on a poll: it walks

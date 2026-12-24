@@ -1089,6 +1089,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sweepMemories(ctx) })
 	loops.Go(func() { s.sweepIdleAgents(ctx) })
 	loops.Go(func() { s.sweepSessions(ctx) })
+	loops.Go(func() { s.runPackChats(ctx) })
 	loops.Go(func() { s.runUsage(ctx) })
 	// The VM's memory, disk and cgroups are an AgentBox server's pod's, which
 	// Kubernetes looks after.
@@ -1799,6 +1800,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/usage", s.usage)
 	h("GET /v1/usage/disk", s.diskUsage)
 	h("POST /v1/usage/disk/trim", s.trimDisk)
+	h("GET /v1/usage/disk/database", s.databaseSpace)
+	h("POST /v1/usage/disk/database/reclaim", s.reclaimDatabase)
 	h("GET /v1/usage/disk/reclaim", s.reclaimPlanRoute)
 	h("POST /v1/usage/disk/reclaim", s.reclaimRoute)
 	h("GET /v1/disk", s.getDiskGuard)

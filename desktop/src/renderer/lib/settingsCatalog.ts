@@ -124,6 +124,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'agent-memory', label: 'settings.entry.agent-memory.label', keywords: 'settings.entry.agent-memory.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'fewer-workers', label: 'settings.entry.fewer-workers.label', keywords: 'settings.entry.fewer-workers.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'disk-usage', label: 'settings.entry.disk-usage.label', keywords: 'settings.entry.disk-usage.keywords' },
+  { section: 'resources', group: 'settings.group.disk.title', id: 'database-space', label: 'settings.entry.database-space.label', keywords: 'settings.entry.database-space.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'disk-floor', label: 'settings.entry.disk-floor.label', keywords: 'settings.entry.disk-floor.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'media-retention', label: 'settings.entry.media-retention.label', keywords: 'settings.entry.media-retention.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'docker-prune', label: 'settings.entry.docker-prune.label', keywords: 'settings.entry.docker-prune.keywords' },
