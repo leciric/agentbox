@@ -310,6 +310,11 @@ export function connectEvents(queryClient: QueryClient): void {
         // AgentBox Connect: signed in or out, its tunnel, a device waiting
         // for approval (Settings, Connect).
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        void queryClient.invalidateQueries({ queryKey: ['places'] });
+        break;
+      case T.EventProfiles:
+        // A profile, or where projects' agents may run.
+        for (const key of ['accountProfiles', 'places', 'pools', 'projects']) void queryClient.invalidateQueries({ queryKey: [key] });
         break;
       case T.EventShare:
         // Another AgentBox paired, unpaired or given projects (Settings,

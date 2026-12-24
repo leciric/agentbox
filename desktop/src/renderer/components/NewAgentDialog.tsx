@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, LoaderCircle, MessageSquare, Split, SquareTerminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { projectLabel } from '../lib/projectName';
@@ -213,7 +214,18 @@ export function NewAgentDialog({
         ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
-      setJob(started);
+      // Made on another computer, picked here or the project's default
+      // (T.Job.machine): its job is that computer's, with nothing to follow
+      // here, and the agent shows in the project once it is there.
+      const elsewhere = started.machine ? `machine:${started.machine}` : form.placement.startsWith('machine:') ? form.placement : undefined;
+      if (elsewhere) {
+        toast(t('project.newAgent.madeElsewhere', { place: placeOptions.find((o) => o.value === elsewhere)?.name ?? elsewhere.replace(/^machine:(connect:)?/, '') }));
+        onClose();
+        void queryClient.invalidateQueries({ queryKey: ['agents'] });
+        void queryClient.invalidateQueries({ queryKey: ['fleet', form.project] });
+      } else {
+        setJob(started);
+      }
       // The next agent starts where this one did, in a project that names
       // no tool of its own (startingPick).
       const model = form.ai === 'none' || form.ai === 'codex' ? '' : form.model;

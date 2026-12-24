@@ -209,10 +209,10 @@ few wrong pairing codes from one phone lock every phone out of pairing with the 
 minutes. The same goes for the hub's limits on failed sign-ins. Never list a range that clients
 connect from directly: they could then claim any address.
 
-### Continue on another machine
+### Continue in another place
 
 An agent moves between your machine and a pool, and carries on there from where it was: right-click it
-and choose **More → Continue on another machine…**, run `agentbox move <project/agent> --to pool:team`
+and choose **More → Continue in another place…**, run `agentbox move <project/agent> --to pool:team`
 (or `--to local`), or ask the project's chat, which has `move_agent` for it. A turn it was in the
 middle of continues on the new machine.
 

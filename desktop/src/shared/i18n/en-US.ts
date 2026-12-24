@@ -4297,6 +4297,7 @@ export const enUS = {
   'project.newAgent.creating': 'Creating the agent',
   'project.newAgent.description': 'Its own Linux machine, with a worktree and branch, a chat, a terminal and a browser.',
   'project.newAgent.descriptionServer': 'Its own Linux machine on {pool}, with its own branch, a chat, a terminal and a browser.',
+  'project.newAgent.madeElsewhere': 'The agent is being made on {place}. It shows in the project once it starts.',
   'project.newAgent.keepsRunning': 'This keeps running in the daemon if you close this dialog.',
   'project.newAgent.cancelRollback': 'Cancel and roll back',
   'project.newAgent.keepInBackground': 'Keep running in background',

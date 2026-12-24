@@ -4297,6 +4297,7 @@ export const ptBR: Messages = {
   'project.newAgent.creating': 'Criando o agente',
   'project.newAgent.description': 'Uma máquina Linux própria, com worktree e branch, um chat, um terminal e um navegador.',
   'project.newAgent.descriptionServer': 'Sua própria máquina Linux em {pool}, com seu branch, um chat, um terminal e um navegador.',
+  'project.newAgent.madeElsewhere': 'O agente está sendo criado em {place}. Ele aparece no projeto quando iniciar.',
   'project.newAgent.keepsRunning': 'Isso continua rodando no daemon se você fechar esta janela.',
   'project.newAgent.cancelRollback': 'Cancelar e desfazer',
   'project.newAgent.keepInBackground': 'Continuar em segundo plano',
