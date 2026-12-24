@@ -356,6 +356,19 @@ func (c *pullsCache) known() map[string][]api.PullRequest {
 	return out
 }
 
+// held is what the cache holds for project, and when it was read, zero when
+// it never was. Nothing is refreshed for it, unlike projectPulls.
+func (c *pullsCache) held(project string) (prs []api.PullRequest, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, projects := range c.projects {
+		if e := c.byRepo[key]; slices.Contains(projects, project) && !e.readAt().IsZero() {
+			prs, at = append(prs, e.prs...), e.readAt()
+		}
+	}
+	return prs, at
+}
+
 // claim marks a refresh as started when one is wanted and none is running,
 // and returns the generation to hand back to finish. A refresh is wanted when
 // nothing is cached, when what is cached is older than the TTL, or when an

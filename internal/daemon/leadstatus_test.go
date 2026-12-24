@@ -1,0 +1,235 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentbox/internal/agent"
+	"agentbox/internal/api"
+	"agentbox/internal/chat"
+	"agentbox/internal/state"
+)
+
+// Every state an agent can be in is said, and ranked by whom it waits on.
+func TestLeadAgentStands(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	ago, soon := now.Add(-20*time.Minute), now.Add(90*time.Minute)
+	for _, tc := range []struct {
+		name  string
+		a     api.Agent
+		asked bool
+		rank  leadRank
+		want  string
+	}{
+		{"working", api.Agent{State: "running", Chat: api.ChatRunning, Outcome: "done"}, false, rankWorking, "working"},
+		{"stalled", api.Agent{State: "running", Chat: api.ChatRunning, StalledSince: &ago}, false, rankNeedsUser, "stalled: its turn is running, but nothing has come of it since 20m ago"},
+		{"permission", api.Agent{State: "running", Chat: api.ChatWaiting}, false, rankNeedsUser, "waiting on a permission request"},
+		{"question", api.Agent{State: "running", Chat: api.ChatRunning}, true, rankNeedsUser, "waiting on a question"},
+		{"asked in words", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "asking"}, false, rankNeedsUser, "ended its turn on a question"},
+		{"asked, then stopped", api.Agent{State: "stopped", Outcome: "asking"}, false, rankNeedsUser, "ended its turn on a question, its machine stopped"},
+		{"limited, resuming", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "limited", OutcomeUntil: &soon}, false, rankWorking, "usage limit; it resumes by itself in 1h30m"},
+		{"limited for good", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "limited"}, false, rankNeedsUser, "it won't resume by itself"},
+		{"failed", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "failed", OutcomeNote: "socket closed"}, false, rankNeedsUser, "stopped mid-work on an error: socket closed"},
+		{"background", api.Agent{State: "running", Chat: api.ChatReady, Background: []string{"Watch CI"}, Outcome: "done"}, false, rankWorking, "background work it left running: Watch CI"},
+		{"queued", api.Agent{State: state.AgentQueued, QueuePosition: 2}, false, rankWorking, "queued, not started: number 2 in the queue"},
+		{"starting", api.Agent{State: "initializing"}, false, rankWorking, "starting"},
+		{"finished", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "done"}, false, rankRest, "finished"},
+		{"finished and stopped", api.Agent{State: "stopped", Outcome: "done"}, false, rankRest, "finished, its machine stopped"},
+		{"stopped", api.Agent{State: "stopped"}, false, rankRest, "stopped"},
+		{"idle", api.Agent{State: "running", Chat: api.ChatReady, Outcome: "idle"}, false, rankRest, "idle"},
+		{"missing", api.Agent{State: "missing"}, false, rankNeedsUser, "its machine is missing"},
+		{"a pool agent whose runner ended", api.Agent{State: "missing", Placement: "pool:team", Outcome: "done"}, false, rankRest, "finished"},
+		{"in the terminal", api.Agent{State: "running", Interface: state.InterfaceCLI}, false, rankRest, "AgentBox can't tell"},
+	} {
+		var la leadAgent
+		la.stand(tc.a, tc.asked, now)
+		if la.rank != tc.rank || !strings.Contains(la.state, tc.want) || la.kind == "" {
+			t.Errorf("%s: rank %d, %q (%q); want rank %d, %q", tc.name, la.rank, la.state, la.kind, tc.rank, tc.want)
+		}
+	}
+}
+
+// A lead's facts: its agents, the ones that need somebody first, with their
+// question, diff and pull request; and what isn't known here said to be so.
+// Nothing is asked of GitHub or of the other computer for it.
+func TestLeadStatusFacts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), statefulIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(name, title string) state.Agent { return addAgent(t, d, repo, "hello-stack", name, title) }
+	merged := add("agent-01", "Old landing page")
+	ready := add("agent-02", "Reminders page")
+	asking := add("agent-03", "Payment provider")
+	gone := add("agent-04", "Dark mode")
+	pooled := state.Agent{Project: "hello-stack", Name: "agent-05", Title: "Load test", Instance: "ab-pool", AI: "claude", Branch: "agentbox/load-test",
+		BaseCommit: ready.BaseCommit, Worktree: filepath.Join(d.root, "nowhere"), Status: state.AgentReady, Interface: state.InterfaceChat, Placement: "pool:team", CreatedAt: time.Now()}
+	must(d.srv.store.AddAgent(ctx, pooled))
+	must(d.srv.store.AddAgent(ctx, state.Agent{Project: "hello-stack", Name: "lead", Instance: "ab-lead", AI: "claude", Role: state.RoleLead, Status: state.AgentReady, CreatedAt: time.Now()}))
+	must(os.RemoveAll(gone.Worktree))
+
+	must(os.WriteFile(filepath.Join(ready.Worktree, "new.txt"), []byte("one\ntwo\n"), 0o644))
+	saidLast(t, d, ready, "The reminders page is built and tested.")
+	for _, a := range []state.Agent{merged, ready, gone, pooled} {
+		d.srv.setOutcome(a, api.AgentOutcomeDone, "")
+	}
+	must(d.srv.store.AddQuestion(ctx, state.Question{ID: "q1", Project: "hello-stack", Agent: asking.Name, Kind: state.QuestionDecision,
+		Text: "Stripe or Adyen?", Status: state.QuestionEscalated, CreatedAt: time.Now().Add(-10 * time.Minute)}))
+	must(d.srv.store.SavePRWatch(ctx, state.PRWatch{Project: "hello-stack", Number: 12, Agent: ready.Name, Checks: "failing", Review: "changes_requested", Conflict: true, UpdatedAt: time.Now().Add(-4 * time.Minute)}))
+	d.srv.pulls.readFor("acme/hello", "hello-stack")
+	d.srv.pulls.mu.Lock()
+	d.srv.pulls.byRepo["acme/hello"] = pullsEntry{at: time.Now().Add(-30 * time.Minute), prs: []api.PullRequest{
+		{Number: 12, Title: "feat: reminders", State: "open", Checks: "passing", HeadBranch: ready.Branch},
+		{Number: 5, Title: "feat: landing", State: "merged", HeadBranch: merged.Branch},
+	}}
+	d.srv.pulls.mu.Unlock()
+
+	// Two on other computers: one that computer listed, one only heard of.
+	must(d.srv.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: "hello-stack", MachineID: connectOriginPrefix + "k3j2h1g0f9", MachineName: "Laptop", Agent: "agent-07",
+		Title: "Phone app", Branch: "agentbox/phone", Status: state.RemoteWorking, Summary: "Building the list screen", UpdatedAt: time.Now().Add(-3 * time.Minute)}))
+	must(d.srv.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: "hello-stack", MachineID: connectOriginPrefix + "m2desktopp", MachineName: "Desktop", Agent: "agent-08",
+		Title: "Docs", Branch: "agentbox/docs", Status: state.RemoteDone, PRURL: "https://github.com/acme/hello/pull/31", UpdatedAt: time.Now().Add(-2 * time.Hour)}))
+	fleet, _ := json.Marshal(api.FleetAgent{Agent: api.Agent{Name: "agent-07@k3j2h1g0f9"}, Changes: api.AgentChanges{Files: 3, Insertions: 40}})
+	d.srv.mounts.mu.Lock()
+	d.srv.mounts.lists = map[string]*mountList{mountKey("k3j2h1g0f9", "hello-stack"): {
+		at: time.Now().Add(-time.Minute), fleetAt: time.Now().Add(-2 * time.Minute), fleet: []json.RawMessage{fleet},
+		agents: []api.Agent{{Ref: "hello-stack/agent-07@k3j2h1g0f9", Project: "hello-stack", Name: "agent-07@k3j2h1g0f9", Title: "Phone app", State: "running", Chat: api.ChatRunning, Computer: &api.OnComputer{ID: "k3j2h1g0f9"}}},
+	}}
+	d.srv.mounts.fetch = func(id, _ string) { t.Errorf("computer %s was asked", id) }
+	d.srv.mounts.mu.Unlock()
+
+	// The machines of this machine's agents run.
+	var instances []string
+	for _, a := range []state.Agent{merged, ready, asking, gone} {
+		instances = append(instances, fmt.Sprintf(`{"name":%q,"status":"Running","config":{},"expanded_config":{}}`, a.Instance))
+	}
+	d.setInstances(t, "["+strings.Join(instances, ",")+"]")
+
+	agents := d.srv.leadAgents(ctx, "hello-stack", time.Now(), measureForStatus)
+	by := map[string]leadAgent{}
+	var order []string
+	for _, la := range agents {
+		by[la.name] = la
+		order = append(order, la.name)
+	}
+	if len(order) != 7 || order[0] != "agent-03" || order[1] != "agent-07@k3j2h1g0f9" || order[2] != "agent-02" {
+		t.Fatalf("order = %v, want the one asking, the one working, the one with an open pull request, then the rest", order)
+	}
+	for name, want := range map[string][]string{
+		"agent-02": {`"Reminders page" (agent-02): finished; last did something just now`, `#12 "feat: reminders": open, checks failing, review changes requested, conflicts with its base (as of 4m ago)`,
+			"1 file, +2 -0, some of it uncommitted (read now)", "The reminders page is built and tested."},
+		"agent-01":            {`#5 "feat: landing": merged (as of 30m ago)`, "Diff: no changes (read now)"},
+		"agent-03":            {"waiting on a question", "Open question (10m ago, waiting for the user's answer): Stripe or Adyen?"},
+		"agent-04":            {"Diff: not known: its worktree is missing"},
+		"agent-05":            {"it runs in the pool team", "Diff: not known here: its worktree is in its pool"},
+		"agent-07@k3j2h1g0f9": {"working; it runs on the computer Laptop, as it last said 1m ago", "3 files, +40 -0 (as that computer said 2m ago)", "Building the list screen"},
+		"agent-08":            {"finished; it runs on the computer Desktop, as it last said 2h00m ago", "Diff: not known here", "https://github.com/acme/hello/pull/31, its state not known here"},
+	} {
+		got := by[name].full(time.Now())
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s lacks %q:\n%s", name, w, got)
+			}
+		}
+		if name != "agent-01" && name != "agent-03" && strings.Contains(got, "no changes") {
+			t.Errorf("%s is said to have no changes:\n%s", name, got)
+		}
+	}
+	facts := d.srv.statusFacts(ctx, state.Agent{Project: "hello-stack", Name: "lead", Role: state.RoleLead})
+	if !strings.HasPrefix(facts, "7 agents, read now: 1 need the user or the lead, 1 working or about to, 1 finished or idle with an open pull request, 4 others.") ||
+		!strings.Contains(facts, `- "Old landing page" (agent-01): finished`) || !strings.Contains(facts, "(agent-01): finished; pull request #5 merged\n") || !strings.Contains(facts, "pull request https://github.com/acme/hello/pull/31, its state") {
+		t.Errorf("facts =\n%s", facts)
+	}
+	if got := d.srv.statusFacts(ctx, state.Agent{Project: state.HomeProject, Name: "lead", Role: state.RoleLead}); got != "" {
+		t.Errorf("the Home chat's facts = %q", got)
+	}
+}
+
+// Many agents: each in full while there is room, then a line, then a count.
+// None goes without being shown or counted, and the cap holds.
+func TestLeadStatusFactsAreCapped(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	long := strings.Repeat("ünïcödé wörds ", 200)
+	many := func(n int) []leadAgent {
+		var out []leadAgent
+		for i := range n {
+			out = append(out, leadAgent{
+				name: fmt.Sprintf("agent-%03d", i), title: long, state: "working on " + long[:100], kind: "working", rank: rankWorking,
+				last: now, question: "Open question: " + long[:300], diff: "3 files", prs: []leadPR{{"Pull request #1: open", "#1"}, {"Pull request #2: open", "#2"}, {"Pull request #3: open", "#3"}},
+				chat: chat.Glance{Doing: long, Step: long, Said: long, SaidAt: now},
+			})
+		}
+		return out
+	}
+	for _, n := range []int{1, 10, 25, 400} {
+		got := renderLeadAgents(many(n), now)
+		if len(got) > chat.StatusLeadFacts {
+			t.Errorf("%d agents take %d bytes, want at most %d", n, len(got), chat.StatusLeadFacts)
+		}
+		named := strings.Count(got, "(agent-")
+		full := strings.Count(got, "  Diff: 3 files")
+		counted := 0
+		if _, after, ok := strings.Cut(got, "\nAnd "); ok {
+			if _, err := fmt.Sscanf(after, "%d more, not listed here:", &counted); err != nil {
+				t.Errorf("the count reads %q", after)
+			}
+		}
+		if named+counted != n || full < min(n, 10) {
+			t.Errorf("%d agents: %d named (%d in full), %d counted", n, named, full, counted)
+		}
+	}
+}
+
+// A worktree git is slow on, or can't read, costs its own diff and says so:
+// the others' arrive, and the wait is short.
+func TestLeadDiffsDontWait(t *testing.T) {
+	t.Parallel()
+	hang := make(chan struct{})
+	defer close(hang)
+	var statuses []agent.Status
+	for _, name := range []string{"slow", "broken", "fine"} {
+		statuses = append(statuses, agent.Status{Agent: state.Agent{Name: name, Worktree: t.TempDir(), BaseCommit: "c"}, State: "running"})
+	}
+	statuses = append(statuses,
+		agent.Status{Agent: state.Agent{Name: "missing", Worktree: filepath.Join(t.TempDir(), "gone"), BaseCommit: "c"}},
+		agent.Status{Agent: state.Agent{Name: "queued"}, State: state.AgentQueued})
+	out := make([]leadAgent, len(statuses))
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	readDiffs(ctx, statuses, make([][]string, len(statuses)), out, func(st agent.Status, _ ...string) (api.AgentChanges, error) {
+		switch st.Name {
+		case "slow":
+			<-hang
+		case "broken":
+			return api.AgentChanges{}, errors.New("not a git repository")
+		}
+		return api.AgentChanges{Files: 2, Insertions: 5}, nil
+	})
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("reading the diffs took %s", took)
+	}
+	for i, want := range []string{"not known: it couldn't be read in time", "not known: git couldn't read its worktree", "2 files, +5 -0 (read now)", "not known: its worktree is missing", "not known: it has no worktree yet"} {
+		if out[i].diff != want {
+			t.Errorf("%s: diff %q, want %q", statuses[i].Name, out[i].diff, want)
+		}
+	}
+}

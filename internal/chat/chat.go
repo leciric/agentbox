@@ -184,8 +184,9 @@ type Manager struct {
 	StayUp func(a state.Agent) bool
 	// StatusFacts, when set, is what the daemon knows of an agent's work
 	// beyond its chat — its diff stat, its pull request and CI — for the
-	// side responder's snapshot (status.go). It must not reach into the
-	// agent's machine.
+	// side responder's snapshot (status.go), or for a project's lead, how its
+	// agents stand, in at most StatusLeadFacts bytes. It must not reach into
+	// an agent's machine.
 	StatusFacts func(ctx context.Context, a state.Agent) string
 	// StatusAsk, when set, replaces the cheap model's throwaway session for
 	// the side responder: for tests.

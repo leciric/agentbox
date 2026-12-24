@@ -57,6 +57,154 @@ func TestRuleRoute(t *testing.T) {
 	}
 }
 
+// In a project's lead's chat, plain questions about its agents and their
+// pull requests are the side responder's too; orders stay the lead's. An
+// agent's own chat goes by ruleRoute alone.
+func TestLeadRuleRoute(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		text  string
+		want  route
+		agent route // the same message in an agent's chat
+	}{
+		{"how are the agents doing?", routeAsk, routeUnsure},
+		{"How are all the agents going right now?", routeAsk, routeUnsure},
+		{"how's agent-12 doing?", routeAsk, routeUnsure},
+		{"is agent-12 done?", routeAsk, routeUnsure},
+		{"is agent 12 finished yet?", routeAsk, routeUnsure},
+		{"are agent-3 and agent-4 still working?", routeAsk, routeUnsure},
+		{"what is agent-12 working on?", routeAsk, routeUnsure},
+		{"what's everyone doing", routeAsk, routeUnsure},
+		{"any PRs ready?", routeAsk, routeUnsure},
+		{"any pull requests ready to merge?", routeAsk, routeUnsure},
+		{"are the PRs green?", routeAsk, routeUnsure},
+		{"anything to review?", routeAsk, routeUnsure},
+		{"which agents are stuck?", routeAsk, routeUnsure},
+		{"who's waiting on me?", routeAsk, routeUnsure},
+		{"has agent-12 opened a PR yet?", routeAsk, routeUnsure},
+		{"does anyone need me?", routeAsk, routeUnsure},
+		{"any update on agent-12?", routeAsk, routeUnsure},
+		{"agents status?", routeAsk, routeUnsure},
+		// What an agent's chat takes for a question, a lead's does too.
+		{"how's it going?", routeAsk, routeAsk},
+		{"did the tests pass?", routeAsk, routeAsk},
+		// Orders.
+		{"tell agent-12 to rebase", routeTell, routeTell},
+		{"tell agent-12 to rebase, ok?", routeTell, routeUnsure},
+		{"ask agent-12 if it is done?", routeTell, routeUnsure},
+		{"can you check how the agents are doing?", routeTell, routeTell},
+		{"can you check agent-12?", routeTell, routeTell},
+		{"please check whether any PRs are ready", routeTell, routeTell},
+		{"merge the PRs that are ready", routeTell, routeTell},
+		{"is agent-12 done? if so merge its PR", routeUnsure, routeUnsure},
+		{"how are the agents doing? tell agent-12 to rebase", routeUnsure, routeUnsure},
+		{"stop agent-12", routeTell, routeTell},
+		// The model's call.
+		{"why did agent-12 drop the migration?", routeUnsure, routeUnsure},
+		{"is the reminders page done?", routeUnsure, routeUnsure},
+	} {
+		if got := leadRuleRoute(tc.text); got != tc.want {
+			t.Errorf("leadRuleRoute(%q) = %d, want %d", tc.text, got, tc.want)
+		}
+		if got := ruleRoute(tc.text); got != tc.agent {
+			t.Errorf("ruleRoute(%q) = %d, want %d", tc.text, got, tc.agent)
+		}
+	}
+}
+
+// A lead's snapshot opens with its agents, whole, however long its own chat
+// is, under the lead's rules; the same question to an agent is asked as ever.
+func TestLeadStatusSnapshot(t *testing.T) {
+	t.Parallel()
+	for _, lead := range []bool{true, false} {
+		store := openStore(t)
+		f := newSteeringTool(answerHello)
+		m, _ := newManager(t, store, f)
+		asker := &statusAsker{answer: "Reminders page is done."}
+		m.StatusAsk = asker.ask
+		facts := strings.Repeat("x", StatusLeadFacts-len("the last agent")) + "the last agent"
+		m.StatusFacts = func(context.Context, state.Agent) string { return facts }
+		a := testAgent
+		if lead {
+			a.Role = state.RoleLead
+		}
+		held := make(chan struct{})
+		f.setTurn(func(f *fakeTool, s, _ string) acp.PromptResponse {
+			f.update(s, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"On it."}}`)
+			<-held
+			return acp.PromptResponse{StopReason: "end_turn"}
+		})
+		if _, err := m.Send(a, strings.Repeat("the lead's own long chat ", 2000)); err != nil {
+			t.Fatal(err)
+		}
+		waitThread(t, m, a, "the turn", func(th api.ChatThread) bool { return th.Session.State == api.ChatRunning })
+		question, intent := "is agent-12 done?", api.ChatIntentAuto
+		if !lead {
+			question = "how's it going?"
+		}
+		before := time.Now()
+		if it, err := m.SendMessage(a, api.ChatMessageRequest{Text: question, Intent: intent}); err != nil || it.Kind != "status" {
+			t.Fatalf("lead %v: %q = %+v, %v; want a status question", lead, question, it, err)
+		}
+		th := waitThread(t, m, a, "the answer", statusIs(api.ChatStatusAnswered))
+		prompt := asker.asked()[0]
+		if strings.Contains(prompt, "the last agent") != lead || strings.Contains(prompt, "The project's agents") != lead || strings.Contains(prompt, "## From AgentBox") == lead {
+			t.Errorf("lead %v: the wrong facts in the prompt", lead)
+		}
+		if strings.HasPrefix(prompt, statusLeadRules) != lead || strings.HasPrefix(prompt, statusRules) == lead {
+			t.Errorf("lead %v: the prompt opens %q", lead, headText(prompt, 80))
+		}
+		if strings.Contains(prompt, "ROUTE:") {
+			t.Errorf("lead %v: a plain question was put to the model to route", lead)
+		}
+		if most := statusLeadSnapshotCap + len(statusLeadRules) + 200; len(prompt) > most {
+			t.Errorf("lead %v: the prompt is %d bytes, want at most %d", lead, len(prompt), most)
+		}
+		if at := statusOf(th).Status.AsOf; lead && (at == nil || at.Before(before.Add(-time.Second))) {
+			t.Errorf("a lead's answer is as of %v, want when its agents were read", at)
+		}
+		close(held)
+		waitThread(t, m, a, "the turn to end", turnsEnded(1))
+	}
+}
+
+// What a lead's snapshot says an agent is doing: from the chat held, and for
+// one nothing holds, from the store, without loading it.
+func TestGlance(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	f := newSteeringTool(answerHello)
+	m, _ := newManager(t, store, f)
+	_, release := busyAgent(t, f, m)
+	defer release()
+	g := m.Glance(context.Background(), testAgent)
+	if g.Step != "Run the tests (1 of 2 done)" || !strings.Contains(g.Said, "moving on to the CLI") || g.Last.IsZero() || g.Doing != "" {
+		t.Errorf("a working agent's glance = %+v", g)
+	}
+	release()
+	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+
+	cold, _ := newManager(t, store, f)
+	g = cold.Glance(context.Background(), testAgent)
+	if !strings.Contains(g.Said, "moving on to the CLI") || g.Last.IsZero() {
+		t.Errorf("a glance from the store = %+v", g)
+	}
+	if cold.existing(testAgent.Ref()) != nil {
+		t.Error("a glance loaded the conversation")
+	}
+
+	now := time.Now()
+	g = glance([]*api.ChatItem{
+		{Kind: "tool", CreatedAt: now, UpdatedAt: now, Tool: &api.ChatTool{Title: "Run tests", Command: "go test ./...", Status: "in_progress"}},
+		{Kind: "tool", Parent: "x", Tool: &api.ChatTool{Title: "a subagent's", Status: "in_progress"}},
+		{Kind: "tool", Permission: &api.ChatPermission{Title: "Delete the bucket?"}, Tool: &api.ChatTool{Status: "completed"}},
+		{Kind: "status", UpdatedAt: now.Add(time.Hour)},
+	}, true)
+	if g.Doing != "go test ./..." || g.Permission != "Delete the bucket?" || !g.Last.Equal(now) {
+		t.Errorf("glance = %+v", g)
+	}
+}
+
 func TestParseRoute(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
