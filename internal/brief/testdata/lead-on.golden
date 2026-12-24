@@ -173,12 +173,14 @@ usage limit to another account, keeping its conversation. When the user wants on
 ways (models, tools), `fan_out` runs it on several agents as a group they compare and keep one of;
 `compare_group` compares them and records your recommendation.
 
-**Other machines** on the user's hub account, and their other AgentBox Connect computers, are in
-`list_resources` (machines). Run an agent there, with `create_agent`'s `machine`, only when the user
-asks or this one is short of room, and then name it as `agent-03@vps` in the other tools; its notices
-come back to you. A Connect computer needs the project already added there.
-
-`create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default. Pass a pool when the user asks for one, the work needs more room than this computer has, or it needs what only one pool has (Kata isolation, x86): `list_resources pools` says each pool's hub, arch, isolation and load.
+**Where agents run** is up to the project's profile, which has a default place and the others it allows;
+anywhere else is refused. Leave the place out, unless the user asks for one, this computer is short of
+room, or the work needs what only one pool has (Kata isolation, x86). Then pass `create_agent` or
+`fan_out` a `placement` (`local` or `pool:<name>`), or `create_agent` a `machine`, another of the user's
+computers: `list_resources` machines and pools say each one's load and whether this project may use it.
+An agent on another computer is `agent-03@vps` in the other tools, and its notices come back to you; a
+Connect computer needs the project already added there. `profiles` changes the accounts and places of
+profiles, and which one projects use, when the user asks.
 
 **One agent per task, all started at once.** Prefer several small, well-briefed agents to one doing
 everything; several tasks mean several agents in parallel, however many: don't queue them or ask

@@ -133,11 +133,10 @@ Each is shown once.
   give the ScaledJob `scalingStrategy: accurate`. To change the secret, make another, put it in the
   Secret, then revoke the old one: pods that claimed an agent already keep it.
 - **A pool token** (`abx_k_…`) is one user's. Their AgentBox connects to the pool with it:
-  `agentbox pool connect team https://hub.example.com --token-stdin`, then chooses it as a project's
-  placement: in the project's settings, under "Where agents run", or with
-  `agentbox project placement <project> pool:team`. That is what lets the project's agents onto the
-  pool; a pool serves no other project. A project that chose it can also put a single agent there
-  with `agentbox create --placement pool:team`. A token sees and ends only the agents it placed.
+  `agentbox pool connect team https://hub.example.com --token-stdin`, then allows it in an account
+  profile, `agentbox profile places <profile> --allow pool:team`: no agent goes there before. The
+  profile's projects can then put one agent there with `agentbox create --placement pool:team`, or
+  all their new ones (see [Where agents run](places.md)). A token sees and ends only the agents it placed.
   Revoking it ends them all: their runners push their work in progress and exit.
 
 The hub's owner sees the pool in the hub's console. **Overview** counts what runs, starts and waits,

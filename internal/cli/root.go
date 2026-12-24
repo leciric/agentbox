@@ -306,6 +306,8 @@ func NewRootCmd() *cobra.Command {
 		newAddCmd(a),
 		newProjectsCmd(a),
 		newProjectCmd(a),
+		newProfileCmd(a),
+		newPlacesCmd(a),
 		newRemoveCmd(a),
 		newBriefCmd(a),
 		newNotesCmd(a),

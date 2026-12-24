@@ -269,6 +269,11 @@ export function connectEvents(queryClient: QueryClient): void {
         // restyles the window, while the chat is still answering.
         queryClient.setQueryData(['customization'], event.data as T.CustomizationStatus);
         break;
+      case T.EventProfiles:
+        // An account profile or where projects' agents may run changed: here,
+        // or a chat's profiles tool at the user's asking.
+        for (const key of ['accountProfiles', 'places', 'projects', 'pools']) void queryClient.invalidateQueries({ queryKey: [key] });
+        break;
       case T.EventSpeech:
         // A model's download moved on, or a speech setting changed.
         queryClient.setQueryData(['speech'], event.data as T.SpeechStatus);

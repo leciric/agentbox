@@ -250,6 +250,9 @@ func newCreateCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if req.Machine != "" {
+				j.Machine = req.Machine
+			}
 			return finishAgentJob(cmd, c, j, start)
 		},
 	}
@@ -264,7 +267,9 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&window, "context-window", "", "this agent's context window, where its chat compacts: any window from "+state.FormatContextWindow(state.MinContextWindow)+" up to its model's whole window, like 200k or 1m (a longer one is refused); default: the window new agents start with in Settings, then the installation's compact window")
 	f.StringVar(&effort, "effort", "", "how hard this agent thinks, as Claude Code names it, like xhigh or low (default: the effort new agents start on, then high)")
 	f.StringVar(&req.From, "from", "", "branch or commit to start from (default: the branch checked out in the project)")
-	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name> for a pool you connected with agentbox pool connect (default: the project's placement, agentbox project placement)")
+	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name>, a place the project may use (default: the project's default place, agentbox project places)")
+	f.StringVar(&req.Machine, "machine", "", "run it on another of your computers the project may use, by its name (agentbox places)")
+	cmd.MarkFlagsMutuallyExclusive("placement", "machine")
 	f.StringVar(&req.ClaudeAccount, "claude-account", "", "a stored Claude Code account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CodexAccount, "codex-account", "", "with --ai codex, a stored Codex account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CursorAccount, "cursor-account", "", "with --ai cursor, a stored Cursor account for this agent (default: the project's, then this machine's default)")
@@ -289,7 +294,13 @@ func newCreateCmd(a *app) *cobra.Command {
 }
 
 // finishAgentJob waits for a job that makes an agent, then describes the agent.
+// One made on another computer is that computer's job, which says how it goes in
+// the project's chat.
 func finishAgentJob(cmd *cobra.Command, c *api.Client, j api.Job, start time.Time) error {
+	if j.Machine != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Creating it on %s (job %s there). The project's chat hears how it goes.%s\n", j.Machine, j.ID, toolNotice(j.Notice))
+		return nil
+	}
 	j, err := waitJob(cmd, c, j)
 	if err != nil {
 		return err
