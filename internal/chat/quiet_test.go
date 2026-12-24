@@ -682,3 +682,62 @@ func TestQuietTurnNeverHides(t *testing.T) {
 		t.Error("an agent's finish card isn't in the chat, or is work")
 	}
 }
+
+// A status question about a quiet lead is answered from what it told the
+// user and, marked as such, what it only noted to itself. Without any quiet
+// turn the snapshot is what it was.
+func TestStatusSnapshotOfAQuietLead(t *testing.T) {
+	t.Parallel()
+	snap := func(quiet bool) string {
+		var m *Manager
+		var on *atomic.Bool
+		release := make(chan struct{})
+		f := newFakeTool(func(f *fakeTool, s, _ string) acp.PromptResponse {
+			if quiet {
+				f.update(s, sayCall)
+				if _, err := m.SayToUser(quietTestLead, "The export is merged."); err != nil {
+					t.Errorf("SayToUser: %v", err)
+				}
+				f.update(s, sayDone)
+			} else {
+				f.update(s, textChunk("m0", "The export is merged."))
+			}
+			for i := range statusMessages + 1 {
+				f.update(s, textChunk("n"+string(rune('a'+i)), "Reading file "+string(rune('a'+i))+"."))
+			}
+			f.update(s, listAgents)
+			<-release
+			return acp.PromptResponse{StopReason: "end_turn"}
+		})
+		m, on = quietManager(t, openStore(t), f)
+		on.Store(quiet)
+		defer close(release)
+		if _, err := m.Send(quietTestLead, "ship the export"); err != nil {
+			t.Fatal(err)
+		}
+		waitThread(t, m, quietTestLead, "the work", func(th api.ChatThread) bool {
+			return slices.ContainsFunc(th.Items, func(it api.ChatItem) bool { return it.Tool != nil && it.Tool.CallID == "t1" })
+		})
+		c, err := m.conversation(quietTestLead)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.mu.Unlock()
+		out, _ := c.snapshot(time.Now())
+		return out
+	}
+	const note = "a working note it did not send to the user"
+	quiet := snap(true)
+	if n := strings.Count(quiet, note); n != statusMessages {
+		t.Errorf("%d notes are marked, want %d:\n%s", n, statusMessages, quiet)
+	}
+	if !strings.Contains(quiet, ") The export is merged.") {
+		t.Errorf("the message to the user was pushed out by its notes:\n%s", quiet)
+	}
+	if strings.Contains(quiet, MessageUserTool) || !strings.Contains(quiet, "list_agents") {
+		t.Errorf("its tool calls:\n%s", quiet)
+	}
+	if plain := snap(false); strings.Contains(plain, note) || strings.Contains(plain, "The export is merged.") {
+		t.Errorf("a lead that isn't quiet reads differently:\n%s", plain)
+	}
+}
