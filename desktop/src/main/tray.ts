@@ -20,7 +20,8 @@ import { t } from '../shared/i18n/index.ts';
 import type { ApiResponse } from './daemon';
 import { isSafeExternalUrl } from './externalurl';
 import { badgeText, trayIcon, type TrayIconSpec, type TrayTone } from './trayicon';
-import { applyToTray, macTitle, movesTray, offline, summary, trayMenu, trayParts, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayPart, type TrayStatus, type TrayTarget } from './traymodel';
+import { TrayLists } from './traylists';
+import { macTitle, offline, summary, trayMenu, trayParts, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayPart, type TrayStatus, type TrayTarget } from './traymodel';
 import { actOnVM, vmPower } from './vmpower';
 
 const onMac = process.platform === 'darwin';
@@ -49,7 +50,6 @@ function load(): Saved {
 
 const pollEvery = 60_000;
 const settleFor = 1_000;
-const pageSize = '50';
 
 export interface TrayHost {
   call: (method: string, path: string, body?: unknown) => Promise<ApiResponse>;
@@ -75,10 +75,15 @@ export class AppTray {
   // every event.
   private vmAsked = 0;
   private again = false;
-  // What was last read, of which computer, and what moved since.
-  private data?: TrayData;
-  private dataOf?: string;
-  private readonly moved = new Set<TrayPart>();
+  private readonly lists = new TrayLists({
+    get: async <V>(path: string): Promise<V> => {
+      const res = await this.host.call('GET', path);
+      if (res.status < 200 || res.status >= 300) throw new Error(`${path}: HTTP ${res.status}`);
+      return JSON.parse(res.body) as V;
+    },
+    computer: () => this.host.computer(),
+    reviewing: () => this.saved.reviewing,
+  });
   private icons = new Map<string, NativeImage>();
 
   constructor(private readonly host: TrayHost) {
@@ -121,13 +126,7 @@ export class AppTray {
   }
 
   onEvent(event: unknown): void {
-    const { data } = this;
-    // One read now may be from before this: it is read again after.
-    const known = (ref: string) => !this.reading && !!data?.agents.some((a) => a.ref === ref);
-    const parts = movesTray(event, known);
-    const next = data && applyToTray(data, event);
-    if (next) this.data = next;
-    if (next || parts.length) this.refreshSoon(settleFor, parts);
+    if (this.lists.onEvent(event)) this.refreshSoon(settleFor, []);
   }
 
   onConnection(): void {
@@ -149,7 +148,7 @@ export class AppTray {
   }
 
   private refreshSoon(delay = settleFor, parts: readonly TrayPart[] = trayParts): void {
-    for (const part of parts) this.moved.add(part);
+    this.lists.stale(parts);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.refresh(), delay);
   }
@@ -180,33 +179,13 @@ export class AppTray {
 
   private async read(): Promise<TrayData | undefined> {
     if (!this.host.connected()) {
-      this.data = undefined;
+      this.lists.forget();
       return undefined;
     }
-    const get = async <V>(path: string): Promise<V> => {
-      const res = await this.host.call('GET', path);
-      if (res.status < 200 || res.status >= 300) throw new Error(`${path}: HTTP ${res.status}`);
-      return JSON.parse(res.body) as V;
-    };
-    const unseen = new URLSearchParams({ limit: pageSize, unseen: '1' });
-    const computer = this.host.computer();
-    const had = this.dataOf === computer ? this.data : undefined;
-    const moved = new Set(had ? this.moved : trayParts);
-    this.moved.clear();
-    const part = <V>(name: TrayPart, held: V | undefined, path: string): Promise<V> | V => (held === undefined || moved.has(name) ? get<V>(path) : held);
     try {
-      const [agents, projects, questions, review] = await Promise.all([
-        part('agents', had?.agents, '/v1/agents'),
-        part('projects', had?.projects, '/v1/projects'),
-        part('questions', had?.questions, `/v1/notifications?${unseen}`),
-        this.saved.reviewing ? part('review', had?.review, `/v1/review?limit=${pageSize}`) : undefined,
-      ]);
-      this.data = { agents, projects, questions, review };
-      this.dataOf = computer;
-      return this.data;
+      return await this.lists.read();
     } catch (err) {
       console.error('tray:', err instanceof Error ? err.message : err);
-      this.data = undefined;
       return undefined;
     }
   }

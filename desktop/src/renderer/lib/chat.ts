@@ -67,6 +67,7 @@ const keepEvents = 4000;
 // its events start counting again.
 export function resetChatEvents(): void {
   recent.clear();
+  leadStates.clear();
 }
 
 // A chat opens on its latest messages, and older ones come a page at a time as

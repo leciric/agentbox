@@ -7,6 +7,7 @@ import { api, type ChatPage } from './api.ts';
 import {
   agentPermissionState,
   applyChatEvent,
+  resetChatEvents,
   asleep,
   takesMessages,
   changedFiles,
@@ -853,6 +854,12 @@ test('a project’s chat is as busy as its busiest session, and is only asked wh
   // An agent isn't a session of it.
   say('busy/agent-1', 'running');
   assert.equal(chat(), 'error');
+  // After a reconnect, what a session said before it counts for nothing.
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }, { id: 's2' }] as T.LeadSession[]);
+  fresh('running');
+  resetChatEvents();
+  say('busy/lead.s2', 'ready');
+  assert.equal(asked(), true);
 });
 
 test('agentPermissionState reads an agent request a lead shows as its outcome follows it', () => {
