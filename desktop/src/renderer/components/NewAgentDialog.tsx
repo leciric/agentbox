@@ -365,7 +365,7 @@ export function NewAgentDialog({
                 htmlFor="agent-placement"
                 hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === placementValue(selected?.placement))?.name ?? '')}
               >
-                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || placementValue(selected?.placement)} options={placeOptions} onChange={(value) => set('placement', value)} />
+                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || placementValue(selected?.places.default)} options={placeOptions} onChange={(value) => set('placement', value)} />
               </Field>
             )}
 
