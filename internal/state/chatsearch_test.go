@@ -119,6 +119,9 @@ func TestQuietLeadsWorkIsNeitherSearchedNorPreviewed(t *testing.T) {
 	if line, ok, err := s.LastChatLine(ctx, "pawly", LeadName); err != nil || !ok || line.ID != "a2" {
 		t.Errorf("last line = %q, %v, %v; want a2", line.ID, ok, err)
 	}
+	if answer, ok, err := s.LastChatAnswer(ctx, "pawly", LeadName); err != nil || !ok || answer.ID != "a2" {
+		t.Errorf("last answer = %q, %v, %v; want a2", answer.ID, ok, err)
+	}
 }
 
 func TestSearchChatsShortQueries(t *testing.T) {

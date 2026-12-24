@@ -107,6 +107,7 @@ export const enUS = {
   'shell.app.view': 'View',
   'shell.app.asksPermission': '{ai} asks for permission.',
   'shell.app.daemonUnreachable': 'The AgentBox daemon isn\'t reachable: {error}. Retrying…',
+  'shell.app.uncopiedMigration': 'AgentBox updated its database on {date} without making a copy first, so there is none to go back to if something looks wrong. The reason: {reason}. Everything is still here; free some space so the next update can make its copy.',
   'shell.app.daemonStarting': 'Starting AgentBox… {elapsed}',
   'shell.app.daemonStartingSlow': 'The first start after an update can take a few minutes on Windows.',
   'shell.app.restartHoldUnexpected': 'AgentBox stopped unexpectedly; agents wait for you.',

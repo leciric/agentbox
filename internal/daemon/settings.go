@@ -659,6 +659,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	uncopied, err := s.store.UncopiedMigration(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	var agentWindow, leadModel, leadWindow, leadEffort, leadMode string
 	for key, into := range map[string]*string{
 		state.SettingDefaultAgentContextWindow: &agentWindow,
@@ -954,6 +958,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	}
 	return api.Settings{
 		CloneFolder:               cloneFolder,
+		UncopiedMigration:         uncopied,
 		DefaultClaudeModel:        model,
 		DefaultAgentContextWindow: agentWindow,
 		EnforceAgentDefaults:      enforce,

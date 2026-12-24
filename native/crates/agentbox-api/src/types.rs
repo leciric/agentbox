@@ -590,6 +590,8 @@ pub struct InstructionsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(rename = "uncopiedMigration", skip_serializing_if = "Option::is_none")]
+    pub uncopied_migration: Option<UncopiedMigration>,
     #[serde(rename = "defaultClaudeModel")]
     pub default_claude_model: String,
     #[serde(rename = "defaultAgentContextWindow")]
@@ -780,6 +782,13 @@ pub struct Settings {
     pub claude_code_update: ToolAutoUpdate,
     #[serde(rename = "codexUpdate")]
     pub codex_update: ToolAutoUpdate,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UncopiedMigration {
+    pub at: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
