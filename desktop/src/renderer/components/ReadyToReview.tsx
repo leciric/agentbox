@@ -22,6 +22,7 @@ import { FlaggedFiles, scrollToFile, useFlaggedFiles } from './FlaggedFiles';
 import { ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
 import { EvidenceReview } from './ReviewEvidence';
+import { RiskReason } from './ReviewOrder';
 import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
@@ -40,7 +41,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './ui/menu';
 
 // "Ready to review" is the agents that finished and wait for the user to look
-// at their work, newest first, and the ones already reviewed (v2/ReviewV2.tsx
+// at their work, riskiest or newest first (ReviewOrder.tsx), and the ones already reviewed (v2/ReviewV2.tsx
 // lists both, a page at a time, lib/inboxPages.ts). Picking one opens the
 // review carousel (ReviewDialog), which Review all walks through what's
 // waiting. Mark reviewed moves it to Reviewed, until its work changes.
@@ -1013,6 +1014,7 @@ function ReviewCarousel({
           {item.agent}
           {pr && <> · #{pr.number}</>}
         </span>
+        {!item.verdict && <RiskReason risk={item.risk} className="text-caption" />}
       </div>
       {item.verdict && (
         <Badge variant={item.verdict === 'dismissed' || item.verdict === 'declined' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0 max-sm:hidden" data-review-verdict={item.verdict}>

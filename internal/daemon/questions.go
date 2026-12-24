@@ -655,7 +655,8 @@ func (s *Server) recordFinish(ctx context.Context, a state.Agent, ev api.AgentEv
 	// the Pull requests tab re-reads GitHub rather than waiting out its cache.
 	s.prWatch.poke(a.Project)
 	s.pullsMoved(a.Project)
-	ev.Flagged = flaggedFilesOf(a, pr)
+	files, err := flaggedFilesOf(a, pr)
+	ev.Flagged, ev.FlaggedUnread = files, err != nil
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone

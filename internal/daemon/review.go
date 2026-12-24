@@ -35,12 +35,26 @@ import (
 // its chat or stalled — or a turn of its chat is running now, which means
 // it's at work again.
 func (s *Server) finishOf(ctx context.Context, a state.Agent) (api.AgentEvent, bool) {
+	ev, _, ok := s.finishRead(ctx, a)
+	return ev, ok
+}
+
+// finishFindings are the latest reviews of a finish, nil for none.
+type finishFindings struct {
+	review      *api.AgentReview
+	adversarial *api.AdversarialReview
+}
+
+// finishRead is finishOf with what the finish's reviews found, which are
+// among the events it reads.
+func (s *Server) finishRead(ctx context.Context, a state.Agent) (api.AgentEvent, finishFindings, bool) {
+	var found finishFindings
 	if a.IsLead() || s.chat.Busy(a) {
-		return api.AgentEvent{}, false
+		return api.AgentEvent{}, found, false
 	}
 	rows, err := s.store.AgentEventsOf(ctx, a.Project, a.Name)
 	if err != nil {
-		return api.AgentEvent{}, false
+		return api.AgentEvent{}, found, false
 	}
 	for _, row := range rows {
 		var ev api.AgentEvent
@@ -48,13 +62,29 @@ func (s *Server) finishOf(ctx context.Context, a state.Agent) (api.AgentEvent, b
 			continue
 		}
 		switch ev.Kind {
+		case api.AgentReviewed:
+			if found.review == nil {
+				found.review = ev.Review
+			}
+		case api.AgentAdversarialReviewed:
+			if found.adversarial == nil {
+				found.adversarial = ev.Adversarial
+			}
 		case api.AgentFinished:
-			return ev, reviewable(ev)
+			// One still being written when the agent finished again is of the
+			// finish before.
+			if found.review != nil && found.review.Finish != ev.ID {
+				found.review = nil
+			}
+			if found.adversarial != nil && found.adversarial.Finish != ev.ID {
+				found.adversarial = nil
+			}
+			return ev, found, reviewable(ev)
 		case api.AgentAsking, api.AgentFailed, api.AgentChatLost, api.AgentStalled, api.AgentLimited:
-			return api.AgentEvent{}, false
+			return api.AgentEvent{}, finishFindings{}, false
 		}
 	}
-	return api.AgentEvent{}, false
+	return api.AgentEvent{}, finishFindings{}, false
 }
 
 // reviewMark is what a verdict is recorded against, sent to the app as the
@@ -149,13 +179,14 @@ type liveEntry struct {
 func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.Agent, unfinished, listing bool) []liveEntry {
 	var kept []state.Agent
 	finishes := map[string]api.AgentEvent{}
+	findings := map[string]finishFindings{}
 	for _, a := range agents {
 		if a.Status == state.AgentDestroying || a.IsLead() {
 			continue // a past agent in a moment
 		}
-		ev, ok := s.finishOf(ctx, a)
+		ev, found, ok := s.finishRead(ctx, a)
 		if ok {
-			finishes[a.Name] = ev
+			finishes[a.Name], findings[a.Name] = ev, found
 		}
 		if ok || unfinished {
 			kept = append(kept, a)
@@ -276,9 +307,10 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			}
 		}
 		markItem(&e.item, marks)
+		var proof *caseProof
 		if e.finished {
 			// Its case at a glance, for its latest finish (reviewcase.go).
-			e.item.Case = s.glanceOf(ctx, a, ev)
+			e.item.Case, proof = s.glanceOf(ctx, a, ev)
 			// Back from a Send back with work the user hasn't opened yet.
 			if round, _, ok := s.roundOf(ctx, a, ev.ID); ok && round.Seen != ev.ID {
 				e.item.Updated = true
@@ -303,6 +335,10 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			// given up or cancelled (mergewhengreen.go).
 			at := m.At
 			e.item.Verdict, e.item.ReviewedAt = api.ReviewReviewed, &at
+		}
+		if e.finished && e.item.Verdict == "" && !e.ended {
+			prRead := !unknown[a.Name] && (e.item.PR == nil || prs[a.Name] != nil)
+			e.item.Risk = riskHere(e.item, ev, findings[a.Name], proof, onPool(a), prRead)
 		}
 		if h, ok := headlines[a.Name]; ok {
 			e.item.Headline = headlineOf(h)
@@ -362,8 +398,9 @@ const reviewedLimit = 50
 // reviewPageMax is the most items a page holds, whatever ?limit= asks.
 const reviewPageMax = 200
 
-// reviewKeyOf is what a review list sorts by, newest first: the finish of
-// what's ready to review, the verdict of what's reviewed.
+// reviewKeyOf is what a review list sorts by when it is newest first: the
+// finish of what's ready to review, the verdict of what's reviewed. What's
+// ready to review is by risk unless the user chose newest (revieworder.go).
 func reviewKeyOf(i api.ReviewItem) int64 {
 	if i.Verdict != "" && i.ReviewedAt != nil {
 		return i.ReviewedAt.UnixNano()
@@ -371,12 +408,12 @@ func reviewKeyOf(i api.ReviewItem) int64 {
 	return i.FinishedAt.UnixNano()
 }
 
-// reviewList is the answer to both review routes: what's ready to review,
-// newest finish first, or with ?reviewed=1 what the user already reviewed or
+// reviewList is the answer to both review routes: what's ready to review, by
+// risk or newest finish first (reviewOrder), or with ?reviewed=1 what the user already reviewed or
 // dismissed, the latest verdict first. With ?limit= it is a page of that
 // (ReviewPage), after ?cursor=; without, every item as a plain list, the
 // reviewed ones capped at reviewedLimit.
-func reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) error {
+func (s *Server) reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) error {
 	q := r.URL.Query()
 	reviewed := q.Get("reviewed") != ""
 	limit := 0
@@ -393,6 +430,25 @@ func reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) 
 			out = append(out, i)
 		}
 	}
+	order := ""
+	if !reviewed {
+		kept, err := s.reviewOrder(r.Context(), r)
+		if err != nil {
+			return err
+		}
+		order = orderOfCursor(q.Get("cursor"), kept)
+	}
+	if order == api.ReviewByRisk {
+		total := len(out)
+		page, next, err := pageByRisk(out, func(i api.ReviewItem) api.ReviewItem { return i }, q.Get("cursor"), limit)
+		switch {
+		case err != nil:
+			return err
+		case limit == 0:
+			return writeJSON(w, http.StatusOK, page)
+		}
+		return writeJSON(w, http.StatusOK, api.ReviewPage{Items: page, Next: next, Total: total, Order: order})
+	}
 	// The ref breaks a tie, so a cursor always names one place in the list.
 	slices.SortStableFunc(out, func(a, b api.ReviewItem) int {
 		return cmp.Or(cmp.Compare(reviewKeyOf(b), reviewKeyOf(a)), cmp.Compare(a.Ref, b.Ref))
@@ -403,7 +459,7 @@ func reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) 
 		}
 		return writeJSON(w, http.StatusOK, out)
 	}
-	page := api.ReviewPage{Total: len(out)}
+	page := api.ReviewPage{Total: len(out), Order: order}
 	if cursor := q.Get("cursor"); cursor != "" {
 		at, ref, ok := strings.Cut(cursor, ":")
 		key, err := strconv.ParseInt(at, 10, 64)
@@ -426,7 +482,7 @@ func reviewList(w http.ResponseWriter, r *http.Request, items []api.ReviewItem) 
 }
 
 // projectReview is GET /v1/projects/{project}/review: the project's agents
-// ready to review, newest first, or reviewed (reviewList).
+// ready to review or reviewed (reviewList).
 func (s *Server) projectReview(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	p, err := s.store.Project(ctx, r.PathValue("project"))
@@ -439,14 +495,14 @@ func (s *Server) projectReview(w http.ResponseWriter, r *http.Request) error {
 	}
 	// And the other Connect computers' agents in it (connectview.go).
 	items = append(items, s.mountedReview(ctx, p.Name)...)
-	return reviewList(w, r, items)
+	return s.reviewList(w, r, items)
 }
 
 // projectsConcurrency bounds how many projects are read at once.
 const projectsConcurrency = 8
 
-// allReview is GET /v1/review: every project's agents ready to review,
-// newest first, or reviewed (reviewList).
+// allReview is GET /v1/review: every project's agents ready to review
+// or reviewed (reviewList).
 func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	projects, err := s.store.Projects(ctx)
@@ -475,7 +531,7 @@ func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
 		items = append(items, per[i]...)
 		items = append(items, s.mountedReview(ctx, projects[i].Name)...)
 	}
-	return reviewList(w, r, items)
+	return s.reviewList(w, r, items)
 }
 
 // projectReviewItems is every agent of p that finished, ready to review or

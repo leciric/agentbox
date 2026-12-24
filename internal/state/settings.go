@@ -246,6 +246,9 @@ const (
 	// failing checks, changes requested. On until somebody turns it off
 	// (FlagOn); a project can override it (Project.PRWatch).
 	SettingPRWatch = "pr_watch"
+	// SettingReviewOrder is the order what's ready to review is listed in:
+	// api.ReviewByRisk, which unset means too, or api.ReviewNewest.
+	SettingReviewOrder = "review_order"
 	// SettingMergeWhenGreen says whether the review offers "Resolved — merge
 	// when CI is green" (state.MergeWhenGreen), and whether the daemon acts
 	// on those marks. Off until somebody turns it on (Flag).

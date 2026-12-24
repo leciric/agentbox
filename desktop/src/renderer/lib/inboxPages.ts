@@ -6,7 +6,7 @@
 // keep them current: a question that arrives goes on top, one seen or an agent
 // reviewed is taken out, without reading the pages again.
 import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api.ts';
 import { api } from './api.ts';
 import { workKey } from './work.ts';
 
@@ -45,13 +45,20 @@ export function useReviewPages(reviewed: boolean, enabled: boolean) {
   });
 }
 
+// The alert is for what's new, so it reads the newest whatever order the lists
+// are in.
+function newestFirst(q: URLSearchParams): URLSearchParams {
+  q.set('order', T.ReviewNewest);
+  return q;
+}
+
 // useReviewHead is the newest agents ready to review and how many there are
 // in all, whether or not the inbox is open: the badge counts them and the
 // alert (lib/useReadyAlerts.ts) watches them for a new one. It reads the
 // biggest page there is, so an agent moving up the list as others are
 // reviewed isn't mistaken for one that just arrived.
 export function useReviewHead(enabled: boolean) {
-  return useQuery({ queryKey: reviewHeadKey, queryFn: () => api.readyToReviewPage(query(watchSize)), refetchInterval: 60_000, enabled });
+  return useQuery({ queryKey: reviewHeadKey, queryFn: () => api.readyToReviewPage(newestFirst(query(watchSize))), refetchInterval: 60_000, enabled });
 }
 
 export function pageItems<P extends { items: unknown[] }>(data: InfiniteData<P, unknown> | undefined): P['items'] {

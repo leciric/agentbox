@@ -1389,6 +1389,8 @@ var lanWrites = []struct {
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), "", false},
+	// The order what waits for that is listed in, which every client shares.
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/review/order$`), "", false},
 	// Marking a claim of its case right or wrong is the same answer, a
 	// claim at a time (L5).
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), "", false},

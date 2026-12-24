@@ -210,7 +210,8 @@ func (c *Client) AgentEvents(ctx context.Context, project string) ([]AgentEvent,
 }
 
 // ReadyToReview is a project's agents that finished and haven't been
-// reviewed or dismissed since, newest first; every project's for "".
+// reviewed or dismissed since, in the order the user chose
+// (SetReviewOrder); every project's for "".
 func (c *Client) ReadyToReview(ctx context.Context, project string) ([]ReviewItem, error) {
 	path := "/v1/review"
 	if project != "" {
@@ -246,6 +247,12 @@ func (c *Client) ReviewPage(ctx context.Context, project string, reviewed bool, 
 	}
 	var out ReviewPage
 	return out, c.do(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &out)
+}
+
+// SetReviewOrder is the order ReadyToReview comes in from now on, in every
+// client: ReviewByRisk or ReviewNewest.
+func (c *Client) SetReviewOrder(ctx context.Context, order string) error {
+	return c.do(ctx, http.MethodPut, "/v1/review/order", ReviewOrderRequest{Order: order}, nil)
 }
 
 // Review records the user's verdict on an agent's work, taking it off

@@ -325,6 +325,25 @@ func TestPRWatchIgnoresSupersededAndWaitingRuns(t *testing.T) {
 	if got := checks(); got != "failing" {
 		t.Fatalf("checks = %q, want failing", got)
 	}
+
+	// Run again on the same commit it passes: flaky, until new commits.
+	flaky := func(sha string) bool {
+		pr := &api.PullRequest{Number: 9, State: "open", HeadSHA: sha}
+		d.srv.prWatch.overlay("hello-stack", pr)
+		return pr.Watched && pr.Flaky
+	}
+	if flaky(head) {
+		t.Error("failing checks are flaky")
+	}
+	step("passing", run("test", "COMPLETED", "SUCCESS", 4))
+	if !flaky(head) {
+		t.Error("checks that failed and passed on one commit aren't flaky")
+	}
+	head = commitOn(t, agents["agent-01"], "more.txt")
+	step("passing", run("test", "COMPLETED", "SUCCESS", 6))
+	if flaky(head) {
+		t.Error("checks are still flaky after new commits")
+	}
 }
 
 // The watch finds the agent's pull request by its commits, and tells the

@@ -19,7 +19,8 @@ import (
 	"agentbox/internal/testutil"
 )
 
-// "Ready to review" lists the agents that finished, newest first, and a
+// "Ready to review" lists the agents that finished, newest first when the user
+// chose that, and a
 // verdict takes one off until its work changes.
 func TestReadyToReviewListsFinishedAgentsUntilReviewed(t *testing.T) {
 	t.Parallel()
@@ -32,6 +33,9 @@ func TestReadyToReviewListsFinishedAgentsUntilReviewed(t *testing.T) {
 	older := addAgent(t, d, repo, "hello-stack", "agent-01", "Reminders page")
 	newer := addAgent(t, d, repo, "hello-stack", "agent-02", "Dark mode")
 	working := addAgent(t, d, repo, "hello-stack", "agent-03", "Still at it")
+	if err := d.client.SetReviewOrder(ctx, api.ReviewNewest); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	d.srv.record(ctx, createdEvent(working, "Do the thing", now))
 	d.srv.record(ctx, finishedEvent(older, api.AgentChanges{}, &api.PullRequest{Number: 7, State: "open"}, "Paginated the reminders list.", now.Add(-time.Hour)))
@@ -176,9 +180,11 @@ func TestReviewListsArePaged(t *testing.T) {
 // null (reading 'map')".
 func TestEmptyReviewPageHasItems(t *testing.T) {
 	t.Parallel()
-	for _, query := range []string{"?limit=20", "?limit=20&reviewed=1", "?limit=1&cursor=1:p/agent-01"} {
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	served := servedCursor(nil).next([]string{"p/agent-01"})
+	for _, query := range []string{"?limit=20", "?limit=20&order=newest", "?limit=20&reviewed=1", "?limit=1&cursor=1:p/agent-01", "?limit=1&cursor=" + served} {
 		w := httptest.NewRecorder()
-		if err := reviewList(w, httptest.NewRequest("GET", "/v1/review"+query, nil), nil); err != nil {
+		if err := d.srv.reviewList(w, httptest.NewRequest("GET", "/v1/review"+query, nil), nil); err != nil {
 			t.Fatal(err)
 		}
 		if body := w.Body.String(); !strings.Contains(body, `"items":[]`) {

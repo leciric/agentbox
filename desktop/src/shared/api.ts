@@ -1870,6 +1870,22 @@ export interface ReviewPage {
   items: ReviewItem[];
   next?: string;
   total: number;
+  order?: string;
+}
+
+export interface ReviewRisk {
+  score: number;
+  reasons: RiskReason[];
+}
+
+export interface RiskReason {
+  code: string;
+  count?: number;
+  unknown?: string[];
+}
+
+export interface ReviewOrderRequest {
+  order: string;
 }
 
 export interface WorkPage {
@@ -1877,6 +1893,7 @@ export interface WorkPage {
   next?: string;
   total: number;
   counts: Record<string, number>;
+  order?: string;
 }
 
 export interface WorkItem {
@@ -2707,6 +2724,7 @@ export interface PullRequest {
   conflict?: boolean;
   review?: string;
   watched?: boolean;
+  flaky?: boolean;
   labels?: Label[];
   mergeWhenGreen?: MergeWhenGreen;
 }
@@ -2839,6 +2857,7 @@ export interface PullRequestDetail {
   conflict?: boolean;
   review?: string;
   watched?: boolean;
+  flaky?: boolean;
   labels?: Label[];
   mergeWhenGreen?: MergeWhenGreen;
   body: string;
@@ -3130,6 +3149,7 @@ export interface AgentEvent {
   changes?: AgentChanges;
   pr?: PullRequest;
   flagged?: FlaggedFile[];
+  flaggedUnread?: boolean;
   outcome?: string;
   resumeAt?: string;
   question?: string;
@@ -3207,6 +3227,7 @@ export interface ReviewItem {
   machineKept?: boolean;
   mergeWhenGreen?: MergeWhenGreen;
   case?: CaseGlance;
+  risk?: ReviewRisk;
   headline?: ReviewHeadline;
   updated?: boolean;
   computer?: OnComputer;
@@ -6044,6 +6065,30 @@ export const EventAgentEvent = "agent.event";
 export const ReachOnline = "online";
 export const ReachOffline = "offline";
 export const ReachUnknown = "unknown";
+export const ReviewByRisk = "risk";
+export const ReviewNewest = "newest";
+export const RiskCIFiles = "ciFiles";
+export const RiskHookFiles = "hookFiles";
+export const RiskAIToolFiles = "aiToolFiles";
+export const RiskEditorFiles = "editorFiles";
+export const RiskChecksFailing = "checksFailing";
+export const RiskChecksFlaky = "checksFlaky";
+export const RiskChecksPending = "checksPending";
+export const RiskProblems = "problems";
+export const RiskAdversarial = "adversarial";
+export const RiskFailedClaims = "failedClaims";
+export const RiskLarge = "large";
+export const RiskMedium = "medium";
+export const RiskNoProof = "noProof";
+export const RiskNoTests = "noTests";
+export const RiskNoMedia = "noMedia";
+export const RiskUnproven = "unproven";
+export const RiskUnknown = "unknown";
+export const RiskClear = "clear";
+export const RiskOfFiles = "files";
+export const RiskOfSize = "size";
+export const RiskOfChecks = "checks";
+export const RiskOfProof = "proof";
 export const ReviewReviewed = "reviewed";
 export const ReviewDismissed = "dismissed";
 export const EventReview = "review";

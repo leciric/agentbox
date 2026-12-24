@@ -43,7 +43,8 @@ export const useOpenWork = () => useContext(OpenWorkContext);
 const projectReviewKey = (project: string) => ['review', 'project', project];
 const readyFor = (project?: string) => api.readyToReviewPage(new URLSearchParams({ limit: '200' }), project);
 
-// useProjectReview is the agents of a project waiting for review.
+// useProjectReview is the agents of a project waiting for review, in the
+// order the user chose.
 export function useProjectReview(project: string, enabled = true) {
   return useQuery({ queryKey: projectReviewKey(project), queryFn: () => readyFor(project), refetchInterval: 60_000, enabled });
 }

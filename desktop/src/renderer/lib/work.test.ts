@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { awaitingReview, byDay, dayLabel, dayOf, isWorkFilter, mergeHead, outcomeOf, workQuery, workRows } from './work.ts';
+import { awaitingReview, byDay, dayLabel, dayOf, headMerges, isWorkFilter, mergeHead, outcomeOf, workQuery, workRows } from './work.ts';
 
 const item = (ref: string, at: string, more: Partial<T.WorkItem> = {}): T.WorkItem => ({
   item: { project: 'pawly', agent: ref, ref: `pawly/${ref}`, finishedAt: at, fingerprint: '' },
@@ -99,4 +99,24 @@ test('mergeHead refreshes the first page and keeps the later ones without repeat
   assert.deepEqual(agents(mergeHead({ pages: [page([2, 3], 'c3')], pageParams: [''] }, page([1, 2], 'c2'))), ['a01 a02']);
   assert.deepEqual(mergeHead(loaded, page([1, 2])), { pages: [page([1, 2])], pageParams: [''] });
   assert.equal(mergeHead(undefined, page([1])), undefined);
+});
+
+test('by risk the rows stay as ranked, in no days and no stacks', () => {
+  const at = (h: number) => new Date(2026, 9, 23, h).toISOString();
+  const on = (ref: string, iso: string, branch: string, baseRef: string) => ({ ...item(ref, iso), item: { ...item(ref, iso).item, branch, baseRef } });
+  const items = [on('child', at(1), 'b-child', 'b-parent'), on('other', at(12), 'b-other', 'main'), on('parent', at(9), 'b-parent', 'main')];
+  const rows = workRows(items, 'risk');
+  assert.deepEqual(rows.map((r) => [r.kind, r.key, r.kind === 'work' && r.first]), [['work', 'pawly/child', true], ['work', 'pawly/other', false], ['work', 'pawly/parent', false]]);
+  assert.equal(workRows(items, 'newest')[0].kind, 'day');
+});
+
+test('a fresh first page is only merged where the order lets it', () => {
+  const page = (order?: string): T.WorkPage => ({ items: [], total: 0, counts: {}, order });
+  const loaded = (n: number, order?: string) => ({ pages: Array.from({ length: n }, () => page(order)), pageParams: [] });
+  assert.equal(headMerges(loaded(2), page()), true);
+  assert.equal(headMerges(loaded(2, 'newest'), page('newest')), true);
+  assert.equal(headMerges(loaded(1, 'risk'), page('risk')), true);
+  assert.equal(headMerges(loaded(2, 'risk'), page('risk')), false);
+  assert.equal(headMerges(loaded(2, 'risk'), page('newest')), false);
+  assert.equal(headMerges(undefined, page('risk')), true);
 });

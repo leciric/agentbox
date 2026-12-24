@@ -2494,6 +2494,9 @@ var migrations = []string{
 		command_id TEXT NOT NULL,
 		listing    TEXT NOT NULL
 	)`,
+	// The commit a watched pull request's checks were last seen failing on:
+	// passing there since makes them flaky (PRWatch.FailedSHA).
+	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
