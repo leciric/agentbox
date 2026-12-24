@@ -4,6 +4,7 @@ import { LoaderCircle } from 'lucide-react';
 import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
+import { Switch } from '../components/ui/switch';
 import { SheetButton } from './PhoneSheet';
 
 type Data = { [key: `data-${string}`]: string | boolean | undefined };
@@ -50,6 +51,20 @@ export function SelectField({ label, hint, className, children, ...props }: Labe
         {children}
       </select>
     </Labelling>
+  );
+}
+
+// SwitchField is a setting that is on or off: the whole row turns it.
+export function SwitchField({ label, hint, checked, onChange, ...rest }: Labelled & { checked: boolean; onChange: (on: boolean) => void }) {
+  const id = useId();
+  return (
+    <label htmlFor={id} className="flex min-h-11 min-w-0 items-center justify-between gap-3 px-1">
+      <span className="grid min-w-0 gap-1">
+        <span className="text-caption font-medium text-tertiary">{label}</span>
+        {hint && <span className="break-words text-caption text-subtle">{hint}</span>}
+      </span>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} {...rest} />
+    </label>
   );
 }
 

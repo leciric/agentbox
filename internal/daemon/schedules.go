@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/chat"
 	"agentbox/internal/schedule"
 	"agentbox/internal/state"
 )
@@ -33,6 +34,11 @@ import (
 // unless the schedule has a grace period and the run is later than that,
 // when it is skipped and the skip recorded. A precheck, a shell command run
 // in the lead's checkout, can skip a run too, when it fails.
+//
+// A schedule with QuietIfNothing lets the lead end a run without a trace in
+// the chat, by saying it has nothing to report (chat/quietrun.go). How such a
+// run went is known only when its turn ends (scheduledRunEnded), so it is
+// recorded as running until then.
 
 // lateAfter is how far past its time a run has to be to be called late: the
 // runner wakes on time, so anything later is the daemon having been away.
@@ -62,6 +68,7 @@ func (s *Server) kickSchedules() {
 // schedule is, or a minute, or until a schedule changes. Its first pass, as
 // the daemon starts, is the one that catches up on what was missed.
 func (s *Server) runSchedules(ctx context.Context) {
+	s.settleScheduleRuns(ctx)
 	for {
 		s.fireDueSchedules(ctx, time.Now())
 		wait := maxScheduleIdle
@@ -163,6 +170,9 @@ func (s *Server) deliverSchedule(ctx context.Context, sc state.Schedule, run sta
 		run.Outcome, run.Error = state.ScheduleRunFailed, err.Error()
 		s.logf("scheduled task %q of %s: %v", sc.Title, sc.Project, err)
 	}
+	if run.Outcome == state.ScheduleRunRunning {
+		return run // recorded already, and again when the lead has done it
+	}
 	s.scheduleRan(ctx, sc, run)
 	return run
 }
@@ -173,6 +183,11 @@ func (s *Server) scheduleRan(ctx context.Context, sc state.Schedule, run state.S
 	if err := s.store.FinishScheduleRun(ctx, run); err != nil {
 		s.logf("scheduled task %s: recording its run: %v", sc.ID, err)
 	}
+	s.scheduleOver(ctx, sc, run)
+}
+
+// scheduleOver is scheduleRan for a run whose end is stored.
+func (s *Server) scheduleOver(ctx context.Context, sc state.Schedule, run state.ScheduleRun) {
 	s.events.publish(api.EventSchedule, api.ScheduleChange{Project: sc.Project})
 	s.captureEvent(ctx, sc.Project, run.Agent, "schedule_ran", map[string]any{
 		"schedule": sc.ID, "title": sc.Title, "trigger": run.Trigger, "late": run.Late, "missed": run.Missed,
@@ -242,6 +257,9 @@ func (s *Server) scheduleToLead(ctx context.Context, sc state.Schedule, run *sta
 	if err != nil {
 		return err
 	}
+	if sc.QuietIfNothing {
+		return s.scheduleQuietly(ctx, sc, run, lead)
+	}
 	item, err := s.chat.ShowScheduledRun(lead, sc.Task, chatRun(sc, *run))
 	if err != nil {
 		return err
@@ -249,6 +267,153 @@ func (s *Server) scheduleToLead(ctx context.Context, sc state.Schedule, run *sta
 	run.ChatItem, run.Outcome = item.ID, state.ScheduleRunSent
 	s.tellSession(ctx, sc.Project, lead.Session(), scheduleNotice(sc, *run, s.describeSchedule(ctx, sc)), true)
 	return nil
+}
+
+// scheduleQuietly wakes the lead with a run that may end without a word. The
+// chat has its chip and its turn, and shows them only if there is something to
+// see (chat/quietrun.go); scheduledRunEnded hears which.
+func (s *Server) scheduleQuietly(ctx context.Context, sc state.Schedule, run *state.ScheduleRun, lead state.Agent) error {
+	// Stored before the lead has it, which may be done in no time.
+	run.Outcome = state.ScheduleRunRunning
+	s.quietRuns.Store(run.ID, true)
+	if err := s.store.FinishScheduleRun(ctx, *run); err != nil {
+		return err
+	}
+	s.events.publish(api.EventSchedule, api.ScheduleChange{Project: sc.Project})
+	s.rolloverIfNeeded(ctx, lead)
+	return s.chat.Notice(lead, scheduleNotice(sc, *run, s.describeSchedule(ctx, sc)), chat.NoticeOptions{
+		Act: true, Hidden: true, Run: &chat.RunNotice{Task: sc.Task, Run: chatRun(sc, *run)},
+	})
+}
+
+// scheduledRunEnded is the chat's RunEnded: it records how a run that might
+// have ended without a word went. The first to say so is the one recorded.
+func (s *Server) scheduledRunEnded(_ state.Agent, end chat.RunEnd) {
+	ctx := s.background()
+	defer s.quietRuns.Delete(end.Run)
+	run, err := s.store.ScheduleRun(ctx, end.Run)
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) { // its schedule was deleted
+			s.logf("scheduled run %s: %v", end.Run, err)
+		}
+		return
+	}
+	run.ChatItem, run.Error = end.ChatItem, end.Error
+	switch {
+	case end.Quiet:
+		run.Outcome = state.ScheduleRunNothing
+	case end.Error != "":
+		run.Outcome = state.ScheduleRunFailed
+	default:
+		run.Outcome = state.ScheduleRunSent
+	}
+	settled, err := s.store.SettleScheduleRun(ctx, run)
+	if err != nil {
+		s.logf("scheduled run %s: recording its end: %v", end.Run, err)
+		return
+	}
+	if !settled {
+		return
+	}
+	sc, err := s.store.Schedule(ctx, run.Project, run.Schedule)
+	if err != nil {
+		return // deleted meanwhile, and its runs with it
+	}
+	s.scheduleOver(ctx, sc, run)
+}
+
+// settleScheduleRuns sees to the runs an earlier daemon left unfinished. One
+// whose turn had begun is settled by its chat as it loads, or goes on with the
+// AI tool this daemon took over; one that still waited for its turn was only
+// in that daemon's memory, and shows as lost: nobody would hear of it
+// otherwise, since it isn't in the chat.
+func (s *Server) settleScheduleRuns(ctx context.Context) {
+	runs, err := s.store.RunningScheduleRuns(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logf("scheduled tasks: %v", err)
+		}
+		return
+	}
+	for _, run := range runs {
+		if _, mine := s.quietRuns.Load(run.ID); mine {
+			continue // started since, by this daemon
+		}
+		sc, err := s.store.Schedule(ctx, run.Project, run.Schedule)
+		if err != nil {
+			s.logf("scheduled run %s: %v", run.ID, err)
+			continue
+		}
+		if s.settleBegunRun(ctx, run) {
+			continue
+		}
+		const why = "AgentBox stopped before this scheduled task could run."
+		end := chat.RunEnd{Run: run.ID, Error: why}
+		if lead, err := s.scheduleLead(ctx, sc); err != nil {
+			s.logf("scheduled task %q of %s: %v", sc.Title, sc.Project, err)
+		} else if item, err := s.chat.ShowLostRun(lead, chat.RunNotice{Task: sc.Task, Run: chatRun(sc, run)}, why); err != nil {
+			s.logf("scheduled task %q of %s: %v", sc.Title, sc.Project, err)
+		} else {
+			end.ChatItem = item.ID
+		}
+		s.scheduledRunEnded(state.Agent{}, end)
+	}
+}
+
+// settleBegunRun finds the chat an unfinished run's turn is in, and records
+// its end if it has one. It answers false when no session's chat has it.
+func (s *Server) settleBegunRun(ctx context.Context, run state.ScheduleRun) bool {
+	sessions, err := s.store.AllLeadSessions(ctx, run.Project)
+	if err != nil {
+		s.logf("scheduled run %s: %v", run.ID, err)
+		return true // better left as it is than wrongly called lost
+	}
+	for _, ls := range sessions {
+		lead, err := s.sessionLeadOf(ctx, run.Project, ls)
+		if err != nil {
+			continue
+		}
+		end, known, going, err := s.chat.ScheduledRun(lead, run.ID)
+		if err != nil {
+			s.logf("scheduled run %s: %v", run.ID, err)
+			continue
+		}
+		if known && !going {
+			s.scheduledRunEnded(lead, end)
+		}
+		if known {
+			return true
+		}
+	}
+	return false
+}
+
+// nothingToReport is a lead saying the scheduled run it is doing has nothing
+// for the user (its schedules tool).
+func (s *Server) nothingToReport(w http.ResponseWriter, r *http.Request) error {
+	lead, err := s.leadFromPath(r)
+	if err != nil {
+		return err
+	}
+	if err := s.chat.NothingToReport(lead); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// showsRun wraps a lead's route that starts an agent, or puts something in
+// front of the user: a scheduled run that does so isn't one that had nothing
+// to report, and shows from then on.
+func (s *Server) showsRun(fn func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if r.Method != http.MethodGet {
+			if lead, err := s.leadFromPath(r); err == nil {
+				s.chat.ShowRun(lead)
+			}
+		}
+		return fn(w, r)
+	}
 }
 
 // scheduleToAgent gives the task to an agent: the last run's, when the
@@ -366,13 +531,24 @@ func scheduleNotice(sc state.Schedule, run state.ScheduleRun, when string) strin
 	if run.Trigger == state.ScheduleTriggerEvent {
 		b.WriteString(" The user set it up for you to do when this happens, as if they were asking you now:\n\n" + sc.Task +
 			"\n\nDo it now. If it no longer makes sense (dealt with already), say so briefly instead. " +
-			"edit_schedule, pause_schedule and delete_schedule change it when the user asks.")
+			"edit_schedule, pause_schedule and delete_schedule change it when the user asks." + quietLine(sc))
 		return b.String()
 	}
 	b.WriteString(" The user set it up for you to do at this time, as if they were asking you now:\n\n" + sc.Task +
 		"\n\nDo it now. If it no longer makes sense (done already, or overtaken), say so briefly instead. " +
-		"schedules (edit, pause or delete) changes it when the user asks.")
+		"schedules (edit, pause or delete) changes it when the user asks." + quietLine(sc))
 	return b.String()
+}
+
+// quietLine tells the lead how a run may end without a word, "" for one that
+// may not. It is said here, with the run, rather than in the brief every lead
+// reads all the time.
+func quietLine(sc state.Schedule) string {
+	if !sc.QuietIfNothing {
+		return ""
+	}
+	return " If there is nothing for the user to review, call schedules with action " + chat.NothingToReportAction +
+		" and end your turn: nothing of this run then shows in the chat. Otherwise report as usual."
 }
 
 // userLocation is where times are read when a schedule names no timezone:
@@ -433,6 +609,15 @@ func (s *Server) applyScheduleRequest(ctx context.Context, sc *state.Schedule, r
 	}
 	if sc.Target == "" {
 		sc.Target = state.ScheduleTargetLead
+	}
+	if req.QuietIfNothing != nil {
+		sc.QuietIfNothing = *req.QuietIfNothing
+	}
+	if sc.Target == state.ScheduleTargetAgent && sc.QuietIfNothing {
+		if req.QuietIfNothing != nil && *req.QuietIfNothing {
+			return errors.New("only a run that goes to the lead can end without a report: an agent's is always in the chat")
+		}
+		sc.QuietIfNothing = false // it goes to an agent now
 	}
 	if req.Session != nil {
 		switch v := text(req.Session); v {
@@ -587,7 +772,7 @@ func (s *Server) toAPISchedule(ctx context.Context, sc state.Schedule, runs []st
 		ID: sc.ID, Project: sc.Project, Title: sc.Title, Task: sc.Task, Kind: sc.Kind, Event: sc.Event, EventLabel: sc.EventLabel, EveryMinutes: int(sc.Every / time.Minute),
 		Cron: sc.Cron, Timezone: sc.Timezone, Describe: s.describeSchedule(ctx, sc), Target: sc.Target,
 		Session: sc.Session, Model: sc.Model, Effort: sc.Effort, Precheck: sc.Precheck, GraceMinutes: int(sc.Grace / time.Minute),
-		Paused: sc.Paused, CreatedBy: sc.CreatedBy, LeadSession: sc.LeadSession, CreatedAt: sc.CreatedAt, UpdatedAt: sc.UpdatedAt,
+		QuietIfNothing: sc.QuietIfNothing, Paused: sc.Paused, CreatedBy: sc.CreatedBy, LeadSession: sc.LeadSession, CreatedAt: sc.CreatedAt, UpdatedAt: sc.UpdatedAt,
 	}
 	if out.Timezone == "" {
 		out.Timezone = s.userLocation(ctx).String()

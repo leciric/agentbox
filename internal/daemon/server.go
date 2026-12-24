@@ -459,6 +459,9 @@ type Server struct {
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
+	// quietRuns are the runs that may end without a word (schedules.go) this
+	// daemon started and hasn't heard the end of, by ID.
+	quietRuns sync.Map
 	// archivedPRChecked is when each past agent's open pull request was last
 	// read from GitHub, by ref (archive.go).
 	archivedPRChecked map[string]time.Time
@@ -871,6 +874,7 @@ func New(cfg Config) (*Server, error) {
 		TurnEnded:         s.checkpointTurn,
 		TurnStarted:       func(a state.Agent) { s.wakeIdle(a.Ref()) },
 		TurnFinished:      s.recordTurn,
+		RunEnded:          s.scheduledRunEnded,
 		AuthFailed:        s.claudeAuthFailed,
 		Lost:              s.agentLost,
 		Limits:            s.claudeLimited,

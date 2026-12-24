@@ -109,6 +109,7 @@ func (m *Manager) Adopt(a state.Agent, proc *Process) (bool, error) {
 	c.session.Detail = "Reconnecting to " + ToolNames[c.agent.AI]
 	if open != nil {
 		t := &turn{id: open.ID, text: open.Text, adopted: true, startedAt: open.CreatedAt, progressAt: time.Now()}
+		t.run = c.heldRunOf(open)
 		c.turn = t
 		c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 		for _, it := range c.items {

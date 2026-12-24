@@ -4336,6 +4336,7 @@ export interface ChatItem {
   cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
+  held?: boolean;
   agentPermission?: ChatAgentPermission;
   finished?: string[];
   group?: string;
@@ -4502,6 +4503,7 @@ export interface ChatScheduledRun {
   missed?: number;
   target: string;
   agent?: string;
+  nothing?: boolean;
 }
 
 export interface Schedule {
@@ -4523,6 +4525,7 @@ export interface Schedule {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused: boolean;
   nextRun?: string;
   lastRun?: ScheduleRun;
@@ -4567,6 +4570,7 @@ export interface ScheduleRequest {
   effort?: string;
   precheck?: string;
   graceMinutes?: number;
+  quietIfNothing?: boolean;
   paused?: boolean;
 }
 

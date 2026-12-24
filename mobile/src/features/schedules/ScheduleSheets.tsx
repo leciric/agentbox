@@ -5,7 +5,7 @@
 // without its precheck: a shell command, which only the computer sets.
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { initialForm, phoneScheduleRequest, scheduleModes, type ScheduleForm, type Unit } from '../../shared/scheduleForm.ts';
 import { dayName, scheduleEvents, templates } from '../../shared/schedules.ts';
@@ -171,6 +171,19 @@ function ScheduleEditor({ project, schedule, close, onChanged }: { project: stri
           { value: 'agent', label: t('schedules.target.agent') },
         ]}
       />
+      {form.target === 'lead' && (
+        <Field label={t('schedules.field.quiet')} hint={t('schedules.field.quietHint')}>
+          <Switch
+            value={form.quiet}
+            onValueChange={(on) => set('quiet', on)}
+            accessibilityLabel={t('schedules.field.quiet')}
+            trackColor={{ true: colors.brand500, false: colors.lineStrong }}
+            thumbColor={colors.title}
+            style={styles.switch}
+            testID="schedule-quiet"
+          />
+        </Field>
+      )}
       {form.target === 'agent' && (
         <>
           <SelectField
@@ -306,6 +319,7 @@ function Calendar({ value, onChange }: { value: string; onChange: (day: string) 
 const styles = StyleSheet.create({
   button: { flex: 1 },
   body: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  switch: { alignSelf: 'flex-start' },
   action: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 50, borderRadius: 12, paddingHorizontal: 8 },
   actionText: { color: colors.primary, fontSize: 15 },
   templates: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

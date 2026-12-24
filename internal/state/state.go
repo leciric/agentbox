@@ -2497,6 +2497,9 @@ var migrations = []string{
 		command_id TEXT NOT NULL,
 		listing    TEXT NOT NULL
 	)`,
+	// Whether a schedule's run that wakes the lead may end without a trace in
+	// its chat (Schedule.QuietIfNothing).
+	`ALTER TABLE schedules ADD COLUMN quiet_if_nothing INTEGER NOT NULL DEFAULT 0`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

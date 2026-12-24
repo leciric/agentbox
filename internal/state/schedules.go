@@ -43,6 +43,10 @@ const (
 	// ScheduleRunSkipped is a run that didn't happen: its precheck failed, or
 	// it was missed by more than its grace.
 	ScheduleRunSkipped = "skipped"
+	// ScheduleRunRunning is a run of a schedule with QuietIfNothing the lead
+	// hasn't finished, and ScheduleRunNothing one it had nothing to report of.
+	ScheduleRunRunning = "running"
+	ScheduleRunNothing = "nothing"
 )
 
 // Schedule is one scheduled task of a project.
@@ -75,8 +79,11 @@ type Schedule struct {
 	Precheck string
 	// Grace is how late a missed run may still run; zero runs it however
 	// late. A run later than that is skipped, and recorded as skipped.
-	Grace  time.Duration
-	Paused bool
+	Grace time.Duration
+	// QuietIfNothing lets a run that wakes the lead end without a trace in
+	// its chat, when the lead says there was nothing to report.
+	QuietIfNothing bool
+	Paused         bool
 	// NextRun is when it runs next; zero when it never will again: a one-off
 	// that ran, or a cron expression that no longer matches anything.
 	NextRun time.Time
@@ -103,9 +110,8 @@ type ScheduleRun struct {
 	RanAt  time.Time
 	Late   bool
 	Missed int
-	// Outcome is ScheduleRunSent, ScheduleRunAgent, ScheduleRunFailed or
-	// ScheduleRunSkipped;
-	// empty while it is being delivered.
+	// Outcome is one of ScheduleRunSent and the others; empty while it is
+	// being delivered.
 	Outcome string
 	// Agent is the agent it created, Job the job creating it, ChatItem the
 	// chat item it arrived as in the lead's chat.
@@ -119,7 +125,7 @@ type ScheduleRun struct {
 	EventURL string
 }
 
-const scheduleColumns = `id, project, title, task, kind, at, every_ms, cron, timezone, event, event_label, target, session, model, effort, precheck, grace_minutes, paused, next_run, created_by, created_at, updated_at, lead_session`
+const scheduleColumns = `id, project, title, task, kind, at, every_ms, cron, timezone, event, event_label, target, session, model, effort, precheck, grace_minutes, paused, next_run, created_by, created_at, updated_at, lead_session, quiet_if_nothing`
 
 func msOrZero(t time.Time) int64 {
 	if t.IsZero() {
@@ -137,9 +143,9 @@ func msTimeOrZero(ms int64) time.Time {
 
 // AddSchedule stores a new schedule.
 func (s *Store) AddSchedule(ctx context.Context, sc Schedule) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO schedules (`+scheduleColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO schedules (`+scheduleColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sc.ID, sc.Project, sc.Title, sc.Task, sc.Kind, msOrZero(sc.At), sc.Every.Milliseconds(), sc.Cron, sc.Timezone, sc.Event, sc.EventLabel, sc.Target,
-		sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.CreatedBy, sc.CreatedAt.UnixMilli(), sc.UpdatedAt.UnixMilli(), sc.LeadSession)
+		sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.CreatedBy, sc.CreatedAt.UnixMilli(), sc.UpdatedAt.UnixMilli(), sc.LeadSession, sc.QuietIfNothing)
 	return err
 }
 
@@ -147,9 +153,9 @@ func (s *Store) AddSchedule(ctx context.Context, sc Schedule) error {
 // when it was made.
 func (s *Store) UpdateSchedule(ctx context.Context, sc Schedule) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE schedules SET title = ?, task = ?, kind = ?, at = ?, every_ms = ?, cron = ?, timezone = ?,
-		event = ?, event_label = ?, target = ?, session = ?, model = ?, effort = ?, precheck = ?, grace_minutes = ?, paused = ?, next_run = ?, updated_at = ? WHERE id = ? AND project = ?`,
+		event = ?, event_label = ?, target = ?, session = ?, model = ?, effort = ?, precheck = ?, grace_minutes = ?, paused = ?, next_run = ?, updated_at = ?, quiet_if_nothing = ? WHERE id = ? AND project = ?`,
 		sc.Title, sc.Task, sc.Kind, msOrZero(sc.At), sc.Every.Milliseconds(), sc.Cron, sc.Timezone,
-		sc.Event, sc.EventLabel, sc.Target, sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.UpdatedAt.UnixMilli(), sc.ID, sc.Project)
+		sc.Event, sc.EventLabel, sc.Target, sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.UpdatedAt.UnixMilli(), sc.QuietIfNothing, sc.ID, sc.Project)
 	if err != nil {
 		return err
 	}
@@ -229,7 +235,7 @@ func (s *Store) querySchedules(ctx context.Context, where string, args ...any) (
 		var sc Schedule
 		var at, every, grace, next, created, updated int64
 		if err := rows.Scan(&sc.ID, &sc.Project, &sc.Title, &sc.Task, &sc.Kind, &at, &every, &sc.Cron, &sc.Timezone, &sc.Event, &sc.EventLabel, &sc.Target,
-			&sc.Session, &sc.Model, &sc.Effort, &sc.Precheck, &grace, &sc.Paused, &next, &sc.CreatedBy, &created, &updated, &sc.LeadSession); err != nil {
+			&sc.Session, &sc.Model, &sc.Effort, &sc.Precheck, &grace, &sc.Paused, &next, &sc.CreatedBy, &created, &updated, &sc.LeadSession, &sc.QuietIfNothing); err != nil {
 			return nil, err
 		}
 		sc.Grace = time.Duration(grace) * time.Minute
@@ -400,6 +406,35 @@ func (s *Store) FinishScheduleRun(ctx context.Context, run ScheduleRun) error {
 	return err
 }
 
+// SettleScheduleRun records how a run that was ScheduleRunRunning went, and
+// says whether it still was: whoever hears of its end first records it.
+func (s *Store) SettleScheduleRun(ctx context.Context, run ScheduleRun) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE schedule_runs SET outcome = ?, chat_item = ?, error = ? WHERE id = ? AND outcome = ?`,
+		run.Outcome, run.ChatItem, run.Error, run.ID, ScheduleRunRunning)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ScheduleRun is one run, of any project.
+func (s *Store) ScheduleRun(ctx context.Context, id string) (ScheduleRun, error) {
+	runs, err := s.queryScheduleRuns(ctx, `WHERE id = ?`, id)
+	if err != nil {
+		return ScheduleRun{}, err
+	}
+	if len(runs) == 0 {
+		return ScheduleRun{}, fmt.Errorf("scheduled run %s: %w", id, ErrNotFound)
+	}
+	return runs[0], nil
+}
+
+// RunningScheduleRuns are the runs, of every project, still being done.
+func (s *Store) RunningScheduleRuns(ctx context.Context) ([]ScheduleRun, error) {
+	return s.queryScheduleRuns(ctx, `WHERE outcome = ? ORDER BY ran_at, rowid`, ScheduleRunRunning)
+}
+
 // SetScheduleRunAgent names the agent a run's job created, once it has.
 func (s *Store) SetScheduleRunAgent(ctx context.Context, job, agent string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE schedule_runs SET agent = ? WHERE job = ? AND job != ''`, agent, job)
@@ -414,8 +449,12 @@ func (s *Store) ScheduleRuns(ctx context.Context, project, schedule string, limi
 		where += ` AND schedule = ?`
 		args = append(args, schedule)
 	}
+	return s.queryScheduleRuns(ctx, where+` ORDER BY ran_at DESC, rowid DESC LIMIT ?`, append(args, limit)...)
+}
+
+func (s *Store) queryScheduleRuns(ctx context.Context, where string, args ...any) ([]ScheduleRun, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, schedule, project, trigger, due_at, ran_at, late, missed, outcome, agent, job, chat_item, error, event, event_url
-		FROM schedule_runs `+where+` ORDER BY ran_at DESC, rowid DESC LIMIT ?`, append(args, limit)...)
+		FROM schedule_runs `+where, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -161,10 +161,10 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	mux.HandleFunc("GET /v1/project/pools", withProject(s.leadPools))
 	mux.HandleFunc("GET /v1/project/settings", withProject(s.leadSettings))
 	mux.HandleFunc("GET /v1/project/agents", withProject(s.fleet))
-	mux.HandleFunc("POST /v1/project/agents", withProject(s.leadCreateAgent))
+	mux.HandleFunc("POST /v1/project/agents", withProject(s.showsRun(s.leadCreateAgent)))
 	mux.HandleFunc("GET /v1/project/issues", withProject(s.leadIssues))
 	mux.HandleFunc("POST /v1/project/agents/{agent}/queue", withProject(s.queuedAgent))
-	mux.HandleFunc("POST /v1/project/groups", withProject(s.leadFanOut))
+	mux.HandleFunc("POST /v1/project/groups", withProject(s.showsRun(s.leadFanOut)))
 	mux.HandleFunc("GET /v1/project/groups", withProject(s.leadListGroups))
 	mux.HandleFunc("GET /v1/project/groups/{id}", withProject(s.getGroup))
 	mux.HandleFunc("POST /v1/project/groups/{id}/recommend", withProject(s.leadRecommend))
@@ -173,7 +173,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	mux.HandleFunc("POST /v1/project/retire", withProject(s.leadRetire))
 	mux.HandleFunc("GET /v1/project/agents/{agent}/chat", withProject(s.leadAgentChat))
 	mux.HandleFunc("GET /v1/project/archived-agents", withProject(s.listArchived))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/chat/messages", withProject(s.leadTellAgent))
+	mux.HandleFunc("POST /v1/project/agents/{agent}/chat/messages", withProject(s.showsRun(s.leadTellAgent)))
 	mux.HandleFunc("PUT /v1/project/agents/{agent}/goal", withProject(s.putGoal(s.leadAgent, true)))
 	mux.HandleFunc("DELETE /v1/project/agents/{agent}/goal", withProject(s.deleteGoal(s.leadAgent)))
 	mux.HandleFunc("PUT /v1/project/agents/{agent}/headline", withProject(s.setHeadline(state.HeadlineLead, s.leadAgent)))
@@ -181,7 +181,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	mux.HandleFunc("POST /v1/project/agents/{agent}/run", withProject(s.leadRunInAgent))
 	mux.HandleFunc("GET /v1/project/agents/{agent}/checkpoints", withProject(s.listCheckpoints))
 	mux.HandleFunc("POST /v1/project/agents/{agent}/rollback", withProject(s.rollback))
-	mux.HandleFunc("POST /v1/project/agents/{agent}/fork", withProject(s.fork))
+	mux.HandleFunc("POST /v1/project/agents/{agent}/fork", withProject(s.showsRun(s.fork)))
 	mux.HandleFunc("POST /v1/project/agents/{agent}/move", withProject(s.move))
 	mux.HandleFunc("POST /v1/project/agents/{agent}/account", withProject(s.leadSwitchAccount))
 	mux.HandleFunc("POST /v1/project/copy", withProject(s.leadCopy))
@@ -194,9 +194,9 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	// Sharing one, asking another project for one, and widening where one
 	// goes wait for the user on a card, which nothing here can answer
 	// (secretshares.go).
-	mux.HandleFunc("PATCH /v1/project/secrets/{name}", withProject(s.leadChangeSecret))
-	mux.HandleFunc("POST /v1/project/secrets/{name}/share", withProject(s.leadShareSecret))
-	mux.HandleFunc("POST /v1/project/secrets/{name}/ask", withProject(s.leadAskSecret))
+	mux.HandleFunc("PATCH /v1/project/secrets/{name}", withProject(s.showsRun(s.leadChangeSecret)))
+	mux.HandleFunc("POST /v1/project/secrets/{name}/share", withProject(s.showsRun(s.leadShareSecret)))
+	mux.HandleFunc("POST /v1/project/secrets/{name}/ask", withProject(s.showsRun(s.leadAskSecret)))
 	mux.HandleFunc("POST /v1/project/secrets/{name}/unshare", withProject(s.leadUnshareSecret))
 	// Other projects' leads (projectmessages.go): the one boundary a lead
 	// crosses, and only to talk, lead to lead.
@@ -239,6 +239,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	s.scheduleRoutes("/v1/project", "lead", func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.HandleFunc(pattern, withProject(fn))
 	})
+	mux.HandleFunc("POST /v1/project/schedules/nothing-to-report", withProject(s.nothingToReport))
 	// The project's todo list (todos.go): the lead's todos tool.
 	s.todoRoutes("/v1/project", true, func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.HandleFunc(pattern, withProject(fn))
@@ -249,7 +250,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	})
 	mux.HandleFunc("GET /v1/project/questions", withProject(s.leadQuestions))
 	mux.HandleFunc("POST /v1/project/questions/{id}/answer", withProject(s.leadAnswerQuestion))
-	mux.HandleFunc("POST /v1/project/questions/{id}/escalate", withProject(s.leadEscalateQuestion))
+	mux.HandleFunc("POST /v1/project/questions/{id}/escalate", withProject(s.showsRun(s.leadEscalateQuestion)))
 	mux.HandleFunc("POST /v1/project/questions/{id}/fulfil", withProject(s.leadFulfilCredential))
 	// The app's look, which its appearance tool changes when the user asks
 	// (customization.go): the user's own, at the user's own paths.

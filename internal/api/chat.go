@@ -247,6 +247,11 @@ type ChatItem struct {
 	// ScheduledRun, on a notice in a project's lead chat, makes it one of the
 	// project's scheduled tasks arriving: the notice's Text is the task.
 	ScheduledRun *ChatScheduledRun `json:"scheduledRun,omitempty"`
+	// Held marks an item of a scheduled run that may end without a word
+	// (Schedule.QuietIfNothing): it is stored, and goes to no client, until
+	// the run turns out to be one to show. The run's turn has ScheduledRun on
+	// its own user item too, which is hidden.
+	Held bool `json:"held,omitempty"`
 	// AgentPermission, on a notice in a project's lead chat, makes it one of
 	// the project's agents asking permission in its own chat: a copy of that
 	// request, kept in step with it until it is answered or given up, for the

@@ -126,6 +126,10 @@ type Manager struct {
 	// with what the anonymous usage stats count about it (TurnStats). Off the
 	// lock, in a goroutine of its own.
 	TurnFinished func(a state.Agent, stats TurnStats)
+	// RunEnded, when set, is called with how a scheduled run that may end
+	// without a word went (NoticeOptions.Run), once for each. Off the lock, in
+	// a goroutine of its own.
+	RunEnded func(a state.Agent, end RunEnd)
 	// AuthFailed, when set, is called when a turn failed because the agent's
 	// AI tool was refused by its provider: an expired or revoked login. The
 	// daemon marks the account rejected, so a dead token is named where it is
@@ -507,7 +511,9 @@ func (m *Manager) Search(ctx context.Context, a state.Agent, query string, kinds
 func (c *conversation) page(start, end int) api.ChatThread {
 	items := make([]api.ChatItem, 0, end-start)
 	for _, it := range c.items[start:end] {
-		items = append(items, clone(*it))
+		if !it.Held {
+			items = append(items, clone(*it))
+		}
 	}
 	return api.ChatThread{Agent: c.agent.Ref(), Seq: c.seq, Session: c.view(), Items: items, Older: start > 0, Newer: start < end && end < len(c.items)}
 }
@@ -584,6 +590,9 @@ func (m *Manager) LastMessage(a state.Agent) string {
 	defer c.mu.Unlock()
 	for i := len(c.items) - 1; i >= 0; i-- {
 		it := c.items[i]
+		if it.Held {
+			continue // a scheduled run that isn't in the chat (quietrun.go)
+		}
 		if it.Kind == "user" {
 			return "" // back at the start of the turn, with nothing said in it
 		}
@@ -719,8 +728,12 @@ func (m *Manager) Record(a state.Agent, tool api.ChatTool) (api.ChatItem, error)
 	}
 	defer c.mu.Unlock()
 	it := c.add("tool", c.lastTurn())
-	// The user's own doing, not a quiet lead's work.
+	// The user's own doing, not a quiet lead's work, nor a scheduled run's.
 	it.Tool, it.Work = &tool, false
+	if it.Held {
+		c.unhold(c.byID[it.Turn])
+		c.unhold(it)
+	}
 	c.flush(true)
 	return clone(*it), nil
 }
@@ -772,11 +785,19 @@ type NoticeOptions struct {
 	Finished []string
 	// Group is the group of agents the notice tells of (api.ChatItem.Group).
 	Group string
+	// Run is the scheduled run the notice starts, one that may end without a
+	// word: it gets a turn of its own, held back until it ends (quietrun.go).
+	// Such a notice always acts, and is hidden.
+	Run *RunNotice
 }
 
 // deliver adds a notice and, when asked, starts the turn that reacts to it.
 // The conversation is locked.
 func (c *conversation) deliver(text string, opts NoticeOptions) {
+	if opts.Run != nil {
+		c.deliverRun(text, *opts.Run)
+		return
+	}
 	it := c.add("notice", c.lastTurn())
 	it.Text, it.Hidden, it.Finished, it.Group = text, opts.Hidden, opts.Finished, opts.Group
 	if !opts.Act {
@@ -818,6 +839,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 		c.adapter.woke = nil
 	}
 	t := &turn{id: it.ID, text: text, sent: sent, startedAt: it.CreatedAt, progressAt: it.CreatedAt, resumes: resumes}
+	t.run = c.heldRunOf(it)
 	c.turn = t
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 	started := it.CreatedAt
@@ -1118,6 +1140,12 @@ func (c *conversation) setDelivery(item, delivery string) {
 	if it := c.byID[item]; it != nil && it.Kind == "aside" && it.Delivery != delivery {
 		it.Delivery = delivery
 		c.touch(it)
+		if t := c.turn; delivery == api.ChatAsideSent && t != nil && t.run != nil && it.Turn == t.id && !t.run.open {
+			// The lead has the user's message: what it writes from here on
+			// may be the answer.
+			c.closeOpen()
+			t.run.open = true
+		}
 	}
 }
 
@@ -1470,6 +1498,7 @@ func (m *Manager) Clear(a state.Agent) error {
 	defer c.mu.Unlock()
 	c.stopAdapter()
 	c.dropBehind()
+	c.loseRuns("the conversation was cleared before it finished", true)
 	if err := m.Store.ClearChat(context.Background(), a.Project, a.Name); err != nil {
 		return err
 	}
@@ -1527,6 +1556,7 @@ func (m *Manager) Forget(ref string) {
 	c.gone = true
 	c.dropBehind()
 	c.outbox = nil // the agent is going, and its conversation with it
+	c.loseRuns("the chat session was deleted before it ran", false)
 	c.cancelResume()
 	c.stopCacheClock()
 	if t := c.turn; t != nil {
@@ -1706,6 +1736,9 @@ type conversation struct {
 	// queued holds notices that arrived mid-turn, or during a rollover;
 	// finishTurn and rollover deliver them.
 	queued []queuedNotice
+	// missed says the next events leave a gap, for every client to read the
+	// conversation again (quietrun.go, showHeld).
+	missed bool
 	// permissionsTold is when a lead's model was last told about the
 	// permission requests its agents' cards show (permissionNote).
 	permissionsTold time.Time
@@ -1898,6 +1931,9 @@ type turn struct {
 	compactedAt time.Time
 	carryOn     bool
 	carries     int // how many stuck turns before it this one carries on
+	// run is the scheduled run the turn does, when it may end without a word
+	// (quietrun.go); nil for any other turn.
+	run *heldRun
 }
 
 // streamed adds the stretch the model has been generating until now, when it
@@ -2154,6 +2190,7 @@ func (c *conversation) settle() {
 	}
 	for _, id := range turns {
 		c.messageLast(id)
+		c.settleRun(id)
 	}
 	if unfinished != nil {
 		c.add("error", unfinished.ID).Text = "AgentBox stopped while this turn was running."
@@ -3049,6 +3086,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 			c.add("notice", t.id).Text = note
 		}
 	}
+	c.endRun(t, result, err)
 	c.goalTurnEnded(t, result.State == "completed")
 	if c.adapter != nil && err == nil && !t.cancelled && (res.StopReason == "cancelled" || len(open) > 0) {
 		c.adapter.cutAt = time.Now()
@@ -3183,7 +3221,9 @@ func (c *conversation) lastTurn() string {
 	}
 	c.ensureLoaded()
 	for i := len(c.items) - 1; i >= 0; i-- {
-		if c.items[i].Kind == "user" {
+		// What comes between turns joins one the user can see, not a scheduled
+		// run that ended without a word.
+		if c.items[i].Kind == "user" && !c.items[i].Held {
 			return c.items[i].ID
 		}
 	}
@@ -3470,6 +3510,9 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 	if !ok {
 		option, ok = c.allowMessageUser(req) // a quiet lead writing to the user (quiet.go)
 	}
+	if !ok {
+		option, ok = c.allowNothingToReport(req) // a scheduled run ending without a word (quietrun.go)
+	}
 	if ok {
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}, nil)
 		return
@@ -3576,7 +3619,7 @@ func (c *conversation) updateTool(u acp.SessionUpdate) {
 	if it.Work && isMessageUser(it.Tool) {
 		// The message itself is in the chat (SayToUser): the call says
 		// nothing more, unless it failed.
-		it.Hidden = it.Tool.Status != "failed"
+		it.Hidden = it.Held || it.Tool.Status != "failed"
 	}
 	if t := c.turn; t != nil {
 		if t.clocks == nil {
@@ -3710,6 +3753,7 @@ func (c *conversation) add(kind, turn string) *api.ChatItem {
 	}
 	it := &api.ChatItem{ID: id, Turn: turn, Kind: kind, CreatedAt: now, UpdatedAt: now}
 	it.Work = isWorkKind(kind) && c.quietTurn(turn)
+	c.holdBack(it)
 	c.items = append(c.items, it)
 	c.byID[it.ID] = it
 	c.touch(it)
@@ -3768,6 +3812,12 @@ func (c *conversation) flush(save bool) {
 	}
 	c.maskItems()
 	c.keepListing()
+	if c.missed {
+		// Items were let into the chat before some it already had: a number
+		// left out has every client read the page again, in its order.
+		c.seq++
+		c.missed = false
+	}
 	if c.pageCallDone() {
 		// The app reads the project's pages again from the store the moment
 		// it hears a publish_page or update_page finished (lib/pages.ts
@@ -3779,6 +3829,7 @@ func (c *conversation) flush(save bool) {
 	for _, ap := range c.appends {
 		switch n := len(merged); {
 		case c.dirty[ap.ID]: // published whole below
+		case c.byID[ap.ID] != nil && c.byID[ap.ID].Held: // nobody's to read yet
 		case n > 0 && merged[n-1].ID == ap.ID:
 			merged[n-1].Text += ap.Text
 		default:
@@ -3791,7 +3842,7 @@ func (c *conversation) flush(save bool) {
 	}
 	if len(c.dirty) > 0 {
 		for _, it := range c.items {
-			if c.dirty[it.ID] {
+			if c.dirty[it.ID] && !it.Held {
 				item := clone(*it)
 				c.emit(api.ChatEvent{Item: &item})
 				c.permissionChanged(&item)

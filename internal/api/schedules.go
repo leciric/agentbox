@@ -89,8 +89,12 @@ type Schedule struct {
 	Precheck string `json:"precheck,omitempty"`
 	// GraceMinutes is how late a run missed while AgentBox wasn't running
 	// may still run; later than that it is skipped. 0 runs it however late.
-	GraceMinutes int  `json:"graceMinutes,omitempty"`
-	Paused       bool `json:"paused"`
+	GraceMinutes int `json:"graceMinutes,omitempty"`
+	// QuietIfNothing lets a run that wakes the lead end without a trace in
+	// its chat when the lead says there was nothing to report. A run that
+	// fails, reports, or needs the user shows all the same.
+	QuietIfNothing bool `json:"quietIfNothing,omitempty"`
+	Paused         bool `json:"paused"`
 	// NextRun is when it runs next: absent when paused, or when it never
 	// runs again, a one-off that ran, and for an event trigger.
 	NextRun *time.Time `json:"nextRun,omitempty"`
@@ -128,7 +132,9 @@ type ScheduleRun struct {
 	// Outcome is "sent" (into the lead's chat), "agent" (an agent was
 	// created or told), "failed", "skipped" (its precheck failed, or it was
 	// missed by more than its grace; Error says which), or "" while it is
-	// being delivered.
+	// being delivered. A run of a schedule with QuietIfNothing is "running"
+	// until the lead has done it, and then "sent", "failed" or "nothing": it
+	// had nothing to report, and isn't in the chat.
 	Outcome string `json:"outcome"`
 	// Agent is the agent it created, once made; Job the job making it;
 	// ChatItem the item it arrived as in the lead's chat.
@@ -163,8 +169,10 @@ type ScheduleRequest struct {
 	Effort   *string `json:"effort,omitempty"`
 	Precheck *string `json:"precheck,omitempty"`
 	// GraceMinutes is Schedule.GraceMinutes.
-	GraceMinutes *int  `json:"graceMinutes,omitempty"`
-	Paused       *bool `json:"paused,omitempty"`
+	GraceMinutes *int `json:"graceMinutes,omitempty"`
+	// QuietIfNothing is Schedule.QuietIfNothing.
+	QuietIfNothing *bool `json:"quietIfNothing,omitempty"`
+	Paused         *bool `json:"paused,omitempty"`
 }
 
 // ChatScheduledRun, on a notice in a lead's chat, makes it a scheduled task
@@ -184,6 +192,9 @@ type ChatScheduledRun struct {
 	Target   string     `json:"target"`
 	// Agent is the agent a run for an agent went to, once known.
 	Agent string `json:"agent,omitempty"`
+	// Nothing, on the turn's own item, says the lead reported nothing to
+	// report (ChatItem.Held).
+	Nothing bool `json:"nothing,omitempty"`
 }
 
 func schedulesPath(project string) string {
@@ -245,6 +256,12 @@ func (c *Client) LeadAddSchedule(ctx context.Context, req ScheduleRequest) (Sche
 func (c *Client) LeadUpdateSchedule(ctx context.Context, id string, req ScheduleRequest) (Schedule, error) {
 	var out Schedule
 	return out, c.do(ctx, http.MethodPatch, c.leadPath("/schedules/"+url.PathEscape(id)), req, &out)
+}
+
+// LeadNothingToReport says the scheduled run the lead is doing has nothing for
+// the user.
+func (c *Client) LeadNothingToReport(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, c.leadPath("/schedules/nothing-to-report"), nil, nil)
 }
 
 func (c *Client) LeadRemoveSchedule(ctx context.Context, id string) error {
