@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -149,5 +152,70 @@ func getJSON(t *testing.T, d testDaemon, path string, into any) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Work git can't read, and never could, ranks as unknown and not as no
+// changes at all; a worktree removed after a finish that couldn't read it
+// either is the same. One that was read keeps its size.
+func TestUnreadableWorkIsNotSafe(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	for i, spoil := range []func(worktree string) error{
+		func(string) error { return nil },
+		func(w string) error { return os.Remove(filepath.Join(w, ".git")) },
+		os.RemoveAll,
+	} {
+		a := addAgent(t, d, repo, "hello-stack", fmt.Sprintf("agent-%02d", i+1), "Task")
+		if err := spoil(a.Worktree); err != nil {
+			t.Fatal(err)
+		}
+		ev := finishedEvent(a, api.AgentChanges{}, nil, "Done.", time.Now())
+		ev.FlaggedUnread = i == 2
+		d.srv.record(ctx, ev)
+	}
+	var page api.ReviewPage
+	getJSON(t, d, "/v1/review?limit=20", &page)
+	got := map[string]string{}
+	for _, i := range page.Items {
+		got[i.Agent] = reasonCodes(i.Risk)
+		if unread := i.Agent != "agent-01"; unread != (i.Changes == nil) {
+			t.Errorf("%s's changes = %+v", i.Agent, i.Changes)
+		}
+	}
+	want := map[string]string{"agent-01": "clear", "agent-02": "noProof unknown(size)", "agent-03": "unknown(files+size) noProof"}
+	if !maps.Equal(got, want) {
+		t.Errorf("reasons = %v, want %v", got, want)
+	}
+}
+
+// A review of an earlier finish that arrives late doesn't hide the review of
+// the finish the item is about.
+func TestLateReviewDoesNotHideThisFinishs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Task")
+	now := time.Now()
+	fin := d.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Done.", now.Add(-3*time.Minute)))
+	for i, finish := range []string{fin.ID, "earlier"} {
+		at := now.Add(time.Duration(i-2) * time.Minute)
+		d.srv.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentReviewed, At: at,
+			Review: &api.AgentReview{Verdict: api.AgentReviewProblems, Problems: []string{finish}, Finish: finish}})
+		d.srv.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentAdversarialReviewed, At: at,
+			Adversarial: &api.AdversarialReview{Verdict: api.AdversarialFail, Finish: finish}})
+	}
+	_, found, ok := d.srv.finishRead(ctx, a)
+	if !ok || found.review == nil || found.review.Finish != fin.ID || found.adversarial == nil || found.adversarial.Finish != fin.ID {
+		t.Errorf("finishRead found %+v, %v; want the reviews of %s", found, ok, fin.ID)
 	}
 }

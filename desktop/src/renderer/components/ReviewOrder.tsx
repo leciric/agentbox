@@ -40,16 +40,17 @@ export function ReviewOrderSwitch({ order, className }: { order?: string; classN
 }
 
 // RiskReason is why an item ranks where it does: its weightiest reasons, all
-// of them when pointed at.
+// of them when pointed at. It wraps rather than cut one off: the last may be
+// what the reviewer found, or what isn't known.
 export function RiskReason({ risk, className }: { risk?: T.ReviewRisk; className?: string }) {
   const t = useT();
   const text = riskText(t, risk);
   if (!text) return null;
   const Icon = riskStandsOut(risk) ? ShieldAlert : ShieldCheck;
   return (
-    <span className={cn('flex min-w-0 max-w-full items-center gap-1', riskStandsOut(risk) ? 'text-amber-300' : 'text-subtle', className)} title={t('review.risk.hint', { why: riskText(t, risk, true) })} data-review-risk={risk?.score}>
-      <Icon aria-hidden className="size-3 shrink-0" />
-      <span className="min-w-0 truncate">{text}</span>
+    <span className={cn('flex min-w-0 max-w-full items-start gap-1', riskStandsOut(risk) ? 'text-amber-300' : 'text-subtle', className)} title={t('review.risk.hint', { why: riskText(t, risk, true) })} data-review-risk={risk?.score}>
+      <Icon aria-hidden className="mt-[0.15em] size-3 shrink-0" />
+      <span className="min-w-0 break-words">{text}</span>
     </span>
   );
 }

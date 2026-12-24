@@ -48,14 +48,17 @@ type finishFindings struct {
 // finishRead is finishOf with what the finish's reviews found, which are
 // among the events it reads.
 func (s *Server) finishRead(ctx context.Context, a state.Agent) (api.AgentEvent, finishFindings, bool) {
-	var found finishFindings
 	if a.IsLead() || s.chat.Busy(a) {
-		return api.AgentEvent{}, found, false
+		return api.AgentEvent{}, finishFindings{}, false
 	}
 	rows, err := s.store.AgentEventsOf(ctx, a.Project, a.Name)
 	if err != nil {
-		return api.AgentEvent{}, found, false
+		return api.AgentEvent{}, finishFindings{}, false
 	}
+	// The reviews since the finish, newest first. One of an earlier finish,
+	// still being written when the agent finished again, can be among them.
+	var reviews []*api.AgentReview
+	var adversarials []*api.AdversarialReview
 	for _, row := range rows {
 		var ev api.AgentEvent
 		if json.Unmarshal(row.Data, &ev) != nil {
@@ -63,21 +66,20 @@ func (s *Server) finishRead(ctx context.Context, a state.Agent) (api.AgentEvent,
 		}
 		switch ev.Kind {
 		case api.AgentReviewed:
-			if found.review == nil {
-				found.review = ev.Review
+			if ev.Review != nil {
+				reviews = append(reviews, ev.Review)
 			}
 		case api.AgentAdversarialReviewed:
-			if found.adversarial == nil {
-				found.adversarial = ev.Adversarial
+			if ev.Adversarial != nil {
+				adversarials = append(adversarials, ev.Adversarial)
 			}
 		case api.AgentFinished:
-			// One still being written when the agent finished again is of the
-			// finish before.
-			if found.review != nil && found.review.Finish != ev.ID {
-				found.review = nil
+			var found finishFindings
+			if i := slices.IndexFunc(reviews, func(r *api.AgentReview) bool { return r.Finish == ev.ID }); i >= 0 {
+				found.review = reviews[i]
 			}
-			if found.adversarial != nil && found.adversarial.Finish != ev.ID {
-				found.adversarial = nil
+			if i := slices.IndexFunc(adversarials, func(r *api.AdversarialReview) bool { return r.Finish == ev.ID }); i >= 0 {
+				found.adversarial = adversarials[i]
 			}
 			return ev, found, reviewable(ev)
 		case api.AgentAsking, api.AgentFailed, api.AgentChatLost, api.AgentStalled, api.AgentLimited:
@@ -246,7 +248,8 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			}
 		}
 	}
-	changes := map[string]api.AgentChanges{}
+	// nil for one that couldn't be read: unknown, not none.
+	changes := map[string]*api.AgentChanges{}
 	measure := polledChanges
 	if len(done) > 0 {
 		// A finished agent is most often stopped: measured once, not on
@@ -254,10 +257,14 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 		measure = s.polledChangesIn(ctx, p.Name)
 	}
 	for i, c := range agentChanges(done, prs, measure) {
-		changes[done[i].Name] = c
+		if changesKnown(done[i]) {
+			changes[done[i].Name] = &c
+		} else {
+			changes[done[i].Name] = nil
+		}
 	}
 	for i, c := range agentChanges(pooled, prs, func(a state.Agent, onto ...string) api.AgentChanges { return branchChanges(p.Root, a, onto...) }) {
-		changes[pooled[i].Name] = c
+		changes[pooled[i].Name] = &c
 	}
 	marks := s.mergeMarks(ctx, p.Name)
 	// Each review's title and description, made once (reviewheadline.go).
@@ -269,7 +276,10 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 	for _, a := range kept {
 		ev, finished := finishes[a.Name]
 		if c, ok := changes[a.Name]; ok {
-			ev.Changes = &c
+			ev.Changes = c
+		} else if ev.FlaggedUnread && ev.Changes != nil && ev.Changes.Files == 0 {
+			// Not here to measure, and its finish couldn't read it either.
+			ev.Changes = nil
 		}
 		e := liveEntry{agent: a, finished: finished}
 		if finished && unknown[a.Name] {
