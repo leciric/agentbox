@@ -16,90 +16,9 @@ import { Card, Notice } from './ui/card';
 import { Field, Input } from './ui/input';
 import { Tip } from './ui/tooltip';
 
-// PoolSettings is Settings → General → Pools: the Kubernetes clusters, each
-// behind a hub, that this machine can place agents on (`agentbox pool
-// connect|list|disconnect`). Connecting asks the hub first; the token is
-// write-only, as the daemon never gives it back. Which projects a pool serves
-// is each project's own setting (Placement.tsx); its card only lists them. A
-// pool a project or an agent still uses can't be disconnected, and the daemon
-// says which.
-export function PoolSettings() {
-  const t = useT();
-  const queryClient = useQueryClient();
-  const pools = usePools();
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const [leaving, setLeaving] = useState<T.Pool | null>(null);
-  const list = pools.data ?? [];
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['pools'] });
-
-  return (
-    <div className="grid gap-4" data-pool-settings>
-      <ConnectPool onConnected={refresh} />
-      <Card title={t('pools.list.title', { count: list.length })} icon={Cloud}>
-        {pools.isPending ? (
-          <LoaderCircle className="size-4 animate-spin text-subtle" />
-        ) : list.length === 0 ? (
-          <p className="text-ui text-subtle" data-pools-empty>
-            {t('pools.list.empty')}
-          </p>
-        ) : (
-          <div className="grid gap-4" aria-label={t('settings.group.pools.title')}>
-            {poolsByHub(list).map((group) => (
-              <section key={group.host} className="grid gap-2" data-pool-hub={group.host}>
-                <h4 className="flex items-center gap-1.5 text-caption font-medium text-muted" title={group.hub}>
-                  <Server className="size-3.5 shrink-0" />
-                  {t('pools.list.hub', { hub: group.host, count: group.pools.length })}
-                </h4>
-                <ul className="grid gap-2">
-                  {group.pools.map((pool) => {
-                    const running = (agents.data ?? []).filter((a) => poolOf(a.placement) === pool.name).length;
-                    return (
-                      <li key={pool.name} data-pool={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong">
-                        <Cloud className="size-4 shrink-0 text-sky-300" />
-                        <span className="flex min-w-0 flex-1 flex-col gap-1">
-                          <span className="flex min-w-0 items-baseline gap-2">
-                            <span className="truncate font-mono text-ui text-primary">{pool.name}</span>
-                            <span className="truncate text-caption text-subtle">{pool.hubPool ? t('pools.list.hubPool', { name: pool.hubPool }) : t('pools.list.hubPoolDefault')}</span>
-                          </span>
-                          <PoolDescriptor pool={pool} />
-                        </span>
-                        <span className="text-caption text-subtle">
-                          {running === 0 ? t('pools.list.idle') : t('pools.list.agents', { count: running })}
-                        </span>
-                        <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
-                          <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
-                            <Unplug />
-                            {t('pools.disconnect')}
-                          </Button>
-                        </Tip>
-                        <PoolUsers pool={pool} projects={projects.data ?? []} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
-        )}
-      </Card>
-      <ConfirmDialog
-        open={leaving !== null}
-        onOpenChange={(open) => !open && setLeaving(null)}
-        title={t('pools.disconnect.title', { name: leaving?.name ?? '' })}
-        description={t('pools.disconnect.body')}
-        confirmLabel={t('pools.disconnect')}
-        destructive
-        onConfirm={async () => {
-          if (!leaving) return;
-          await api.disconnectPool(leaving.name);
-          toast(t('pools.disconnect.done', { name: leaving.name }));
-          await refresh();
-        }}
-      />
-    </div>
-  );
-}
+// The parts of a hub's pools that Settings → Places draws (Places.tsx): the
+// form that connects them, and what each is and who uses it. The token is
+// write-only, as the daemon never gives it back.
 
 // PoolUsers lists, read-only, the projects that use a pool. A project gets a
 // pool by choosing it as its placement in its own settings (ProjectPlacement),
