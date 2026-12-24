@@ -203,6 +203,11 @@ func (s *Server) startMachine(ctx context.Context, m *agent.Manager, a state.Age
 // prTellAgent is tellAgent for the pull request watch. An agent that isn't
 // ready can't be told: the watch tells the lead instead.
 func (s *Server) prTellAgent(ctx context.Context, a state.Agent, text string) (told, error) {
+	return s.prSendAgent(ctx, a, api.ChatMessageRequest{Text: text})
+}
+
+// prSendAgent is prTellAgent for a message with more than its text.
+func (s *Server) prSendAgent(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error) {
 	if a.Status != state.AgentReady {
 		return told{}, fmt.Errorf("%s is %s", a.Ref(), a.Status)
 	}
@@ -211,7 +216,7 @@ func (s *Server) prTellAgent(ctx context.Context, a state.Agent, text string) (t
 	if _, err := s.runtime().Instance(ctx, a.Instance); err != nil {
 		return told{}, err
 	}
-	return s.tellAgent(ctx, a, text)
+	return s.tellAgentMessage(ctx, a, msg)
 }
 
 // markStopping records that an agent's machine is stopping, until done is

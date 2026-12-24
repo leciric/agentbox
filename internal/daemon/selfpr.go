@@ -240,6 +240,9 @@ func (s *Server) addSelfPullRequestComment(instance string) func(http.ResponseWr
 		if strings.TrimSpace(req.Body) == "" {
 			return errors.New("the comment is empty")
 		}
+		if _, steers := steerText(strings.TrimSpace(req.Body)); steers {
+			return fmt.Errorf("a comment that begins with %s is how a person steers an agent from a pull request: begin yours with something else", api.PRSteerPrefix)
+		}
 		f, err := s.selfForgeOf(ctx, instance)
 		if err != nil {
 			return err

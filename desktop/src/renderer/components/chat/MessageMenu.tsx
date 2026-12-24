@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, GitFork } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
+import { ownWords } from '../../../shared/chatWords';
 import type * as T from '../../../shared/api';
 import { api, sessionOfRef } from '../../lib/api';
 import { forgetThread } from '../../lib/chat';
@@ -50,7 +51,7 @@ function SessionMessageMenu({ chatRef, item, children }: { chatRef: string; item
   const copy = () => {
     // What is selected in it, or the whole message.
     const picked = window.getSelection()?.toString();
-    void navigator.clipboard.writeText(picked || item.text || '');
+    void navigator.clipboard.writeText(picked || ownWords(item));
   };
   return (
     <ContextMenu>

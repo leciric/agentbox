@@ -19,7 +19,7 @@ export function personColor(person: Pick<T.Person, 'name'>): PersonColor {
 }
 
 export function initials(name: string): string {
-  const words = name.replace(/['’]s\b/gi, '').split(/[\s._-]+/).filter(Boolean);
+  const words = name.replace(/^@|['’]s\b/gi, '').split(/[\s._-]+/).filter(Boolean);
   if (words.length === 0) return '?';
   const first = [...words[0]][0] ?? '';
   const second = words.length > 1 ? ([...words[1]][0] ?? '') : '';

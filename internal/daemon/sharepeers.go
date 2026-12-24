@@ -850,6 +850,7 @@ var shareNever = []struct {
 	{"forking or remaking agents, which its slots can't count yet: make a new agent", regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(fork|recreate)/?$`)},
 	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
 	{"the owner's other machines, which only the owner runs agents on", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/machines/?$`)},
+	{"who may steer agents from pull request comments, which only the owner says", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/pr-steering(/|$)`)},
 	{"scheduled tasks, whose agents its slots can't count", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/schedules(/|$)`)},
 }
 

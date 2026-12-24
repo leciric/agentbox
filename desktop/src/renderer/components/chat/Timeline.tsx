@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, History, Info, LoaderCircle } from 'lucide-react';
+import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, GitPullRequest, History, Info, LoaderCircle } from 'lucide-react';
 import { personColor } from '../../lib/people';
 import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
@@ -10,6 +10,7 @@ import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
 import { formatDateTime, formatTime, useT, type MessageKey } from '../../lib/i18n';
+import { ownWords } from '../../../shared/chatWords';
 import { atTarget } from '../../../shared/messageTarget';
 import { composeIn, getDraft } from '../../lib/drafts';
 import { requestSessionFocus } from '../../lib/newTask';
@@ -122,7 +123,7 @@ const TimelineRow = memo(
         const author = row.item.author;
         const message = (
           <div className={cn('group flex flex-col gap-1 pb-4 pt-1', author ? 'items-start' : 'items-end')} data-chat-item={row.item.kind === 'aside' ? 'aside' : 'user'} data-chat-id={row.item.id} data-chat-author={author?.id}>
-            {author && <AuthorName person={author} />}
+            {author && <AuthorName person={author} steer={row.item.steer} />}
             {row.item.kind === 'aside' && row.item.delivery !== failed && !isQueued(row.item) ? (
               <AsideMessage item={row.item} chatRef={chatRef} message={<UserMessage item={row.item} chatRef={chatRef} author={author} />} delivered={<Delivered item={row.item} />} />
             ) : (
@@ -535,7 +536,7 @@ function Meta({ item, className }: { item: T.ChatItem; className?: string }) {
         aria-label={t('chat.timeline.copyMessage')}
         className="flex size-6 items-center justify-center rounded-md transition hover:bg-surface-raised hover:text-tertiary"
         onClick={() => {
-          window.agentbox.copyText(item.text ?? '');
+          window.agentbox.copyText(ownWords(item));
           setCopied(true);
           setTimeout(() => setCopied(false), 1200);
         }}
@@ -614,17 +615,31 @@ function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
 
 // AuthorName heads someone else's message: their avatar and name, in their
 // colour (lib/people.ts).
-function AuthorName({ person }: { person: T.Person }) {
+// Somebody steering the agent from its pull request is headed by the link to
+// their comment too.
+function AuthorName({ person, steer }: { person: T.Person; steer?: T.ChatSteer }) {
+  const t = useT();
   return (
     <span className="flex items-center gap-1.5 pl-1 text-caption font-medium" data-person-color={personColor(person)} data-chat-author-name>
       <PersonAvatar person={person} size="xs" />
       <span className="person-name">{person.name}</span>
+      {steer && (
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-1 rounded text-subtle underline decoration-line-strong underline-offset-2 transition hover:text-primary"
+          onClick={() => void window.agentbox.openExternal(steer.url)}
+          data-chat-steer={steer.url}
+        >
+          <GitPullRequest className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">{t('chat.steer.from', { number: steer.number })}</span>
+        </button>
+      )}
     </span>
   );
 }
 
 function UserMessage({ item, chatRef, author }: { item: T.ChatItem; chatRef: string; author?: T.Person }) {
-  const split = useMemo(() => splitPicked(item.text ?? ''), [item.text]);
+  const split = useMemo(() => splitPicked(ownWords(item)), [item]);
   const images = item.images ?? [];
   const picked = (image: T.ChatImage) => split.picks.some((p) => p.n === pickImageNumber(image.name));
   const pictures = images.filter((image) => !picked(image));

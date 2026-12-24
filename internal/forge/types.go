@@ -130,12 +130,44 @@ type WatchedPR struct {
 	Author          string
 	CreatedAt       time.Time
 	ReviewRequested []string
+	// Comments is its newest comments, oldest first: read only for a pull
+	// request asked for by number, when the look asks for them.
+	Comments []WatchedComment
 }
 
 // FailingCheck is one failing check on a pull request's head.
 type FailingCheck struct {
 	Name string
 	URL  string
+}
+
+// WatchedComment is one comment on a watched pull request, for steering its
+// agent (internal/daemon/prsteer.go): in its conversation, a review's own
+// text, or on a line of the diff.
+type WatchedComment struct {
+	// Key names it for good: what it is and the forge's number for it.
+	Key  string
+	URL  string
+	Body string
+	// Path and Line are where on the diff it was left, "" and 0 elsewhere.
+	Path string
+	Line int
+	// Author is the account's login, AuthorID its numeric id, and Person
+	// whether it is somebody's account rather than a bot's, an
+	// organization's or a deleted one.
+	Author   string
+	AuthorID int64
+	Person   bool
+	// Mine is whether the account whose token read it wrote it.
+	Mine bool
+	// Edited is whether its text was ever changed, by anybody who may.
+	Edited bool
+	// Hidden is whether somebody minimized it, or it isn't published yet.
+	Hidden bool
+	// ByEmail is whether it was sent as a reply to a notification email,
+	// which anybody that email was forwarded to can do in the account's name.
+	ByEmail   bool
+	CreatedAt time.Time
 }
 
 // Watch is what one look at a repository found.
@@ -154,6 +186,8 @@ type Watch struct {
 	// it fills up again; Remaining is -1 when the forge didn't say.
 	Remaining int
 	Reset     time.Time
+	// At is the forge's own clock as it answered, zero when it didn't say.
+	At time.Time
 }
 
 // RepoInfo is what a repository allows: whether the token can push to it,
@@ -206,6 +240,12 @@ type Comment struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url,omitempty"`
+	// Review is the verdict of a review's own text: approved,
+	// changes_requested, commented or dismissed; "" for any other comment.
+	Review string `json:"review,omitempty"`
+	// Path and Line are where on the diff a review's comment was left.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
 
 // Issue is one of a repository's issues, as the Issues tab and an agent's

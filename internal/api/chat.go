@@ -211,7 +211,12 @@ type ChatItem struct {
 	// Author, on a message somebody sent (user, aside, or a notice with
 	// To), is who sent it when it wasn't this app's own user: someone on a
 	// paired AgentBox, or on the AgentBox that shares the project.
-	Author     *Person         `json:"author,omitempty"`
+	Author *Person `json:"author,omitempty"`
+	// Steer, on a message to an agent, marks one that came from a comment on
+	// its pull request (Project settings → "Steer from pull request
+	// comments"): who wrote it, where, and their words. Text is what the
+	// agent reads, which wraps those words; Author names them too.
+	Steer      *ChatSteer      `json:"steer,omitempty"`
 	Streaming  bool            `json:"streaming,omitempty"` // more text is coming
 	Tool       *ChatTool       `json:"tool,omitempty"`
 	Plan       []ChatPlanEntry `json:"plan,omitempty"`
@@ -617,6 +622,19 @@ type TellResult struct {
 	Woke string `json:"woke,omitempty"`
 }
 
+// ChatSteer is a pull request comment that steered an agent.
+type ChatSteer struct {
+	// Login is the GitHub account that wrote it, and UserID its number.
+	Login  string `json:"login"`
+	UserID int64  `json:"userId"`
+	Number int    `json:"number"` // the pull request
+	URL    string `json:"url"`    // the comment
+	// Path and Line are where on the diff it was left, when it was.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
+	Text string `json:"text"` // what they wrote, without the prefix
+}
+
 type ChatMessageRequest struct {
 	// ID, when set, becomes the message's ChatItem.ID: 16 to 64 lower-case hex
 	// digits the sender made up. Sent again with the same ID, as a phone does
@@ -637,6 +655,8 @@ type ChatMessageRequest struct {
 	// Author is who sent it, set by the daemon for a message a paired
 	// AgentBox sent (ChatItem.Author); never read from the request.
 	Author *Person `json:"-"`
+	// Steer is ChatItem.Steer, set by the daemon; never read from the request.
+	Steer *ChatSteer `json:"-"`
 	// RunOn, on a message a paired AgentBox sends a shared project's chat, is
 	// where the agents that chat makes for it are to run: RunOnOwner (the
 	// default) or RunOnPeer, its own computer. It lasts for the session,

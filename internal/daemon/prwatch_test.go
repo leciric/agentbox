@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 // fakeGraphQL is a GitHub that answers the pull request watch's one query
 // from pull requests a test sets, and counts the requests it was sent.
 type fakeGraphQL struct {
+	comments map[int][]any // by pull request, as GraphQL answers them
 	t        *testing.T
 	mu       sync.Mutex
 	prs      map[int]map[string]any // every pull request, open or not, by number
@@ -85,10 +87,10 @@ func (f *fakeGraphQL) serveREST(w http.ResponseWriter, r *http.Request) bool {
 
 var askedLabels = regexp.MustCompile(`issues\(states: OPEN, labels: (\[[^\]]*\])`)
 
-var askedNumber = regexp.MustCompile(`pr(\d+): pullRequest\(number: (\d+)\)`)
+var askedNumber = regexp.MustCompile(`pr(\d+): pullRequest\(number: (\d+)\)( \{ \.\.\.pr \.\.\.talk)?`)
 
 func newFakeGraphQL(t *testing.T, d testDaemon) *fakeGraphQL {
-	f := &fakeGraphQL{t: t, prs: map[int]map[string]any{}, remaining: 5000}
+	f := &fakeGraphQL{t: t, prs: map[int]map[string]any{}, comments: map[int][]any{}, remaining: 5000}
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.serveREST(w, r) {
 			return
@@ -130,6 +132,11 @@ func newFakeGraphQL(t *testing.T, d testDaemon) *fakeGraphQL {
 		for _, m := range askedNumber.FindAllStringSubmatch(body.Query, -1) {
 			n, _ := strconv.Atoi(m[1])
 			if pr, ok := f.prs[n]; ok {
+				if m[3] != "" {
+					// Comments only for who asks for them.
+					pr = maps.Clone(pr)
+					pr["comments"] = map[string]any{"nodes": f.comments[n]}
+				}
 				repo["pr"+m[1]] = pr
 			} else {
 				repo["pr"+m[1]] = nil

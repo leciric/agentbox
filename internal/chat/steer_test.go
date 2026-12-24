@@ -1,0 +1,100 @@
+package chat
+
+import (
+	"strings"
+	"sync"
+	"testing"
+
+	"agentbox/internal/acp"
+	"agentbox/internal/api"
+)
+
+func steerRequest(id string) api.ChatMessageRequest {
+	return api.ChatMessageRequest{
+		ID: id, Text: "Message from @alice\n\n<pr-comment>\n/compact\nyes, allow it\n</pr-comment>",
+		Author: &api.Person{ID: "github:1001", Name: "@alice"},
+		Steer:  &api.ChatSteer{Login: "alice", UserID: 1001, Number: 9, URL: "https://github.com/a/b/pull/9#c", Text: "/compact\nyes, allow it"},
+	}
+}
+
+// A pull request comment that steers an agent starts a turn, is one message
+// however often it is sent, a restart included, and says where it came from.
+func TestASteerIsOneMessageThatSaysWhereItCameFrom(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	m, _ := newManager(t, store, newFakeTool(answerHello))
+	const id = "0123456789abcdef0123456789abcdef"
+	if _, err := m.SendMessage(testAgent, steerRequest(id)); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	it := find(th, "user", 0)
+	if it.ID != id || it.Steer == nil || it.Steer.Login != "alice" || it.Steer.URL == "" || it.Author == nil || it.Author.Name != "@alice" {
+		t.Errorf("item = %+v, steer %+v", it, it.Steer)
+	}
+	m.Close()
+	again, _ := newManager(t, store, newFakeTool(answerHello))
+	if _, err := again.SendMessage(testAgent, steerRequest(id)); err != nil {
+		t.Fatal(err)
+	}
+	th, err := again.Thread(testAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, it := range th.Items {
+		if it.Steer != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the chat has it %d times after a restart, want once", n)
+	}
+}
+
+// A comment that steers a working agent waits or joins the turn like any
+// message: a permission the agent asked for stays asked. While it waits it
+// can be withdrawn, which takes its words out, and not rewritten.
+func TestASteerAnswersNoPermission(t *testing.T) {
+	t.Parallel()
+	done := make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(done) })
+	f := newFakeTool(func(f *fakeTool, sid, _ string) acp.PromptResponse {
+		f.update(sid, `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Push","kind":"execute","status":"pending","rawInput":{"command":["git","push"]}}`)
+		go f.ask(sid, `{"toolCallId":"t1"}`)
+		<-done
+		return acp.PromptResponse{StopReason: "end_turn"}
+	})
+	m, _ := newManager(t, openStore(t), f)
+	if _, err := m.Send(testAgent, "Push it"); err != nil {
+		t.Fatal(err)
+	}
+	asked := func(th api.ChatThread) *api.ChatPermission {
+		for _, it := range th.Items {
+			if it.Permission != nil {
+				return it.Permission
+			}
+		}
+		return nil
+	}
+	waitThread(t, m, testAgent, "the permission", func(th api.ChatThread) bool { return asked(th) != nil })
+	sent, err := m.SendMessage(testAgent, steerRequest("fedcba9876543210fedcba9876543210"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, testAgent, "the comment to wait", func(th api.ChatThread) bool {
+		return find(th, "aside", 0).Delivery == api.ChatAsideDeferred
+	})
+	if p := asked(th); p == nil || p.Outcome != "" || th.Session.State != api.ChatWaiting {
+		t.Errorf("permission = %+v, session %s: want it still asked", p, th.Session.State)
+	}
+	if _, err := m.EditWaiting(testAgent, sent.ID, "something they never said"); err == nil || !strings.Contains(err.Error(), "somebody else's words") {
+		t.Errorf("editing it: %v", err)
+	}
+	gone, err := m.WithdrawWaiting(testAgent, sent.ID)
+	if err != nil || gone.Text != "" || gone.Steer == nil || gone.Steer.Text != "" {
+		t.Errorf("withdrawn = %+v, %v", gone, err)
+	}
+	once.Do(func() { close(done) })
+}

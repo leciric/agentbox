@@ -213,6 +213,9 @@ type Server struct {
 	// prTell sends an agent a message from the pull request watch, waking it
 	// first, and says what that took: tellAgent, or a test's recorder.
 	prTell func(ctx context.Context, a state.Agent, text string) (told, error)
+	// prSteer hands an agent a comment on its pull request that steers it
+	// (prsteer.go), waking it as prTell does: prSendAgent, or a test's.
+	prSteer func(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error)
 	// prLead puts the watch's notice in front of a project's chat: tellLead,
 	// or a test's recorder.
 	prLead func(ctx context.Context, project, session, notice string, act bool)
@@ -839,7 +842,7 @@ func New(cfg Config) (*Server, error) {
 	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
-	s.prTell, s.prLead = s.prTellAgent, s.tellSession
+	s.prTell, s.prSteer, s.prLead = s.prTellAgent, s.prSendAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired
 	s.processes.workers = s.runWorkers
 	s.approve = s.approveInChat
@@ -1198,7 +1201,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		}
 	})
 
-	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }, ConnContext: withPeer}
 	var hubSrv *http.Server
 	if hubLn != nil {
 		hubSrv = &http.Server{Handler: s.embeddedHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -1615,6 +1618,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/projects/{project}/pulls/{number}/merge-when-green", s.cancelMergeWhenGreen)
 	h("POST /v1/projects/{project}/pulls/{number}/labels", s.editPullRequestLabels)
 	h("GET /v1/projects/{project}/labels", s.projectLabels)
+	h("GET /v1/projects/{project}/pr-steering", s.getPRSteering)
+	h("PUT /v1/projects/{project}/pr-steering", s.byUser(s.putPRSteering))
+	h("POST /v1/projects/{project}/pr-steering/users", s.byUser(s.addPRSteerUser))
+	h("DELETE /v1/projects/{project}/pr-steering/users/{user}", s.byUser(s.removePRSteerUser))
 	h("GET /v1/projects/{project}/issues", s.projectIssues)
 	h("GET /v1/projects/{project}/pulls/{number}", s.pullRequestDetail)
 	h("GET /v1/projects/{project}/pulls/{number}/files", s.pullRequestFiles)
@@ -1972,6 +1979,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
+	case errors.Is(err, errUserOnly):
+		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareSlotsFull)):

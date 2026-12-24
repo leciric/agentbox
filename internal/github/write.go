@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strings"
 	"time"
 
 	"agentbox/internal/forge"
@@ -44,13 +46,22 @@ type rawComment struct {
 	Body      string    `json:"body"`
 	HTMLURL   string    `json:"html_url"`
 	CreatedAt time.Time `json:"created_at"`
-	User      *struct {
+	// A review's: when it was submitted, and its verdict.
+	SubmittedAt time.Time `json:"submitted_at"`
+	State       string    `json:"state"`
+	// A comment's on the diff.
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	User *struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
 
 func (r rawComment) comment() forge.Comment {
-	out := forge.Comment{ID: r.ID, Body: r.Body, URL: r.HTMLURL, CreatedAt: r.CreatedAt}
+	out := forge.Comment{ID: r.ID, Body: r.Body, URL: r.HTMLURL, CreatedAt: r.CreatedAt, Path: r.Path, Line: r.Line}
+	if !r.SubmittedAt.IsZero() {
+		out.CreatedAt, out.Review = r.SubmittedAt, strings.ToLower(r.State)
+	}
 	if r.User != nil {
 		out.Author = r.User.Login
 	}
@@ -60,24 +71,37 @@ func (r rawComment) comment() forge.Comment {
 // commentPages bounds how many pages of 100 Comments reads.
 const commentPages = 10
 
-// Comments is a pull request's conversation, oldest first: GitHub keeps it on
-// the issue behind the pull request. Review comments on lines of the diff
-// are not in it.
+// Comments is what was said on a pull request, oldest first: its conversation,
+// which GitHub keeps on the issue behind it, its reviews, and their comments
+// on lines of the diff.
 func (c Client) Comments(ctx context.Context, repo Repo, number int) ([]forge.Comment, error) {
+	base := fmt.Sprintf("/repos/%s/%s", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
 	out := []forge.Comment{}
-	for page := 1; page <= commentPages; page++ {
-		var list []rawComment
-		path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100&page=%d", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number, page)
-		if err := c.get(ctx, path, &list); err != nil {
-			return nil, err
-		}
-		for _, r := range list {
-			out = append(out, r.comment())
-		}
-		if len(list) < 100 {
-			break
+	for _, path := range []string{
+		fmt.Sprintf("%s/issues/%d/comments", base, number),
+		fmt.Sprintf("%s/pulls/%d/reviews", base, number),
+		fmt.Sprintf("%s/pulls/%d/comments", base, number),
+	} {
+		for page := 1; page <= commentPages; page++ {
+			var list []rawComment
+			if err := c.get(ctx, fmt.Sprintf("%s?per_page=100&page=%d", path, page), &list); err != nil {
+				return nil, err
+			}
+			for _, r := range list {
+				// A review with nothing to say is its comments', or a bare
+				// approval, which is still worth a line. A pending one is a
+				// draft of the token's own account.
+				if r.State == "PENDING" || (r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "") {
+					continue
+				}
+				out = append(out, r.comment())
+			}
+			if len(list) < 100 {
+				break
+			}
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
 }
 

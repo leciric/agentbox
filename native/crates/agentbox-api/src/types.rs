@@ -232,6 +232,41 @@ pub struct Project {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PRSteering {
+    pub on: bool,
+    pub prefix: String,
+    pub watching: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
+    #[serde(deserialize_with = "nullable")]
+    pub users: Vec<PRSteerUser>,
+    #[serde(deserialize_with = "nullable")]
+    pub own: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PRSteerUser {
+    pub id: i64,
+    pub login: String,
+    #[serde(rename = "addedAt")]
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatePRSteeringRequest {
+    pub on: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddPRSteerUserRequest {
+    pub login: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProjectActivity {
     pub project: String,
     #[serde(rename = "lastActivity", skip_serializing_if = "Option::is_none")]
@@ -4900,6 +4935,12 @@ pub struct PullRequestComment {
     pub created_at: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub review: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub path: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub line: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7190,6 +7231,8 @@ pub struct ChatItem {
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<Person>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer: Option<ChatSteer>,
     #[serde(skip_serializing_if = "is_empty")]
     pub streaming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7346,6 +7389,21 @@ pub struct ChatPermission {
     pub secret: Option<ChatSecretApproval>,
     #[serde(rename = "planApprove", skip_serializing_if = "is_empty")]
     pub plan_approve: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatSteer {
+    pub login: String,
+    #[serde(rename = "userId")]
+    pub user_id: i64,
+    pub number: i64,
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub path: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub line: i64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

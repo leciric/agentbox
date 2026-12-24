@@ -27,6 +27,7 @@ import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
+import { PRSteering } from './PRSteering';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
 import { withoutServerGroups } from '../lib/server';
@@ -315,6 +316,13 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.prWatchKeywords'),
               modified: project.prWatch !== '',
               render: () => <PRWatchPicker project={project} />,
+            },
+            {
+              id: 'pr-steering',
+              description: t('defaults.project.prSteeringDescription', { prefix: '/agentbox' }),
+              label: t('defaults.project.prSteeringLabel'),
+              keywords: t('defaults.project.prSteeringKeywords'),
+              render: () => <PRSteering project={project} />,
             },
             {
               id: 'pick-up-issues',

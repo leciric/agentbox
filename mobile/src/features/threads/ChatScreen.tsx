@@ -8,7 +8,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
 import { pickSession, snoozedOf } from '../../shared/sessions.ts';
 import { api, chatImagePath, isLead, sessionOf, sessionRef } from '../../connection/api.ts';
@@ -34,6 +34,7 @@ import { rowOf, topicOf } from './sessionRules.ts';
 import { Markdown } from './Markdown.tsx';
 import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
+import { ownWords } from '../../shared/chatWords.ts';
 import { Action, WaitingFoot } from './WaitingFoot.tsx';
 import { cancel, hold, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
 import { hideChat, showChat } from './lastChat.ts';
@@ -381,19 +382,25 @@ function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: strin
     case 'user': {
       // Someone else's message (from another AgentBox sharing the project) sits
       // on the other side, under their avatar and name, in their colour.
-      const author = row.item.author;
+      const { author, steer } = row.item;
+      const words = ownWords(row.item);
       if (row.item.delivery === 'withdrawn') return <Text style={styles.withdrawn}>{t('chat.delivery.withdrawn')}</Text>;
       return (
         <View style={[styles.userRow, author && styles.authorRow]}>
           {author && <AuthorName person={author} />}
+          {steer && (
+            <Pressable onPress={() => void Linking.openURL(steer.url)} hitSlop={8} accessibilityRole="link" testID="steer-link">
+              <Text style={styles.steerLink}>{t('chat.steer.from', { number: steer.number })}</Text>
+            </Pressable>
+          )}
           {row.item.to ? <Text style={[styles.toldTag, author && styles.toldTagAuthor]}>→ {row.item.to}</Text> : null}
           <View style={[styles.userBubble, author && [styles.authorBubble, { borderLeftColor: `${personHue(author)}b3` }]]}>
             {row.item.images?.map((img) => (
               <RemoteImage key={img.id} path={chatImagePath(chatRef, img.id)} style={styles.image} contentFit="cover" />
             ))}
-            {row.item.text ? (
+            {words ? (
               <Text selectable style={styles.userText}>
-                {row.item.text}
+                {words}
               </Text>
             ) : null}
           </View>
@@ -657,6 +664,7 @@ const styles = StyleSheet.create({
   flip: { transform: [Platform.OS === 'android' ? { scale: -1 } : { scaleY: -1 }] },
   empty: { color: colors.subtle, fontSize: 14, textAlign: 'center', padding: 24 },
   userRow: { alignItems: 'flex-end', marginVertical: 8 },
+  steerLink: { color: colors.subtle, fontSize: 12, textDecorationLine: 'underline' },
   authorRow: { alignItems: 'flex-start' },
   toldTag: { color: colors.brand300, fontSize: 11.5, fontWeight: '600', marginBottom: 3, marginRight: 4 },
   toldTagAuthor: { marginRight: 0, marginLeft: 4 },

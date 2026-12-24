@@ -355,6 +355,11 @@ export const api = {
   // finished job's result is the Project.
   cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
+  // Who may steer the project's agents from comments on their pull requests.
+  prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
+  setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),
+  addPRSteerUser: (name: string, login: string) => call<T.PRSteering>('POST', `${project(name)}/pr-steering/users`, { login } satisfies T.AddPRSteerUserRequest),
+  removePRSteerUser: (name: string, id: number) => call<T.PRSteering>('DELETE', `${project(name)}/pr-steering/users/${id}`),
   removeProject: (name: string) => call<void>('DELETE', project(name)),
   // When the user last wrote to each project and when anything last happened
   // in its chats: v2's sidebar sorts and settles projects by them.
