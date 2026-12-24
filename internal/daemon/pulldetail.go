@@ -120,7 +120,7 @@ func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error
 // head was, so its check runs are read alongside it, and whether it has moved
 // since it was read.
 func (s *Server) readPullDetail(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int) (lastRead[github.PullRequestDetail], error) {
-	listed := s.listedPull(repo, number)
+	listed, listedAt := s.listedPullAt(repo, number)
 	head := ""
 	if listed != nil {
 		head = listed.HeadSHA
@@ -133,8 +133,10 @@ func (s *Server) readPullDetail(ctx context.Context, p state.Project, client for
 			}
 			return pullDetailTTL
 		},
-		moved: func(pr github.PullRequestDetail) bool {
-			return listed != nil && (listed.HeadSHA != pr.HeadSHA || listed.State != pr.State ||
+		moved: func(pr github.PullRequestDetail, at time.Time) bool {
+			// A list read before the pull request was says nothing of it: the
+			// pull request may have been pushed to or merged in between.
+			return listed != nil && listedAt.After(at) && (listed.HeadSHA != pr.HeadSHA || listed.State != pr.State ||
 				listed.UpdatedAt != nil && pr.UpdatedAt != nil && listed.UpdatedAt.After(*pr.UpdatedAt))
 		},
 		read: func(ctx context.Context) (github.PullRequestDetail, error) {
@@ -146,14 +148,20 @@ func (s *Server) readPullDetail(ctx context.Context, p state.Project, client for
 
 // listedPull is the list cache's row for a pull request, nil when it has none.
 func (s *Server) listedPull(repo github.Repo, number int) *api.PullRequest {
+	pr, _ := s.listedPullAt(repo, number)
+	return pr
+}
+
+// listedPullAt is listedPull and when the list was read.
+func (s *Server) listedPullAt(repo github.Repo, number int) (*api.PullRequest, time.Time) {
 	entry, _ := s.pulls.state(repo.String())
 	for i := range entry.prs {
 		if entry.prs[i].Number == number {
 			pr := entry.prs[i]
-			return &pr
+			return &pr, entry.readAt()
 		}
 	}
-	return nil
+	return nil, time.Time{}
 }
 
 // pullRequestFiles lists the files a pull request changes, without their
@@ -183,7 +191,8 @@ func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error 
 // GitHub to list them again.
 func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int, again bool) (lastRead[keptPullFiles], error) {
 	head := ""
-	if listed := s.listedPull(repo, number); listed != nil {
+	listed, listedAt := s.listedPullAt(repo, number)
+	if listed != nil {
 		head = listed.HeadSHA
 	}
 	ask := lastAsk[keptPullFiles]{
@@ -194,7 +203,9 @@ func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forg
 			}
 			return pullDetailTTL
 		},
-		moved: func(f keptPullFiles) bool { return head != "" && f.Head != "" && f.Head != head },
+		moved: func(f keptPullFiles, at time.Time) bool {
+			return listedAt.After(at) && head != "" && f.Head != "" && f.Head != head
+		},
 		read: func(ctx context.Context) (keptPullFiles, error) {
 			files, truncated, err := client.PullRequestFiles(github.WithCaller(ctx, "pull request files"), repo, number)
 			return keptPullFiles{Files: files, Truncated: truncated, Head: head}, err

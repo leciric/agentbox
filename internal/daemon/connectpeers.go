@@ -214,8 +214,8 @@ func (s *Server) checkConnectPeer(ctx context.Context, p connectPeer) error {
 	return nil
 }
 
-// forgetConnectPeers drops every session with the others and their list, as signing out
-// does: unlinking tells them to end those sessions (connect/).
+// forgetConnectPeers drops every session with the others and their list, as
+// signing out does: unlinking tells them to end those sessions (connect/).
 func (s *Server) forgetConnectPeers(ctx context.Context) {
 	_ = s.secrets().SetSetting(ctx, state.SettingConnectPeers, "")
 	s.last.forget(state.LastReadConnect)

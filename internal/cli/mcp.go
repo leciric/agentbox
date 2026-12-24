@@ -1213,7 +1213,7 @@ func describeFleet(fleet api.Fleet) string {
 	}
 	var b strings.Builder
 	if fleet.PullsStale && fleet.PullsFetchedAt != nil {
-		fmt.Fprintf(&b, "(GitHub hasn't answered since %s: the pull requests below are as they were then. Don't merge, retire or report anything by them.)\n", fleet.PullsFetchedAt.Local().Format("2 Jan 2006 15:04"))
+		fmt.Fprintf(&b, "(The pull requests below are as last read at %s, until GitHub answers. Don't merge, retire or report anything by them.)\n", fleet.PullsFetchedAt.Local().Format("2 Jan 2006 15:04"))
 	}
 	for range fleet.Creating {
 		b.WriteString("- (being created)\n")
@@ -1502,7 +1502,7 @@ func describeIssues(in api.ProjectIssues) string {
 	}
 	var b strings.Builder
 	if in.Stale && in.FetchedAt != nil {
-		fmt.Fprintf(&b, "(GitHub hasn't answered since %s: this is the list as it was then, and it may have changed.)\n", in.FetchedAt.Local().Format("2 Jan 2006 15:04"))
+		fmt.Fprintf(&b, "(This is the list as last read at %s, until GitHub answers: it may have changed.)\n", in.FetchedAt.Local().Format("2 Jan 2006 15:04"))
 	}
 	pickup := "off: issues are only handed to agents when you or the user do"
 	if in.PickUpIssues {

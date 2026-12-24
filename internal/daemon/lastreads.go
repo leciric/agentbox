@@ -114,8 +114,10 @@ type lastAsk[T any] struct {
 	read       func(ctx context.Context) (T, error)
 	// ttl is how long a read stands before the next ask reads again.
 	ttl func(T) time.Duration
-	// moved, when set, says something else already shows the copy is behind.
-	moved func(T) bool
+	// moved, when set, says something read since the copy, which was read at
+	// the time given, already shows it is behind. It must not say so of a copy
+	// newer than what it goes by: each read would then ask for another.
+	moved func(T, time.Time) bool
 	// force reads again whatever the copy's age.
 	force bool
 	// wait is how long to wait for the source though there is a copy: only
@@ -157,7 +159,7 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	moved := false
 	if e.has {
 		v := e.val.(T)
-		moved = a.moved != nil && a.moved(v)
+		moved = a.moved != nil && a.moved(v, e.at)
 		if !a.force && !moved && !e.restored && e.failedAt.IsZero() && now.Sub(e.at) < a.ttl(v) {
 			defer l.mu.Unlock()
 			return lastRead[T]{Value: v, At: e.at}, nil

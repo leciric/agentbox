@@ -230,7 +230,9 @@ func TestLastReadMemoryIsBounded(t *testing.T) {
 // offlineGitHub is a GitHub with a pull request and an issue, whose answers a
 // test turns into a status of its own: 502 is one that can't be reached.
 type offlineGitHub struct {
-	status atomic.Int32
+	status  atomic.Int32
+	pushed  atomic.Bool  // the pull request's own page shows a head the list doesn't
+	details atomic.Int32 // reads of that page
 }
 
 func newOfflineGitHub(t *testing.T, d testDaemon) *offlineGitHub {
@@ -248,6 +250,11 @@ func newOfflineGitHub(t *testing.T, d testDaemon) *offlineGitHub {
 		case path == "/pulls":
 			_, _ = w.Write([]byte("[]"))
 		case path == "/pulls/10":
+			g.details.Add(1)
+			if g.pushed.Load() {
+				_, _ = w.Write([]byte(strings.Replace(pr, `"abc"`, `"def"`, 1)))
+				return
+			}
 			_, _ = w.Write([]byte(pr))
 		case path == "/pulls/10/files":
 			_, _ = w.Write([]byte(`[{"filename":"a.go","status":"modified","additions":1,"patch":"@@ -1 +1 @@\n+new"}]`))
@@ -360,6 +367,55 @@ func TestGitHubReadsAfterARestartOffline(t *testing.T) {
 		if _, _, err := d.srv.store.LastRead(ctx, k); !errors.Is(err, state.ErrNotFound) {
 			t.Errorf("%s is still kept after the sign-out: %v", k.Kind, err)
 		}
+	}
+}
+
+// A pull request pushed to since the list was read: its view is newer than the
+// list's row, which must not have it read again on every ask, as the app asks
+// again each time it hears of a read.
+func TestAPullRequestNewerThanTheListIsNotReadOverAndOver(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), `echo '[]'`)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(context.Background(), api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, d, repo)
+	github := newOfflineGitHub(t, d)
+	pullsOf(t, d, "hello-stack")
+	github.pushed.Store(true)
+	ask := func() string {
+		t.Helper()
+		code, body := socketGet(t, d, "/v1/projects/hello-stack/pulls/10")
+		if code != http.StatusOK {
+			t.Fatalf("the pull request = %d %s", code, body)
+		}
+		d.srv.last.behind.Wait() // any read it started behind the answer
+		return body
+	}
+	for range 4 {
+		if body := ask(); !strings.Contains(body, `"def"`) || strings.Contains(body, `"stale"`) {
+			t.Errorf("the pull request = %s, want its new head, fresh", body)
+		}
+	}
+	if n := github.details.Load(); n != 1 {
+		t.Errorf("GitHub was asked for the pull request %d times, want once", n)
+	}
+
+	// The other way round, a list read since that shows a move has it read once.
+	github.pushed.Store(false)
+	d.srv.pulls.invalidate("acme/hello-stack")
+	pullsOf(t, d, "hello-stack")
+	if body := ask(); !strings.Contains(body, `"stale":true`) {
+		t.Errorf("behind the list = %s, want it stale", body)
+	}
+	for range 3 {
+		if body := ask(); !strings.Contains(body, `"abc"`) || strings.Contains(body, `"stale"`) {
+			t.Errorf("read again = %s, want the list's head, fresh", body)
+		}
+	}
+	if n := github.details.Load(); n != 2 {
+		t.Errorf("GitHub was asked for the pull request %d times, want once more", n)
 	}
 }
 

@@ -77,6 +77,7 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loa
     thisName: share.data?.name,
     connect: local || onConnect ? connect.data : undefined,
     connectMachines: machines.data?.machines,
+    connectStale: machines.data?.stale,
     thisMachineId: thisMachine,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
   });

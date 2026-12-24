@@ -664,7 +664,6 @@ func (e pullsEntry) readAt() time.Time {
 
 // same reports whether two answers say the same thing, ignoring when they
 // were read: an event is only worth sending when something moved.
-
 func (e pullsEntry) same(o pullsEntry) bool {
 	if e.listErr != o.listErr || e.infoErr != o.infoErr || e.restored != o.restored {
 		return false

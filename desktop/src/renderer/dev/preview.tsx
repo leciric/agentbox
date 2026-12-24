@@ -208,7 +208,9 @@
 //                           (&app=work), each removed or, synced, continued here
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
-//                           (?connect=link: a sign-in waiting for its code)
+//                           (?connect=link: a sign-in waiting for its code;
+//                           ?connect=offline: linked, with the computers as last
+//                           read, the service out of reach)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
 //                           (Settings' "Detailed top bar") rather than the bubble
 //   ?conn=connecting|disconnected|slow|starting
@@ -2113,7 +2115,8 @@ function settingsBridge(): void {
             { id: 'm2', label: 'Poke on my phone', client: 'poke', access: 'read', projects: ['agentbox'], createdAt: '2026-11-05T10:00:00Z', route: 'hub' },
           ],
         };
-  const connectMode = params.get('connect');
+  const connectOffline = params.get('connect') === 'offline';
+  const connectMode = connectOffline ? 'linked' : params.get('connect');
   const soon = new Date(Date.now() + 9 * 60_000).toISOString();
   const connectStatus: T.ConnectStatus = {
     linked: connectMode === 'linked',
@@ -2173,7 +2176,7 @@ function settingsBridge(): void {
               : []),
           ]
         : [];
-      return answer({ machines } satisfies T.ConnectMachines);
+      return answer({ machines, ...(connectOffline && { fetchedAt: ago(60 * 14), stale: true }) } satisfies T.ConnectMachines);
     }
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
     if (method === 'PATCH' && path === '/v1/remote/mcp') {
