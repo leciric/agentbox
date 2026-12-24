@@ -281,6 +281,34 @@ func TestRenderLeadGolden(t *testing.T) {
 	}
 }
 
+// A quiet lead's brief is the same brief with one more section, which says
+// how its words reach the user: nothing of it is there for any other lead.
+func TestRenderLeadQuiet(t *testing.T) {
+	d := brief.LeadData{Project: "pawly", Root: "/r", Worktree: "/w", BaseRef: "main", Autonomy: "ask", CanSpawn: true}
+	plain, err := brief.RenderLead(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Quiet = true
+	quiet, err := brief.RenderLead(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"message_user", "folded away"} {
+		if strings.Contains(plain, word) {
+			t.Errorf("a lead that isn't quiet reads %q", word)
+		}
+	}
+	const start, end = "\n**`message_user` is the only way your words reach the user.**", "whatever it was.\n"
+	i, j := strings.Index(quiet, start), strings.Index(quiet, end)
+	if i < 0 || j < i {
+		t.Fatalf("a quiet lead isn't told how to write to the user:\n%s", quiet)
+	}
+	if rest := quiet[:i] + quiet[j+len(end):]; rest != plain {
+		t.Errorf("the rest of a quiet lead's brief isn't every lead's:\n%s", rest)
+	}
+}
+
 // suggestionsFor is the memories offered as notes in the golden file that has
 // them, and none in the others.
 func suggestionsFor(on bool) []brief.NoteSuggestion {

@@ -177,6 +177,14 @@ type Manager struct {
 	// (autoapprove.go). Asked at every such request, so a change of the
 	// setting applies to the next one. Called under the conversation's lock.
 	AutoApprove func(a state.Agent) bool
+	// QuietLead, when set, is whether a project's lead is to be quiet
+	// (quiet.go): the setting is on, and it can be given the tool it writes to
+	// the user with. Called under the conversation's lock.
+	QuietLead func(a state.Agent) bool
+	// ReadyLead, when set, is called before a project's lead's AI tool
+	// launches, to have the brief and tools it reads then say what LeadQuiet
+	// does. Off the conversation's lock.
+	ReadyLead func(ctx context.Context, a state.Agent) error
 	// GoalOf is an agent's goal as the daemon keeps it, read once when its
 	// chat first needs it. Called under the conversation's lock.
 	GoalOf func(a state.Agent) (api.AgentGoal, bool)
@@ -189,8 +197,9 @@ type Manager struct {
 	StayUp func(a state.Agent) bool
 	// StatusFacts, when set, is what the daemon knows of an agent's work
 	// beyond its chat — its diff stat, its pull request and CI — for the
-	// side responder's snapshot (status.go). It must not reach into the
-	// agent's machine.
+	// side responder's snapshot (status.go), or for a project's lead, how its
+	// agents stand, in at most StatusLeadFacts bytes. It must not reach into
+	// an agent's machine.
 	StatusFacts func(ctx context.Context, a state.Agent) string
 	// StatusAsk, when set, replaces the cheap model's throwaway session for
 	// the side responder: for tests.
@@ -562,7 +571,7 @@ func turnStart(items []*api.ChatItem, i int) int {
 // message of yours or the AI tool's own answer, shown in the conversation.
 // The app counts the same way to ask for as much as it already has.
 func isMessage(it api.ChatItem) bool {
-	return (it.Kind == "user" || it.Kind == "aside" || it.Kind == "assistant") && it.Parent == "" && !it.Hidden
+	return (it.Kind == "user" || it.Kind == "aside" || it.Kind == "assistant") && it.Parent == "" && !it.Hidden && !it.Work
 }
 
 // LastMessage returns the text of the last thing an agent's AI tool said: the
@@ -584,8 +593,8 @@ func (m *Manager) LastMessage(a state.Agent) string {
 			return "" // back at the start of the turn, with nothing said in it
 		}
 		// A subagent's words are its report to the agent, not the agent's
-		// summary of the turn.
-		if it.Kind == "assistant" && it.Parent == "" {
+		// summary of the turn, and a quiet lead's work isn't its answer.
+		if it.Kind == "assistant" && it.Parent == "" && !it.Work {
 			if text := strings.TrimSpace(it.Text); text != "" {
 				return text
 			}
@@ -715,7 +724,8 @@ func (m *Manager) Record(a state.Agent, tool api.ChatTool) (api.ChatItem, error)
 	}
 	defer c.mu.Unlock()
 	it := c.add("tool", c.lastTurn())
-	it.Tool = &tool
+	// The user's own doing, not a quiet lead's work.
+	it.Tool, it.Work = &tool, false
 	c.flush(true)
 	return clone(*it), nil
 }
@@ -843,6 +853,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 	c.reloadBeforeTurn()
 	c.restartAccountBeforeTurn()
 	ad := c.startAdapter()
+	it.Quiet = ad.quiet
 	if !ad.ready {
 		// Taken, and waiting for the tool to start: said on the message, so
 		// a session still starting never looks like one that ignored it.
@@ -1956,7 +1967,10 @@ func generationMS(t *turn) int64 {
 
 type adapter struct {
 	proc *Process
-	conn *acp.Conn
+	// quiet says the session was started as a quiet lead's, with the brief
+	// and the tool for it (quiet.go). Set before anything launches.
+	quiet bool
+	conn  *acp.Conn
 	// given is the process to run on instead of launching one: one an
 	// earlier daemon started (Manager.Adopt).
 	given *Process
@@ -2093,12 +2107,14 @@ func (c *conversation) load() error {
 // settle ends what a previous daemon left running: its session is gone.
 func (c *conversation) settle() {
 	var unfinished *api.ChatItem
+	var turns []string
 	lost := false
 	for _, it := range c.items {
 		changed := false
 		switch {
 		case it.Kind == "user" && it.Result == nil:
 			unfinished = it
+			turns = append(turns, it.ID)
 			it.Result = &api.ChatTurnResult{State: "failed", EndedAt: it.UpdatedAt}
 			changed = true
 		case it.Streaming:
@@ -2141,6 +2157,9 @@ func (c *conversation) settle() {
 			c.unsaved[it.ID] = true
 		}
 	}
+	for _, id := range turns {
+		c.messageLast(id)
+	}
 	if unfinished != nil {
 		c.add("error", unfinished.ID).Text = "AgentBox stopped while this turn was running."
 	}
@@ -2153,7 +2172,7 @@ func (c *conversation) startAdapter() *adapter {
 	if c.adapter != nil {
 		return c.adapter
 	}
-	ad := &adapter{started: make(chan struct{}), tried: map[string]string{}}
+	ad := &adapter{started: make(chan struct{}), tried: map[string]string{}, quiet: c.m.wantsQuiet(c.agent)}
 	c.adapter = ad
 	c.asleep = false
 	c.session.Error = ""
@@ -2331,6 +2350,12 @@ func (c *conversation) connect(ad *adapter) error {
 	// It reads the MCP servers its configuration has now.
 	c.toolsChanged(false)
 	c.mu.Unlock()
+	if c.m.ReadyLead != nil && a.IsLead() && !a.IsHome() && ad.given == nil {
+		// Before the model below, which some tools keep in the same files.
+		if err := c.m.ReadyLead(context.Background(), a); err != nil {
+			return fmt.Errorf("writing the chat's brief: %w", err)
+		}
+	}
 	tool := ToolNames[a.AI]
 	status := func(detail string) {
 		c.mu.Lock()
@@ -2760,7 +2785,9 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	// A session started after a rollback or a fork hasn't seen the
 	// conversation: its first prompt carries it (timeline.go).
 	handoff := c.stored.Handoff
-	if c.stored.SessionID != sessionID {
+	// A new session has only ever read the brief it has now.
+	resumed := c.stored.SessionID == sessionID
+	if !resumed {
 		// The first prompt of a new session: now it has a transcript to resume.
 		c.stored.SessionID = sessionID
 		c.stored.SessionCost = 0
@@ -2780,6 +2807,11 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 		}
 		if note := c.toldNote(t); note != "" {
 			text = note + "\n\n" + text
+		}
+		if resumed {
+			if note := c.quietNote(t); note != "" {
+				text = note + "\n\n" + text
+			}
 		}
 	} else {
 		handoff = "" // not carried, so not cleared once the prompt is answered
@@ -2971,6 +3003,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	}
 	c.started(t)
 	c.closeOpen()
+	c.messageLast(t.id)
 	// The tool calls still running as the turn ends: Codex and OpenCode don't
 	// report background work, but a command they left going shows here.
 	var open []string
@@ -3438,8 +3471,11 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 			title = tool.Title
 		}
 	}
-	if option, ok := c.autoAllow(req.Options); ok {
-		// Planning on bypass permissions (plan.go).
+	option, ok := c.autoAllow(req.Options) // planning on bypass permissions (plan.go)
+	if !ok {
+		option, ok = c.allowMessageUser(req) // a quiet lead writing to the user (quiet.go)
+	}
+	if ok {
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}, nil)
 		return
 	}
@@ -3553,6 +3589,11 @@ func (c *conversation) updateTool(u acp.SessionUpdate) {
 	}
 	open := toolOpen(it.Tool)
 	applyTool(it.Tool, u)
+	if it.Work && isMessageUser(it.Tool) {
+		// The message itself is in the chat (SayToUser): the call says
+		// nothing more, unless it failed.
+		it.Hidden = it.Tool.Status != "failed"
+	}
 	if t := c.turn; t != nil {
 		if t.clocks == nil {
 			t.clocks = map[string]*toolClock{}
@@ -3684,6 +3725,7 @@ func (c *conversation) add(kind, turn string) *api.ChatItem {
 		id = newID()
 	}
 	it := &api.ChatItem{ID: id, Turn: turn, Kind: kind, CreatedAt: now, UpdatedAt: now}
+	it.Work = isWorkKind(kind) && c.quietTurn(turn)
 	c.items = append(c.items, it)
 	c.byID[it.ID] = it
 	c.touch(it)

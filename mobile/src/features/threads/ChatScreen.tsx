@@ -112,7 +112,18 @@ export function ChatScreen() {
   const wake = useMutation({ mutationFn: () => api.startAgent(agentRef!, asleep === 'paused'), onError: (err) => Alert.alert(t('web.phone.couldntStart', { agent: agentRef ?? '' }), err instanceof Error ? err.message : String(err)) });
 
   const held = useRef<Row[]>(undefined);
-  const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data).reverse() : [])), [thread.data]);
+  // The quiet turns whose work you opened (timeline.ts's fold).
+  const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleTurn = useCallback(
+    (turn: string) =>
+      setOpenTurns((open) => {
+        const next = new Set(open);
+        if (!next.delete(turn)) next.add(turn);
+        return next;
+      }),
+    [],
+  );
+  const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data, openTurns).reverse() : [])), [thread.data, openTurns]);
   const tools = useMemo(() => new Map((thread.data?.items ?? []).flatMap((it) => (it.tool ? [[it.tool.callId, it.tool] as const] : []))), [thread.data]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // A page that didn't come says so, with Retry, and scrolling to the end
@@ -163,9 +174,10 @@ export function ChatScreen() {
     ({ item: row }: { item: ShownRow }) => {
       if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} onEdit={mayChat ? setEditing : undefined} />;
       if (row.kind === 'gap') return <GapRow busy={filling} error={fillError} onFill={() => fill(chatRef)} />;
+      if (row.kind === 'fold') return <FoldRow open={row.open} onToggle={() => toggleTurn(row.turn)} />;
       return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} onEdit={editItem} />;
     },
-    [chatRef, tools, t, filling, fillError, fill, editItem, mayChat],
+    [chatRef, tools, t, filling, fillError, fill, editItem, mayChat, toggleTurn],
   );
 
   const outbox = useOutbox();
@@ -391,7 +403,7 @@ function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: strin
     }
     case 'assistant':
       return (
-        <View style={styles.assistant}>
+        <View style={[styles.assistant, row.item.work && styles.ownWork]}>
           <Markdown text={row.item.text ?? ''} />
         </View>
       );
@@ -414,8 +426,21 @@ function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: strin
     case 'status':
       return <StatusRow item={row.item} chatRef={chatRef} />;
     case 'gap':
-      return null; // GapRow, drawn by the list
+    case 'fold':
+      return null; // GapRow and FoldRow, drawn by the list
   }
+}
+
+// FoldRow opens and closes what a quiet lead did in a turn, beside the
+// messages it sent you (T.ChatItem.quiet).
+function FoldRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const t = useT();
+  return (
+    <Pressable onPress={onToggle} style={[styles.workHead, styles.fold]} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: open }} testID="show-work">
+      <Text style={styles.foldText}>{t(open ? 'chat.fold.hideWork' : 'chat.fold.showWork')}</Text>
+      <ChevronRight size={13} color={colors.faint} style={open ? { transform: [{ rotate: '90deg' }] } : undefined} />
+    </Pressable>
+  );
 }
 
 // GapRow stands for the messages between two stretches of the chat that
@@ -647,6 +672,10 @@ const styles = StyleSheet.create({
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },
+  // A quiet lead's text among its work, not a message to you, reads quieter.
+  ownWork: { opacity: 0.65 },
+  fold: { alignSelf: 'flex-start', gap: 4, marginVertical: 3, paddingVertical: 4 },
+  foldText: { color: colors.subtle, fontSize: 13 },
   work: { marginVertical: 3, paddingVertical: 4, gap: 4 },
   workHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workText: { flex: 1, color: colors.subtle, fontSize: 13 },

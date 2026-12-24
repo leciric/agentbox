@@ -38,6 +38,8 @@ type Tool struct {
 	// Annotations, when set, are the tool's hints to its client: readOnlyHint
 	// and the like, which some clients decide whether to ask the user by.
 	Annotations map[string]any
+	// Meta, when set, is the tool's _meta: what one client in particular reads.
+	Meta map[string]any
 }
 
 // Content is one part of a tool's answer. Text carries text; Image carries a
@@ -175,6 +177,9 @@ func (s *Server) handle(msg message) (any, *rpcError) {
 			tool := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": schema}
 			if t.Annotations != nil {
 				tool["annotations"] = t.Annotations
+			}
+			if t.Meta != nil {
+				tool["_meta"] = t.Meta
 			}
 			tools = append(tools, tool)
 		}

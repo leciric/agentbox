@@ -71,6 +71,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'speech', group: 'settings.group.readAloud.title', id: 'speech-voice', label: 'speech.voice.label', keywords: 'settings.entry.read-aloud.keywords' },
   { section: 'speech', group: 'settings.group.readAloud.title', id: 'speech-voices', label: 'speech.models.voices', keywords: 'settings.entry.read-aloud.keywords' },
   { section: 'experimental', group: 'settings.group.experimental-ui.title', id: 'cockpit-mode', label: 'settings.entry.cockpit-mode.label', keywords: 'settings.entry.cockpit-mode.keywords' },
+  { section: 'experimental', group: 'settings.group.experimental-ui.title', id: 'quiet-lead', label: 'settings.entry.quiet-lead.label', keywords: 'settings.entry.quiet-lead.keywords' },
   { section: 'experimental', group: 'settings.group.experimental-permissions.title', id: 'auto-approve-bypass', label: 'settings.entry.auto-approve-bypass.label', keywords: 'settings.entry.auto-approve-bypass.keywords' },
   { section: 'experimental', group: 'settings.group.experimental-review.title', id: 'adversarial-review', label: 'settings.entry.adversarial-review.label', keywords: 'settings.entry.adversarial-review.keywords' },
   { section: 'experimental', group: 'settings.group.experimental-tests.title', id: 'block-full-suite', label: 'settings.entry.block-full-suite.label', keywords: 'settings.entry.block-full-suite.keywords' },

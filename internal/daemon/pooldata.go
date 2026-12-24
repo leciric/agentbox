@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -263,9 +264,9 @@ chown "$1:$2" "$mnt"
 chmod 0700 "$mnt"
 `
 
-// startingFile is written while the daemon moves data before it listens, so
-// `agentbox daemon start` waits for it past its usual ten seconds
-// (StartingSince).
+// startingFile is written while the daemon copies, migrates or moves data
+// before it listens, so `agentbox daemon start` waits for it past its usual
+// ten seconds (StartingSince).
 func startingFile(data string) string { return filepath.Join(data, "run", "starting") }
 
 // StartingSince is what a daemon still busy starting says it's doing, and
@@ -281,6 +282,61 @@ func StartingSince(data string) (what string, at time.Time) {
 		return "", time.Time{}
 	}
 	return strings.TrimSpace(string(b)), info.ModTime()
+}
+
+// startingNote keeps startingFile saying what the daemon is doing, and fresh, so
+// that a start waiting on it can tell a long copy from a daemon that died.
+type startingNote struct {
+	file string
+	mu   sync.Mutex
+	what string
+	stop chan struct{} // nil until something is said
+}
+
+func newStartingNote(data string) *startingNote { return &startingNote{file: startingFile(data)} }
+
+// say is what the daemon is doing from now on.
+func (n *startingNote) say(what string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.what = what
+	n.write()
+	if n.stop != nil {
+		return
+	}
+	stop := make(chan struct{})
+	n.stop = stop
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Second):
+			}
+			n.mu.Lock()
+			if n.stop != nil {
+				n.write()
+			}
+			n.mu.Unlock()
+		}
+	}()
+}
+
+func (n *startingNote) write() {
+	_ = os.MkdirAll(filepath.Dir(n.file), 0o700)
+	_ = os.WriteFile(n.file, []byte(n.what), 0o600)
+}
+
+// done removes the file, if anything was said.
+func (n *startingNote) done() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.stop == nil {
+		return
+	}
+	close(n.stop)
+	n.stop = nil
+	_ = os.Remove(n.file)
 }
 
 // moveDataToPool puts AgentBox's data on the agents' disk in a Cloud
@@ -311,24 +367,9 @@ func (s *Server) moveDataToPool(ctx context.Context) (aside []string) {
 			return nil
 		}
 	}
-	marker := startingFile(s.cfg.Paths.Data)
-	say := func() { _ = os.WriteFile(marker, []byte("Moving AgentBox's data to the agents' disk"), 0o600) }
-	say()
-	defer func() { _ = os.Remove(marker) }()
-	// Kept fresh while it copies, so a start waiting on it can tell a long
-	// copy from a daemon that died.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case <-time.After(2 * time.Second):
-				say()
-			}
-		}
-	}()
+	starting := newStartingNote(s.cfg.Paths.Data)
+	defer starting.done()
+	starting.say("Moving AgentBox's data to the agents' disk")
 	p := poolData{data: s.cfg.Paths.Data, mount: poolDataMount, copyDir: cpDir, logf: s.logf}
 	aside, err := p.move(ctx)
 	if err != nil {

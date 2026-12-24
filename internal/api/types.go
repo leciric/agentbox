@@ -714,8 +714,19 @@ type AddClaudeModel struct {
 	Name  string `json:"name,omitempty"`
 }
 
+// UncopiedMigration is when AgentBox updated its database without a copy made
+// first, and why there was none, such as too little free space.
+type UncopiedMigration struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
 // Settings belong to this installation rather than to one project.
 type Settings struct {
+	// UncopiedMigration is the last update of AgentBox's database that changed
+	// what was in it without a copy made first, which the app warns of. Absent
+	// when the last one had its copy.
+	UncopiedMigration *UncopiedMigration `json:"uncopiedMigration,omitempty"`
 	// DefaultClaudeModel is the model new Claude Code agents start on. Empty
 	// means AgentBox's own default. Agents that already exist keep whatever
 	// they have: this only sets the starting point for the next one.
@@ -916,6 +927,12 @@ type Settings struct {
 	// agent, and one project's agent on a big stage. Experimental, off unless
 	// turned on.
 	CockpitMode bool `json:"cockpitMode"`
+	// QuietLead says whether projects' chats are quiet: the lead writes to the
+	// user with a tool, and the rest of its turn sits behind "Show work"
+	// (ChatItem.Quiet). It reaches a running chat before its next turn. The
+	// Home chat and the agents' own chats never are. Experimental, off unless
+	// turned on.
+	QuietLead bool `json:"quietLead"`
 	// AdversarialReview says whether an agent's finish with commits on its
 	// branch gets an adversarial review (AdversarialReview). Experimental,
 	// off unless turned on.
@@ -1214,6 +1231,8 @@ type UpdateSettingsRequest struct {
 	BlockFullSuite *bool `json:"blockFullSuite,omitempty"`
 	// CockpitMode turns offering cockpit mode on or off.
 	CockpitMode *bool `json:"cockpitMode,omitempty"`
+	// QuietLead turns quiet leads on or off.
+	QuietLead *bool `json:"quietLead,omitempty"`
 	// AdversarialReview turns the adversarial review on or off.
 	AdversarialReview *bool `json:"adversarialReview,omitempty"`
 	// AdversarialReviewRoute sets where a failing verdict goes

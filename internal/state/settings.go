@@ -21,6 +21,10 @@ import (
 // doesn't change from one repository to the next — and the control for it
 // lives on the overview, a page that spans every project.
 const (
+	// SettingUncopiedMigration is the last migration that changed existing data
+	// with no copy of the database made first, and why, as an
+	// api.UncopiedMigration in JSON (copy.go). Empty when the last had its copy.
+	SettingUncopiedMigration = "uncopied_migration"
 	// SettingDefaultClaudeModel is the "model" chat option new Claude Code
 	// agents are seeded with. Empty means DefaultClaudeModel. It is the
 	// agents' half of Settings: the lead's chat has its own,
@@ -274,6 +278,10 @@ const (
 	// view of every project's lead and agent at once for very wide screens.
 	// Experimental: off until somebody turns it on (Flag).
 	SettingCockpitMode = "cockpit_mode"
+	// SettingQuietLead says whether projects' leads write to the user with a
+	// tool, message_user, and the rest of their turns is folded away
+	// (internal/chat/quiet.go). Experimental, off by default.
+	SettingQuietLead = "quiet_lead"
 	// SettingAdversarialReview says whether an agent's finish with commits
 	// gets an adversarial review (api.AdversarialReview,
 	// daemon/adversarial.go). Experimental: off until somebody turns it on

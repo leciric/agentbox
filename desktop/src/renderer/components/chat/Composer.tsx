@@ -703,15 +703,17 @@ export function Composer({
             {session.detail || t('chat.composer.startingTool', { tool })}
           </div>
         </Attached>
-      ) : session?.toolsChanged ? (
-        // The connectors changed since the AI tool started, which reads its
+      ) : session?.toolsChanged || session?.quietChanged ? (
+        // The connectors, or whether leads are quiet, changed since the AI tool started, which reads its
         // MCP servers only then. The daemon restarts it before the next
         // message when it can resume the session; "Reload now" doesn't wait.
         <Attached tone="neutral">
           <div className="flex items-start gap-2 text-ui" data-chat-tools-changed>
             <Plug className="mt-0.5 size-3.5 shrink-0 text-muted" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">
-              {t(session.noResume ? 'chat.composer.toolsChangedNoResume' : 'chat.composer.toolsChanged', { tool })}
+              {session.toolsChanged
+                ? t(session.noResume ? 'chat.composer.toolsChangedNoResume' : 'chat.composer.toolsChanged', { tool })
+                : t(session.noResume ? 'chat.composer.quietChangedNoResume' : 'chat.composer.quietChanged', { tool })}
             </p>
             <button
               className="h-6 shrink-0 rounded-md px-2 text-caption font-medium text-title transition hover:bg-white/10 disabled:opacity-50"

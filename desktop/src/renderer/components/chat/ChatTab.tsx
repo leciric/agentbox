@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { View } from '../../App';
 import { ChatPeople } from '../People';
 import { AppWindow, ArrowDown, Archive, CloudOff, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
@@ -197,6 +197,20 @@ export function ChatTab({
     const box = scroller.current;
     if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   };
+  // A quiet lead's work opening or closing stays on the line clicked, where
+  // following the end would take it out of sight: whether the chat is still at
+  // its end is worked out again once it has.
+  const openWork = useCallback(() => {
+    following.current = false;
+    requestAnimationFrame(() => {
+      const box = scroller.current;
+      if (!box) return;
+      // A window's end isn't the chat's, as in onScroll.
+      const end = !win && box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+      following.current = end;
+      setAtEnd(end);
+    });
+  }, [win]);
   useLayoutEffect(() => {
     const box = scroller.current;
     if (box && !win && following.current) box.scrollTop = box.scrollHeight;
@@ -403,7 +417,7 @@ export function ChatTab({
                   {loadingOlder ? t('chat.tab.loadingOlder') : ''}
                 </div>
               )}
-              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} />
+              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} />
               {view.newer && (
                 <div className="flex h-8 items-center justify-center gap-1.5 pt-4 text-caption text-subtle" data-chat-newer>
                   {loadingNewer && <LoaderCircle className="size-3.5 animate-spin" />}

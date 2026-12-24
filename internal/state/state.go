@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -43,6 +44,8 @@ func (e settledError) Error() string        { return string(e) }
 func (e settledError) Is(target error) bool { return target == ErrSettled }
 
 // migrations run in order and are tracked with PRAGMA user_version. Append only.
+// Before one that does more than add a table, a column or an index, the
+// database is copied (changesData): add its number to TestMigrationsThatCopy.
 var migrations = []string{
 	`CREATE TABLE projects (
 		name       TEXT PRIMARY KEY,
@@ -2522,7 +2525,51 @@ type Store struct {
 	timing    timingBuffer
 }
 
+// Options is how OpenWith tells of a migration as it goes, and whether it
+// copies the database first.
+type Options struct {
+	// Logf logs what a migration is doing; nil logs nothing. SetLog is for
+	// what the open store logs.
+	Logf func(format string, args ...any)
+	// Starting is told what a migration that may take a while is doing, for
+	// whoever waits for the daemon to start; nil tells nobody.
+	Starting func(what string)
+	// NoCopy migrates without copying the database first (copy.go).
+	NoCopy bool
+
+	// free measures the free space, for tests; nil is freeSpace.
+	free func(dir string) (int64, error)
+}
+
+func (o Options) logf(format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	}
+}
+
+func (o Options) starting(what string) {
+	if o.Starting != nil {
+		o.Starting(what)
+	}
+}
+
+func (o Options) freeSpace(dir string) (int64, error) {
+	if o.free != nil {
+		return o.free(dir)
+	}
+	return freeSpace(dir)
+}
+
+// Open is OpenWith with nobody told, and in tests no copy: they open
+// databases at old versions by the hundred.
 func Open(path string) (*Store, error) {
+	return OpenWith(path, Options{NoCopy: testing.Testing()})
+}
+
+// OpenWith opens the database at path, making it if it isn't there and
+// migrating it to the current version, after copying it when that changes
+// what's in it (copy.go).
+func OpenWith(path string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -2561,7 +2608,7 @@ func Open(path string) (*Store, error) {
 	db.SetMaxIdleConns(idleConns)
 	db.SetConnMaxIdleTime(idleConnsFor)
 	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
-	if err := s.migrate(context.Background()); err != nil {
+	if err := s.migrate(context.Background(), path, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -2601,7 +2648,7 @@ func (s *Store) checkpoints() {
 		case <-t.C:
 			start := time.Now()
 			var busy, logPages, done int
-			if err := s.db.QueryRow(`PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
+			if err := s.db.QueryRow(checkpointPragma+`(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
 				s.gate.log("sqlite: checkpointing the WAL: %v", err)
 			} else if took := time.Since(start); took > 5*time.Second {
 				s.gate.log("sqlite: checkpointing %d pages of the WAL took %s", done, took.Round(time.Millisecond))
@@ -2616,7 +2663,7 @@ func (s *Store) Close() error {
 		close(s.stop)
 		<-s.stopped
 		var a, b, c int
-		_ = s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&a, &b, &c)
+		_ = s.db.QueryRow(checkpointPragma+`(TRUNCATE)`).Scan(&a, &b, &c)
 	})
 	return s.db.Close()
 }
@@ -2633,7 +2680,7 @@ func (s *Store) DB() *sql.DB { return s.db }
 // It is also what an upgrade should be: one that fails part of the way through
 // rolls back whole, leaving the database at the version it was, not between
 // two. SQLite's schema changes are transactional, user_version included.
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, path string, opts Options) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -2641,7 +2688,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version >= len(migrations) {
 		return nil
 	}
-	tx, err := trace.BeginTx(ctx, s.db)
+	tx, err := s.beginMigration(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -2651,9 +2698,26 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
+	if version >= len(migrations) {
+		return nil
+	}
+	needsCopy := version > 0 && !opts.NoCopy && slices.ContainsFunc(migrations[version:], changesData)
+	var uncopied error
+	if needsCopy {
+		uncopied = s.copyFirst(ctx, tx, path, version, opts)
+	}
+	if version > 0 {
+		opts.starting("Updating AgentBox's database")
+		opts.logf("state.db: updating it from schema version %d to %d", version, len(migrations))
+	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+	}
+	if needsCopy {
+		if err := noteCopy(ctx, tx, uncopied); err != nil {
+			return err
 		}
 	}
 	// Version 0 is a database made just now: only it gets the fresh-install

@@ -8,7 +8,9 @@ on your machine, and nothing in it is sent anywhere.
 ## What is kept
 
 - **Spans**: one line for each API request, job, Incus call, git command, AI tool turn (ACP) and
-  SQLite transaction the daemon ran, plus the spans the desktop app sends. Each line has its name,
+  SQLite transaction the daemon ran, plus the spans the desktop app sends. A SQLite read outside a
+  transaction (`sqlite read …`) has a line only when it took 25 ms or more, reading its rows
+  included, so its count is of slow reads; what was asked for is never in it. Each line has its name,
   when it started, how long it took, whether it failed, and a few details. The file is
   `spans.ndjson`, next to `state.db` in AgentBox's data folder (`~/.local/share/agentbox` on
   Linux, inside the VM). It's rotated at 8 MiB, and three older files are kept (`spans.ndjson.1`

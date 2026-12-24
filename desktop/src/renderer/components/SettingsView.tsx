@@ -1390,6 +1390,14 @@ function InstalledSettings({
               modified: changed((s) => s.cockpitMode),
               render: () => <CockpitModeSetting />,
             },
+            {
+              id: "quiet-lead",
+              description: t("settings.quietLead.description"),
+              label: t("settings.entry.quiet-lead.label"),
+              keywords: t("settings.entry.quiet-lead.keywords"),
+              modified: changed((s) => s.quietLead),
+              render: () => <QuietLeadSetting />,
+            },
           ],
         },
         {
@@ -2905,6 +2913,38 @@ export function CockpitModeSetting() {
           aria-label={t("settings.entry.cockpit-mode.label")}
           disabled={save.isPending || settings.data === undefined}
           checked={settings.data?.cockpitMode ?? false}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// QuietLeadSetting has projects' leads write to you with a tool, the rest of
+// their turns behind "Show work" (internal/chat/quiet.go). Experimental, off
+// unless turned on; a running lead takes it up before its next turn.
+export function QuietLeadSetting() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (quietLead: boolean) => api.updateSettings({ quietLead }),
+    onSuccess: (next) => queryClient.setQueryData(["settings"], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <SettingRow
+      label={t("settings.entry.quiet-lead.label")}
+      htmlFor="quiet-lead"
+      description={t("settings.quietLead.description")}
+      details={t("settings.quietLead.details")}
+      control={
+        <Switch
+          id="quiet-lead"
+          data-quiet-lead
+          aria-label={t("settings.entry.quiet-lead.label")}
+          disabled={save.isPending || settings.data === undefined}
+          checked={settings.data?.quietLead ?? false}
           onCheckedChange={(next) => save.mutate(next)}
         />
       }

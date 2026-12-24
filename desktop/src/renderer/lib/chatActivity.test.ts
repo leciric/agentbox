@@ -93,3 +93,15 @@ test('lastReply is the latest answer, error or turn end, never your own message 
   assert.equal(lastReply(thread([user()])), undefined);
   assert.equal(lastReply(undefined), undefined);
 });
+
+test('a quiet lead is working, whatever its work is, and only its messages are a reply', () => {
+  const head = user({ quiet: true });
+  const run = item({ kind: 'tool', work: true, tool: tool({ kind: 'execute', command: 'gh pr view 12' }) });
+  const mine = item({ kind: 'assistant', work: true, streaming: true, text: 'Let me', updatedAt: at(9) });
+  assert.deepEqual(liveActivity(thread([head, run, mine])), { kind: 'working', since: at(1) });
+  assert.equal(activityStatus({ kind: 'working' }).text, 'Working…');
+  const said = item({ kind: 'assistant', toUser: true, text: 'Merged.', updatedAt: at(5) });
+  const ended = user({ quiet: true, result: { state: 'completed', endedAt: at(20) } });
+  assert.equal(lastReply(thread([ended, said, mine])), at(5));
+  assert.equal(lastReply(thread([ended, mine])), undefined);
+});
