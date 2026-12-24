@@ -127,6 +127,7 @@ type testConfig struct {
 // test runs, so no test has to set the environment while another runs.
 func TestMain(m *testing.M) {
 	connectorstest.MaybeStdio()
+	maybeSteer()
 	firewall = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("no firewall in tests")
 	}

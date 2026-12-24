@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/iossim"
 	"agentbox/internal/paths"
@@ -202,6 +203,8 @@ func TestForwardArgs(t *testing.T) {
 	noIOSHost(t)
 	// Host-side settings stay behind; the rest go to the VM.
 	t.Setenv("AGENTBOX_SOCKET", "/Users/alice/sock")
+	// The daemon tells a chat's command by it, wherever it was started.
+	t.Setenv(api.ForChatEnv, "_home/main")
 	t.Setenv("AGENTBOX_PREVIEW_ADDR", "127.0.0.1:17777")
 	got := vm.ForwardArgs("/Users/alice/app", []string{"create", "app", "--name", "it's mine"})
 	hostName, _ := os.Hostname()
@@ -210,7 +213,7 @@ func TestForwardArgs(t *testing.T) {
 		"AGENTBOX_MEDIA=" + filepath.Join(vm.Paths.Data, "media"),
 		hostos.NameEnv + "=" + hostName,
 		hostos.InstallIDFileEnv + "=" + filepath.Join(vm.Paths.Config, "install-id"),
-		"AGENTBOX_PREVIEW_ADDR=127.0.0.1:17777",
+		api.ForChatEnv + "=_home/main", "AGENTBOX_PREVIEW_ADDR=127.0.0.1:17777",
 		"/usr/local/bin/agentbox", "create", "app", "--name", "it's mine"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
