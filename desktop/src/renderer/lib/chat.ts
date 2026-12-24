@@ -566,7 +566,8 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
     const settled = !!user?.result;
     // A quiet lead's work is folded from the turn's start, any other's once
     // the turn has settled.
-    const hidden = settled || quiet ? body.filter(folds).length : 0;
+    const tucked = quiet ? isQuietWork : folds;
+    const hidden = settled || quiet ? body.filter(tucked).length : 0;
     const open = hidden === 0 || openTurns.has(turn.id);
 
     // A woken turn has no message at its head: the AI tool's session started
@@ -585,7 +586,7 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
       group = [];
     };
     for (const it of body) {
-      if (!open && folds(it)) {
+      if (!open && tucked(it)) {
         // What waits on you is never folded away with a running turn's work.
         if (isCredentialRequest(it) && isActive(it)) rows.push({ type: 'credential', key: `credential:${it.id}`, item: it });
         continue;
@@ -656,9 +657,13 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
 
 // folds says what a settled turn puts behind its "Worked for …": the work —
 // tool calls, thoughts, subagents — never what was said. A message you read
-// while the turn ran stays where it was when the turn ends. A quiet lead's
-// text is work too, unless it was sent to you (ChatItem.toUser).
-const folds = (it: T.ChatItem) => (it.kind === 'assistant' ? !!it.work : !isNote(it) && !isAside(it) && !isStatus(it));
+// while the turn ran stays where it was when the turn ends.
+const folds = (it: T.ChatItem) => it.kind !== 'assistant' && !isNote(it) && !isAside(it) && !isStatus(it);
+
+// isQuietWork is folds for a quiet lead's turn: what the daemon marked as its
+// work, and the permissions you answered, which go with the calls they were
+// for. A page you published from the app is a tool call too, but yours.
+const isQuietWork = (it: T.ChatItem) => !!it.work || (it.kind === 'permission' && !!it.permission?.outcome);
 
 function foldLabel(user: T.ChatItem): string {
   const result = user.result!;

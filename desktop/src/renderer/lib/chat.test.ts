@@ -389,6 +389,14 @@ test('a running quiet turn never folds what waits on you, and says it works only
   assert.ok(first.type === 'working' && !first.work);
 });
 
+test('a page you published in a quiet turn stays in view: it is not the lead\'s work', () => {
+  const page = item({ id: 'pg', kind: 'tool', turn: 'u1', tool: { callId: '', title: 'publish_page', kind: 'other', status: 'completed' } });
+  for (const result of [undefined, { state: 'completed', endedAt: '2026-09-19T00:01:00Z' }]) {
+    const rows = timelineRows(thread([...quietTurn(result), page]), new Set());
+    assert.ok(rows.some((r) => r.type === 'work' && r.items.length === 1 && r.items[0].id === 'pg'));
+  }
+});
+
 test('timelineRows is what it was for a turn that isn\'t quiet', () => {
   const plain = quietTurn({ state: 'completed', endedAt: '2026-09-19T00:01:00Z' }).map(({ quiet: _q, work: _w, toUser: _t, ...it }) => it as T.ChatItem);
   const rows = timelineRows(thread(plain), new Set());

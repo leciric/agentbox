@@ -130,6 +130,10 @@ test('a quiet lead’s work is behind one row, and what waits on you never is', 
   assert.deepEqual(ids(new Set(['u1'])), ['u0', 'a0', 'u1', 'fold:u1', 'a1', 't1', 'p2', 'n1', 'm1', 'a2', 's1', 'e1']);
 });
 
+test('a page you published in a quiet turn stays in view', () => {
+  assert.deepEqual(timelineRows(quietTurn([tool('pg', 'completed')])).at(-1)?.id, 'pg');
+});
+
 test('opening the work draws its row again', () => {
   const closed = timelineRows(quietTurn());
   assert.equal(stableRows(closed, timelineRows(quietTurn()))[3], closed[3]);

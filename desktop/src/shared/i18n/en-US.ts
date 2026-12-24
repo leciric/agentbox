@@ -7113,7 +7113,7 @@ export const enUS = {
   'settings.cockpitMode.description': 'Adds a Cockpit mode button to the top bar: every project’s lead in one feed beside a live wall of every agent, and one project’s agent on a big stage.',
   'settings.cockpitMode.details': 'Made for very wide screens, 2560×1440 and up. Escape or the button again leaves it, back to where you were.',
   'settings.quietLead.description': 'A project’s chat shows only what the lead writes to you. The rest of each turn, its other text, tool calls and thoughts, is behind Show work.',
-  'settings.quietLead.details': 'For every project’s chat, not the Home chat or the agents’ own. A running chat takes it up before its next turn, keeping the conversation; earlier turns stay as they are. If the lead ends a turn without writing to you, its last words are shown.',
+  'settings.quietLead.details': 'For every project’s chat, not the Home chat or the agents’ own. A running chat takes it up before its next turn, once no background work is running, keeping the conversation; earlier turns stay as they are. If the lead ends a turn without writing to you, its last words are shown.',
   'cockpit.title': 'Cockpit',
   'cockpit.button': 'Cockpit mode',
   'cockpit.enter': 'Every project’s lead and agent at once',

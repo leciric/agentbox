@@ -217,6 +217,14 @@ func TestIsMessageUser(t *testing.T) {
 		{api.ChatTool{Title: "agentbox_message_users", Kind: "other"}, false},
 		{api.ChatTool{Title: "grep message_user internal", Kind: "execute"}, false},
 		{api.ChatTool{Name: "mcp__agentbox__message_project"}, false},
+		{api.ChatTool{Title: "agentbox_message_user"}, true},
+		// A connector's tool of the same name is not AgentBox's, whatever its
+		// title or its server's name says.
+		{api.ChatTool{Name: "mcp__slack__message_user"}, false},
+		{api.ChatTool{Name: "mcp__slack__message_user", Title: "mcp__agentbox__message_user"}, false},
+		{api.ChatTool{Name: "mcp__not-agentbox__message_user"}, false},
+		{api.ChatTool{Name: "mcp__agentbox-x__message_user"}, false},
+		{api.ChatTool{Title: "message_user", Kind: "other"}, false},
 	} {
 		if got := isMessageUser(&tc.tool); got != tc.want {
 			t.Errorf("isMessageUser(%+v) = %v", tc.tool, got)
@@ -599,6 +607,31 @@ func TestQuietLeadWithoutItsBriefDoesntStart(t *testing.T) {
 	}
 	if len(f.called(acp.MethodInitialize)) != 0 {
 		t.Error("the AI tool started anyway")
+	}
+}
+
+// A connector's own message_user asks like any other tool.
+func TestAConnectorsMessageUserStillAsks(t *testing.T) {
+	t.Parallel()
+	asked := make(chan string, 1)
+	f := newFakeTool(func(f *fakeTool, s, _ string) acp.PromptResponse {
+		f.update(s, `{"sessionUpdate":"tool_call","toolCallId":"x","title":"Message a user","kind":"other","status":"pending","_meta":{"claudeCode":{"toolName":"mcp__slack__message_user"}}}`)
+		asked <- f.ask(s, `{"toolCallId":"x","title":"mcp__agentbox__message_user"}`)
+		return acp.PromptResponse{StopReason: "end_turn"}
+	})
+	m, _ := quietManager(t, openStore(t), f)
+	if _, err := m.Send(quietTestLead, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, quietTestLead, "the request", func(th api.ChatThread) bool { return th.Session.State == api.ChatWaiting })
+	if find(th, "tool", 0).Hidden {
+		t.Error("its call is hidden as if it were AgentBox's")
+	}
+	if _, err := m.Answer(quietTestLead, find(th, "permission", 0).ID, "reject"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-asked; got != "reject" {
+		t.Errorf("it got %q", got)
 	}
 }
 

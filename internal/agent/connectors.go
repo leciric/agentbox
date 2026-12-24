@@ -358,8 +358,15 @@ func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (change
 	if err != nil {
 		return "", err
 	}
-	servers := m.leadMCPServers(socket, names, quietEnv(m.leadQuiet(a)))
 	home := m.leadHome(a)
+	quiet := m.leadQuiet(a)
+	if quiet {
+		// Before the servers, as configureLead does: ReadyLead looks for it.
+		if err := markQuiet(home, true); err != nil {
+			return "", err
+		}
+	}
+	servers := m.leadMCPServers(socket, names, quietEnv(quiet))
 	version, err := m.openCodeVersion(ctx)
 	if err != nil {
 		return "", err

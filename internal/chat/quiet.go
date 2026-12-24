@@ -34,16 +34,25 @@ import (
 // MessageUserTool is the lead's tool that writes to the user.
 const MessageUserTool = "message_user"
 
-// messageUserCall finds MessageUserTool as a whole name in a tool call's name
-// or title, which each AI tool writes its own way: mcp__agentbox__message_user
-// (Claude Code), agentbox.message_user, message_user (agentbox MCP Server).
-var messageUserCall = regexp.MustCompile(`(?:^|[^a-z0-9])` + MessageUserTool + `(?:$|[^a-z0-9_])`)
+// messageUserCall matches a call of AgentBox's own message_user, by the name
+// or title each AI tool gives it: mcp__agentbox__message_user (Claude Code),
+// agentbox.message_user, agentbox_message_user. The server is part of it: a
+// connector may have a tool of the same name, which is nothing of AgentBox's
+// to allow (allowMessageUser) or to hide.
+var messageUserCall = regexp.MustCompile(`^(?:(?:mcp(?:__|[._/])|tool: ?)?agentbox(?:__|[._/:])` + MessageUserTool +
+	`|` + MessageUserTool + ` \(agentbox mcp server\))$`)
 
-// isMessageUser reports whether t is a call of message_user. A title is only
-// read on a call of no kind of its own: a search for the word has it too.
+// isMessageUser reports whether t is a call of AgentBox's message_user. A
+// call's title is only read when it has no name, and no kind of its own.
 func isMessageUser(t *api.ChatTool) bool {
-	return t != nil && (messageUserCall.MatchString(strings.ToLower(t.Name)) ||
-		(t.Kind == "" || t.Kind == "other") && messageUserCall.MatchString(strings.ToLower(t.Title)))
+	if t == nil {
+		return false
+	}
+	said := t.Name
+	if said == "" && (t.Kind == "" || t.Kind == "other") {
+		said = t.Title
+	}
+	return messageUserCall.MatchString(strings.ToLower(strings.TrimSpace(said)))
 }
 
 // wantsQuiet reports whether a's session should be quiet were it started now:

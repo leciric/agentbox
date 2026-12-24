@@ -60,6 +60,18 @@ func TestQuietLeadsBriefAndToolsAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The connector sync alone, for a stopped lead: what it leaves is cleared
+	// when the setting is turned off before the lead next starts.
+	quiet = true
+	if _, err := f.m.SyncConnectors(ctx, "hello-stack", ""); err != nil {
+		t.Fatal(err)
+	}
+	quiet = false
+	if err := f.m.ReadyLead(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	check("synced quiet, then turned off", false)
+
 	quiet = true
 	if err := f.m.ReadyLead(ctx, a); err != nil {
 		t.Fatal(err)

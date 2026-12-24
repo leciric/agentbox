@@ -7111,7 +7111,7 @@ export const ptBR: Messages = {
   'settings.cockpitMode.description': 'Põe um botão Modo cockpit na barra do topo: o líder de cada projeto num só feed, ao lado de um mural ao vivo de todos os agentes, e o agente de um projeto num palco grande.',
   'settings.cockpitMode.details': 'Feito para telas bem largas, de 2560×1440 para cima. Esc ou o botão de novo sai dele e volta para onde você estava.',
   'settings.quietLead.description': 'O chat de um projeto mostra só o que o líder escreve para você. O resto de cada turno, seus outros textos, chamadas de ferramentas e pensamentos, fica em Mostrar trabalho.',
-  'settings.quietLead.details': 'Vale para o chat de todos os projetos, não para o chat principal nem para os dos agentes. Um chat em execução o adota antes do próximo turno, sem perder a conversa; os turnos anteriores ficam como estão. Se o líder termina um turno sem escrever para você, as últimas palavras dele são mostradas.',
+  'settings.quietLead.details': 'Vale para o chat de todos os projetos, não para o chat principal nem para os dos agentes. Um chat em execução o adota antes do próximo turno, quando não há trabalho em segundo plano, sem perder a conversa; os turnos anteriores ficam como estão. Se o líder termina um turno sem escrever para você, as últimas palavras dele são mostradas.',
   'cockpit.title': 'Cockpit',
   'cockpit.button': 'Modo cockpit',
   'cockpit.enter': 'O líder e os agentes de todos os projetos de uma vez',

@@ -108,7 +108,10 @@ calls, thoughts and subagents, is behind **Show work**, while it works and after
 - If a turn ends without a message to you, however it ends, the last thing the lead wrote is shown.
 - It covers every project's chat, on every AI tool, but not the Home chat or the agents' own chats.
 - A chat already running takes the change up before its next turn: its AI tool restarts and resumes
-  the conversation. Turns from before stay as they were.
+  the conversation. Turns from before stay as they were. While the lead has work running in the
+  background, it waits for that to end. An AI tool that can't resume a session keeps going as it was
+  until you choose **Reload now** above the message box, which starts a session that doesn't remember
+  the conversation.
 - `agentbox chat` in a terminal still prints everything.
 
 ## Its MCP tools

@@ -25,7 +25,7 @@ export function timelineRows(thread: T.ChatThread, openTurns = noTurns): Row[] {
     if (it.parent || it.hidden) continue;
     // What a quiet lead did beside its messages to you, behind one row where
     // it began. What waits on you, and what isn't its work, is never in it.
-    if (it.work || (quiet.has(it.turn) && isWork(it))) {
+    if (it.work || (quiet.has(it.turn) && it.kind === 'permission' && it.permission?.outcome)) {
       const open = openTurns.has(it.turn);
       if (!folded.has(it.turn)) {
         folded.add(it.turn);
