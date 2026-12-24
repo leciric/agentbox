@@ -708,20 +708,18 @@ func (s *Server) leadConnectors(w http.ResponseWriter, r *http.Request) error {
 // project's connectors: the same relay an agent's AI tools start, pointed at
 // the lead's socket (agent.leadMCPServers). A project connector's secret is the
 // project's.
-func (s *Server) leadConnectorMCP(project string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		c, err := s.store.ProjectConnector(r.Context(), project, name)
-		switch {
-		case errors.Is(err, state.ErrNotFound):
-			connectors.RelayError(w, http.StatusNotFound, fmt.Sprintf("%s has no connector %q", project, name))
-			return
-		case err != nil:
-			connectors.RelayError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		s.connectors.Proxy(w, r, c, project, "")
+func (s *Server) leadConnectorMCP(w http.ResponseWriter, r *http.Request) {
+	project, name := r.PathValue("project"), r.PathValue("name")
+	c, err := s.store.ProjectConnector(r.Context(), project, name)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		connectors.RelayError(w, http.StatusNotFound, fmt.Sprintf("%s has no connector %q", project, name))
+		return
+	case err != nil:
+		connectors.RelayError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	s.connectors.Proxy(w, r, c, project, "")
 }
 
 // connectorToolsTimeout is how long listing a connector's tools may take.

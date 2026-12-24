@@ -7258,6 +7258,8 @@ pub struct ChatItem {
     pub project_message: Option<ChatProjectMessage>,
     #[serde(rename = "scheduledRun", skip_serializing_if = "Option::is_none")]
     pub scheduled_run: Option<ChatScheduledRun>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub held: bool,
     #[serde(rename = "agentPermission", skip_serializing_if = "Option::is_none")]
     pub agent_permission: Option<ChatAgentPermission>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
@@ -7536,6 +7538,8 @@ pub struct ChatScheduledRun {
     pub target: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub nothing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7569,6 +7573,8 @@ pub struct Schedule {
     pub precheck: String,
     #[serde(rename = "graceMinutes", skip_serializing_if = "is_empty")]
     pub grace_minutes: i64,
+    #[serde(rename = "quietIfNothing", skip_serializing_if = "is_empty")]
+    pub quiet_if_nothing: bool,
     pub paused: bool,
     #[serde(rename = "nextRun", skip_serializing_if = "Option::is_none")]
     pub next_run: Option<String>,
@@ -7649,6 +7655,8 @@ pub struct ScheduleRequest {
     pub precheck: Option<String>,
     #[serde(rename = "graceMinutes", skip_serializing_if = "Option::is_none")]
     pub grace_minutes: Option<i64>,
+    #[serde(rename = "quietIfNothing", skip_serializing_if = "Option::is_none")]
+    pub quiet_if_nothing: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
 }

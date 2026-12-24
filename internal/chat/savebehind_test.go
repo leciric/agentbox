@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentbox/internal/acp"
 	"agentbox/internal/api"
 	"agentbox/internal/state"
 )
@@ -280,6 +282,88 @@ func TestNothingIsStoredAfterTheConversationGoes(t *testing.T) {
 			if got := storedNotices(t, store); len(got) != 0 {
 				t.Fatalf("stored %q after the conversation went", got)
 			}
+		})
+	}
+}
+
+// A quiet scheduled run that fails to be stored is retried like anything else,
+// with what Held says by then, and none of it is published meanwhile.
+func TestAHeldRunThatFailedToSaveIsRetried(t *testing.T) {
+	t.Parallel()
+	for name, show := range map[string]bool{"still held": false, "shown before the retry": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var m *Manager
+			f := newFakeTool(func(f *fakeTool, s, text string) acp.PromptResponse {
+				if !strings.Contains(text, "watch CI") {
+					return answerHello(f, s, text)
+				}
+				f.update(s, textChunk("m1", "Looking at CI."))
+				f.update(s, nothingCall)
+				if err := m.NothingToReport(quietTestLead); err != nil {
+					t.Error(err)
+				}
+				return acp.PromptResponse{StopReason: "end_turn"}
+			})
+			store := openStore(t)
+			var rec *recorded
+			var ends chan RunEnd
+			m, rec, ends = runManager(t, store, f, false)
+			var failed atomic.Int64
+			m.Logf = func(format string, args ...any) {
+				if strings.Contains(fmt.Sprintf(format, args...), "storing the conversation") {
+					failed.Add(1)
+				}
+			}
+			if _, err := m.Send(quietTestLead, "hi"); err != nil {
+				t.Fatal(err)
+			}
+			turnOver(t, m)
+			c := m.existing(quietTestLead.Ref())
+			waitSaved(t, c)
+			exec := func(q string) {
+				t.Helper()
+				if _, err := store.DB().ExecContext(context.Background(), q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`CREATE TRIGGER no_insert BEFORE INSERT ON chat_items BEGIN SELECT RAISE(ABORT, 'no space left'); END`)
+			startRun(t, m, "r1")
+			if end := waitEnd(t, ends); !end.Quiet {
+				t.Fatalf("end = %+v, want a quiet run", end)
+			}
+			waitFailed(t, &failed, 1)
+			if show {
+				m.ShowRun(quietTestLead.Ref())
+			}
+			exec(`DROP TRIGGER no_insert`)
+			waitSaved(t, c)
+
+			c.mu.Lock()
+			want := map[string]bool{}
+			for _, it := range c.items {
+				want[it.ID] = it.Held
+			}
+			c.mu.Unlock()
+			rows, err := store.ChatItems(context.Background(), quietTestLead.Project, quietTestLead.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, chipHeld := map[string]bool{}, false
+			for _, row := range rows {
+				var it api.ChatItem
+				if err := json.Unmarshal(row.Data, &it); err != nil {
+					t.Fatal(err)
+				}
+				got[it.ID] = it.Held
+				if it.Kind == "notice" && it.ScheduledRun != nil {
+					chipHeld = it.Held
+				}
+			}
+			if len(rows) != len(want) || !maps.Equal(got, want) || chipHeld == show {
+				t.Errorf("stored %d items %v, chip held %t; want each once as %v", len(rows), got, chipHeld, want)
+			}
+			client(t, m, rec) // fails on anything held that was sent
 		})
 	}
 }

@@ -1084,7 +1084,7 @@ var lanBodies = []lanFields{
 	// checkout, a terminal's power, as a goal's command check is
 	// (lanGoalRefusal). An edit that leaves it out keeps the one it has.
 	{"a schedule", regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules|PATCH /v1/projects/[^/]+/schedules/[^/]+)$`), []string{
-		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "paused",
+		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "quietIfNothing", "paused",
 	}},
 }
 

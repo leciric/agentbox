@@ -115,6 +115,8 @@ export function runLabel(run: Pick<T.ScheduleRun, 'outcome' | 'agent'>, t: Trans
       return run.agent ? t('schedules.run.agent', { agent: run.agent }) : t('schedules.run.agentPending');
     case 'failed':
       return t('schedules.run.failed');
+    case 'nothing':
+      return t('schedules.run.nothing');
     case 'skipped':
       return t('schedules.run.skipped');
     default:

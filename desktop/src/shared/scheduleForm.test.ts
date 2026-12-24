@@ -44,3 +44,17 @@ test('a phone never names a precheck, and says the rest as the computer does', (
   assert.ok(!('precheck' in req));
   assert.deepEqual(req, rest);
 });
+
+test('staying quiet is only for a run that tells the chat, and named only when it changes', () => {
+  const start = initialForm(undefined, undefined, t);
+  assert.equal(start.quiet, false);
+  // A daemon from before the option refuses a phone a field it doesn't know.
+  assert.ok(!('quietIfNothing' in scheduleRequest(start, start)));
+  assert.equal(scheduleRequest({ ...start, quiet: true }, start).quietIfNothing, true);
+  const s = schedule({ target: 'lead', quietIfNothing: true });
+  const form = initialForm(s, undefined, t);
+  assert.equal(form.quiet, true);
+  assert.ok(!('quietIfNothing' in scheduleRequest(form, form, s)));
+  assert.equal(phoneScheduleRequest({ ...form, quiet: false }, form, s).quietIfNothing, false);
+  assert.equal(scheduleRequest({ ...form, target: 'agent' }, form, s).quietIfNothing, false);
+});

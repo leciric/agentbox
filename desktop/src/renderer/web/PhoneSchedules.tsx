@@ -38,7 +38,7 @@ export function PhoneSchedulesScreen({ project, can, header, onOpen }: { project
     onSuccess: (r, s) => {
       void refresh();
       if (r.outcome === 'failed' || r.outcome === 'skipped') toast.error(`${s.title}: ${r.error ?? runLabel(r, t)}`);
-      else toast.success(t('schedules.ran', { title: s.title }));
+      else toast.success(t(r.outcome === 'running' ? 'schedules.started' : 'schedules.ran', { title: s.title }));
     },
     onError,
   });
@@ -127,6 +127,7 @@ function ScheduleRow({ schedule: s, running, onActions }: { schedule: T.Schedule
         <p className="break-words text-body font-medium text-primary [overflow-wrap:anywhere]">{s.title}</p>
         <p className="break-words text-caption text-tertiary">
           {whenLabel(s, t)} · {t(s.target !== 'agent' ? 'schedules.target.lead' : s.session === 'reuse' ? 'schedules.target.reuse' : 'schedules.target.agent')}
+          {s.quietIfNothing && ` · ${t('schedules.quietBadge')}`}
         </p>
         <p className={cn('text-caption', s.paused ? 'text-amber-300' : 'text-subtle')} data-phone-schedule-next>
           {s.paused ? t('schedules.paused') : s.kind === 'event' ? t('schedules.watching') : s.nextRun ? t('schedules.next', { when: timeUntil(s.nextRun) }) : t('schedules.noNext')}

@@ -33,6 +33,8 @@ export type ScheduleForm = {
   effort: string;
   precheck: string;
   grace: string;
+  // Only of a run that tells the chat (T.Schedule.quietIfNothing).
+  quiet: boolean;
 };
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -60,7 +62,7 @@ function cronTiming(cron: string): Pick<ScheduleForm, 'mode' | 'days' | 'time' |
 export function initialForm(schedule: T.Schedule | undefined, template: Template | undefined, t: Translate): ScheduleForm {
   const base: ScheduleForm = {
     title: '', task: '', mode: 'once', at: inAnHour(), days: [1, 2, 3, 4, 5], time: '09:00', everyN: '1', everyUnit: 'h', cron: '0 9 * * 1-5',
-    event: 'ci_failed', label: '', timezone: userTimezone(), target: 'lead', session: 'fresh', model: '', effort: '', precheck: '', grace: '',
+    event: 'ci_failed', label: '', timezone: userTimezone(), target: 'lead', session: 'fresh', model: '', effort: '', precheck: '', grace: '', quiet: false,
   };
   if (template) {
     const timing = template.event
@@ -82,6 +84,7 @@ export function initialForm(schedule: T.Schedule | undefined, template: Template
     effort: schedule.effort ?? '',
     precheck: schedule.precheck ?? '',
     grace: schedule.graceMinutes ? String(schedule.graceMinutes) : '',
+    quiet: !!schedule.quietIfNothing,
   };
   if (schedule.kind === 'once') return { ...form, mode: 'once', at: schedule.at ? localInput(new Date(schedule.at)) : base.at };
   if (schedule.kind === 'every') return { ...form, mode: 'every', ...everyParts(schedule.everyMinutes ?? 0) };
@@ -113,6 +116,7 @@ function timingOf(f: ScheduleForm): Pick<T.ScheduleRequest, 'at' | 'every' | 'cr
 export function scheduleRequest(form: ScheduleForm, start: ScheduleForm, schedule?: T.Schedule): T.ScheduleRequest {
   const timing = timingOf(form);
   const changed = !schedule || JSON.stringify(timing) !== JSON.stringify(timingOf(start)) || form.timezone !== start.timezone;
+  const quiet = form.target === 'lead' && form.quiet;
   return {
     title: form.title.trim(),
     task: form.task,
@@ -122,6 +126,9 @@ export function scheduleRequest(form: ScheduleForm, start: ScheduleForm, schedul
     effort: form.target === 'agent' ? form.effort.trim() : '',
     precheck: form.precheck.trim(),
     graceMinutes: form.grace.trim() === '' ? 0 : Math.max(0, Math.round(Number(form.grace))),
+    // Named only when it changes: an older daemon refuses a phone a field it
+    // doesn't know.
+    ...(quiet !== !!schedule?.quietIfNothing ? { quietIfNothing: quiet } : {}),
     ...(changed ? { ...timing, timezone: form.timezone.trim() } : {}),
   };
 }
