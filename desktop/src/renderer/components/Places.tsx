@@ -7,7 +7,7 @@ import { api } from '../lib/api';
 import { currentComputer, type Computer } from '../lib/computers';
 import { t as translate, useT } from '../lib/i18n';
 import { poolOf } from '../lib/placement';
-import { hubsFromPools, listPlaces, profilesOf, showPlaces, type ComputerPlace, type HubPlace, type PlaceItem } from '../lib/places';
+import { hubsFromPools, listPlaces, profilesOf, showPlaces, usablePlaces, type ComputerPlace, type HubPlace, type PlaceItem } from '../lib/places';
 import { cn } from '../lib/utils';
 import { openAgent } from './chat/AgentPermissionCard';
 import { ComputerIcon, OnlineDot, computerName, routeLine, routeTitle, statusLine, switcherLine, useComputers, useOpenComputer, useTarget } from './Computers';
@@ -49,7 +49,7 @@ export function useShowPlaces(): boolean {
   return showPlaces(usePlaces());
 }
 
-// useProfileCount: how many profiles there are. With one profile alone, who uses a place says nothing.
+// useProfileCount: how many profiles there are, to say "every profile".
 function useProfileCount(): number {
   return useQuery({ queryKey: ['accountProfiles'], queryFn: api.accountProfiles }).data?.length ?? 0;
 }
@@ -67,16 +67,16 @@ function loadLine(place: Item, tr: Tr): string | undefined {
   return load.max ? tr('pools.loadMax', { running: load.running, max: load.max, queued: load.queued }) : tr('pools.load', { running: load.running, queued: load.queued });
 }
 
-// profilesLine names the profiles that may use a place; undefined with one
-// profile alone, and for a place the daemon said nothing of.
+// profilesLine names the profiles that may use a place; undefined for a place
+// the daemon said nothing of.
 function profilesLine(item: { place?: T.Place }, count: number, tr: Tr): string | undefined {
-  if (count < 2 || !item.place || (item.place.kind === 'hub' && item.place.pools.length === 0)) return undefined;
+  if (!item.place || (item.place.kind === 'hub' && item.place.pools.length === 0)) return undefined;
   return profileNames(profilesOf(item), count, tr);
 }
 
 function profileNames(using: T.PlaceProfile[], count: number, tr: Tr): string {
   if (using.length === 0) return tr('places.noProfile');
-  if (using.length === count) return tr('places.everyProfile');
+  if (count > 1 && using.length === count) return tr('places.everyProfile');
   return using.map((p) => p.name).join(', ');
 }
 
@@ -99,7 +99,7 @@ export function openHub(key: string): void {
 export function PlaceSwitcher({ compact = false }: { compact?: boolean }) {
   const t = useT();
   const { computers } = useComputers();
-  const places = usePlaces();
+  const places = usablePlaces(usePlaces());
   const profiles = useProfileCount();
   const { open, opening } = useOpenComputer();
   const current = currentComputer(computers);
@@ -196,6 +196,7 @@ function ProfilesUsing({ text }: { text: string }) {
 
 // hubState says whether the hub answers, and that it is a hub.
 function hubState(place: HubPlace<T.Agent>, tr: Tr): string {
+  if (place.gone) return tr('placement.gone');
   const state = place.online ? tr('shell.env.online') : place.online === false ? tr('places.hubAway') : tr('computers.unknown');
   return `${tr('places.hub')} · ${state}`;
 }
@@ -287,7 +288,7 @@ function ComputerRow({ place, profiles, opener }: { place: ComputerPlace<T.Agent
           ) : (
             <p className="flex min-w-0 items-center gap-1.5 text-caption text-subtle">
               <OnlineDot online={c.online} />
-              <span className="truncate">{[statusLine(c, t), routeLine(c, t), loadLine(place, t)].filter(Boolean).join(' · ')}</span>
+              <span className="truncate">{(place.gone ? [t('placement.gone')] : [statusLine(c, t), routeLine(c, t), loadLine(place, t)]).filter(Boolean).join(' · ')}</span>
             </p>
           )}
           {used && <ProfilesUsing text={used} />}
@@ -314,7 +315,7 @@ function HubRow({ place, profiles, opener, open, onToggle }: { place: HubPlace<T
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-caption text-subtle">
               <OnlineDot online={place.online} />
-              <span className="truncate">{[hubState(place, t), place.pools.length > 0 && t('places.pools', { count: place.pools.length }), load].filter(Boolean).join(' · ')}</span>
+              <span className="truncate">{[hubState(place, t), !place.gone && place.pools.length > 0 && t('places.pools', { count: place.pools.length }), load].filter(Boolean).join(' · ')}</span>
             </span>
             {used && <ProfilesUsing text={used} />}
           </span>
@@ -373,13 +374,15 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="flex min-w-0 items-baseline gap-2">
                   <span className="truncate font-mono text-ui text-primary">{pool.name}</span>
-                  <span className="truncate text-caption text-subtle">{pool.hubPool ? t('pools.list.hubPool', { name: pool.hubPool }) : t('pools.list.hubPoolDefault')}</span>
+                  <span className="truncate text-caption text-subtle">{place.gone ? t('placement.gone') : pool.hubPool ? t('pools.list.hubPool', { name: pool.hubPool }) : t('pools.list.hubPoolDefault')}</span>
                 </span>
                 <PoolDescriptor pool={pool} />
               </span>
-              <Button size="sm" variant="ghost" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
-                <Unplug className="size-3.5" /> {t('pools.disconnect')}
-              </Button>
+              {!place.gone && (
+                <Button size="sm" variant="ghost" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
+                  <Unplug className="size-3.5" /> {t('pools.disconnect')}
+                </Button>
+              )}
               <PoolEncryption pool={pools.data?.find((p) => p.name === pool.name)} onChanged={() => poolsChanged(queryClient)} />
               {place.place && (
                 <p className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 text-caption text-subtle" data-pool-profiles={pool.profiles.length}>
@@ -420,7 +423,7 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
           </button>
         )}
       </HubPart>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-line-faint pt-2">
+      {!place.gone && <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-line-faint pt-2">
         <span className="mr-auto min-w-0 truncate px-1 text-caption text-subtle">{account ? t('places.signedInAs', { email: account.email }) : t('computers.hubNotSignedIn')}</span>
         {local && joined && (
           <span className="inline-flex items-center gap-1.5 px-1 text-caption text-subtle">
@@ -444,7 +447,7 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
             <LogIn className="size-3.5" /> {t('computers.hubSignInRow')}
           </Button>
         )}
-      </div>
+      </div>}
       <ApproveDeviceDialog hub={approving} onClose={() => setApproving(null)} />
       <DevicesDialog hub={listing} onClose={() => setListing(null)} />
       <ConfirmDialog
@@ -477,4 +480,3 @@ export function ConnectHub() {
   const queryClient = useQueryClient();
   return <ConnectPool onConnected={() => poolsChanged(queryClient)} />;
 }
-

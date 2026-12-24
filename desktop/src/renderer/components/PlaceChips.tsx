@@ -12,7 +12,7 @@ import { ChoiceChip } from './ChoiceChip';
 // default, as AccountProfiles does with accounts. A hub isn't itself chosen,
 // its pools are, under its name.
 
-export type ChoosablePlace = { id: string; name: string; hub?: string; away: boolean };
+export type ChoosablePlace = { id: string; name: string; hub?: string; away: boolean; gone: boolean };
 
 // usePlacesQuery is every place the daemon lists (GET /v1/places).
 export function usePlacesQuery() {
@@ -25,8 +25,8 @@ export function usePlaceList(): ChoosablePlace[] {
   const t = useT();
   return (usePlacesQuery().data?.places ?? []).flatMap((p): ChoosablePlace[] =>
     p.kind === 'hub'
-      ? p.pools.map((pool) => ({ id: pool.id, name: pool.name, hub: p.name, away: pool.state !== 'online' }))
-      : [{ id: p.id, name: p.self ? p.name || t('placement.local') : p.name, away: p.state !== 'online' }],
+      ? p.pools.map((pool) => ({ id: pool.id, name: pool.name, hub: p.state === 'gone' ? undefined : p.name, away: pool.state !== 'online', gone: pool.state === 'gone' }))
+      : [{ id: p.id, name: p.self ? p.name || t('placement.local') : p.name, away: p.state !== 'online', gone: p.state === 'gone' }],
   );
 }
 
@@ -43,6 +43,8 @@ export function PlaceChips({ choices, who, onPatch }: { choices: PlaceChoices; w
   const all = usePlaceList();
   const known = all.map((p) => p.id);
   const hubs = [...new Set(all.flatMap((p) => (p.hub ? [p.hub] : [])))];
+  // What a profile still names though it is connected no more, to take it out.
+  const gone = all.filter((p) => p.gone && allowsPlace(choices, p.id));
   const chip = (p: ChoosablePlace) => {
     const on = allowsPlace(choices, p.id);
     const toggle = togglePlace(choices, p.id, known);
@@ -60,14 +62,14 @@ export function PlaceChips({ choices, who, onPatch }: { choices: PlaceChoices; w
         onToggle={toggle && (() => onPatch(toggle))}
         onDefault={() => onPatch({ default: p.id })}
       >
-        {p.away && <span className="ml-1 text-caption text-subtle">{t('computers.route.offline')}</span>}
+        {p.away && !p.gone && <span className="ml-1 text-caption text-subtle">{t('computers.route.offline')}</span>}
       </ChoiceChip>
     );
   };
   return (
     <div className="min-w-0" data-place-choices>
       <Row title={t('placement.computers')}>
-        <div className="flex min-w-0 flex-wrap gap-1.5">{all.filter((p) => !p.hub).map(chip)}</div>
+        <div className="flex min-w-0 flex-wrap gap-1.5">{all.filter((p) => !p.hub && !p.gone).map(chip)}</div>
         <label className="flex min-w-0 items-start gap-2 text-caption text-subtle">
           <input type="checkbox" className="mt-0.5 accent-brand-500" checked={choices.allComputers} onChange={() => onPatch(toggleAllComputers(choices, known))} data-all-computers />
           <span className="min-w-0">
@@ -88,6 +90,11 @@ export function PlaceChips({ choices, who, onPatch }: { choices: PlaceChoices; w
           <div className="flex min-w-0 flex-wrap gap-1.5">{all.filter((p) => p.hub === hub).map(chip)}</div>
         </Row>
       ))}
+      {gone.length > 0 && (
+        <Row title={t('placement.gone')}>
+          <div className="flex min-w-0 flex-wrap gap-1.5" data-places-gone={gone.length}>{gone.map(chip)}</div>
+        </Row>
+      )}
     </div>
   );
 }

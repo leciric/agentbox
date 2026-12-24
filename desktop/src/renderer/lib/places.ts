@@ -21,6 +21,9 @@ interface Row<A> {
   // online is undefined when nothing has said yet.
   online?: boolean;
   current: boolean;
+  // gone: a pool or computer that isn't connected any more, which a profile or
+  // a project still names. It is listed to be taken out, not to be used.
+  gone: boolean;
   // What the daemon says of it; absent until it answers, or when only the
   // app knows the place.
   place?: T.Place;
@@ -79,7 +82,7 @@ export function listPlaces<A extends PlacedAgent>(src: PlaceSources<A>): PlaceIt
     .map((c): ComputerPlace<A> => {
       const id = placeId(c, src.thisMachineId);
       if (id) matched.add(id);
-      return { kind: 'computer', key: c.key, online: c.online, current: c.current, computer: c, openable: true, place: id ? byId.get(id) : undefined, agents: src.agents.filter((a) => runsOnComputer(a, c, src.thisMachineId)) };
+      return { kind: 'computer', key: c.key, online: c.online, current: c.current, computer: c, openable: true, gone: false, place: id ? byId.get(id) : undefined, agents: src.agents.filter((a) => runsOnComputer(a, c, src.thisMachineId)) };
     });
   for (const c of src.computers) if (isHubs(c)) matched.add(`machine:${c.environmentId}`);
   const others = src.places
@@ -87,7 +90,7 @@ export function listPlaces<A extends PlacedAgent>(src: PlaceSources<A>): PlaceIt
     .map((p): ComputerPlace<A> => {
       const online = p.state === 'online';
       const computer: Computer = { key: p.id, kind: p.from === 'connect' ? 'connect' : 'hub', name: p.name, online, route: p.from === 'connect' ? 'connect' : 'hub', via: p.hostname, current: false, approvalCode: p.approvalCode, lastSeen: p.lastSeenAt };
-      return { kind: 'computer', key: p.id, online, current: false, computer, openable: false, place: p, agents: [] };
+      return { kind: 'computer', key: p.id, online, current: false, computer, openable: false, gone: p.state === 'gone', place: p, agents: [] };
     });
   const rows = [...hubs.entries()].map(([key, h]): HubPlace<A> => {
     const server = src.computers.find((c) => c.kind === 'server' && hostKey(c.hub ?? '') === key);
@@ -102,6 +105,7 @@ export function listPlaces<A extends PlacedAgent>(src: PlaceSources<A>): PlaceIt
       url: h.url,
       account: h.account,
       pools,
+      gone: h.place?.state === 'gone',
       place: h.place,
       server,
       agents: src.agents.filter((a) => !a.computer && names.has(poolOf(a.placement) ?? '')),
@@ -132,10 +136,15 @@ function hubOnline(place: T.Place | undefined, reached: boolean | undefined, ser
   return reached === false || place ? false : undefined;
 }
 
+// usablePlaces are those that are still there, which the sidebar lists.
+export function usablePlaces<P extends { gone: boolean }>(places: P[]): P[] {
+  return places.filter((p) => !p.gone);
+}
+
 // showPlaces: whether the sidebar shows the list at all. This computer alone
 // leaves nothing to tell apart; one hub beside it does.
-export function showPlaces(places: { key: string }[]): boolean {
-  return places.length > 1;
+export function showPlaces(places: { gone: boolean }[]): boolean {
+  return usablePlaces(places).length > 1;
 }
 
 // profilesOf are the profiles that may use a place: a hub's are its pools'.

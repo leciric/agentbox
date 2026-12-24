@@ -24,6 +24,7 @@ import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { ChoiceChip } from './ChoiceChip';
 import { PlaceChips } from './PlaceChips';
+import { ServerNote, useServer } from './ServerOff';
 import { openSettingsSection } from './SettingsPage';
 import { aiLabel } from './state';
 import { accountKind } from './ToolAccounts';
@@ -220,6 +221,7 @@ export function AccountProfiles() {
   const profiles = useQuery({ queryKey: profilesKey, queryFn: api.accountProfiles });
   const { tables: all, pending } = useTables();
   const [selected, setSelected] = useState<number | null>(null);
+  const server = useServer();
   const save = useProfileSave();
   const refresh = () => Promise.all([profilesKey, ['projects']].map((key) => queryClient.invalidateQueries({ queryKey: key })));
   const create = useMutation({
@@ -296,8 +298,9 @@ export function AccountProfiles() {
             )}
           </ProfilePart>
           {current.places && (
-            <ProfilePart id="places" title={t('accounts.profiles.places')} hint={t('accounts.profiles.placesHint')}>
-              <PlaceChips choices={current.places} who={current.name} onPatch={(places) => save.mutate({ id: current.id, patch: { places } })} />
+            <ProfilePart id="places" title={t('accounts.profiles.places')} hint={server ? undefined : t('accounts.profiles.placesHint')}>
+              {/* A server has one place, its pool, and refuses choosing any. */}
+              {server ? <ServerNote server={server} className="py-2" /> : <PlaceChips choices={current.places} who={current.name} onPatch={(places) => save.mutate({ id: current.id, patch: { places } })} />}
             </ProfilePart>
           )}
           <ProfilePart id="projects" title={t('accounts.profiles.projects')}>

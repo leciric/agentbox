@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import type { Computer } from './computers.ts';
-import { hubsFromPools, listPlaces, profilesOf, showPlaces } from './places.ts';
+import { hubsFromPools, listPlaces, profilesOf, showPlaces, usablePlaces } from './places.ts';
 
 const here: Computer = { key: 'this', kind: 'this', name: 'desk', online: true, route: 'local', current: true };
 const mac: Computer = { key: 'connect:m2', kind: 'connect', name: 'Studio Mac', online: true, route: 'connect', current: false, connectId: 'm2' };
@@ -84,4 +84,12 @@ test('hubs come from the pools when the daemon has no list of places', () => {
     { name: 'b', hub: 'https://H/', projects: [], infoError: 'refused' },
   ]);
   assert.deepEqual(hubs.map((h) => [h.name, h.state, h.pools.map((p) => p.state)]), [['h', 'online', ['online', 'offline']]]);
+});
+
+test('a pool or computer no longer connected is kept to be taken out, and is no place to go', () => {
+  const places = listPlaces({ ...base, computers: [here], places: [place('local', { self: true }), hub('', [{ ...pool('old', [profile(1, 'Work')]), state: 'gone' }], { id: 'hub:gone:old', name: 'old', url: undefined, state: 'gone' }), place('machine:connect:m9', { from: 'connect', state: 'gone' })] });
+  assert.deepEqual(places.map((p) => [p.kind, p.gone]), [['computer', false], ['computer', true], ['hub', true]]);
+  assert.deepEqual(profilesOf(places[2]).map((p) => p.name), ['Work']);
+  assert.deepEqual(usablePlaces(places).map((p) => p.key), ['this']);
+  assert.equal(showPlaces(places), false);
 });

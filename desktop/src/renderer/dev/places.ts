@@ -7,8 +7,11 @@ import { allowsPlace } from '../lib/profilePlaces';
 
 const GiB = 1024 ** 3;
 
+// &gone=1: the first profile still names a pool disconnected since.
+const goneNames = new URLSearchParams(location.search).get('gone') ? ['old-pool'] : [];
+
 const profilePlaces: T.ProfilePlaces[] = [
-  { allComputers: true, allowed: ['pool:team'], default: 'local' },
+  { allComputers: true, allowed: ['pool:team', ...goneNames.map((n) => `pool:${n}`)], default: 'local' },
   { allComputers: false, allowed: ['local', 'pool:team', 'pool:aks-kata'], default: 'pool:team' },
   { allComputers: false, allowed: ['local', 'machine:connect:k3d9x2m1pq'], default: 'machine:connect:k3d9x2m1pq' },
 ];
@@ -49,6 +52,7 @@ function placesOf(pools: T.Pool[], profiles: T.AccountProfile[], projects: T.Pro
       computer('machine:connect:h5c1v7l9ds', 'build-box', { from: 'connect', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', state: 'offline', canOpen: false, error: 'It is off, or AgentBox isn’t running there' }),
       ] : []),
       ...hubs,
+      ...goneNames.map((name): T.Place => ({ id: `hub:gone:${name}`, kind: 'hub', name, state: 'gone', canOpen: false, profiles: [], projects: [], pools: [{ id: `pool:${name}`, name, state: 'gone', ...uses(`pool:${name}`) }] })),
     ],
     errors: [],
   };
