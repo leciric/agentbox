@@ -71,6 +71,7 @@ func TestZZBuild(t *testing.T) {
 			fmt.Println("agents", a, "bytes", size)
 			break
 		}
+		time.Sleep(150 * time.Millisecond) // the disk is shared
 		for k := 0; k < 5; k++ {
 			var rows []state.ChatItem
 			for i := 0; i < 200; i++ {
@@ -97,6 +98,9 @@ func TestZZBuild(t *testing.T) {
 	}
 }
 
+// slowDiskFrom puts a simulated slow disk under SQLite (zz_slowdisk_test.go).
+var slowDiskFrom func() (stop func(), report func() string)
+
 func q(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 // stream says text at about 80 tokens a second.
@@ -120,17 +124,27 @@ func TestZZDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var holds []time.Duration
-	var total, waited time.Duration
+	var holds, delays []time.Duration
+	var total, waited, delayed time.Duration
 	state.BenchHold = func(h, w time.Duration, who string) {
 		mu.Lock()
 		holds, total, waited = append(holds, h), total+h, waited+w
+		if strings.Contains(who, "SaveChatItems") {
+			delays, delayed = append(delays, h+w), delayed+h+w
+		}
 		mu.Unlock()
 	}
 	const chats = 6
 	long, scale := os.Getenv("AB_LOAD") == "text", 1
 	if os.Getenv("AB_LOAD") == "mid" {
 		scale = 4
+	}
+	var slowOff func()
+	slowReport := func() string { return "" }
+	if slowDiskFrom != nil {
+		if off, report := slowDiskFrom(); off != nil {
+			slowOff, slowReport = off, report
+		}
 	}
 	end := time.Now().Add(secs)
 	var wal int64
@@ -180,6 +194,9 @@ func TestZZDisk(t *testing.T) {
 		}
 	}
 	time.Sleep(time.Until(end) + 1500*time.Millisecond)
+	if slowOff != nil {
+		slowOff()
+	}
 	for _, m := range ms {
 		m.Close()
 		m.Wait()
@@ -189,7 +206,9 @@ func TestZZDisk(t *testing.T) {
 	_ = st.DB().QueryRow(`SELECT count(*), sum(length(data)) FROM chat_items WHERE project = 'hello'`).Scan(&items, &chars)
 	_ = st.Close()
 	slices.Sort(holds)
+	slices.Sort(delays)
+	ds := func(x float64) float64 { return float64(delays[int(x*float64(len(delays)-1))].Microseconds()) / 1000 }
 	p := func(x float64) float64 { return float64(holds[int(x*float64(len(holds)-1))].Microseconds()) / 1000 }
-	fmt.Printf("RESULT writes=%d hold_total_ms=%d hold_p50=%.1f hold_p99=%.1f hold_max=%.1f wait_ms=%d wal_mb=%.1f items=%d chars=%d\n",
-		len(holds), total.Milliseconds(), p(.5), p(.99), p(1), waited.Milliseconds(), float64(wal)/1e6, items, chars)
+	fmt.Printf("RESULT writes=%d hold_total_ms=%d hold_p50=%.1f hold_p99=%.1f hold_max=%.1f wait_ms=%d wal_mb=%.1f items=%d chars=%d save_total_ms=%d save_p95=%.1f save_max=%.1f%s\n",
+		len(holds), total.Milliseconds(), p(.5), p(.99), p(1), waited.Milliseconds(), float64(wal)/1e6, items, chars, delayed.Milliseconds(), ds(.95), ds(1), slowReport())
 }
