@@ -1507,6 +1507,8 @@ export const ptBR: Messages = {
   'placement.fromProfile': 'Do perfil {profile}',
   'placement.allowed': 'Locais que pode usar',
   'placement.allComputers': 'Todo computador',
+  'placement.everyComputer': 'todo computador',
+  'placement.everyOtherComputer': 'todos os outros computadores',
   'placement.allComputersNote': 'Este computador e todos os outros, também os que você adicionar depois.',
   'placement.computers': 'Computadores',
   'placement.allow': '{who} pode usar {place}',

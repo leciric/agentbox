@@ -1506,6 +1506,8 @@ export const enUS = {
   'placement.fromProfile': 'From the profile {profile}',
   'placement.allowed': 'Places it may use',
   'placement.allComputers': 'Every computer',
+  'placement.everyComputer': 'every computer',
+  'placement.everyOtherComputer': 'every other computer',
   'placement.allComputersNote': 'This computer and every other one, those you add later too.',
   'placement.computers': 'Computers',
   'placement.allow': '{who} may use {place}',

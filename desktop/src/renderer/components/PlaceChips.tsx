@@ -34,7 +34,7 @@ export function usePlaceList(): ChoosablePlace[] {
 export function placesSummary(choices: PlaceChoices, all: ChoosablePlace[], t: typeof translate): string {
   const nameOf = (id: string) => all.find((p) => p.id === id)?.name ?? id.replace(/^(pool|machine:connect|machine):/, '');
   const on = all.filter((p) => allowsPlace(choices, p.id) && p.id !== choices.default && !(choices.allComputers && isComputerId(p.id))).map((p) => p.name);
-  const others = [...(choices.allComputers ? [t('placement.allComputers').toLowerCase()] : []), ...on];
+  const others = [...(choices.allComputers ? [t(isComputerId(choices.default) ? 'placement.everyOtherComputer' : 'placement.everyComputer')] : []), ...on];
   return others.length ? t('accounts.profiles.summaryAlso', { account: nameOf(choices.default), others: others.join(', ') }) : nameOf(choices.default);
 }
 
