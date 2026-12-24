@@ -32,7 +32,7 @@ every project's agents placed on that pool, and what needs Incus (snapshots,
 devices, Android, base images, nesting, local machines) refused. The pool is
 one connected already (agentbox pool connect), or the hub given with --hub and
 the pool token in AGENTBOX_POOL_TOKEN (and its connect key, when it is
-encrypted, in AGENTBOX_POOL_KEY). Projects are added from GitHub links
+encrypted, in AGENTBOX_POOL_KEY: none for one that no longer is). Projects are added from GitHub links
 (agentbox add https://github.com/owner/repo) and cloned under its data
 directory: --data-dir keeps all of it in one directory, whose socket is
 <dir>/data/run/agentbox.sock (point AGENTBOX_SOCKET at it).`,
@@ -56,6 +56,10 @@ directory: --data-dir keeps all of it in one directory, whose socket is
 			token := os.Getenv("AGENTBOX_POOL_TOKEN")
 			if hub != "" && token == "" {
 				return errors.New("--hub needs the pool's token in AGENTBOX_POOL_TOKEN")
+			}
+			poolKey, err := daemon.PoolKeyFromEnv()
+			if err != nil {
+				return err
 			}
 			u, err := hostUser()
 			if err != nil {
@@ -82,7 +86,7 @@ directory: --data-dir keeps all of it in one directory, whose socket is
 				PoolOnly:    poolOnly,
 				PoolHub:     hub,
 				PoolToken:   token,
-				PoolKey:     os.Getenv("AGENTBOX_POOL_KEY"),
+				PoolKey:     poolKey,
 			})
 			if err != nil {
 				return err

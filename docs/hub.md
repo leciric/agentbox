@@ -186,7 +186,10 @@ agentbox pool key connect ana-laptop < runner.key   # a connect key (abx_ck_…)
   ```
 
   The key stays in an init container, which makes each pod an identity of its own from it: the agent,
-  which has root in its pod, never sees the key. Without Kubernetes, give `agentbox runner` the same
+  which has root in its pod, never sees the key. It can read its own pod's identity, though: one that
+  leaked to whoever runs the hub would let the hub pose as any of the pool's machines until it expires,
+  an hour after the pod must have ended, or after 90 days outside the chart (`--good-for` changes it).
+  Without Kubernetes, give `agentbox runner` the same
   kind of identity in the file `AGENTBOX_RUNNER_KEY_FILE` names, made with `agentbox runner identity
   --out <file>` somewhere the agents can't reach, and mark the pool `"encrypted": true` in the hub's
   `AGENTBOX_HUB_POOLS`.

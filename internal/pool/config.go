@@ -142,7 +142,16 @@ var fileMu sync.Mutex
 // Save adds c to the pools in path, replacing one of the same name, whose
 // session secret it keeps. An encrypted one isn't replaced by one in the clear
 // (ErrWouldDecrypt): that takes forgetting it first.
-func Save(path string, c Config) error {
+func Save(path string, c Config) error { return save(path, c, false) }
+
+// SaveInTheClear is Save for a pool somebody said outright isn't encrypted any
+// more: it replaces an encrypted one too, forgetting its key.
+func SaveInTheClear(path string, c Config) error {
+	c.Key = ""
+	return save(path, c, true)
+}
+
+func save(path string, c Config, decrypt bool) error {
 	if err := c.Check(); err != nil {
 		return err
 	}
@@ -156,7 +165,7 @@ func Save(path string, c Config) error {
 		if p.Name != c.Name {
 			continue
 		}
-		if p.Encrypted() && !c.Encrypted() {
+		if p.Encrypted() && !c.Encrypted() && !decrypt {
 			return fmt.Errorf("%w: give its connect key (abx_ck_…) to connect %s again, or disconnect it first to use it without encryption", ErrWouldDecrypt, c.Name)
 		}
 		if len(c.SessionSecret) == 0 {

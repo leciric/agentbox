@@ -264,6 +264,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.encryption.server.existingSecret }}
                   key: {{ .Values.encryption.server.key }}
+            {{- else }}
+            # Said outright: a server whose pool was encrypted doesn't take a
+            # key that went missing for encryption turned off.
+            - name: AGENTBOX_POOL_KEY
+              value: none
             {{- end }}
             {{- end }}
             {{- with .Values.hub.extraEnv }}

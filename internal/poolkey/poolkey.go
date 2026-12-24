@@ -231,7 +231,7 @@ func (k *RunnerKey) Identity(goodFor time.Duration) (*Identity, error) {
 	now := time.Now()
 	i, err := k.issue(&x509.Certificate{
 		Subject: pkix.Name{CommonName: "runner"}, DNSNames: []string{"*" + domain},
-		NotBefore: now.Add(-skew), NotAfter: now.Add(goodFor + skew),
+		NotBefore: now.Add(-skew), NotAfter: now.Add(goodFor),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	if err != nil {

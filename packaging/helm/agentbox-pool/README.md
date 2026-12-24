@@ -67,8 +67,9 @@ the hub still sees, is in [docs/hub.md](../../../docs/hub.md#encrypt-a-pool-end-
   computer that has none before a pod starts.
 - With `server.enabled`, set `encryption.server.existingSecret` too: a connect key for the
   server's own AgentBox.
-- To turn it off, unset `encryption.existingSecret`: computers connected with a key then
-  refuse the pool until they disconnect it and connect it without one.
+- To turn it off, stop the pool's agents and unset `encryption.existingSecret`: computers
+  connected with a key then refuse the pool until they disconnect it and connect it
+  without one. A server's own AgentBox follows the chart by itself.
 
 ## Upgrades without downtime
 

@@ -267,5 +267,7 @@ grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF '\"encrypted\":true' |
 expect_refusal 'encryption.server.existingSecret' --set encryption.existingSecret=rk -f "$chart/ci/server.yaml"
 render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set encryption.existingSecret=rk --set encryption.server.existingSecret=ck -s templates/hub.yaml \
   | grep -A4 'name: AGENTBOX_POOL_KEY$' | grep -qE '^ +name: ck$' || fail "the server's AgentBox gets no connect key"
+render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" -s templates/hub.yaml \
+  | grep -A1 'name: AGENTBOX_POOL_KEY$' | grep -qE '^ +value: none$' || fail "a server isn't told that its pool is not encrypted"
 
 echo "helm-check: ok"
