@@ -47,6 +47,9 @@ export async function request(method: string, path: string, body?: unknown, targ
   }
 }
 
+// answeredAt is when a daemon last answered anything.
+let answeredAt = 0;
+
 function send(method: string, path: string, body: unknown, target: Target, agent?: http.Agent, tries = 1): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const { module, options } = requestOptions(path, target);
@@ -70,6 +73,7 @@ function send(method: string, path: string, body: unknown, target: Target, agent
           }
           return reject(new NotListeningError(reason));
         }
+        answeredAt = Date.now();
         resolve({
           status: res.statusCode ?? 0,
           body: Buffer.concat(chunks).toString('utf8'),
@@ -81,7 +85,7 @@ function send(method: string, path: string, body: unknown, target: Target, agent
     const idle = idleTimeout(method);
     req.setTimeout(idle, () => req.destroy(new DaemonTimeoutError(method, path, idle)));
     req.on('error', (err) => {
-      const wait = resendAfter(method, err, req.reusedSocket, tries);
+      const wait = resendAfter(method, err, req.reusedSocket, tries, Date.now() - answeredAt < 5_000);
       if (wait === undefined) reject(err);
       else setTimeout(() => resolve(send(method, path, body, target, agent, tries + 1)), wait);
     });

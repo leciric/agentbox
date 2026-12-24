@@ -10,23 +10,24 @@ const pipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
 test('a read whose connection was reset or broken is sent again, a few times', () => {
   for (const method of ['GET', 'HEAD']) {
     for (const err of [reset, pipe]) {
-      assert.equal(resendAfter(method, err, true, 1), 0, 'a pooled socket: at once');
+      assert.equal(resendAfter(method, err, true, 1, false), 0, 'a pooled socket: at once');
       let before = 0;
       for (const [tries, most] of [[1, 38], [2, 150], [3, 450]]) {
-        const wait = resendAfter(method, err, false, tries)!;
+        const wait = resendAfter(method, err, false, tries, true)!;
         assert.ok(wait > before && wait <= most, `try ${tries} waits ${wait} ms`);
         before = most / 3;
       }
-      assert.equal(resendAfter(method, err, false, 4), undefined, 'the daemon is really away');
+      assert.equal(resendAfter(method, err, false, 4, true), undefined, 'the daemon is really away');
+      assert.equal(resendAfter(method, err, false, 1, false), undefined, 'it was already');
     }
   }
 });
 
 test('nothing else is sent again', () => {
-  assert.equal(resendAfter('POST', reset, true, 1), undefined, 'a write may have arrived');
-  assert.equal(resendAfter('DELETE', pipe, false, 1), undefined);
-  assert.equal(resendAfter('GET', Object.assign(new Error('x'), { code: 'ENOENT' }), true, 1), undefined);
-  assert.equal(resendAfter('GET', undefined, true, 1), undefined);
+  assert.equal(resendAfter('POST', reset, true, 1, true), undefined, 'a write may have arrived');
+  assert.equal(resendAfter('DELETE', pipe, false, 1, true), undefined);
+  assert.equal(resendAfter('GET', Object.assign(new Error('x'), { code: 'ENOENT' }), true, 1, true), undefined);
+  assert.equal(resendAfter('GET', undefined, true, 1, true), undefined);
 });
 
 test('a pooled socket the server closed reports ECONNRESET with reusedSocket set', async () => {
@@ -50,7 +51,7 @@ test('a pooled socket the server closed reports ECONNRESET with reusedSocket set
     await get('/first');
     // Send the next request before the close arrives, so the agent hands out the dead socket.
     const second = await get('/second');
-    if (second.err) assert.equal(resendAfter('GET', second.err, second.reused, 1), 0);
+    if (second.err) assert.equal(resendAfter('GET', second.err, second.reused, 1, true), 0);
     else assert.ok(true, 'the socket was dropped before reuse: nothing to retry');
   } finally {
     agent.destroy();

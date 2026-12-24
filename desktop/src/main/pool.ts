@@ -53,8 +53,8 @@ export class Lane {
 }
 
 // Reads the daemon answers by running git over every agent's worktree, asking
-// Incus or Hatch, or measuring for a while.
-const slow = /^\/v1\/(?:projects\/[^/]+\/(?:fleet|review|reviewed|work|pulls|artifacts)|review|reviewed|work|processes|usage(?:\/(?:cpu|memory|disk))?)$/;
+// Incus, or measuring for a while.
+const slow = /^\/v1\/(?:projects\/[^/]+\/(?:fleet|review|reviewed|work|pulls)|review|reviewed|work|processes|usage(?:\/(?:cpu|memory|disk))?)$/;
 
 const quickReads = new Lane(12, 1_000);
 const slowReads = new Lane(4, 10_000);

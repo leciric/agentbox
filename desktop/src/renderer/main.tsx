@@ -13,6 +13,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toasts } from './components/Toasts';
 import { TooltipProvider } from './components/ui/tooltip';
 import { api } from './lib/api';
+import { retryRead } from './lib/retry.ts';
 import { recordMainLag, startAppTiming } from './lib/appTiming';
 import { userTimezone } from '../shared/schedules';
 import { connectEvents } from './lib/events';
@@ -35,7 +36,7 @@ markBlurred(!document.hasFocus());
 slowDecorations();
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } },
+  defaultOptions: { queries: { retry: retryRead, refetchOnWindowFocus: false, staleTime: 5_000 } },
 });
 connectEvents(queryClient);
 // The app's own spans, for Settings → Diagnostics (lib/appTiming.ts).
