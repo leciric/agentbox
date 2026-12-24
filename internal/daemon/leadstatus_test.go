@@ -15,6 +15,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/state"
+	"agentbox/internal/testutil"
 )
 
 // Every state an agent can be in is said, and ranked by whom it waits on.
@@ -93,7 +94,9 @@ func TestLeadStatusFacts(t *testing.T) {
 	must(d.srv.store.AddQuestion(ctx, state.Question{ID: "q1", Project: "hello-stack", Agent: asking.Name, Kind: state.QuestionDecision,
 		Text: "Stripe or Adyen?", Status: state.QuestionEscalated, CreatedAt: time.Now().Add(-10 * time.Minute)}))
 	must(d.srv.store.SavePRWatch(ctx, state.PRWatch{Project: "hello-stack", Number: 12, Agent: ready.Name, Checks: "failing", Review: "changes_requested", Conflict: true, UpdatedAt: time.Now().Add(-4 * time.Minute)}))
-	d.srv.pulls.readFor("acme/hello", "hello-stack")
+	testutil.Git(t, repo, "remote", "add", "origin", "https://github.com/acme/hello.git")
+	// Merged through AgentBox: the watch, newer than the list, still has it.
+	must(d.srv.store.SavePRWatch(ctx, state.PRWatch{Project: "hello-stack", Number: 5, Agent: merged.Name, Checks: "passing", UpdatedAt: time.Now()}))
 	d.srv.pulls.mu.Lock()
 	d.srv.pulls.byRepo["acme/hello"] = pullsEntry{at: time.Now().Add(-30 * time.Minute), prs: []api.PullRequest{
 		{Number: 12, Title: "feat: reminders", State: "open", Checks: "passing", HeadBranch: ready.Branch},
@@ -198,6 +201,30 @@ func TestLeadStatusFactsAreCapped(t *testing.T) {
 	}
 }
 
+// What another computer's agent said after its list was read wins over it.
+func TestLeadRemoteNoticeNewerThanTheList(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	const id = "k3j2h1g0f9"
+	for name, status := range map[string]string{"agent-01": state.RemoteAsking, "agent-02": state.RemoteDone} {
+		if err := d.srv.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: "p", MachineID: connectOriginPrefix + id, MachineName: "Laptop", Agent: name, Status: status, UpdatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.srv.mounts.mu.Lock()
+	l := &mountList{at: time.Now().Add(-time.Minute)}
+	for _, name := range []string{"agent-01", "agent-02"} {
+		l.agents = append(l.agents, api.Agent{Name: name + mountSep + id, State: "running", Chat: api.ChatRunning})
+	}
+	d.srv.mounts.lists = map[string]*mountList{mountKey(id, "p"): l}
+	d.srv.mounts.mu.Unlock()
+	got := d.srv.leadRemoteAgents(ctx, "p", leadPulls{}, time.Now())
+	if len(got) != 2 || got[0].rank != rankNeedsUser || got[1].state != "finished" {
+		t.Errorf("agents = %+v", got)
+	}
+}
+
 // A worktree git is slow on, or can't read, costs its own diff and says so:
 // the others' arrive, and the wait is short.
 func TestLeadDiffsDontWait(t *testing.T) {
@@ -208,7 +235,9 @@ func TestLeadDiffsDontWait(t *testing.T) {
 	for _, name := range []string{"slow", "broken", "fine"} {
 		statuses = append(statuses, agent.Status{Agent: state.Agent{Name: name, Worktree: t.TempDir(), BaseCommit: "c"}, State: "running"})
 	}
-	statuses = append(statuses,
+	// Gone while it was read, which measuring takes for no changes.
+	vanishing := agent.Status{Agent: state.Agent{Name: "vanishing", Worktree: t.TempDir(), BaseCommit: "c"}}
+	statuses = append(statuses, vanishing,
 		agent.Status{Agent: state.Agent{Name: "missing", Worktree: filepath.Join(t.TempDir(), "gone"), BaseCommit: "c"}},
 		agent.Status{Agent: state.Agent{Name: "queued"}, State: state.AgentQueued})
 	out := make([]leadAgent, len(statuses))
@@ -219,6 +248,8 @@ func TestLeadDiffsDontWait(t *testing.T) {
 		switch st.Name {
 		case "slow":
 			<-hang
+		case "vanishing":
+			return api.AgentChanges{}, os.RemoveAll(st.Worktree)
 		case "broken":
 			return api.AgentChanges{}, errors.New("not a git repository")
 		}
@@ -227,7 +258,7 @@ func TestLeadDiffsDontWait(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("reading the diffs took %s", took)
 	}
-	for i, want := range []string{"not known: it couldn't be read in time", "not known: git couldn't read its worktree", "2 files, +5 -0 (read now)", "not known: its worktree is missing", "not known: it has no worktree yet"} {
+	for i, want := range []string{"not known: it couldn't be read in time", "not known: git couldn't read its worktree", "2 files, +5 -0 (read now)", "not known: its worktree is missing", "not known: its worktree is missing", "not known: it has no worktree yet"} {
 		if out[i].diff != want {
 			t.Errorf("%s: diff %q, want %q", statuses[i].Name, out[i].diff, want)
 		}

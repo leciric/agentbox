@@ -184,6 +184,11 @@ func TestGlance(t *testing.T) {
 	release()
 	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
 
+	// A message to it since doesn't hide what it said.
+	if err := store.SaveChatItems(context.Background(), testAgent.Project, testAgent.Name, []state.ChatItem{
+		{ID: "later", Position: 1 << 40, Data: []byte(`{"id":"later","kind":"user","text":"thanks"}`)}}); err != nil {
+		t.Fatal(err)
+	}
 	cold, _ := newManager(t, store, f)
 	g = cold.Glance(context.Background(), testAgent)
 	if !strings.Contains(g.Said, "moving on to the CLI") || g.Last.IsZero() {

@@ -44,7 +44,7 @@ const (
 	leadAgentCap = 950
 	leadFullRoom = 10000
 	// leadDiffWait is how long the worktrees' diffs are waited for, all
-	// together, and leadDiffs how many are read at once.
+	// together, and leadDiffs how many are read at once, whoever asks.
 	leadDiffWait = 3 * time.Second
 	leadDiffs    = 4
 	// leadListWait is how long listing the machines may take.
@@ -225,6 +225,32 @@ func (la *leadAgent) stand(a api.Agent, asked bool, now time.Time) {
 // question: the next one waits, as briefly, on the read that is running.
 var statusDiffs singleflight.Group
 
+// statusSlots bounds the reads themselves, not who waits for them: one git
+// hangs on keeps its slot until git gives up.
+var statusSlots = make(chan struct{}, leadDiffs)
+
+// readForStatus is read once there is a slot for it, while ctx lasts. A
+// worktree that is gone, or went meanwhile, is fs.ErrNotExist: measureWith
+// calls that no changes.
+func readForStatus(ctx context.Context, st agent.Status, onto []string, read diffReader) (api.AgentChanges, error) {
+	select {
+	case statusSlots <- struct{}{}:
+		defer func() { <-statusSlots }()
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		return api.AgentChanges{}, err
+	}
+	if _, err := os.Stat(st.Worktree); err != nil {
+		return api.AgentChanges{}, err
+	}
+	out, err := read(st, onto...)
+	if err == nil && out == (api.AgentChanges{}) {
+		_, err = os.Stat(st.Worktree)
+	}
+	return out, err
+}
+
 // measureForStatus reads st's changes: a stopped agent's as last measured
 // while nothing moved (stoppedChanges), any other's now.
 func measureForStatus(st agent.Status, onto ...string) (api.AgentChanges, error) {
@@ -240,7 +266,6 @@ func measureForStatus(st agent.Status, onto ...string) (api.AgentChanges, error)
 func readDiffs(ctx context.Context, statuses []agent.Status, onto [][]string, out []leadAgent, read diffReader) {
 	ctx, cancel := context.WithTimeout(ctx, leadDiffWait)
 	defer cancel()
-	slots := make(chan struct{}, leadDiffs)
 	var wg sync.WaitGroup
 	for i, st := range statuses {
 		if out[i].diff != "" {
@@ -252,21 +277,14 @@ func readDiffs(ctx context.Context, statuses []agent.Status, onto [][]string, ou
 		}
 		wg.Go(func() {
 			out[i].diff = "not known: it couldn't be read in time"
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-				return
-			}
-			got := statusDiffs.DoChan(st.Worktree+"\x00"+strings.Join(onto[i], "\x00"), func() (any, error) {
-				if _, err := os.Stat(st.Worktree); err != nil {
-					return nil, err
-				}
-				return read(st, onto[i]...)
-			})
+			// What the diff is measured from is in the key: a restack moves
+			// it, and the read before it is no answer.
+			key := strings.Join(append([]string{st.Worktree, st.BaseRef, st.BaseCommit}, onto[i]...), "\x00")
+			got := statusDiffs.DoChan(key, func() (any, error) { return readForStatus(ctx, st, onto[i], read) })
 			select {
 			case r := <-got:
 				switch {
+				case errors.Is(r.Err, context.DeadlineExceeded), errors.Is(r.Err, context.Canceled):
 				case errors.Is(r.Err, fs.ErrNotExist):
 					out[i].diff = "not known: its worktree is missing"
 				case r.Err != nil:
@@ -302,14 +320,36 @@ func diffWords(c api.AgentChanges) string {
 type leadPulls struct {
 	watches []state.PRWatch
 	prs     []api.PullRequest
-	at      time.Time // when prs were read
+	at      time.Time // when prs were read; zero when never, or unknown
 }
 
 func (s *Server) leadPulls(ctx context.Context, project string) leadPulls {
 	var p leadPulls
 	p.watches, _ = s.store.PRWatches(ctx, project)
-	p.prs, p.at = s.pulls.held(project)
+	// The cache as it is (projectPulls would refresh it), for the repository
+	// the project has now.
+	proj, err := s.store.Project(ctx, project)
+	if err != nil {
+		return p
+	}
+	r, err := s.remoteOf(ctx, proj)
+	if err != nil {
+		return p
+	}
+	e, _ := s.pulls.state(r.Repo.String())
+	p.prs = e.prs
+	if !e.listErr.failed() || !e.listedAt.IsZero() {
+		p.at = e.readAt()
+	}
 	return p
+}
+
+// age is how old prs are.
+func (p leadPulls) age(now time.Time) string {
+	if p.at.IsZero() {
+		return "an earlier read, the last one failed"
+	}
+	return chat.Ago(now, p.at)
 }
 
 // of is a's pull requests in words, open ones first: those the watch follows
@@ -324,18 +364,18 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 		if i := slices.IndexFunc(p.prs, func(pr api.PullRequest) bool { return pr.Number == w.Number }); i >= 0 {
 			pr = p.prs[i]
 		}
-		if pr.State != "open" && p.at.Before(w.UpdatedAt) {
-			pr.State = "open"
+		if pr.State == "closed" && p.at.Before(w.UpdatedAt) {
+			pr.State = "open" // reopened; a merge can't be
 		}
-		at := p.at
+		age := p.age(now)
 		if pr.State == "open" {
-			open, at = true, w.UpdatedAt
+			open, age = true, chat.Ago(now, w.UpdatedAt)
 			pr.Checks, pr.Review, pr.Conflict = w.Checks, w.Review, w.Conflict
 		}
 		if onto == nil {
 			onto = prBase(&pr)
 		}
-		lines = append(lines, prWords(pr, true, chat.Ago(now, at)))
+		lines = append(lines, prWords(pr, true, age))
 	}
 	if len(lines) > 0 {
 		return lines, open, onto
@@ -348,9 +388,9 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 	}
 	switch {
 	case found != nil:
-		return []leadPR{prWords(*found, false, chat.Ago(now, p.at))}, found.State == "open", prBase(found)
+		return []leadPR{prWords(*found, false, p.age(now))}, found.State == "open", prBase(found)
 	case p.at.IsZero():
-		return []leadPR{{line: "Pull request: not known, GitHub hasn't been read yet"}}, false, nil
+		return []leadPR{{line: "Pull request: not known, GitHub's list couldn't be read or hasn't been yet"}}, false, nil
 	}
 	return nil, false, nil
 }
@@ -384,7 +424,7 @@ func prWords(pr api.PullRequest, watched bool, age string) leadPR {
 // last listed or sent; nothing is asked of them now.
 func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadPulls, now time.Time) []leadAgent {
 	var out []leadAgent
-	listed := map[string]int{}
+	listed, listedAt := map[string]int{}, map[string]time.Time{}
 	removed := s.removedAgents(ctx, project)
 	for _, m := range s.mountMachines(ctx, project) {
 		s.mounts.mu.Lock()
@@ -433,7 +473,7 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 			if la.prs == nil {
 				la.prs, la.openPR, _ = prs.of(state.Agent{Name: a.Name, Branch: a.Branch}, now)
 			}
-			listed[key] = len(out)
+			listed[key], listedAt[key] = len(out), l.at
 			out = append(out, la)
 		}
 	}
@@ -446,6 +486,10 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 			if r.UpdatedAt.After(out[i].last) {
 				out[i].last = r.UpdatedAt
 			}
+			if r.UpdatedAt.After(listedAt[key]) {
+				out[i].remoteStand(r.Status) // newer than what was listed
+				out[i].question = ""
+			}
 			continue
 		}
 		if _, gone := removed[key]; gone || r.Status == state.RemoteRetired {
@@ -456,18 +500,7 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 			where: s.onComputer(strings.TrimPrefix(r.MachineID, connectOriginPrefix), r.MachineName) + ", as it last said " + chat.Ago(now, r.UpdatedAt),
 			diff:  "not known here: its worktree is on that computer",
 		}
-		switch r.Status {
-		case state.RemoteCreating:
-			la.rank, la.kind, la.state = rankWorking, "starting", "starting"
-		case state.RemoteWorking:
-			la.rank, la.kind, la.state = rankWorking, "working", "working"
-		case state.RemoteAsking:
-			la.rank, la.kind, la.state = rankNeedsUser, "waiting on a question", "waiting on a question"
-		case state.RemoteFailed:
-			la.rank, la.kind, la.state = rankNeedsUser, "failed", "stopped mid-work on an error"
-		default:
-			la.rank, la.kind, la.state = rankRest, "finished", "finished"
-		}
+		la.remoteStand(r.Status)
 		la.prs, la.openPR, _ = prs.of(state.Agent{Name: r.Agent + mountSep + r.MachineID, Branch: r.Branch}, now)
 		if r.PRURL != "" && (len(la.prs) == 0 || la.prs[0].short == "") {
 			said := "ull request " + r.PRURL + ", its state not known here"
@@ -476,6 +509,25 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 		out = append(out, la)
 	}
 	return out
+}
+
+// remoteStand is stand for an agent on another computer, from the status its
+// last notice gave.
+func (la *leadAgent) remoteStand(status string) {
+	switch status {
+	case state.RemoteCreating:
+		la.rank, la.kind, la.state = rankWorking, "starting", "starting"
+	case state.RemoteWorking:
+		la.rank, la.kind, la.state = rankWorking, "working", "working"
+	case state.RemoteAsking:
+		la.rank, la.kind, la.state = rankNeedsUser, "waiting on a question", "waiting on a question"
+	case state.RemoteFailed:
+		la.rank, la.kind, la.state = rankNeedsUser, "failed", "stopped mid-work on an error"
+	case state.RemoteRetired:
+		la.rank, la.kind, la.state = rankRest, "retired", "retired"
+	default:
+		la.rank, la.kind, la.state = rankRest, "finished", "finished"
+	}
 }
 
 func (s *Server) onComputer(id, name string) string {

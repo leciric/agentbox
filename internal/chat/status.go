@@ -228,13 +228,12 @@ func (c *conversation) answerStatus(a state.Agent, id, question, snap string, cl
 		}
 	}()
 	var facts string
+	readAt := c.m.now()
 	if c.m.StatusFacts != nil {
 		facts = strings.TrimSpace(c.m.StatusFacts(ctx, a))
 	}
 	lead := leadsAgents(a) && facts != ""
-	var readAt time.Time
 	if lead {
-		readAt = c.m.now()
 		snap = headText("## The project's agents\n"+headText(facts, StatusLeadFacts)+
 			"\n\n# The lead's own chat\n"+headText(snap, statusSnapshotCap), statusLeadSnapshotCap)
 	} else {
@@ -526,7 +525,7 @@ func (m *Manager) Glance(ctx context.Context, a state.Agent) Glance {
 		c.mu.Unlock()
 	}
 	var items []*api.ChatItem
-	for _, read := range []func(context.Context, string, string) (state.ChatItem, bool, error){m.Store.LastChatLine, m.Store.LastChatItem} {
+	for _, read := range []func(context.Context, string, string) (state.ChatItem, bool, error){m.Store.LastChatAnswer, m.Store.LastChatItem} {
 		var it api.ChatItem
 		if row, ok, err := read(ctx, a.Project, a.Name); err == nil && ok && json.Unmarshal(row.Data, &it) == nil {
 			items = append(items, &it)
