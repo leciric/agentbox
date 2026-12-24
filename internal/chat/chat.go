@@ -36,6 +36,9 @@ const (
 	// flushDelay batches streamed text: changes go out this long after the first one.
 	flushDelay   = 50 * time.Millisecond
 	saveInterval = time.Second
+	// maxSaveRetry is the longest a save that keeps failing waits before it is
+	// tried again: saveInterval at first, twice as long each time (saveDone).
+	maxSaveRetry = time.Minute
 	// startTimeout covers starting the adapter and its session; installing the
 	// adapter in an older agent has its own limit.
 	startTimeout = 2 * time.Minute
@@ -1469,8 +1472,15 @@ func (m *Manager) Clear(a state.Agent) error {
 	}
 	defer c.mu.Unlock()
 	c.stopAdapter()
-	c.dropBehind()
-	if err := m.Store.ClearChat(context.Background(), a.Project, a.Name); err != nil {
+	// Dropped once the items are gone: refused, the clear leaves the
+	// conversation as it was, with what it has waiting to be stored.
+	c.writing.Lock()
+	err = m.Store.ClearChat(context.Background(), a.Project, a.Name)
+	if err == nil {
+		c.dropBehind()
+	}
+	c.writing.Unlock()
+	if err != nil {
 		return err
 	}
 	m.removeImages(a.Project, a.Name)
@@ -1525,7 +1535,9 @@ func (m *Manager) Forget(ref string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = true
+	c.writing.Lock()
 	c.dropBehind()
+	c.writing.Unlock()
 	c.outbox = nil // the agent is going, and its conversation with it
 	c.cancelResume()
 	c.stopCacheClock()
@@ -1798,12 +1810,17 @@ type conversation struct {
 	lastSave     time.Time
 	timer        *time.Timer
 
-	// behind is what saveBehind took to store, by item, waiting for writing,
-	// which one writer holds at a time: the store sees the snapshots in the
-	// order they were taken, the newest of an item last.
+	// behind is what queueUnsaved took and the store doesn't have yet, by
+	// item: waiting for writing, being written, or waiting for a retry.
+	// writing is held by one writer at a time: the store sees the snapshots
+	// in the order they were taken, the newest of an item last.
 	behindMu sync.Mutex
-	behind   map[string]state.ChatItem
+	behind   map[string]*state.ChatItem
 	writing  sync.Mutex
+	// saveFails counts the retries since a save last left nothing waiting,
+	// and retry is the wait before the next one (saveDone).
+	saveFails int
+	retry     *time.Timer
 }
 
 // queuedNotice is something that arrived while a turn was running.
@@ -3805,9 +3822,12 @@ func (c *conversation) flush(save bool) {
 		c.sessionDirty = false
 	}
 	switch {
-	case len(c.unsaved) == 0:
 	case save:
-		c.save()
+		if len(c.unsaved) > 0 || c.unstored() {
+			c.save()
+		}
+	case len(c.unsaved) == 0:
+	case c.saveFails > 0: // stored after what failed, once a retry stores that (saveDone)
 	case time.Since(c.lastSave) >= saveInterval:
 		c.saveBehind()
 	default:
@@ -3833,10 +3853,7 @@ func (c *conversation) save() {
 		return
 	}
 	c.queueUnsaved()
-	if err := c.writeBehind(c.agent); err != nil {
-		c.m.logf("chat %s: storing the conversation: %v", c.agent.Ref(), err)
-		c.schedule(saveInterval)
-	}
+	c.saveDone(c.writeBehind(c.agent))
 }
 
 // saveBehind is save for a flush that doesn't need the items stored before
@@ -3851,15 +3868,77 @@ func (c *conversation) saveBehind() {
 		return
 	}
 	c.queueUnsaved()
+	c.startWrite()
+}
+
+// startWrite stores what waits, in a goroutine of its own. The conversation
+// is locked, but not while it writes.
+func (c *conversation) startWrite() {
 	a := c.agent
 	c.m.background.Go(func() {
-		if err := c.writeBehind(a); err != nil {
-			c.m.logf("chat %s: storing the conversation: %v", a.Ref(), err)
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.schedule(saveInterval)
+		err := c.writeBehind(a)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.saveDone(err)
+	})
+}
+
+// saveDone follows up on a write that ended with err: what it failed to store
+// is tried again, whether or not anything else happens in the chat, and later
+// each time it fails. The conversation is locked.
+func (c *conversation) saveDone(err error) {
+	if err != nil {
+		c.m.logf("chat %s: storing the conversation: %v", c.agent.Ref(), err)
+	}
+	if !c.unstored() {
+		failed := c.saveFails > 0
+		c.endRetry()
+		if failed && len(c.unsaved) > 0 {
+			c.schedule(flushDelay) // flush left them for after the retry
+		}
+		return
+	}
+	if err == nil || c.retry != nil {
+		return // what waits was taken since, and has a write or a retry coming
+	}
+	wait := saveRetryWait(c.saveFails)
+	c.saveFails++
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.retry == timer {
+			c.retry = nil
+			c.startWrite()
 		}
 	})
+	c.retry = timer
+}
+
+// saveRetryWait is how long a failed save waits after fails retries.
+func saveRetryWait(fails int) time.Duration {
+	wait := saveInterval
+	for ; fails > 0 && wait < maxSaveRetry; fails-- {
+		wait *= 2
+	}
+	return min(wait, maxSaveRetry)
+}
+
+// endRetry forgets that saves failed, with nothing left to retry. The
+// conversation is locked.
+func (c *conversation) endRetry() {
+	if c.retry != nil {
+		c.retry.Stop()
+		c.retry = nil
+	}
+	c.saveFails = 0
+}
+
+// unstored is whether something queueUnsaved took isn't in the store yet.
+func (c *conversation) unstored() bool {
+	c.behindMu.Lock()
+	defer c.behindMu.Unlock()
+	return len(c.behind) > 0
 }
 
 // queueUnsaved takes the items not stored yet for writeBehind. The
@@ -3868,7 +3947,7 @@ func (c *conversation) queueUnsaved() {
 	c.behindMu.Lock()
 	defer c.behindMu.Unlock()
 	if c.behind == nil {
-		c.behind = map[string]state.ChatItem{}
+		c.behind = map[string]*state.ChatItem{}
 	}
 	for i, it := range c.items {
 		if !c.unsaved[it.ID] {
@@ -3878,51 +3957,51 @@ func (c *conversation) queueUnsaved() {
 		if err != nil {
 			continue
 		}
-		c.behind[it.ID] = state.ChatItem{ID: it.ID, Position: int64(i), Data: data}
+		c.behind[it.ID] = &state.ChatItem{ID: it.ID, Position: int64(i), Data: data}
 	}
 	c.unsaved = map[string]bool{}
 	c.lastSave = time.Now()
 }
 
 // writeBehind stores what queueUnsaved took for a's conversation, after
-// whatever is being stored already. What fails to be stored goes back, unless
-// something newer of the same item has been taken since. It doesn't need the
-// conversation's lock.
+// whatever is being stored already. An item waits in behind until it is
+// stored, and longer if something newer of it has been taken since. It
+// doesn't need the conversation's lock.
 func (c *conversation) writeBehind(a state.Agent) error {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.behindMu.Lock()
-	queued := c.behind
-	c.behind = nil
+	queued := maps.Clone(c.behind)
 	c.behindMu.Unlock()
 	if len(queued) == 0 {
 		return nil
 	}
-	rows := slices.SortedFunc(maps.Values(queued), func(a, b state.ChatItem) int { return int(a.Position - b.Position) })
-	err := c.m.Store.SaveChatItems(context.Background(), a.Project, a.Name, rows)
-	if err != nil {
-		c.behindMu.Lock()
-		if c.behind == nil {
-			c.behind = map[string]state.ChatItem{}
-		}
-		for id, row := range queued {
-			if _, newer := c.behind[id]; !newer {
-				c.behind[id] = row
-			}
-		}
-		c.behindMu.Unlock()
+	rows := make([]state.ChatItem, 0, len(queued))
+	for _, row := range queued {
+		rows = append(rows, *row)
 	}
-	return err
+	slices.SortFunc(rows, func(a, b state.ChatItem) int { return int(a.Position - b.Position) })
+	if err := c.m.Store.SaveChatItems(context.Background(), a.Project, a.Name, rows); err != nil {
+		return err
+	}
+	c.behindMu.Lock()
+	defer c.behindMu.Unlock()
+	for id, row := range queued {
+		if c.behind[id] == row {
+			delete(c.behind, id)
+		}
+	}
+	return nil
 }
 
-// dropBehind forgets what is waiting to be stored, once what is being
-// stored now has been, for a conversation whose items are going.
+// dropBehind forgets what is waiting to be stored, for a conversation whose
+// items are going. The conversation is locked and writing is held, so nothing
+// is being stored, and no write that waited its turn finds anything to store.
 func (c *conversation) dropBehind() {
 	c.behindMu.Lock()
 	c.behind = nil
 	c.behindMu.Unlock()
-	c.writing.Lock()
-	defer c.writing.Unlock()
+	c.endRetry()
 }
 
 func toOptions(options []acp.ConfigOption) []api.ChatOption {
