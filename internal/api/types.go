@@ -227,8 +227,12 @@ type Project struct {
 	// back to be fixed before the project's chat is told what is left.
 	ReviewRounds int `json:"reviewRounds"`
 	// Placement is where the project's new agents run: "pool:<name>" for a
-	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	// pool connected with PUT /v1/pools/{name}, absent for this machine or
+	// another computer. Places.Default says which of all places it is.
 	Placement string `json:"placement,omitempty"`
+	// Places is where its agents may run, and go by default: its profile's
+	// places, with what it overrides.
+	Places ProjectPlaces `json:"places"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool `json:"prWatching"`
 	// PRSteering is whether comments on its agents' pull requests may steer
@@ -570,8 +574,12 @@ type UpdateProjectRequest struct {
 	ReviewRounds *int `json:"reviewRounds,omitempty"`
 	// Placement sets where the project's new agents run: "local" or "" for
 	// this machine, or "pool:<name>". A pool needs the project's origin to be
-	// on GitHub, and the pool to be connected.
+	// on GitHub, and the pool to be connected. It is the project's own
+	// default from then on (ProjectPlaces.OwnDefault); a place its profile
+	// doesn't allow starts overriding which are (OwnAllowed).
 	Placement *string `json:"placement,omitempty"`
+	// Places changes where its agents may run, or follows its profile again.
+	Places *UpdateProjectPlaces `json:"places,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -6332,6 +6340,8 @@ type AccountProfile struct {
 	// AllowedAccounts are the accounts each tool may use, keyed as
 	// Project.AllowedAccounts; a tool it doesn't list may use every account.
 	AllowedAccounts map[string][]string `json:"allowedAccounts"`
+	// Places is where its projects' agents may run, and go by default.
+	Places ProfilePlaces `json:"places"`
 	// Projects are the projects (slugs) that use it.
 	Projects []string `json:"projects"`
 }
@@ -6355,6 +6365,8 @@ type UpdateAccountProfileRequest struct {
 	CopilotAccount   *string             `json:"copilotAccount,omitempty"`
 	OpenCodeAccounts *map[string]string  `json:"openCodeAccounts,omitempty"`
 	AllowedAccounts  map[string][]string `json:"allowedAccounts,omitempty"`
+	// Places changes where its projects' agents may run.
+	Places *UpdateProfilePlaces `json:"places,omitempty"`
 }
 
 // AssignAccountProfileRequest makes every project named use a profile
