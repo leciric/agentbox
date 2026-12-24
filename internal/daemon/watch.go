@@ -27,7 +27,7 @@ import (
 // gathered by Incus and decoded here, for the daemon's whole life: most of
 // its CPU when nothing else happens.
 func (s *Server) watch(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
 	var last *agent.UsageSample
 	for {
@@ -44,6 +44,27 @@ func (s *Server) watch(ctx context.Context) {
 	}
 }
 
+// watchEvery is how often watch looks.
+const watchEvery = 2 * time.Second
+
+// watchedUsage is what watch last measured, for who asks for the same.
+type watchedUsage struct {
+	at     time.Time
+	host   agent.HostUsage
+	agents []agent.AgentUsage
+}
+
+// usageOver is every agent's use, measured over interval: at once when watch
+// has just measured it over as long or longer, as it does while an app is
+// connected. Measuring it takes the interval itself, and two listings of
+// Incus's machines.
+func (s *Server) usageOver(ctx context.Context, interval time.Duration) (agent.HostUsage, []agent.AgentUsage, error) {
+	if u := s.watched.Load(); u != nil && interval <= watchEvery && time.Since(u.at) < watchEvery+watchEvery/2 {
+		return u.host, u.agents, nil
+	}
+	return s.manager(nil).Usage(ctx, interval)
+}
+
 // watchOnce is one of watch's ticks, measured from last (nil: over a second),
 // and returns what the next one measures from.
 func (s *Server) watchOnce(ctx context.Context, last *agent.UsageSample) *agent.UsageSample {
@@ -56,6 +77,7 @@ func (s *Server) watchOnce(ctx context.Context, last *agent.UsageSample) *agent.
 	if statuses, err := m.ListFrom(ctx, now.Instances); err == nil {
 		s.publishAgentChanges(statuses)
 	}
+	s.watched.Store(&watchedUsage{at: time.Now(), host: host, agents: usage})
 	s.events.publish(api.EventUsage, toAPIUsage(host, usage))
 	return now
 }
@@ -77,6 +99,7 @@ func (s *Server) refreshAgents(ctx context.Context) {
 // doesn't need it, as the app hears what changed as events. Several asked
 // for at once make one more listing, not one each.
 func (s *Server) refreshAgentsBehind() {
+	s.watched.Store(nil) // what somebody just changed isn't in it
 	s.refreshAgain.Store(true)
 	if !s.refreshing.CompareAndSwap(false, true) {
 		return
@@ -99,6 +122,7 @@ func (s *Server) refreshAgentsBehind() {
 // past agent now — without waiting for the next look at every agent.
 func (s *Server) agentRemoved(ref string) {
 	s.forgetActivity(ref)
+	s.watched.Store(nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.lastStates, ref)

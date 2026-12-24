@@ -457,6 +457,8 @@ type Server struct {
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
 	peerPost func(peerID string, ev peerEvent) error
+	// watched is the use of every agent as watch last measured it (watch.go).
+	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
