@@ -335,6 +335,7 @@ export interface InstructionsRequest {
 }
 
 export interface Settings {
+  uncopiedMigration?: UncopiedMigration;
   defaultClaudeModel: string;
   defaultAgentContextWindow: string;
   enforceAgentDefaults: boolean;
@@ -430,6 +431,11 @@ export interface Settings {
   localNodeModules: boolean;
   claudeCodeUpdate: ToolAutoUpdate;
   codexUpdate: ToolAutoUpdate;
+}
+
+export interface UncopiedMigration {
+  at: string;
+  reason: string;
 }
 
 export interface AgentPick {

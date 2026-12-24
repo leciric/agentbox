@@ -97,6 +97,13 @@ tables below are the core ones — project memory's tables (`events`, `memories`
 `task_dependencies`) are covered in [Project memory](memory.md), and `token_usage` and
 `claude_limits` in [The token ledger](tokens.md).
 
+Before an update that changes or removes what's in the database, the daemon copies it beside itself,
+as `state.db.copy-v<N>` in the data folder (`~/.local/share/agentbox`, inside the VM), and keeps only
+the newest copy. If there's no room for one it updates anyway, and the app says so. To go back: quit
+the app, run `agentbox daemon stop`, delete `state.db-wal` and `state.db-shm`, copy
+`state.db.copy-v<N>` over `state.db`, and install the AgentBox version you had before opening it
+again. What happened since the update is lost.
+
 ```mermaid
 erDiagram
     projects ||--o{ agents : "has"

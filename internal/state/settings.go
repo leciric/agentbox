@@ -21,6 +21,10 @@ import (
 // doesn't change from one repository to the next — and the control for it
 // lives on the overview, a page that spans every project.
 const (
+	// SettingUncopiedMigration is the last migration that changed existing data
+	// with no copy of the database made first, and why, as an
+	// api.UncopiedMigration in JSON (copy.go). Empty when the last had its copy.
+	SettingUncopiedMigration = "uncopied_migration"
 	// SettingDefaultClaudeModel is the "model" chat option new Claude Code
 	// agents are seeded with. Empty means DefaultClaudeModel. It is the
 	// agents' half of Settings: the lead's chat has its own,

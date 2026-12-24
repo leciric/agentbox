@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"runtime"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"modernc.org/sqlite"
+
+	"agentbox/internal/trace"
 )
 
 // state.db has one writer at a time, and the daemon is nearly the only process
@@ -229,7 +232,8 @@ type sqliteConn interface {
 
 // gatedConn takes the gate for a transaction, from its beginning to its end,
 // and for a statement executed outside of one. Queries go straight through:
-// in WAL, readers don't wait for the writer.
+// in WAL, readers don't wait for the writer. Those outside a transaction are
+// measured, and get a span when they are slow (trace.SQLRead).
 type gatedConn struct {
 	conn sqliteConn
 	gate *writeGate
@@ -294,7 +298,69 @@ func (c *gatedConn) ExecContext(ctx context.Context, query string, args []driver
 }
 
 func (c *gatedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.conn.QueryContext(ctx, query, args)
+	// A checkpoint asks for its result as a query does, and isn't a read.
+	if c.tx != nil || strings.HasPrefix(query, checkpointPragma) {
+		return c.conn.QueryContext(ctx, query, args)
+	}
+	read := trace.StartSQLRead(ctx)
+	rows, err := c.conn.QueryContext(ctx, query, args)
+	return measured(read, rows, err)
+}
+
+const checkpointPragma = "PRAGMA wal_checkpoint"
+
+// sqliteRows is what modernc's rows implement, and so what database/sql would
+// have used of them directly.
+type sqliteRows interface {
+	driver.RowsColumnScanner
+	driver.RowsColumnTypeDatabaseTypeName
+	driver.RowsColumnTypeLength
+	driver.RowsColumnTypeNullable
+	driver.RowsColumnTypePrecisionScale
+	driver.RowsColumnTypeScanType
+}
+
+// tracedRows ends the span of a read outside a transaction, whose own span it
+// would be part of, with its last row or its close.
+type tracedRows struct {
+	sqliteRows
+	read *trace.SQLRead
+}
+
+// measured is a query's answer, with the rest of read's measuring.
+func measured(read *trace.SQLRead, rows driver.Rows, err error) (driver.Rows, error) {
+	read.Queried()
+	if err != nil {
+		read.End(err)
+		return nil, err
+	}
+	if r, ok := rows.(sqliteRows); ok && read != nil {
+		return &tracedRows{sqliteRows: r, read: read}, nil
+	}
+	return rows, nil
+}
+
+func (r *tracedRows) Next(dest []driver.Value) error { return r.count(r.sqliteRows.Next(dest)) }
+
+// NextRow is what database/sql calls instead of Next.
+func (r *tracedRows) NextRow() error { return r.count(r.sqliteRows.NextRow()) }
+
+func (r *tracedRows) count(err error) error {
+	switch {
+	case err == nil:
+		r.read.Row()
+	case errors.Is(err, io.EOF):
+		r.read.End(nil)
+	default:
+		r.read.End(err)
+	}
+	return err
+}
+
+func (r *tracedRows) Close() error {
+	err := r.sqliteRows.Close()
+	r.read.End(err)
+	return err
 }
 
 func (c *gatedConn) Ping(ctx context.Context) error         { return c.conn.Ping(ctx) }
@@ -343,7 +409,7 @@ func (s *gatedStmt) Exec(args []driver.Value) (driver.Result, error) {
 }
 
 func (s *gatedStmt) Query(args []driver.Value) (driver.Rows, error) {
-	return s.stmt.QueryContext(context.Background(), named(args))
+	return s.QueryContext(context.Background(), named(args))
 }
 
 func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -364,7 +430,12 @@ func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (
 }
 
 func (s *gatedStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	return s.stmt.QueryContext(ctx, args)
+	if s.conn.tx != nil {
+		return s.stmt.QueryContext(ctx, args)
+	}
+	read := trace.StartSQLRead(ctx)
+	rows, err := s.stmt.QueryContext(ctx, args)
+	return measured(read, rows, err)
 }
 
 func named(args []driver.Value) []driver.NamedValue {
