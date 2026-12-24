@@ -2590,6 +2590,13 @@ var migrations = []string{
 	// ledger and looked up the message behind every row of it.
 	`CREATE INDEX chat_items_by_author ON chat_items (author, project, agent, id) WHERE author != ''`,
 	`CREATE INDEX token_usage_by_turn ON token_usage (turn) WHERE turn != ''`,
+	// The calls that published a page (PageCalls): a handful in a project's
+	// chats, which its artifacts list read whole to find them. The query
+	// repeats the WHERE verbatim, as for chat_items_user_created.
+	`CREATE INDEX chat_items_pages ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+			json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+			OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

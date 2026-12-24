@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"agentbox/internal/redact"
@@ -155,23 +154,20 @@ type ProjectChatItem struct {
 	ChatItem
 }
 
-// ToolCallsNamed returns the tool calls of all of a project's chats, its
-// lead's and its agents', whose name or title ends with one of suffixes,
-// in each chat's order (chats one after another). Matching ignores case.
-func (s *Store) ToolCallsNamed(ctx context.Context, project string, suffixes ...string) ([]ProjectChatItem, error) {
-	if len(suffixes) == 0 {
-		return nil, nil
-	}
-	var match []string
-	args := []any{project}
-	for _, suffix := range suffixes {
-		match = append(match, `lower(coalesce(json_extract(data, '$.tool.name'), '')) LIKE ? ESCAPE '\'`,
-			`lower(coalesce(json_extract(data, '$.tool.title'), '')) LIKE ? ESCAPE '\'`)
-		like := "%" + likeEscaper.Replace(strings.ToLower(suffix))
-		args = append(args, like, like)
-	}
-	return s.chatRows(ctx, `project = ? AND json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (`+strings.Join(match, " OR ")+`)
-		ORDER BY agent, position`, args...)
+// pageCalls picks the calls PageCalls returns, in the words of the index
+// chat_items_pages, which SQLite uses only for a query that repeats them.
+const pageCalls = `json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+	json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+	OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`
+
+const pageCallsWhere = `project = ? AND ` + pageCalls + ` ORDER BY agent, position`
+
+// PageCalls returns the tool calls of all of a project's chats, its lead's
+// and its agents', whose name or title ends with publish_page or update_page
+// (hatch.Publish, hatch.Update), in each chat's order (chats one after
+// another). Matching ignores case.
+func (s *Store) PageCalls(ctx context.Context, project string) ([]ProjectChatItem, error) {
+	return s.chatRows(ctx, pageCallsWhere, project)
 }
 
 // SaveChatItems adds or replaces items, all of them or none. The secrets

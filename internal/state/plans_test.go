@@ -2,9 +2,14 @@ package state
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"agentbox/internal/api"
+	"agentbox/internal/hatch"
 )
 
 // queryPlan is how SQLite would run a query, a step a line.
@@ -111,5 +116,59 @@ func TestSharePeerTokensDontReadTheLedger(t *testing.T) {
 	}
 	if strings.Contains(plan, "SCAN t\n") || strings.Contains(plan, "SCAN token_usage") || strings.Contains(plan, "SCAN c") {
 		t.Errorf("the plan reads a whole table:\n%s", plan)
+	}
+}
+
+// A project's artifacts are a search of the calls that made them, not a read
+// of every item of its chats.
+func TestPageCallsAreIndexed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openRemoveTest(t)
+	plan := queryPlan(t, s, `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `+pageCallsWhere, "web")
+	if !strings.Contains(plan, "chat_items_pages (project=?)") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Errorf("the plan reads the project's chats:\n%s", plan)
+	}
+
+	call := func(id string, position int64, kind, name, title string) ChatItem {
+		data, err := json.Marshal(api.ChatItem{ID: id, Kind: kind, Text: "about publish_page", Tool: &api.ChatTool{Name: name, Title: title, Output: "publish_page"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ChatItem{ID: id, Position: position, Data: data}
+	}
+	for agent, items := range map[string][]ChatItem{
+		"lead": {
+			call("updated", 3, "tool", "mcp__hatch__update_page", "Update"),
+			call("published", 1, "tool", "mcp__hatch__"+hatch.Publish, "Publish"),
+			call("by-title", 2, "tool", "", "hatch_"+strings.ToUpper(hatch.Update)),
+			call("said", 4, "assistant", "publish_page", ""),
+			call("another", 5, "tool", "publishXpage", "publish_page of a site"),
+			{ID: "not JSON", Position: 6, Data: []byte("publish_page")},
+		},
+		"agent-01": {call("agents", 0, "tool", "hatch."+hatch.Publish, "")},
+	} {
+		if err := s.SaveChatItems(ctx, "web", agent, items); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveChatItems(ctx, "other", "lead", []ChatItem{call("elsewhere", 0, "tool", "publish_page", "")}); err != nil {
+		t.Fatal(err)
+	}
+	// A call that gets its name as it goes on is one from then.
+	if err := s.SaveChatItems(ctx, "web", "agent-02", []ChatItem{call("named-later", 0, "tool", "", "")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveChatItems(ctx, "web", "agent-02", []ChatItem{call("named-later", 0, "tool", "publish_page", "")}); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := s.PageCalls(ctx, "web")
+	var got []string
+	for _, c := range calls {
+		got = append(got, c.Agent+" "+c.ID)
+	}
+	want := []string{"agent-01 agents", "agent-02 named-later", "lead published", "lead by-title", "lead updated"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("PageCalls() = %q, %v; want %q", got, err, want)
 	}
 }
