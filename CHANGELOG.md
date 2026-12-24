@@ -3,6 +3,70 @@
 All notable, user-facing changes to AgentBox are documented here, in the style of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nothing older than 0.3.0 is listed.
 
+## [0.21.0](https://github.com/leciric/agentbox/compare/v0.20.0...v0.21.0) (2026-12-24)
+
+
+### Added
+
+* a schedule can stay quiet when a run has nothing to report: no trace in the project's chat, only in its history ([#1181](https://github.com/leciric/agentbox/issues/1181)) ([57951ea](https://github.com/leciric/agentbox/commit/57951ea080dabd16f19aff6714b077bba229a60e))
+* a simpler message box in chats: attach, one control for the AI tool and its settings, and Send or Stop ([#1159](https://github.com/leciric/agentbox/issues/1159)) ([12ae6ab](https://github.com/leciric/agentbox/commit/12ae6ab993922d031d91a98d485d6194947754f7))
+* AgentBox can answer Claude Code's own permission questions while a chat is on bypass permissions (experimental) ([#1173](https://github.com/leciric/agentbox/issues/1173)) ([ede720d](https://github.com/leciric/agentbox/commit/ede720d852a8e6f1d015e0196b048ca000d0a96d))
+* AgentBox copies its database before an update that changes it, and Diagnostics shows slow database reads ([#1177](https://github.com/leciric/agentbox/issues/1177)) ([f58a734](https://github.com/leciric/agentbox/commit/f58a734de08fdac1016972f00638830a8bad7bc6))
+* back and forward between pages with the mouse side buttons, Alt+←/→, ⌘[ ⌘] and a trackpad swipe ([#1113](https://github.com/leciric/agentbox/issues/1113)) ([15ca360](https://github.com/leciric/agentbox/commit/15ca3609e226d7de1adf3d485065e3e67cf6349e))
+* connectors can run a command on your computer, like Roblox Studio's MCP server ([#1136](https://github.com/leciric/agentbox/issues/1136)) ([317db59](https://github.com/leciric/agentbox/commit/317db591f073ddc2cb1c9ecfe9e3556cdb09b420))
+* create agents, start todos and manage schedules from the phone app ([#1161](https://github.com/leciric/agentbox/issues/1161)) ([bc3fe77](https://github.com/leciric/agentbox/commit/bc3fe77a8b06b86d70c7c18132c244ab22901904))
+* new Claude models appear on their own within the hour, and Settings → Models lets you add or hide models ([#1127](https://github.com/leciric/agentbox/issues/1127)) ([82cd2b9](https://github.com/leciric/agentbox/commit/82cd2b9c9bcd3d4a8e3f8b64e1ebbdd312bd765e))
+* past agents, pages, issues, search and Resume all on the paired phone, and declining an agent's work ([#1155](https://github.com/leciric/agentbox/issues/1155)) ([4d2d115](https://github.com/leciric/agentbox/commit/4d2d11593bbbff86598cfd9598c08fb99d983544))
+* past agents' tool output is compressed, and Settings can reclaim the database's unused space ([#1179](https://github.com/leciric/agentbox/issues/1179)) ([b2309d8](https://github.com/leciric/agentbox/commit/b2309d85d0fa1bffc38da5342cfb5746a0c6a26e))
+* people you list can steer an agent with a comment on its pull request ([#1182](https://github.com/leciric/agentbox/issues/1182)) ([af5fa76](https://github.com/leciric/agentbox/commit/af5fa76b48048298077bdafd65f185621c49f103))
+* pick skills, edit or withdraw waiting messages, start queued agents and switch plan mode in the phone app ([#1162](https://github.com/leciric/agentbox/issues/1162)) ([bc2b346](https://github.com/leciric/agentbox/commit/bc2b346fd4a10dea04682307d803fde24ace5333))
+* progress questions in a project's chat are answered from how its agents stand ([#1174](https://github.com/leciric/agentbox/issues/1174)) ([337c3b4](https://github.com/leciric/agentbox/commit/337c3b4ef1bd3189981ebea4953d0e42591910db))
+* quiet lead (experimental): a project's chat shows only what the lead writes to you, with the rest of each turn behind Show work ([#1176](https://github.com/leciric/agentbox/issues/1176)) ([b468670](https://github.com/leciric/agentbox/commit/b4686704790e43e6a20bfbfe3b4abb15be3002df))
+* rename, pin, snooze, move, group, close and reopen a project chat's sessions from the paired phone ([#1150](https://github.com/leciric/agentbox/issues/1150)) ([54f3872](https://github.com/leciric/agentbox/commit/54f38720af6c0fb72bf9ead0bfd7c41f547646ed))
+* rename, pin, snooze, move, group, close and reopen a project chat's sessions in the phone app ([#1160](https://github.com/leciric/agentbox/issues/1160)) ([7151cf9](https://github.com/leciric/agentbox/commit/7151cf93e03bdebbfb11bf4c034859847f4e6327))
+* set an icon on a sidebar folder: a symbol, an emoji or an uploaded image ([#1121](https://github.com/leciric/agentbox/issues/1121)) ([8259d28](https://github.com/leciric/agentbox/commit/8259d281e8663f49e5912fa12bebfeb5472d2f68))
+* share a secret between projects, and let the lead change how secrets are delivered, once you approve it in the chat ([#1135](https://github.com/leciric/agentbox/issues/1135)) ([1e54b2f](https://github.com/leciric/agentbox/commit/1e54b2fc19e9e72b1a94d5e37a4e9bbf7c794a9f))
+* start to-dos, create agents and manage schedules from the paired phone ([#1153](https://github.com/leciric/agentbox/issues/1153)) ([45f04d8](https://github.com/leciric/agentbox/commit/45f04d8e8f50bedad7004cf3595714c0aca42a17))
+* the paired phone's page is organised like the desktop app, with tabs for projects and agents, and notifications ([#1145](https://github.com/leciric/agentbox/issues/1145)) ([1f72a9f](https://github.com/leciric/agentbox/commit/1f72a9fc8763c29e28584d2d6526dedd0ed09bfc))
+* the phone app groups projects in your folders, shows a project's media from every agent, and the VM's memory and CPU ([#1163](https://github.com/leciric/agentbox/issues/1163)) ([07d3a1a](https://github.com/leciric/agentbox/commit/07d3a1a664709d1a3cd3846a5e670761837bf578))
+* the phone app updates itself over the air, and can require an update ([#1131](https://github.com/leciric/agentbox/issues/1131)) ([9e45a56](https://github.com/leciric/agentbox/commit/9e45a56f085eb776b955d75026be31d68180a9b7))
+* work ready for review comes riskiest first, and says why ([#1178](https://github.com/leciric/agentbox/issues/1178)) ([05496ec](https://github.com/leciric/agentbox/commit/05496ec1ea676ddee806795c180262d3045b276b))
+
+
+### Fixed
+
+* a change in one project no longer has the app read every project's reviews again ([#1148](https://github.com/leciric/agentbox/issues/1148)) ([64fc020](https://github.com/leciric/agentbox/commit/64fc0203a528ec7d52a557da0d744f011546d694))
+* a copied agent no longer uses the original's secrets, and agents without secrets use less memory ([#1151](https://github.com/leciric/agentbox/issues/1151)) ([eac2aa2](https://github.com/leciric/agentbox/commit/eac2aa2cda85223c2fd0e0b1efdaaffd971e9517))
+* a lead's scheduled task runs in the chat session that created it, not whichever was last active ([#1123](https://github.com/leciric/agentbox/issues/1123)) ([e1339b3](https://github.com/leciric/agentbox/commit/e1339b3d3015ba50cb1d4734ed353cf89d9623fd))
+* a second daemon or a test run in the VM can no longer delete AgentBox's data or kill project chats ([#1157](https://github.com/leciric/agentbox/issues/1157)) ([8987acf](https://github.com/leciric/agentbox/commit/8987acff5e958aee859aa0265b09c60cbd05a8ed))
+* agents on a computer that is off are hidden, also from the review list, and agents on other computers can be removed ([#1128](https://github.com/leciric/agentbox/issues/1128)) ([3b6f3c6](https://github.com/leciric/agentbox/commit/3b6f3c6cd9fc8ec80117c35cda604983bc617b77))
+* agents on Linux no longer wait for a VM disk that AgentBox itself stopped twice a second, and report back again after the VM restarts ([#1146](https://github.com/leciric/agentbox/issues/1146)) ([a69c07a](https://github.com/leciric/agentbox/commit/a69c07ae9f6d1ffd011888c4a8aa9b5f342ff3aa))
+* agents on Linux wait less for the VM's disk ([#1139](https://github.com/leciric/agentbox/issues/1139)) ([894cb88](https://github.com/leciric/agentbox/commit/894cb88af8313142616dfc58f5060113319575d0))
+* an agent whose folder lost its .git no longer runs git on every refresh ([#1154](https://github.com/leciric/agentbox/issues/1154)) ([43c52d3](https://github.com/leciric/agentbox/commit/43c52d32c5086f7ec7386fb3c97cce4a319b5691))
+* chat messages that failed to save are stored once saving works again ([#1180](https://github.com/leciric/agentbox/issues/1180)) ([b3c683c](https://github.com/leciric/agentbox/commit/b3c683c72b6f617bd0ccbe8ff56d7df1d21320e7))
+* chats from a computer that is off leave the tabs, and another computer's chat can be closed on this one ([#1134](https://github.com/leciric/agentbox/issues/1134)) ([f9ed19d](https://github.com/leciric/agentbox/commit/f9ed19d95e1de550724547bfc10c449efbe16cc5))
+* chats run the Claude Code AgentBox installs, so new models like Opus 5.6 appear ([#1126](https://github.com/leciric/agentbox/issues/1126)) ([a081cb3](https://github.com/leciric/agentbox/commit/a081cb3f6cedca311a71eba026c0c6ecfacef097))
+* deleted agents' files no longer stay on the VM's disk when a container wrote them ([#1147](https://github.com/leciric/agentbox/issues/1147)) ([ef1651c](https://github.com/leciric/agentbox/commit/ef1651cd66c65c561d2d4059130049ba1a001679))
+* dismissing a new model's notice, or making it the default, no longer hangs while Claude Code is asked for its models ([#1129](https://github.com/leciric/agentbox/issues/1129)) ([a265a26](https://github.com/leciric/agentbox/commit/a265a260a62b9b1c5580e2db165c2fbdca179257))
+* npm ci takes its share of the VM as builds do, and agents killed for memory get advice that uses less ([#1172](https://github.com/leciric/agentbox/issues/1172)) ([a6bdcc6](https://github.com/leciric/agentbox/commit/a6bdcc6e96cb5b6e828687f2652879de83dcefe4))
+* project chats get new Claude Code and Codex releases too when Keep … up to date is on ([#1125](https://github.com/leciric/agentbox/issues/1125)) ([ef65b23](https://github.com/leciric/agentbox/commit/ef65b23775abb2e4020b37d7b898ddaa898637d4))
+* project chats starting at the same time no longer install Claude Code over each other ([#1137](https://github.com/leciric/agentbox/issues/1137)) ([1d8cb92](https://github.com/leciric/agentbox/commit/1d8cb92981b5e8ce8de78c7f6e2576e9e3a51da9))
+* resizing the Linux VM's memory can no longer freeze it, and a GPU device crash no longer stops it (Cloud Hypervisor 54.2) ([#1140](https://github.com/leciric/agentbox/issues/1140)) ([93406f8](https://github.com/leciric/agentbox/commit/93406f874da8ea446d79f1e6e3cc3a2f4dde21c5))
+* Rust builds in agents keep to their share of cores and memory ([#1152](https://github.com/leciric/agentbox/issues/1152)) ([e5d3848](https://github.com/leciric/agentbox/commit/e5d3848943d334632f1388c3e3bbfc0e5ba10bf8))
+* showing reviews takes less of the VM's CPU ([#1158](https://github.com/leciric/agentbox/issues/1158)) ([a4e1688](https://github.com/leciric/agentbox/commit/a4e168805e94362f224a8e386261ec2fff381877))
+* Sonnet 5.6 usage now counts toward the week's cost, and Sonnet 5.5 cached reads are no longer charged double ([#1132](https://github.com/leciric/agentbox/issues/1132)) ([dac0511](https://github.com/leciric/agentbox/commit/dac051170b7e84eb59ae8e3209924d201f35e88a))
+* stopped agents no longer cost the machine CPU while the app is open ([#1168](https://github.com/leciric/agentbox/issues/1168)) ([075319d](https://github.com/leciric/agentbox/commit/075319d2cb3b4d8cebf2a48db63ad4bba6682828))
+* the agents' list and reviews load faster in projects with many agents ([#1164](https://github.com/leciric/agentbox/issues/1164)) ([ee57e26](https://github.com/leciric/agentbox/commit/ee57e26dac37a437f487eea942f672b2001fcea0))
+* the app rests when nothing moves on screen, instead of using a third of a core ([#1169](https://github.com/leciric/agentbox/issues/1169)) ([06d0c3c](https://github.com/leciric/agentbox/commit/06d0c3c121045edd5be6e5bf133d405313359a03))
+* the app uses less CPU while an agent works ([#1166](https://github.com/leciric/agentbox/issues/1166)) ([958e90b](https://github.com/leciric/agentbox/commit/958e90bbf50c922dc33904f0cac937dc9b92fc49))
+* the app uses much less CPU while agents work, with its endless animations at 20 frames a second ([#1171](https://github.com/leciric/agentbox/issues/1171)) ([822772b](https://github.com/leciric/agentbox/commit/822772bd1cac5115f100e326bc7d03ef16e66b39))
+* the count on the app's icon no longer slows the window down with many projects ([#1170](https://github.com/leciric/agentbox/issues/1170)) ([0b4f3f4](https://github.com/leciric/agentbox/commit/0b4f3f492044b8e59391be893d018d6175ad0cbe))
+* the daemon spends less CPU on its database when many agents work ([#1149](https://github.com/leciric/agentbox/issues/1149)) ([909bb88](https://github.com/leciric/agentbox/commit/909bb88bb32223f3ff4d4ae20b386212f3a100a6))
+* the phone opens chats at once and keeps everything on screen when the connection drops ([#1130](https://github.com/leciric/agentbox/issues/1130)) ([d268e0f](https://github.com/leciric/agentbox/commit/d268e0ff2c93bc7f5430c0acaa51a92ee7b1d945))
+* the phone's lead chat loads its whole history over a slow tunnel and no longer lags while a turn streams ([#1120](https://github.com/leciric/agentbox/issues/1120)) ([2badba1](https://github.com/leciric/agentbox/commit/2badba1da4ea0849ceae7fb12bd7ab9035751c54))
+* the tray icon no longer keeps AgentBox busy while nothing happens ([#1165](https://github.com/leciric/agentbox/issues/1165)) ([d0c9276](https://github.com/leciric/agentbox/commit/d0c9276fe80fd818dfd128ff20272221c23c13c8))
+* the VM on Linux no longer takes seconds of CPU every half minute to measure its disk cache ([#1167](https://github.com/leciric/agentbox/issues/1167)) ([6cc605b](https://github.com/leciric/agentbox/commit/6cc605b9520f4b75c2f9aae3cc438e07fcad6b5c))
+
 ## [0.20.0](https://github.com/leciric/agentbox/compare/v0.19.0...v0.20.0) (2026-12-21)
 
 
