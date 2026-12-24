@@ -370,6 +370,48 @@ func TestGitHubReadsAfterARestartOffline(t *testing.T) {
 	}
 }
 
+// Two asks right after a restart, the fleet's and the list's: the second waits
+// for what the first is loading rather than answering, or refreshing, without
+// it. What is forgotten as it loads isn't put back.
+func TestRestoringPullsIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	c := newPullsCache()
+	loading, held := make(chan struct{}), make(chan struct{})
+	load := func() (pullsEntry, bool) {
+		close(loading)
+		<-held
+		return pullsEntry{prs: []api.PullRequest{{Number: 1}}, listedAt: time.Now()}, true
+	}
+	first := make(chan struct{})
+	go func() { c.restore("p", "r", load); close(first) }()
+	<-loading
+	second := make(chan int)
+	go func() {
+		c.restore("p", "r", func() (pullsEntry, bool) { t.Error("loaded twice"); return pullsEntry{}, false })
+		e, _ := c.state("r")
+		second <- len(e.prs)
+	}()
+	select {
+	case n := <-second:
+		t.Errorf("the second ask went on with %d pull requests while the copy was loading", n)
+	case <-time.After(20 * time.Millisecond):
+		close(held)
+		if n := <-second; n != 1 {
+			t.Errorf("the second ask has %d pull requests, want the restored one", n)
+		}
+	}
+	<-first
+
+	c = newPullsCache()
+	c.restore("p", "r", func() (pullsEntry, bool) {
+		c.reset()
+		return pullsEntry{prs: []api.PullRequest{{Number: 1}}}, true
+	})
+	if e, _ := c.state("r"); len(e.prs) != 0 {
+		t.Errorf("signed out as it loaded, the cache has %+v", e.prs)
+	}
+}
+
 // A pull request pushed to since the list was read: its view is newer than the
 // list's row, which must not have it read again on every ask, as the app asks
 // again each time it hears of a read.

@@ -281,7 +281,7 @@ type pullsCache struct {
 	edits map[string]*sync.Mutex
 	now   func() time.Time
 	// looked is the projects and repositories whose copy on disk was looked for.
-	looked map[string]bool
+	looked map[string]*sync.Once
 }
 
 type pullsEntry struct {
@@ -332,7 +332,7 @@ func newPullsCache() *pullsCache {
 	return &pullsCache{
 		ttl: pullsTTL, branchTTL: pullsBranchTTL,
 		byRepo: map[string]pullsEntry{}, fetching: map[string]bool{}, gen: map[string]int{},
-		projects: map[string][]string{}, edits: map[string]*sync.Mutex{}, now: time.Now, looked: map[string]bool{},
+		projects: map[string][]string{}, edits: map[string]*sync.Mutex{}, now: time.Now, looked: map[string]*sync.Once{},
 	}
 }
 
@@ -345,22 +345,28 @@ func (c *pullsCache) state(key string) (pullsEntry, bool) {
 }
 
 // restore puts what an earlier daemon read of a repository in the cache, load
-// reading it from disk, unless GitHub has answered by now.
+// reading it from disk, unless GitHub has answered by now. Whoever asks while
+// it loads waits for it: answered without, it would show nothing, and a refresh
+// it started would put its own failure where the copy goes.
 func (c *pullsCache) restore(project, key string, load func() (pullsEntry, bool)) {
+	k := project + " " + key
 	c.mu.Lock()
-	looked := c.looked[project+" "+key]
-	c.looked[project+" "+key] = true
+	once := c.looked[k]
+	if once == nil {
+		once = &sync.Once{}
+		c.looked[k] = once
+	}
 	c.mu.Unlock()
-	if looked {
-		return
-	}
-	e, ok := load()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, has := c.byRepo[key]; ok && !has {
-		e.stale, e.restored = true, true
-		c.byRepo[key] = e
-	}
+	once.Do(func() {
+		e, ok := load()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// Not when everything was forgotten meanwhile (reset).
+		if _, has := c.byRepo[key]; ok && !has && c.looked[k] == once {
+			e.stale, e.restored = true, true
+			c.byRepo[key] = e
+		}
+	})
 }
 
 // readFor records that key is project's repository.

@@ -1266,10 +1266,10 @@ function ProjectLead({
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-ui font-medium text-title">{name}</span>
                 {project.remote && (
-                  <span className="max-w-[45%] shrink-0 truncate text-micro text-subtle" data-v2-remote-owner title={project.remote.stale && project.remote.fetchedAt ? t('lastRead.note', { date: formatDateTime(project.remote.fetchedAt), source: project.remote.owner }) : t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}>
-                    {project.remote.stale && project.remote.fetchedAt
-                      ? t('shell.sidebar.remoteOwnerRead', { owner: project.remote.owner, when: timeAgo(project.remote.fetchedAt) })
-                      : t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}
+                  // The owner is cut before the age of what was last read is.
+                  <span className={cn('flex shrink-0 gap-1 text-micro text-subtle', project.remote.stale ? 'max-w-[65%]' : 'max-w-[45%]')} data-v2-remote-owner title={project.remote.stale && project.remote.fetchedAt ? t('lastRead.note', { date: formatDateTime(project.remote.fetchedAt), source: project.remote.owner }) : t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}>
+                    <span className="truncate">{t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}</span>
+                    {project.remote.stale && project.remote.fetchedAt && <span className="shrink-0 text-faint">· {timeAgo(project.remote.fetchedAt)}</span>}
                   </span>
                 )}
                 <Avatars people={people} size="xs" max={2} />

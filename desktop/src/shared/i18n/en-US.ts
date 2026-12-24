@@ -7371,7 +7371,6 @@ export const enUS = {
   'shell.sidebar.local': 'Local',
   'shell.sidebar.remote': 'Remote',
   'shell.sidebar.remoteOwner': 'on {owner}',
-  'shell.sidebar.remoteOwnerRead': 'read {when}, on {owner}',
   'shell.sidebar.remoteOff': '{owner} is shared with you, but can\'t be reached: {error}',
   'peers.phonesOff': 'Turn on Chat from your phone under Settings → Computers first: another AgentBox pairs through the same page.',
   'peers.noAddress': 'There\'s no address another AgentBox could reach yet: {error}',
