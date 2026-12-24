@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentbox/internal/api"
 )
 
 // Host is the user's computer's end: it keeps what the user approved, and
@@ -247,6 +249,9 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 	for k, v := range s.Values {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	// Approved by the user, but written by a chat or an agent and doing what
+	// their calls say: it isn't the user to AgentBox (internal/daemon/peer.go).
+	cmd.Env = append(cmd.Env, api.ForChatEnv+"=connector "+a.Name)
 	cmd.SysProcAttr = commandAttr()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

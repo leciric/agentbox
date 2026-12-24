@@ -452,7 +452,29 @@ func TestALeadsProcessMayNotChangeWhoSteers(t *testing.T) {
 		return pid
 	}
 	from := func(pid int) context.Context { return context.WithValue(context.Background(), peerKey{}, pid) }
-	lead, user := child(d.paths.LeadSessionHome("hello-stack", "main")), child(filepath.Join(t.TempDir(), "user"))
+	// Out of its parent's processes, as setsid leaves it.
+	detached := func(env ...string) int {
+		cmd := exec.Command("/bin/sh", "-c", "HOME=/tmp setsid sleep 30 >/dev/null 2>&1 & echo $!")
+		cmd.Env = append(env, "PATH=/usr/bin:/bin")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
+		})
+		return pid
+	}
+	lead, daemons := child(d.paths.LeadSessionHome("hello-stack", "main")), child(filepath.Join(t.TempDir(), "user"))
+	// The user's terminal doesn't descend from the daemon, which is this
+	// process.
+	user := detached("HOME=" + t.TempDir())
 	if !d.srv.fromLead(from(lead)) {
 		t.Error("a lead's process passes for the user's")
 	}
@@ -461,30 +483,22 @@ func TestALeadsProcessMayNotChangeWhoSteers(t *testing.T) {
 	}
 	// Out of the chat's processes and with another HOME, as setsid leaves it:
 	// what it was started with still says whose it is.
-	orphan := exec.Command("/bin/sh", "-c", "HOME=/tmp setsid sleep 30 >/dev/null 2>&1 & echo $!")
-	orphan.Env = []string{"HOME=" + d.paths.LeadSessionHome("hello-stack", "main"), "PATH=/usr/bin:/bin", api.LeadEnv + "=hello-stack/main"}
-	out, err := orphan.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if p, err := os.FindProcess(pid); err == nil {
-			_ = p.Kill()
-		}
-	})
+	pid := detached("HOME="+d.paths.LeadSessionHome("hello-stack", "main"), api.LeadEnv+"=hello-stack/main")
 	if !d.srv.fromLead(from(pid)) {
 		t.Error("a lead's process passes for the user's once it is out of the lead's")
+	}
+	if !d.srv.fromLead(from(daemons)) {
+		t.Error("what the daemon runs passes for the user's")
+	}
+	if !d.srv.fromLead(from(detached("HOME="+t.TempDir(), api.ForChatEnv+"=connector studio"))) {
+		t.Error("what the daemon ran for a chat passes for the user's once it is out of the daemon's")
 	}
 	if !d.srv.fromLead(from(0)) {
 		t.Error("a process that can't be seen passes for the user's")
 	}
 	called := false
 	h := d.srv.byUser(func(http.ResponseWriter, *http.Request) error { called = true; return nil })
-	err = h(httptest.NewRecorder(), httptest.NewRequest("PUT", "/", nil).WithContext(from(lead)))
+	err := h(httptest.NewRecorder(), httptest.NewRequest("PUT", "/", nil).WithContext(from(lead)))
 	if err == nil || called {
 		t.Errorf("a lead changed it: %v", err)
 	}

@@ -2,8 +2,19 @@ package hostwsl
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"agentbox/internal/api"
 )
+
+// The daemon tells a chat's command by it, wherever it was started.
+func TestAChatsMarkGoesToTheDistro(t *testing.T) {
+	t.Setenv(api.ForChatEnv, "_home/main")
+	if env := forwardEnv(); !slices.Contains(env, api.ForChatEnv+"=_home/main") {
+		t.Errorf("forwardEnv() = %q", env)
+	}
+}
 
 func TestLinuxPath(t *testing.T) {
 	for _, tc := range []struct {

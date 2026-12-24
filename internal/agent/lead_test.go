@@ -946,8 +946,8 @@ func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
 
 // A shell command a lead wrote (a schedule's precheck) runs, in the leads'
 // sandbox, with the lead's own environment: its HOME and the project's GitHub
-// account, not the hub's, nor only PATH and LANG. Without a sandbox it is
-// left as it was.
+// account, not the hub's, nor only PATH and LANG. Without a sandbox it has
+// the daemon's, and the mark that it isn't the user's.
 func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	ctx := context.Background()
 	f := leadFixture(t)
@@ -963,7 +963,7 @@ func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	}
 	t.Setenv("AGENTBOX_HUB_SECRET_TEST", "hub")
 	cmd, err := f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", "true"))
-	if err != nil || cmd.Path == f.m.Binary || cmd.Env != nil {
+	if err != nil || cmd.Path == f.m.Binary || !slices.Equal(cmd.Env, append(os.Environ(), api.ForChatEnv+"="+a.Ref())) {
 		t.Fatalf("without a sandbox: %v, %v, %v", cmd.Args, cmd.Env, err)
 	}
 	f.m.Binary, f.m.LeadSandbox = "/usr/local/bin/agentbox", "/run/agentbox-leads/sandbox.sock"

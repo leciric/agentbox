@@ -551,9 +551,11 @@ func TestCommandLargeMessagesAndNoise(t *testing.T) {
 	if status, why := r.status(); status != api.ConnectorConnected {
 		t.Errorf("status = %s: %s", status, why)
 	}
-	// Its environment is the session's, its variable, and nothing else of ours.
+	// Its environment is the session's, its variable, the mark that it isn't the
+	// user, and nothing else of ours.
 	env, _ := a.says(a.call("env", "", 0))
-	if !strings.Contains(env, "FAKE_KEY=hunter2-secret") || !strings.Contains(env, "HOME="+r.host.Home) || strings.Contains(env, "GOCOVERDIR") {
+	if !strings.Contains(env, "FAKE_KEY=hunter2-secret") || !strings.Contains(env, "HOME="+r.host.Home) || strings.Contains(env, "GOCOVERDIR") ||
+		!strings.Contains(env, api.ForChatEnv+"=connector ") {
 		t.Errorf("its environment:\n%s", env)
 	}
 }

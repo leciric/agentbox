@@ -25,9 +25,17 @@ import (
 // LeadEnv, with any value, also marks the processes a project's chat starts,
 // for the daemon to tell them from the user's own (internal/daemon/peer.go),
 // whatever parent they end up with.
+//
+// ForChatEnv is that mark alone, for a command AgentBox itself runs whose text
+// or doings are a chat's (a schedule's precheck, a connector's command): the
+// client never sends it, so what such a command does isn't taken for the
+// doing of a scheduled run the chat has in hand. Its value says whose it is,
+// for whoever reads the process list. The front end passes it on into the VM,
+// as every AGENTBOX_ setting.
 const (
 	LeadEnv    = "AGENTBOX_LEAD"
 	LeadHeader = "X-Agentbox-Lead"
+	ForChatEnv = "AGENTBOX_FOR_CHAT"
 )
 
 // Client talks to a daemon: over its unix socket, or through a hub.
