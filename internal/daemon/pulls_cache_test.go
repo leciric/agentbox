@@ -557,10 +557,13 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	events := make(chan api.PullsChange, 32)
+	events, reviews := make(chan api.PullsChange, 32), make(chan struct{}, 32)
 	go func() {
 		_ = d.client.Events(ctx, func(ev api.Event) error {
 			var change api.PullsChange
+			if ev.Type == api.EventReview {
+				reviews <- struct{}{}
+			}
 			if ev.Type == api.EventPulls && json.Unmarshal(ev.Data, &change) == nil {
 				events <- change
 			}
@@ -610,6 +613,21 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a new pull request never announced itself")
+	}
+
+	// Nothing moved, but after so long the review had ranked the checks as
+	// unknown: it is read again.
+	if len(reviews) != 0 {
+		t.Error("the review was read again after an ordinary refresh")
+	}
+	offset.Store(int64(4*pullsTTL + 2*lastOld))
+	if _, err := d.client.ProjectPullRequests(ctx, "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reviews:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the review never heard its checks are known again")
 	}
 }
 

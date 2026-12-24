@@ -788,6 +788,12 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 		// so, and without this it heard at its next poll, a minute later:
 		// the list looked stuck.
 		s.events.publish(api.EventPulls, api.PullsChange{Project: project, GitHub: key, FetchedAt: entry.at, Unchanged: true})
+		if before.old(entry.at) {
+			// But the review ranked its checks as unknown until now (liveWork).
+			for _, name := range s.pulls.projectsOf(key) {
+				s.events.publish(api.EventReview, name)
+			}
+		}
 		return
 	}
 	// Something moved — a pull request opened, pushed to, its checks — so
