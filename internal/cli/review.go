@@ -11,15 +11,50 @@ import (
 	"agentbox/internal/api"
 )
 
-// newReviewCmd is agentbox review: an agent's side of its review. When the
-// user sends work back with notes, the agent answers each with what it did,
-// and the user reads the answers beside their notes in round two (L3 of the
-// Case Review).
+// newReviewCmd is agentbox review: what waits for the user's review, in the
+// app's order, and an agent's side of its own. When the user sends work back
+// with notes, the agent answers each with what it did, and the user reads the
+// answers beside their notes in round two (L3 of the Case Review).
 func newReviewCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "review",
-		Short: "Answer the notes the user sent the agent's work back with",
+		Use:   "review [project]",
+		Short: "List the work ready for review, riskiest first, or answer the notes on an agent's",
+		Long: `Lists the agents that finished and wait for you to look at their work, with why each ranks
+where it does: files that make tools run code, failing or flaky checks, what a reviewer
+found, a big diff, weak proof. What couldn't be read counts as unknown, not as safe.
+"agentbox review order newest" lists the newest first instead, here and in the app.`,
+		Example: "  agentbox review\n  agentbox review pawly",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			project := ""
+			if len(args) > 0 {
+				project = args[0]
+			}
+			return printReviewQueue(cmd, c, project)
+		},
 	}
+	cmd.AddCommand(&cobra.Command{
+		Use:       "order <risk|newest>",
+		Short:     "Choose the order of the work ready for review, in every client",
+		Example:   "  agentbox review order newest",
+		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		ValidArgs: []string{api.ReviewByRisk, api.ReviewNewest},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			if err := c.SetReviewOrder(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Work ready for review is listed %s now.\n", reviewOrderWords(args[0]))
+			return nil
+		},
+	})
 	cmd.AddCommand(&cobra.Command{
 		Use:     `answer [agent] <note> "<what you did>"`,
 		Short:   "Say what you did about a note from the review, which the user reads beside it",

@@ -311,6 +311,13 @@ export function pullFileDiff(v: unknown): T.PullFileDiff {
   return { path: str(o.path), patch: str(o.patch) };
 }
 
+// reviewRisk is why an item ranks where it does; reasons with no code are
+// dropped, and an older daemon sends none.
+const reviewRisk = (o: Obj): T.ReviewRisk => ({
+  score: num(o.score),
+  reasons: list(o.reasons, (r) => (keyed(r, 'code') ? { code: str(r.code), count: num(r.count), unknown: strs(r.unknown) } : undefined)),
+});
+
 export function reviewItem(o: Obj): T.ReviewItem | undefined {
   if (!keyed(o, 'ref') || !keyed(o, 'project')) return undefined;
   return {
@@ -322,13 +329,14 @@ export function reviewItem(o: Obj): T.ReviewItem | undefined {
     fingerprint: str(o.fingerprint),
     changes: opt(o.changes, (c) => ({ ...(c as unknown as T.AgentChanges), files: num(c.files), insertions: num(c.insertions), deletions: num(c.deletions) })),
     pr: opt(o.pr, pullRequest),
+    risk: opt(o.risk, reviewRisk),
   };
 }
 
 export function reviewPage(v: unknown): T.ReviewPage {
   const o = isObj(v) ? v : {};
   const items = list(o.items, reviewItem);
-  return { ...(o as unknown as T.ReviewPage), items, total: typeof o.total === 'number' && Number.isFinite(o.total) ? o.total : items.length };
+  return { ...(o as unknown as T.ReviewPage), items, ...(o.order !== undefined && { order: optStr(o.order) }), total: typeof o.total === 'number' && Number.isFinite(o.total) ? o.total : items.length };
 }
 
 const caseClaim = (o: Obj): T.CaseClaim | undefined =>

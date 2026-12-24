@@ -6,7 +6,8 @@
 // out its state, its AI tool's mark on the screen; an agent using its desktop
 // has it there, small and live. The rows are grouped by state, read where every count is
 // (lib/useAgentCounts.ts): needs you, failed, ready to review, working, and
-// idle, which folds; Past agents is at its foot. The repository, the lead's
+// idle, which folds; Past agents is at its foot. Those ready to review are in
+// the review's order, riskiest or newest first, each with why (ReviewOrder.tsx). The repository, the lead's
 // checkout, is the panel's other tab, Files (RightPanel's LeadSwitch).
 //
 // A row opens the agent's chat, with its Desktop in the panel; the panel's
@@ -50,6 +51,10 @@ import { Tip } from '../ui/tooltip';
 import { GoalChip } from '../GoalChip';
 import { AdversarialChip } from '../AdversarialReview';
 import { latestAdversarial } from '../../lib/review';
+import { inQueueOrder } from '../../lib/reviewQueue';
+import { riskText } from '../../../shared/reviewRisk';
+import { ReviewOrderSwitch, RiskReason } from '../ReviewOrder';
+import { useProjectReview } from './ReviewV2';
 import { FrozenBadge } from '../FrozenBadge';
 import { monitorScreen, typingPace } from '../../../shared/monitor';
 import { AgentMonitor } from './AgentMonitor';
@@ -81,9 +86,13 @@ function useListAgents(project: string) {
   const usage = new Map<string, { cpu?: number; memory?: number }>();
   for (const a of cpu.data?.agents ?? []) usage.set(a.ref, { cpu: a.cpu });
   for (const a of memory.data?.agents ?? []) usage.set(a.ref, { ...usage.get(a.ref), memory: a.memory });
-  // Every agent of the project, in the rail's order, grouped by state.
-  const groups = groupRows(rail.mine.map((agent) => ({ agent, st: st(agent) })));
-  return { rail, live, st, usage, groups, hostMemory: memory.data?.hostTotal };
+  // Every agent of the project, in the rail's order, grouped by state; those
+  // ready to review in the review's.
+  const review = useProjectReview(project).data;
+  const waiting = review?.items ?? [];
+  const risks = new Map(waiting.map((i) => [i.ref, i.risk]));
+  const groups = groupRows(rail.mine.map((agent) => ({ agent, st: st(agent) }))).map((g) => (g.group === 'review' ? { ...g, rows: inQueueOrder(g.rows, (r) => r.agent.ref, waiting) } : g));
+  return { rail, live, st, usage, groups, risks, reviewOrder: review?.order, hostMemory: memory.data?.hostTotal };
 }
 
 // useSeenRows is which of the list's rows (or the strip's tiles) are on
@@ -123,7 +132,7 @@ function useSeenRows() {
 
 export function AgentList({ project, chat, onSelect, onNewAgent }: { project: string; chat: string; onSelect: (view: View) => void; onNewAgent: (project: string) => void }) {
   const t = useT();
-  const { rail, live, usage, groups, hostMemory } = useListAgents(project);
+  const { rail, live, usage, groups, risks, reviewOrder, hostMemory } = useListAgents(project);
   const { seen, watch } = useSeenRows();
   const past = useQuery({ queryKey: [...pastAgentsKey, 'panel', project], queryFn: () => api.archivedAgents({ project, limit: 50 }), staleTime: 30_000 });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -145,6 +154,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
         at={rail.lastReport.get(agent.ref)}
         report={rail.lastSummary.get(agent.ref)}
         adversarial={latestAdversarial(rail.events, agent.ref)}
+        risk={st === 'review' ? risks.get(agent.ref) : undefined}
         question={rail.question(agent.ref)}
         usage={agent.state === 'running' ? usage.get(agent.ref) : undefined}
         hostMemory={hostMemory}
@@ -192,7 +202,10 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
                 {head}
               </button>
             ) : (
-              <h3 className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-caption font-normal text-muted">{head}</h3>
+              <h3 className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-caption font-normal text-muted">
+                {head}
+                {group === 'review' && <ReviewOrderSwitch order={reviewOrder} className="-mr-1 ml-auto h-6 px-1.5 text-caption" />}
+              </h3>
             )}
             {open && <div className="flex flex-col gap-px">{rows.map(row)}</div>}
           </section>
@@ -344,7 +357,7 @@ function SlotPreview({ children, preview }: { children: ReactNode; preview: Reac
 // in the panel); a right-click, its menu (AgentContextMenu). Its chat's
 // latest items and session are read as the phone's list reads them
 // (peekThread), kept current by the chat's events.
-function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; adversarial?: T.AdversarialReview; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
+function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial, risk, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; adversarial?: T.AdversarialReview; risk?: T.ReviewRisk; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: chatKey(agent.ref), queryFn: () => peekThread(queryClient, agent.ref), staleTime: 30_000 });
@@ -363,7 +376,8 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const owner = useAgentSession(agent);
   const changes = fleet?.changes && fleet.changes.files > 0 ? fleet.changes : undefined;
   const when = fleet?.lastActive ?? at;
-  const tip = [title, owner && t('sessions.owner', { topic: owner.session.topic }), statusTip(agent), pr && `#${pr.number} ${pr.title}`, live && t('panel.list.desktopLive'), loadTip, model, context, changes && `+${changes.insertions} −${changes.deletions} · ${t('panel.list.files', { count: changes.files })}`, disk !== undefined && `${t('agent.rail.machineDisk')}: ${humanBytes(disk)}`].filter(Boolean).join('\n');
+  const why = riskText(t, risk, true);
+  const tip = [title, why && t('review.risk.hint', { why }), owner && t('sessions.owner', { topic: owner.session.topic }), statusTip(agent), pr && `#${pr.number} ${pr.title}`, live && t('panel.list.desktopLive'), loadTip, model, context, changes && `+${changes.insertions} −${changes.deletions} · ${t('panel.list.files', { count: changes.files })}`, disk !== undefined && `${t('agent.rail.machineDisk')}: ${humanBytes(disk)}`].filter(Boolean).join('\n');
   // On hold, its machine stopped: its screen is off, whatever group it is in.
   const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live, running: agent.state === 'running' });
   const pace = typingPace((thread.data?.items ?? []).filter((it) => it.tool).map((it) => it.createdAt));
@@ -421,6 +435,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
             {st === 'needs' && awaitsApproval(agent) && <ShieldAlert className="size-3 shrink-0" />}
             <span className="min-w-0 truncate">{reason}</span>
           </span>
+          <RiskReason risk={risk} className="text-caption leading-4" />
           {agent.overlaps?.map((o) => {
             const text = t('agent.overlap', { agent: o.agent, files: o.files.join(', ') });
             return (

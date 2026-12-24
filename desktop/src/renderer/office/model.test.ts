@@ -130,3 +130,19 @@ test('chat markdown reads as plain text on a card', () => {
   assert.equal(plain('`git push -u origin x` fails, see [the log](https://x.y/z)'), 'git push -u origin x fails, see the log');
   assert.equal(plain('## Done\n- one *small* thing\n- snake_case_name stays'), 'Done one small thing snake_case_name stays');
 });
+
+test('the board lists what waits for review in the queue\'s order, each with why', () => {
+  const item = (ref: string, score: number): T.ReviewItem => ({ project: 'web', agent: ref.split('/')[1], ref, finishedAt: '', fingerprint: '', risk: { score, reasons: [] } });
+  const m = officeModel(
+    inputs({
+      rows: ['web/agent-1', 'web/agent-2', 'web/agent-3'].map((ref) => row(agent(ref), 'review')),
+      review: [item('web/agent-3', 65), item('web/agent-1', 10)],
+    }),
+  );
+  // agent-2's finish isn't in the queue yet: last, as unranked.
+  assert.deepEqual(m.board.review.map((i) => [i.ref, i.risk?.score]), [
+    ['web/agent-3', 65],
+    ['web/agent-1', 10],
+    ['web/agent-2', undefined],
+  ]);
+});

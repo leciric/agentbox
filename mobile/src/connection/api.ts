@@ -327,6 +327,8 @@ export const api = {
   // Review), and a mark on one of them: right, wrong or "" to clear it, which
   // is the "answer" scope's as a verdict is.
   reviewCase: (ref: string) => call<unknown>('GET', `${agent(ref)}/case`).then(P.reviewCase),
+  // The order every client lists what's ready to review in: T.ReviewByRisk or T.ReviewNewest.
+  setReviewOrder: (order: string) => call<void>('PUT', '/v1/review/order', { order } satisfies T.ReviewOrderRequest),
   markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   agentMedia: (ref: string) => call<unknown>('GET', `${agent(ref)}/media`).then(P.media),
   // Every agent's of a project, a page at a time, and the counts on its filters.

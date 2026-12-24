@@ -3248,6 +3248,32 @@ pub struct ReviewPage {
     #[serde(skip_serializing_if = "is_empty")]
     pub next: String,
     pub total: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub order: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewRisk {
+    pub score: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub reasons: Vec<RiskReason>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RiskReason {
+    pub code: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub count: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub unknown: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewOrderRequest {
+    pub order: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3260,6 +3286,8 @@ pub struct WorkPage {
     pub total: i64,
     #[serde(deserialize_with = "nullable")]
     pub counts: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub order: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5310,6 +5338,8 @@ pub struct AgentEvent {
     pub pr: Option<PullRequest>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub flagged: Vec<FlaggedFile>,
+    #[serde(rename = "flaggedUnread", skip_serializing_if = "is_empty")]
+    pub flagged_unread: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub outcome: String,
     #[serde(rename = "resumeAt", skip_serializing_if = "Option::is_none")]
@@ -5440,6 +5470,8 @@ pub struct ReviewItem {
     pub merge_when_green: Option<MergeWhenGreen>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub case: Option<CaseGlance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<ReviewRisk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headline: Option<ReviewHeadline>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -9988,6 +10020,30 @@ pub const EVENT_AGENT_EVENT: &str = "agent.event";
 pub const REACH_ONLINE: &str = "online";
 pub const REACH_OFFLINE: &str = "offline";
 pub const REACH_UNKNOWN: &str = "unknown";
+pub const REVIEW_BY_RISK: &str = "risk";
+pub const REVIEW_NEWEST: &str = "newest";
+pub const RISK_CI_FILES: &str = "ciFiles";
+pub const RISK_HOOK_FILES: &str = "hookFiles";
+pub const RISK_AI_TOOL_FILES: &str = "aiToolFiles";
+pub const RISK_EDITOR_FILES: &str = "editorFiles";
+pub const RISK_CHECKS_FAILING: &str = "checksFailing";
+pub const RISK_CHECKS_FLAKY: &str = "checksFlaky";
+pub const RISK_CHECKS_PENDING: &str = "checksPending";
+pub const RISK_PROBLEMS: &str = "problems";
+pub const RISK_ADVERSARIAL: &str = "adversarial";
+pub const RISK_FAILED_CLAIMS: &str = "failedClaims";
+pub const RISK_LARGE: &str = "large";
+pub const RISK_MEDIUM: &str = "medium";
+pub const RISK_NO_PROOF: &str = "noProof";
+pub const RISK_NO_TESTS: &str = "noTests";
+pub const RISK_NO_MEDIA: &str = "noMedia";
+pub const RISK_UNPROVEN: &str = "unproven";
+pub const RISK_UNKNOWN: &str = "unknown";
+pub const RISK_CLEAR: &str = "clear";
+pub const RISK_OF_FILES: &str = "files";
+pub const RISK_OF_SIZE: &str = "size";
+pub const RISK_OF_CHECKS: &str = "checks";
+pub const RISK_OF_PROOF: &str = "proof";
 pub const REVIEW_REVIEWED: &str = "reviewed";
 pub const REVIEW_DISMISSED: &str = "dismissed";
 pub const EVENT_REVIEW: &str = "review";

@@ -1,6 +1,7 @@
 // Work (components/WorkView.tsx): every piece of work agents did, live and
-// past, newest first, grouped by day, from GET /v1/work.
-import type * as T from '../../shared/api.ts';
+// past, newest first, grouped by day, from GET /v1/work; or what waits for
+// review by risk, in no groups.
+import * as T from '../../shared/api.ts';
 import { stackOrder } from './stacks.ts';
 
 // workKey is the start of every Work query's key: a verdict, a merge, a
@@ -78,8 +79,10 @@ const branchKey = (project: string, branch?: string) => (branch ? `${project}\n$
 
 // workRows is the list's lines, in order: items, newest first, under their
 // days, each day's stacks together. One flat list, so only the lines in view
-// are drawn however many are loaded.
-export function workRows(items: readonly T.WorkItem[]): WorkRow[] {
+// are drawn however many are loaded. By risk the items stay as ranked: neither
+// days nor stacks, which would move one away from its rank.
+export function workRows(items: readonly T.WorkItem[], order?: string): WorkRow[] {
+  if (order === T.ReviewByRisk) return items.map((work, n) => ({ kind: 'work', key: work.item.ref, work, depth: 0, first: n === 0 }));
   const out: WorkRow[] = [];
   for (const g of byDay(items)) {
     out.push({ kind: 'day', key: `day:${g.day}`, day: g.day });
@@ -104,6 +107,13 @@ function comesAfter(a: T.WorkItem, b: T.WorkItem): boolean {
   if (a.item.project !== b.item.project) return a.item.project > b.item.project;
   return a.item.agent > b.item.agent;
 }
+
+// headMerges is whether a fresh first page can be put in front of the pages
+// loaded (mergeHead). By risk it can't: a rank moves with no event, so what
+// left the first page may belong anywhere in the others, and every page is
+// read again. Nor when the order was switched since.
+export const headMerges = (data: WorkPages | undefined, head: T.WorkPage): boolean =>
+  (data?.pages.length ?? 0) < 2 || (head.order !== T.ReviewByRisk && data?.pages[0]?.order === head.order);
 
 // mergeHead puts a fresh first page (head) in front of the pages already
 // loaded, instead of reading every one of them again: what the minute's

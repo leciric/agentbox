@@ -22,6 +22,7 @@ export const ArrowDown = hidden(L.ArrowDown);
 export const ArrowLeft = hidden(L.ArrowLeft);
 export const ArrowLeftRight = hidden(L.ArrowLeftRight);
 export const ArrowRightLeft = hidden(L.ArrowRightLeft);
+export const ArrowDownWideNarrow = hidden(L.ArrowDownWideNarrow);
 export const ArrowUp = hidden(L.ArrowUp);
 export const Bell = hidden(L.Bell);
 export const Bot = hidden(L.Bot);

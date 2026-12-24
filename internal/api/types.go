@@ -3357,6 +3357,9 @@ type AgentEvent struct {
 	// Flagged are the files of its changes that make tools run code, on a
 	// finish.
 	Flagged []FlaggedFile `json:"flagged,omitempty"`
+	// FlaggedUnread is set instead when they couldn't be read: not the same
+	// as none.
+	FlaggedUnread bool `json:"flaggedUnread,omitempty"`
 	// Outcome is how the turn left the agent, on finished (done or idle),
 	// asking and failed: one of AgentOutcome*.
 	Outcome string `json:"outcome,omitempty"`
@@ -3590,7 +3593,8 @@ const (
 // ReviewItem is an agent in "Ready to review": it finished its work, and the
 // user hasn't looked at it since — opening it in the review marks it reviewed
 // — or did, and it changed after.
-// Newest first, by FinishedAt.
+// Riskiest first (Risk), or newest first by FinishedAt, as the user chose
+// (ReviewPage.Order).
 type ReviewItem struct {
 	Project string `json:"project"`
 	Agent   string `json:"agent"`
@@ -3625,6 +3629,9 @@ type ReviewItem struct {
 	MergeWhenGreen *MergeWhenGreen `json:"mergeWhenGreen,omitempty"`
 	// Case is its case at a glance, on finished work (CaseGlance).
 	Case *CaseGlance `json:"case,omitempty"`
+	// Risk is how risky it is to wave through and why, which the list is
+	// ordered by; only on work waiting for review.
+	Risk *ReviewRisk `json:"risk,omitempty"`
 	// Headline is the review's title and description, made once when the
 	// work first came up for review and kept since; nil until it is made,
 	// when the review falls back to the summary.
@@ -3639,6 +3646,67 @@ type ReviewItem struct {
 	// Returned says it was listed here before its computer went off, and is
 	// back with it: nothing new to alert about.
 	Returned bool `json:"returned,omitempty"`
+}
+
+// ReviewRisk ranks work waiting for review: the higher the score, the sooner
+// it is worth looking at. Reasons say why, the weightiest first, and there is
+// always one: RiskClear when nothing stands out. A client shows the first
+// RiskShown, which include what isn't known.
+type ReviewRisk struct {
+	Score   int          `json:"score"`
+	Reasons []RiskReason `json:"reasons"`
+}
+
+// RiskReason is one reason in a ReviewRisk: a Risk* code, which each client
+// words, with how many (files, lines, problems, claims). Unknown is what
+// couldn't be read, on RiskUnknown.
+type RiskReason struct {
+	Code    string   `json:"code"`
+	Count   int      `json:"count,omitempty"`
+	Unknown []string `json:"unknown,omitempty"`
+}
+
+// RiskShown is how many of a ReviewRisk's reasons a list shows.
+const RiskShown = 3
+
+// The codes of a RiskReason, and what RiskUnknown names (RiskOf*).
+const (
+	RiskCIFiles       = "ciFiles"
+	RiskHookFiles     = "hookFiles"
+	RiskAIToolFiles   = "aiToolFiles"
+	RiskEditorFiles   = "editorFiles"
+	RiskChecksFailing = "checksFailing"
+	RiskChecksFlaky   = "checksFlaky"
+	RiskChecksPending = "checksPending"
+	RiskProblems      = "problems"
+	RiskAdversarial   = "adversarial"
+	RiskFailedClaims  = "failedClaims"
+	RiskLarge         = "large"
+	RiskMedium        = "medium"
+	RiskNoProof       = "noProof"
+	RiskNoTests       = "noTests"
+	RiskNoMedia       = "noMedia"
+	RiskUnproven      = "unproven"
+	RiskUnknown       = "unknown"
+	RiskClear         = "clear"
+	RiskOfFiles       = "files"
+	RiskOfSize        = "size"
+	RiskOfChecks      = "checks"
+	RiskOfProof       = "proof"
+)
+
+// The orders of what's ready to review: riskiest first (ReviewItem.Risk) or
+// newest first.
+const (
+	ReviewByRisk = "risk"
+	ReviewNewest = "newest"
+)
+
+// ReviewOrderRequest is PUT /v1/review/order: the order the lists of what's
+// ready to review come in from now on, in every client. One request asks for
+// another with ?order=.
+type ReviewOrderRequest struct {
+	Order string `json:"order"`
 }
 
 // ReviewHeadline is what the review says an agent's work is: a short title,
@@ -3674,6 +3742,9 @@ type ReviewPage struct {
 	Items []ReviewItem `json:"items"`
 	Next  string       `json:"next,omitempty"`
 	Total int          `json:"total"`
+	// Order is what the items are in, ReviewByRisk or ReviewNewest; not on
+	// the reviewed, which are always by verdict.
+	Order string `json:"order,omitempty"`
 }
 
 // ReviewRequest is POST /v1/agents/{project}/{agent}/review: the user's verdict
@@ -3741,7 +3812,8 @@ const (
 	WorkFilterNone   = "none"
 )
 
-// WorkPage is a page of GET /v1/work, newest first, after ?cursor=. Total is
+// WorkPage is a page of GET /v1/work, newest first, after ?cursor=; with
+// WorkFilterReview in the order of Ready to review, which Order names. Total is
 // how many the filter and the search keep; Counts is how many each filter
 // keeps under the search, by filter, "" being all.
 // With ?brief=1 an item is what a list's row shows: no Task, and of its
@@ -3751,6 +3823,7 @@ type WorkPage struct {
 	Next   string         `json:"next,omitempty"`
 	Total  int            `json:"total"`
 	Counts map[string]int `json:"counts"`
+	Order  string         `json:"order,omitempty"`
 }
 
 // The verdicts of a ReviewRequest, and ReviewChanges, which only

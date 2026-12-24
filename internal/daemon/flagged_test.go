@@ -75,17 +75,17 @@ func TestFlaggedFilesIgnoreWhatTheBaseMergedIn(t *testing.T) {
 	git("merge", "-q", "--no-edit", "main")
 
 	a := state.Agent{Worktree: dir, BaseRef: "main", BaseCommit: start}
-	if got := flaggedFilesOf(a, nil); len(got) != 0 {
+	if got, _ := flaggedFilesOf(a, nil); len(got) != 0 {
 		t.Errorf("no PR: flagged %+v, want none", got)
 	}
-	if got := flaggedFilesOf(a, &api.PullRequest{BaseBranch: "main"}); len(got) != 0 {
+	if got, _ := flaggedFilesOf(a, &api.PullRequest{BaseBranch: "main"}); len(got) != 0 {
 		t.Errorf("PR on main: flagged %+v, want none", got)
 	}
 	// The agent's own workflow change is still flagged.
 	write(".github/workflows/own.yml")
 	git("add", "-A")
 	git("commit", "-qm", "own workflow")
-	got := flaggedFilesOf(a, &api.PullRequest{BaseBranch: "main"})
+	got, _ := flaggedFilesOf(a, &api.PullRequest{BaseBranch: "main"})
 	if len(got) != 1 || got[0].Path != ".github/workflows/own.yml" || !got[0].Added {
 		t.Errorf("flagged %+v, want only .github/workflows/own.yml", got)
 	}
