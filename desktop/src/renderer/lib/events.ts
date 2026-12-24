@@ -205,8 +205,9 @@ export function connectEvents(queryClient: QueryClient): void {
         queryClient.setQueryData<T.AgentEvent[]>(['agentEvents', agentEvent.project], (events) =>
           events ? [agentEvent, ...events.filter((e) => e.id !== agentEvent.id)] : events,
         );
-        // A finish puts the agent on "Ready to review".
-        if (agentEvent.kind === T.AgentFinished) {
+        // A finish puts the agent on "Ready to review", and what its reviews
+        // find moves it there (ReviewItem.risk).
+        if (agentEvent.kind === T.AgentFinished || agentEvent.kind === T.AgentReviewed || agentEvent.kind === T.AgentAdversarialReviewed) {
           reviewsMoved(queryClient, agentEvent.project);
         }
         break;

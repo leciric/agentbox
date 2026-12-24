@@ -85,10 +85,12 @@ var riskRules = []riskRule{
 		}
 		return 0
 	}},
-	// Weak proof. Work that changed no files, a report say, needs none.
-	{api.RiskNoProof, 25, 0, func(f riskFacts) int { return once(f.needsProof() && !f.media && !f.tests) }},
-	{api.RiskNoTests, 12, 0, func(f riskFacts) int { return once(f.needsProof() && f.media && !f.tests) }},
-	{api.RiskNoMedia, 8, 0, func(f riskFacts) int { return once(f.needsProof() && !f.media && f.tests) }},
+	// Weak proof. Work that changed no files, a report say, needs none, and
+	// tests aren't missing while its checks, which may be them, are unread or
+	// still running.
+	{api.RiskNoProof, 25, 0, func(f riskFacts) int { return once(f.needsProof() && !f.media && f.untested()) }},
+	{api.RiskNoTests, 12, 0, func(f riskFacts) int { return once(f.needsProof() && f.media && f.untested()) }},
+	{api.RiskNoMedia, 8, 0, func(f riskFacts) int { return once(f.needsProof() && !f.media && !f.untested()) }},
 	{api.RiskUnproven, 3, 5, claimCount(api.CaseSaid)},
 }
 
@@ -147,6 +149,10 @@ func riskOf(f riskFacts) *api.ReviewRisk {
 func (f riskFacts) large() bool { return f.lines >= riskLargeLines || f.files >= riskLargeFiles }
 
 func (f riskFacts) needsProof() bool { return f.proofKnown && (f.files > 0 || !f.sizeKnown) }
+
+func (f riskFacts) untested() bool {
+	return !f.tests && f.checksKnown && f.checks != "pending"
+}
 
 func once(is bool) int {
 	if is {

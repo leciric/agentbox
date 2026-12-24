@@ -61,6 +61,9 @@ export function ReviewScreen() {
   const [started, setWalk] = useState<Walk | null>(null);
   const [finished, setFinished] = useState(false);
   const walk = finished ? null : (started ?? startWalk(items, agent));
+  // Once the list is read the walk keeps its first agent: a rank that moves
+  // with a later read must not put another's card under the finger.
+  if (walk && !started && !review.isFetching) setWalk(walk);
   const live = items;
   // The agent as the list has it now (its pull request merged, say), or as it
   // was when the walk left it there (reviewed, so gone from the list).
@@ -89,9 +92,11 @@ export function ReviewScreen() {
             tintColor={colors.muted}
             onRefresh={() => {
               setRefreshing(true);
-              setWalk(null);
-              setFinished(false);
-              void Promise.all([queryClient.invalidateQueries({ queryKey: ['review', project] }), api.pulls(project, true).then((p) => queryClient.setQueryData(['pulls', project], p))]).finally(() => setRefreshing(false));
+              void Promise.all([queryClient.invalidateQueries({ queryKey: ['review', project] }), api.pulls(project, true).then((p) => queryClient.setQueryData(['pulls', project], p))]).finally(() => {
+                setRefreshing(false);
+                setWalk(null);
+                setFinished(false);
+              });
             }}
           />
         }
