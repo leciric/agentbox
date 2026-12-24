@@ -1079,6 +1079,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		s.connectorSyncs.Wait()
 		s.briefRewrites.Wait()
 		s.mergeFrees.Wait()
+		s.last.behind.Wait()
 		s.finishReviews.Wait()
 		s.vgpu.wg.Wait()
 	}()

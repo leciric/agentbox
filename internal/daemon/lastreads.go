@@ -69,6 +69,9 @@ type lastReads struct {
 	logf func(string, ...any)
 	now  func() time.Time
 	cold time.Duration
+	// behind tracks what reads a source behind an answer, which writes the
+	// table when it ends: the daemon waits for it before it closes the store.
+	behind sync.WaitGroup
 
 	// disk is held over each change of the table and of what entries say of
 	// it, so a read that ends as its copy is dropped isn't put back.
@@ -167,7 +170,8 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	}
 	if e.flight == nil && (!e.has || a.force || now.Sub(e.failedAt) >= lastRetry) {
 		e.flight = &lastFlight{done: make(chan struct{})}
-		go runLast(l, k, e, e.flight, a)
+		f := e.flight
+		l.behind.Go(func() { runLast(l, k, e, f, a) })
 	}
 	f, copied := e.flight, e.has
 	if copied && (a.wait == 0 || f == nil) {

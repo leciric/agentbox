@@ -249,7 +249,7 @@ func (s *Server) refreshArchivedSoon(found []state.ArchivedAgent) {
 		return
 	}
 	found = slices.Clone(found)
-	go s.refreshAndTell(s.background(), found)
+	s.last.behind.Go(func() { s.refreshAndTell(s.background(), found) })
 }
 
 // refreshAndTell is refreshArchivedPRs, telling the app of each project where

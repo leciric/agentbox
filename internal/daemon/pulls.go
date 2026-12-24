@@ -737,7 +737,7 @@ func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh 
 		s.pulls.invalidate(key)
 	}
 	if gen, ok := s.pulls.claimSlowed(key, heads, slowdown(client)); ok {
-		go s.refreshPulls(p.Name, client, repo, gen, heads)
+		s.last.behind.Go(func() { s.refreshPulls(p.Name, client, repo, gen, heads) })
 	}
 	entry, refreshing := s.pulls.state(key)
 	return repo, entry, heads, refreshing, nil

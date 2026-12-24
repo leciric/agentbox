@@ -570,13 +570,13 @@ func (s *Server) remoteListsShown(ctx context.Context, c *remoteConn) (projects,
 	listed := make(chan struct{})
 	var late atomic.Bool
 	late.Store(wait == 0)
-	go func() {
+	s.last.behind.Go(func() {
 		changed := s.listRemote(s.background(), c)
 		close(listed)
 		if changed && late.Load() {
 			s.events.publish(api.EventProject, struct{}{})
 		}
-	}()
+	})
 	if wait > 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
