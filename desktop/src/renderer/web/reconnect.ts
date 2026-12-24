@@ -17,6 +17,7 @@
 //
 // It never follows on its own before the first follow: that is up to the
 // page (a phone follows only once it is paired).
+
 // NetworkInformation is navigator.connection, where the browser has it (Chrome
 // on Android): type is the kind of network, and change also fires when only
 // its speed does.
