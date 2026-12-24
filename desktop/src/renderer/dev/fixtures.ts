@@ -799,6 +799,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -857,6 +858,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -2686,7 +2688,7 @@ export function seedSettings(queryClient: QueryClient): void {
   // Work, which may use only the work Codex account, and chooses its own
   // Claude Code account.
   const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
-    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, places: { allComputers: true, allowed: [], default: 'local' }, projects: [], ...p,
   });
   devState.accountProfiles = [
     profile(1, 'Default', {}),
