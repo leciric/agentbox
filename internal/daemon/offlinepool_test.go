@@ -18,8 +18,10 @@ import (
 	"agentbox/internal/agent"
 	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
+	"agentbox/internal/gitrepo"
 	"agentbox/internal/pool"
 	"agentbox/internal/state"
+	"agentbox/internal/testutil"
 )
 
 // awayHub is a pool's hub as a test has it: up, answering that the machine
@@ -73,8 +75,19 @@ func (h *awayHub) RoundTrip(req *http.Request) (*http.Response, error) {
 // whose hub is hub.
 func newOfflinePoolTest(t *testing.T) (testDaemon, state.Agent, state.Agent, *awayHub) {
 	t.Helper()
-	hub := &awayHub{}
 	d, local := newAutoStopIdleTest(t, "Running", time.Now().Add(-3*time.Hour))
+	remote := state.Agent{
+		Project: "p", Name: "a2", Instance: "ab-p-a2", AI: "claude",
+		Branch: "agentbox/a2", Worktree: "/workspace/app", Status: state.AgentReady, CreatedAt: time.Now().Add(-3 * time.Hour),
+	}
+	hub := &awayHub{}
+	remote = addPoolAgent(t, d, hub, remote)
+	return d, local, remote, hub
+}
+
+// addPoolAgent adds a to d with a machine on a pool whose hub is hub.
+func addPoolAgent(t *testing.T, d testDaemon, hub *awayHub, a state.Agent) state.Agent {
+	t.Helper()
 	rt := d.srv.pools
 	host := strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-")) + strconv.FormatInt(time.Now().UnixNano(), 36) + ".invalid"
 	if err := pool.Save(rt.PoolsFile, pool.Config{Name: "team", Hub: "https://" + host, Token: hubapi.PoolTokenPrefix + "t"}); err != nil {
@@ -84,15 +97,12 @@ func newOfflinePoolTest(t *testing.T) (testDaemon, state.Agent, state.Agent, *aw
 		return &pool.Client{Pool: c, HTTP: &http.Client{Transport: hub}, NoMux: true, ProbeEvery: 2 * time.Millisecond}
 	}
 	rt.StatusFor = -1
-	remote := state.Agent{
-		Project: "p", Name: "a2", Instance: "ab-p-a2", AI: "claude", Placement: "pool:team", PoolPlacement: "plc_1",
-		Branch: "agentbox/a2", Worktree: "/workspace/app", Status: state.AgentReady, CreatedAt: time.Now().Add(-3 * time.Hour),
-	}
-	if err := d.srv.store.AddAgent(context.Background(), remote); err != nil {
+	a.Placement, a.PoolPlacement = "pool:team", "plc_1"
+	if err := d.srv.store.AddAgent(context.Background(), a); err != nil {
 		t.Fatal(err)
 	}
-	rt.Add(remote.Instance, pool.Machine{Pool: "team", Placement: "plc_1"})
-	return d, local, remote, hub
+	rt.Add(a.Instance, pool.Machine{Pool: "team", Placement: "plc_1"})
+	return a
 }
 
 // With no internet, what the app asks of a project with a pool agent answers
@@ -220,7 +230,6 @@ func TestUnreachablePoolAgentIsLeftAlone(t *testing.T) {
 	later := time.Now().Add(1000 * time.Hour)
 	s.stepIdleReclaim(ctx, later)
 	s.stopIdleAgents(ctx, later)
-	s.removeFinishedAgents(ctx, later)
 	s.removeStoppedMachines(ctx, later)
 	if res := s.removeStopped(ctx, []string{remote.Ref()}, later, 1); len(res.Removed) != 0 {
 		t.Errorf("removed %v as stopped", res.Removed)
@@ -248,6 +257,71 @@ func TestUnreachablePoolAgentIsLeftAlone(t *testing.T) {
 	}
 	if got := instanceStatus(t, d); got != "Stopped" {
 		t.Errorf("the local agent is %q, want it stopped: these passes did nothing at all", got)
+	}
+}
+
+// onLog is a daemon's log that calls itself with each line.
+type onLog func(line string)
+
+func (f onLog) Write(p []byte) (int, error) { f(string(p)); return len(p), nil }
+
+// Automatic cleanup leaves a finished pool agent whose hub couldn't say how
+// it is, even when the hub is back by the time the agent would be destroyed,
+// which nothing after the pass's own look at it would stop. With the hub
+// answering from the start, the same pass removes the same agent.
+func TestCleanupLeavesAnUnreachablePoolAgent(t *testing.T) {
+	t.Parallel()
+	hub := &awayHub{}
+	d := startTestDaemon(t, t.TempDir(), statefulIncus, testConfig{log: onLog(func(line string) {
+		if strings.Contains(line, "removing hello-stack/a1: ") {
+			hub.set(false, false) // back, just before the destroy
+		}
+	})})
+	ctx := context.Background()
+	root := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: root}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gitrepo.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := repo.ResolveCommit("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, root, "branch", "agentbox/a1", base)
+	now := time.Now()
+	hub.set(false, true)
+	a := addPoolAgent(t, d, hub, state.Agent{
+		Project: "hello-stack", Name: "a1", Instance: "ab-hello-stack-a1", AI: "claude", Interface: state.InterfaceChat,
+		Branch: "agentbox/a1", BaseRef: "main", BaseCommit: base, Worktree: "/workspace/app",
+		Status: state.AgentReady, CreatedAt: now.Add(-72 * time.Hour),
+	})
+	finished := now.Add(-48 * time.Hour)
+	data, err := json.Marshal(api.AgentEvent{Agent: a.Name, Kind: api.AgentFinished, At: finished})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.store.AddAgentEvent(ctx, state.AgentEvent{ID: "a1-finished", Project: a.Project, Agent: a.Name, CreatedAt: finished, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+
+	d.srv.removeFinishedAgents(ctx, now)
+	if got := hub.changes(); len(got) != 0 {
+		t.Errorf("the hub was asked for %q", got)
+	}
+	if got, err := d.srv.store.Agent(ctx, a.Project, a.Name); err != nil || got.PoolPlacement != "plc_1" {
+		t.Fatalf("the agent is %+v, %v; want it as it was", got, err)
+	}
+
+	hub.set(false, false)
+	d.srv.removeFinishedAgents(ctx, now)
+	if _, err := d.srv.store.Agent(ctx, a.Project, a.Name); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("with its hub answering it is still there (%v): the pass above had another reason to keep it", err)
+	}
+	if len(hub.changes()) == 0 {
+		t.Error("it was removed without ending its machine")
 	}
 }
 
