@@ -89,3 +89,12 @@ func TestJobActivityFor(t *testing.T) {
 	}
 	check("once the daemon restarted", false, at(400))
 }
+
+// A page of past agents sums their own turns, not the whole ledger.
+func TestArchivedTokensAreLookedUp(t *testing.T) {
+	t.Parallel()
+	plan := queryPlan(t, openRemoveTest(t), archivedTokensQuery(2), "id-1", "id-2")
+	if !strings.Contains(plan, "token_usage_by_agent_id (agent_id=?)") || strings.Contains(plan, "SCAN") {
+		t.Errorf("the plan reads the whole ledger:\n%s", plan)
+	}
+}

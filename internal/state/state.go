@@ -2581,6 +2581,9 @@ var migrations = []string{
 	`CREATE INDEX jobs_by_time ON jobs (created_at)`,
 	`CREATE INDEX jobs_by_target ON jobs (target, created_at)`,
 	`CREATE INDEX jobs_running ON jobs (kind, target) WHERE status = 'running'`,
+	// What past agents spent, by their own ids (ArchivedTokens): every page of
+	// the archive summed the whole ledger to find its few.
+	`CREATE INDEX token_usage_by_agent_id ON token_usage (agent_id)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
