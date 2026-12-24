@@ -1949,6 +1949,8 @@ pub struct Job {
     pub ai: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub notice: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -10418,6 +10420,8 @@ pub const VM_MISSING: &str = "missing";
 pub const SPAN_LEVEL_WARN: &str = "warn";
 pub const SPAN_SOURCE_APP: &str = "app";
 pub const EVENT_CUSTOMIZATION: &str = "customization";
+pub const EVENT_PROFILES: &str = "profiles";
+pub const PLACE_LOCAL: &str = "local";
 pub const EVENT_SPEECH: &str = "speech";
 pub const SPEECH_ENGINE_LOCAL: &str = "local";
 pub const SPEECH_ENGINE_OPEN_AI: &str = "openai";

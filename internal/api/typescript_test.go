@@ -133,7 +133,7 @@ var tsConstants = [][2]string{
 	{"ModeHost", ModeHost}, {"ModeVM", ModeVM}, {"VMDriverLima", VMDriverLima}, {"VMDriverCloudHypervisor", VMDriverCloudHypervisor},
 	{"VMOff", VMOff}, {"VMStarting", VMStarting}, {"VMRunning", VMRunning}, {"VMPaused", VMPaused}, {"VMStopping", VMStopping}, {"VMMissing", VMMissing},
 	{"SpanLevelWarn", SpanLevelWarn}, {"SpanSourceApp", SpanSourceApp},
-	{"EventCustomization", EventCustomization}, {"EventSpeech", EventSpeech}, {"SpeechEngineLocal", SpeechEngineLocal}, {"SpeechEngineOpenAI", SpeechEngineOpenAI}, {"SpeechEngineElevenLabs", SpeechEngineElevenLabs}, {"SpeechVoiceSystem", SpeechVoiceSystem}, {"DensityCompact", DensityCompact}, {"DensityComfortable", DensityComfortable}, {"DensitySpacious", DensitySpacious},
+	{"EventCustomization", EventCustomization}, {"EventProfiles", EventProfiles}, {"PlaceLocal", PlaceLocal}, {"EventSpeech", EventSpeech}, {"SpeechEngineLocal", SpeechEngineLocal}, {"SpeechEngineOpenAI", SpeechEngineOpenAI}, {"SpeechEngineElevenLabs", SpeechEngineElevenLabs}, {"SpeechVoiceSystem", SpeechVoiceSystem}, {"DensityCompact", DensityCompact}, {"DensityComfortable", DensityComfortable}, {"DensitySpacious", DensitySpacious},
 	{"RadiusSharp", RadiusSharp}, {"RadiusSubtle", RadiusSubtle}, {"RadiusDefault", RadiusDefault}, {"RadiusRound", RadiusRound},
 	{"FontSizeDefault", strconv.Itoa(FontSizeDefault)}, {"SidebarSettings", SidebarSettings},
 	{"SidebarTopItems", strings.Join(SidebarTopItems, " ")}, {"SidebarFootItems", strings.Join(SidebarFootItems, " ")},

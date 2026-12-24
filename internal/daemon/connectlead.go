@@ -359,6 +359,11 @@ func (s *Server) leadOnConnectMachine(w http.ResponseWriter, r *http.Request, pr
 	if !connectLeadRoute(r.Method, route) {
 		return fmt.Errorf("%s %s can't be sent to %s, a computer of this AgentBox Connect account: only listing, creating, telling, reading and retiring agents can", r.Method, route, p.Name)
 	}
+	if makesAgent(r.Method, route) {
+		if err := s.checkMachinePlace(r.Context(), project, connectOriginPrefix+p.ID, p.Name); err != nil {
+			return err
+		}
+	}
 	repo, err := s.projectRepo(r.Context(), project)
 	if err != nil {
 		return err
@@ -438,6 +443,8 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 			return err
 		}
 		return writeJSON(w, http.StatusOK, peerProjectAnswer{Has: true, Project: found.Name})
+	case r.Method == http.MethodGet && path == "/load":
+		return writeJSON(w, http.StatusOK, s.placeLoadHere(r.Context()))
 	case r.Method == http.MethodPost && path == "/events":
 		return s.peerEventIn(w, r, peer)
 	case strings.HasPrefix(path, "/api/"):
@@ -535,7 +542,8 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 	if peer, ok := sharePeerFrom(r.Context()); ok && peer.ID != "" {
 		return shareRefused{"run agents on this AgentBox's other machines"}
 	}
-	if _, err := s.store.Project(r.Context(), req.Project); err != nil {
+	p, err := s.store.Project(r.Context(), req.Project)
+	if err != nil {
 		return err
 	}
 	req.Machine = ""
@@ -549,7 +557,7 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 		return err
 	}
 	out.Header.Set("Content-Type", "application/json")
-	s.leadRoutes(req.Project, "").ServeHTTP(w, out)
+	s.leadRoutes(p.Name, req.LeadSession).ServeHTTP(w, out)
 	return nil
 }
 

@@ -15,7 +15,7 @@ import (
 // Account profiles: a named set of AI account choices across every tool, the
 // account each tool's new agents and chat start on and the accounts they may
 // use, that projects share instead of each choosing its own (Settings → AI
-// accounts). A project uses one profile (Project.AccountProfile) and may
+// accounts). It says where their agents may run too (places.go). A project uses one profile (Project.AccountProfile) and may
 // choose a tool's accounts itself instead (Project.AccountOverrides): a
 // project's ClaudeAccount, Allowed, CodexAccount and the rest are read back
 // as its profile has them, except for the tools it overrides, which come from
@@ -40,20 +40,24 @@ type AccountProfile struct {
 	// Allowed are the accounts each tool may use (AccountLists); a tool
 	// with no list may use every account.
 	Allowed AccountLists
+	// Places is where its projects' agents may run (places.go).
+	Places Places
 }
 
-const profileColumns = `id, name, is_default, claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts`
+const profileColumns = `id, name, is_default, claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts, all_computers, places, default_place`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanProfile(r rowScanner) (AccountProfile, error) {
 	var a AccountProfile
-	var opencode, allowed string
-	if err := r.Scan(&a.ID, &a.Name, &a.Default, &a.ClaudeAccount, &a.CodexAccount, &a.CursorAccount, &a.GeminiAccount, &a.CopilotAccount, &opencode, &allowed); err != nil {
+	var opencode, allowed, places string
+	if err := r.Scan(&a.ID, &a.Name, &a.Default, &a.ClaudeAccount, &a.CodexAccount, &a.CursorAccount, &a.GeminiAccount, &a.CopilotAccount, &opencode, &allowed,
+		&a.Places.AllComputers, &places, &a.Places.Default); err != nil {
 		return AccountProfile{}, err
 	}
 	a.OpenCodeAccounts = ParseAccountMap(opencode)
 	a.Allowed = ParseAccountLists(allowed)
+	a.Places.Allowed = splitPlaces(places)
 	return a, nil
 }
 
@@ -117,22 +121,25 @@ func (s *Store) DefaultAccountProfile(ctx context.Context) (AccountProfile, erro
 }
 
 // AddAccountProfile makes a profile called name: a copy of from's choices
-// when from isn't 0 (duplicating it), else one that chooses nothing.
+// when from isn't 0 (duplicating it), else one that chooses nothing: every
+// account and every computer allowed, and no pool.
 func (s *Store) AddAccountProfile(ctx context.Context, name string, from int64) (AccountProfile, error) {
 	name = strings.TrimSpace(name)
 	if err := checkProfileName(name); err != nil {
 		return AccountProfile{}, err
 	}
-	var a AccountProfile
+	a := AccountProfile{Places: Places{AllComputers: true, Default: PlaceLocal}}
 	if from != 0 {
 		var err error
 		if a, err = s.AccountProfile(ctx, from); err != nil {
 			return AccountProfile{}, err
 		}
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO account_profiles (name, claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		name, a.ClaudeAccount, a.CodexAccount, a.CursorAccount, a.GeminiAccount, a.CopilotAccount, a.OpenCodeAccounts.String(), a.Allowed.String())
+	res, err := s.db.ExecContext(ctx, `INSERT INTO account_profiles (name, claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts,
+			all_computers, places, default_place)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, a.ClaudeAccount, a.CodexAccount, a.CursorAccount, a.GeminiAccount, a.CopilotAccount, a.OpenCodeAccounts.String(), a.Allowed.String(),
+		a.Places.AllComputers, strings.Join(a.Places.Allowed, ","), a.Places.Default)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return AccountProfile{}, fmt.Errorf("there's already a profile called %s: %w", name, ErrExists)

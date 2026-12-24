@@ -272,6 +272,7 @@ func (s *Server) registerLead(handle func(pattern string, fn func(http.ResponseW
 	// The app's look, which its appearance tool changes when the user asks
 	// (customization.go): the user's own, at the user's own paths.
 	s.customizationRoutes(handle)
+	s.profileRoutes(handle)
 }
 
 // leadAgent finds one agent of the lead's project, refusing the lead itself.

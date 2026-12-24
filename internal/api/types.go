@@ -2093,6 +2093,11 @@ type Job struct {
 	// tool can't run agents here.
 	AI     string `json:"ai,omitempty"`
 	Notice string `json:"notice,omitempty"`
+	// Machine is on that reply when the agent is made on another computer
+	// though the request named none, because its project's new agents go there
+	// by default: that computer, as CreateAgentRequest.Machine names it. The
+	// job is that computer's, so it isn't among this one's.
+	Machine string `json:"machine,omitempty"`
 }
 
 const (

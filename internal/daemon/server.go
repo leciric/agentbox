@@ -139,6 +139,9 @@ type Server struct {
 	// poolInfos are what each pool's hub last said of its hub pool
 	// (poolinfo.go).
 	poolInfos poolInfoCache
+	// placeLoads are what the other computers last said of their load
+	// (places.go).
+	placeLoads placeLoads
 	// identityLearning is the GitHub accounts being asked who they commit
 	// as (gitidentity.go).
 	identityMu       sync.Mutex
@@ -1909,6 +1912,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/remote", s.disconnectRemote)
 	h("POST /v1/remote/pair", s.pairRemote)
 	// The pools agents can run on, through a hub (pools.go).
+	h("GET /v1/places", s.listPlaces)
 	h("GET /v1/pools", s.listPools)
 	h("POST /v1/pools/discover", s.discoverPools)
 	h("PUT /v1/pools/{name}", s.connectPool)
