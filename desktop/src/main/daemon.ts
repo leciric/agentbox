@@ -2,11 +2,13 @@
 // through the CLI when it isn't running.
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import type http from 'node:http';
 import { agentboxBin, daemonVersion } from './cli';
 import { currentTarget, isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
-import { staleSocketRetry } from './staleSocket';
+import { agent, laneFor } from './pool';
+import { resendAfter } from './staleSocket';
 import { DaemonTimeoutError, idleTimeout, timedOut } from './requesttimeout';
 import { progressStep, startFailure } from './startfailure';
 import { t } from '../shared/i18n/index.ts';
@@ -32,7 +34,20 @@ export interface ApiResponse {
 
 // request sends an API request to an environment: this machine's daemon, or
 // one on a hub; the current one (the window in front's) when none is given.
-export function request(method: string, path: string, body?: unknown, target: Target = currentTarget(), retried = false): Promise<ApiResponse> {
+// A read of this machine's daemon takes its turn (pool.ts).
+export async function request(method: string, path: string, body?: unknown, target: Target = currentTarget()): Promise<ApiResponse> {
+  const lane = throughLocalDaemon(target) ? laneFor(method, path) : undefined;
+  if (!lane) return send(method, path, body, target);
+  const leave = await lane.enter();
+  try {
+    return await send(method, path, body, target, agent);
+  } finally {
+    // Once the connection is back with the agent, for the next to use.
+    setImmediate(leave);
+  }
+}
+
+function send(method: string, path: string, body: unknown, target: Target, agent?: http.Agent, tries = 1): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const { module, options } = requestOptions(path, target);
   const headers: Record<string, string | number> = {
@@ -40,7 +55,7 @@ export function request(method: string, path: string, body?: unknown, target: Ta
     ...(payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }),
   };
   return new Promise((resolve, reject) => {
-    const req = module.request({ ...options, method, headers }, (res) => {
+    const req = module.request({ ...options, method, headers, agent }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('error', reject);
@@ -66,9 +81,9 @@ export function request(method: string, path: string, body?: unknown, target: Ta
     const idle = idleTimeout(method);
     req.setTimeout(idle, () => req.destroy(new DaemonTimeoutError(method, path, idle)));
     req.on('error', (err) => {
-      // A pooled socket the far end closed while idle: once more, on a new one.
-      if (!retried && staleSocketRetry(method, err, req.reusedSocket)) resolve(request(method, path, body, target, true));
-      else reject(err);
+      const wait = resendAfter(method, err, req.reusedSocket, tries);
+      if (wait === undefined) reject(err);
+      else setTimeout(() => resolve(send(method, path, body, target, agent, tries + 1)), wait);
     });
     req.end(payload);
   });
