@@ -138,6 +138,9 @@ func (h *hold) release() {
 	}
 	h.once.Do(func() {
 		held := time.Since(h.since)
+		if BenchHold != nil {
+			BenchHold(held, h.waited, h.caller())
+		}
 		if h.gated {
 			h.g.holder.CompareAndSwap(h, nil)
 			<-h.g.slot
@@ -455,3 +458,6 @@ func named(args []driver.Value) []driver.NamedValue {
 	}
 	return out
 }
+
+// BENCH ONLY
+var BenchHold func(held, waited time.Duration, who string)

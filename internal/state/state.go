@@ -2713,6 +2713,10 @@ var checkpointEvery = 10 * time.Second
 // time. On close, a TRUNCATE leaves no WAL behind.
 func (s *Store) checkpoints() {
 	defer close(s.stopped)
+	if os.Getenv("AB_CKPT") != "" {
+		s.benchCheckpoints()
+		return
+	}
 	t := time.NewTicker(checkpointEvery)
 	defer t.Stop()
 	for {
@@ -2726,6 +2730,32 @@ func (s *Store) checkpoints() {
 				s.gate.log("sqlite: checkpointing the WAL: %v", err)
 			} else if took := time.Since(start); took > 5*time.Second {
 				s.gate.log("sqlite: checkpointing %d pages of the WAL took %s", done, took.Round(time.Millisecond))
+			}
+		}
+	}
+}
+
+// BENCH ONLY: 4,000 new frames or 30 s, whichever comes first.
+func (s *Store) benchCheckpoints() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	last := time.Now()
+	left := 0
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			var busy, frames, done int
+			if s.db.QueryRow(checkpointPragma+`(NOOP)`).Scan(&busy, &frames, &done) != nil {
+				continue
+			}
+			if frames < left {
+				left = 0
+			}
+			if frames-max(left, done) >= 4000 || time.Since(last) >= 30*time.Second {
+				_ = s.db.QueryRow(checkpointPragma+`(PASSIVE)`).Scan(&busy, &frames, &done)
+				left, last = frames, time.Now()
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -20,6 +21,8 @@ type ChatItem struct {
 	ID       string
 	Position int64
 	Data     []byte // JSON
+	Piece    string // BENCH
+	Start    int
 }
 
 // Chat is what AgentBox keeps about an agent's conversation besides its items.
@@ -194,6 +197,17 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, it := range items {
+		if it.Piece != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO chat_pieces VALUES (?, ?, ?, ?, ?)`, project, agent, it.ID, it.Start, it.Piece); err != nil {
+				return err
+			}
+			continue
+		}
+		if BenchPieces {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM chat_pieces WHERE project = ? AND agent = ? AND id = ?`, project, agent, it.ID); err != nil {
+				return err
+			}
+		}
 		data, _ := redact.MaskJSON(it.Data)
 		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, string(data)); err != nil {
 			return err
@@ -305,3 +319,9 @@ func (s *Store) ChatFingerprint(ctx context.Context, project, agent string) (str
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ? AND instr(data, ?) = 0`, project, agent, heldMark).Scan(&n, &last, &size)
 	return fmt.Sprintf("%d:%d:%d", n.Int64, last.Int64, size.Int64), err
 }
+
+// BENCH ONLY
+var BenchPieces = os.Getenv("AB_PIECES") != ""
+
+const BenchPiecesTable = `CREATE TABLE IF NOT EXISTS chat_pieces (project TEXT NOT NULL, agent TEXT NOT NULL, id TEXT NOT NULL,
+	start INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (project, agent, id, start)) WITHOUT ROWID`

@@ -1,0 +1,60 @@
+base mid idle trace RESULT writes=386 hold_total_ms=4203 hold_p50=1.4 hold_p99=102.5 hold_max=926.5 wait_ms=3218 wal_mb=5.4 items=126 chars=271603 wal_mb_written=14.5 db_mb_written=3.3 fsync_wal=12 fsync_db=6 fsync_s=0.62 fsync_max=0.14 disk_mb=70
+ckpt mid idle trace RESULT writes=386 hold_total_ms=701 hold_p50=1.3 hold_p99=11.4 hold_max=35.1 wait_ms=26 wal_mb=7.4 items=124 chars=274015 wal_mb_written=14.4 db_mb_written=2.0 fsync_wal=6 fsync_db=3 fsync_s=0.26 fsync_max=0.21 disk_mb=27
+pieces mid idle trace RESULT writes=386 hold_total_ms=542 hold_p50=0.6 hold_p99=7.6 hold_max=40.6 wait_ms=14 wal_mb=2.7 items=124 chars=274021 wal_mb_written=10.3 db_mb_written=2.7 fsync_wal=14 fsync_db=7 fsync_s=0.14 fsync_max=0.02 disk_mb=30
+both mid idle trace RESULT writes=386 hold_total_ms=490 hold_p50=0.6 hold_p99=5.9 hold_max=32.2 wait_ms=31 wal_mb=5.7 items=124 chars=274010 wal_mb_written=10.3 db_mb_written=1.9 fsync_wal=6 fsync_db=3 fsync_s=0.04 fsync_max=0.01 disk_mb=20
+both mixed idle trace RESULT writes=370 hold_total_ms=615 hold_p50=1.0 hold_p99=7.0 hold_max=32.8 wait_ms=34 wal_mb=14.3 items=261 chars=441619 wal_mb_written=14.4 db_mb_written=2.0 fsync_wal=5 fsync_db=2 fsync_s=0.05 fsync_max=0.01 disk_mb=24
+pieces mixed idle trace RESULT writes=369 hold_total_ms=660 hold_p50=1.1 hold_p99=9.2 hold_max=34.0 wait_ms=42 wal_mb=3.0 items=263 chars=436767 wal_mb_written=14.5 db_mb_written=3.0 fsync_wal=14 fsync_db=7 fsync_s=0.16 fsync_max=0.02 disk_mb=29
+ckpt mixed idle trace RESULT writes=370 hold_total_ms=678 hold_p50=1.6 hold_p99=7.0 hold_max=37.4 wait_ms=36 wal_mb=16.2 items=261 chars=441626 wal_mb_written=16.2 db_mb_written=2.0 fsync_wal=5 fsync_db=2 fsync_s=0.03 fsync_max=0.01 disk_mb=22
+base mixed idle trace RESULT writes=370 hold_total_ms=671 hold_p50=1.6 hold_p99=6.0 hold_max=31.4 wait_ms=38 wal_mb=3.2 items=261 chars=441603 wal_mb_written=16.3 db_mb_written=3.1 fsync_wal=14 fsync_db=7 fsync_s=0.11 fsync_max=0.01 disk_mb=26
+both text idle trace RESULT writes=376 hold_total_ms=333 hold_p50=0.5 hold_p99=5.9 hold_max=35.8 wait_ms=52 wal_mb=3.3 items=20 chars=112673 wal_mb_written=6.6 db_mb_written=1.8 fsync_wal=5 fsync_db=2 fsync_s=0.05 fsync_max=0.01 disk_mb=16
+pieces text idle trace RESULT writes=376 hold_total_ms=374 hold_p50=0.4 hold_p99=9.1 hold_max=37.0 wait_ms=70 wal_mb=1.6 items=20 chars=112567 wal_mb_written=6.5 db_mb_written=2.4 fsync_wal=12 fsync_db=6 fsync_s=0.11 fsync_max=0.02 disk_mb=16
+ckpt text idle trace RESULT writes=376 hold_total_ms=1240 hold_p50=2.8 hold_p99=14.0 hold_max=40.1 wait_ms=144 wal_mb=14.7 items=20 chars=112636 wal_mb_written=28.9 db_mb_written=2.6 fsync_wal=5 fsync_db=2 fsync_s=0.06 fsync_max=0.03 disk_mb=40
+base text idle trace RESULT writes=376 hold_total_ms=1162 hold_p50=2.7 hold_p99=13.4 hold_max=36.5 wait_ms=269 wal_mb=9.4 items=20 chars=112562 wal_mb_written=29.0 db_mb_written=5.5 fsync_wal=12 fsync_db=5 fsync_s=0.11 fsync_max=0.02 disk_mb=52
+both mixed idle trace RESULT writes=370 hold_total_ms=600 hold_p50=1.1 hold_p99=6.6 hold_max=33.0 wait_ms=22 wal_mb=7.6 items=261 chars=441611 wal_mb_written=14.4 db_mb_written=1.9 fsync_wal=6 fsync_db=3 fsync_s=0.05 fsync_max=0.03 disk_mb=21
+pieces mixed idle trace RESULT writes=370 hold_total_ms=620 hold_p50=1.1 hold_p99=7.0 hold_max=34.2 wait_ms=36 wal_mb=3.0 items=261 chars=441617 wal_mb_written=14.4 db_mb_written=3.0 fsync_wal=14 fsync_db=7 fsync_s=0.08 fsync_max=0.01 disk_mb=24
+ckpt mixed idle trace RESULT writes=370 hold_total_ms=677 hold_p50=1.6 hold_p99=6.8 hold_max=32.1 wait_ms=35 wal_mb=16.2 items=261 chars=441601 wal_mb_written=16.3 db_mb_written=1.9 fsync_wal=5 fsync_db=2 fsync_s=0.03 fsync_max=0.01 disk_mb=25
+base mixed idle trace RESULT writes=370 hold_total_ms=659 hold_p50=1.6 hold_p99=6.0 hold_max=31.2 wait_ms=25 wal_mb=3.2 items=261 chars=441622 wal_mb_written=16.2 db_mb_written=3.1 fsync_wal=14 fsync_db=7 fsync_s=0.10 fsync_max=0.01 disk_mb=26
+both text idle trace RESULT writes=376 hold_total_ms=347 hold_p50=0.5 hold_p99=5.9 hold_max=44.9 wait_ms=77 wal_mb=3.3 items=20 chars=112677 wal_mb_written=6.6 db_mb_written=1.8 fsync_wal=5 fsync_db=3 fsync_s=0.07 fsync_max=0.01 disk_mb=13
+pieces text idle trace RESULT writes=376 hold_total_ms=361 hold_p50=0.5 hold_p99=6.3 hold_max=41.4 wait_ms=54 wal_mb=1.6 items=20 chars=112674 wal_mb_written=6.6 db_mb_written=2.4 fsync_wal=13 fsync_db=7 fsync_s=0.07 fsync_max=0.01 disk_mb=17
+ckpt text idle trace RESULT writes=376 hold_total_ms=1103 hold_p50=2.6 hold_p99=12.8 hold_max=32.9 wait_ms=259 wal_mb=14.7 items=20 chars=112703 wal_mb_written=29.0 db_mb_written=2.6 fsync_wal=5 fsync_db=2 fsync_s=0.03 fsync_max=0.01 disk_mb=66
+base text idle trace RESULT writes=376 hold_total_ms=1086 hold_p50=2.5 hold_p99=12.2 hold_max=30.9 wait_ms=143 wal_mb=5.4 items=20 chars=112704 wal_mb_written=28.9 db_mb_written=5.4 fsync_wal=13 fsync_db=6 fsync_s=0.09 fsync_max=0.01 disk_mb=43
+both mixed busy plain RESULT writes=369 hold_total_ms=8626 hold_p50=0.4 hold_p99=910.3 hold_max=1869.8 wait_ms=24479 wal_mb=14.4 items=265 chars=431187  disk_mb=17254
+pieces mixed busy plain RESULT writes=341 hold_total_ms=18720 hold_p50=0.4 hold_p99=1602.9 hold_max=5325.8 wait_ms=50007 wal_mb=12.9 items=240 chars=381080  disk_mb=8338
+base mixed busy plain RESULT writes=296 hold_total_ms=30482 hold_p50=0.5 hold_p99=2318.0 hold_max=8677.9 wait_ms=92507 wal_mb=13.0 items=218 chars=359874  disk_mb=8608
+ckpt mixed busy plain RESULT writes=352 hold_total_ms=12682 hold_p50=0.5 hold_p99=861.2 hold_max=3229.7 wait_ms=24830 wal_mb=15.2 items=251 chars=403197  disk_mb=22244
+base text busy plain RESULT writes=365 hold_total_ms=13620 hold_p50=0.8 hold_p99=1466.4 hold_max=2116.7 wait_ms=42414 wal_mb=13.2 items=20 chars=109307  disk_mb=24307
+pieces text busy plain RESULT writes=336 hold_total_ms=19812 hold_p50=0.4 hold_p99=1265.6 hold_max=3533.7 wait_ms=71555 wal_mb=7.9 items=20 chars=105875  disk_mb=19271
+both text busy plain RESULT writes=331 hold_total_ms=11685 hold_p50=0.3 hold_p99=171.6 hold_max=5685.2 wait_ms=38369 wal_mb=6.6 items=20 chars=104849  disk_mb=27862
+ckpt text busy plain RESULT writes=346 hold_total_ms=12200 hold_p50=0.8 hold_p99=595.3 hold_max=6915.1 wait_ms=55000 wal_mb=26.6 items=20 chars=109500  disk_mb=8891
+both mixed busy plain RESULT writes=350 hold_total_ms=4973 hold_p50=0.4 hold_p99=221.0 hold_max=1960.7 wait_ms=9614 wal_mb=13.3 items=239 chars=384360  disk_mb=19193
+base mixed busy plain RESULT writes=350 hold_total_ms=11777 hold_p50=0.5 hold_p99=660.5 hold_max=2949.9 wait_ms=23111 wal_mb=15.0 items=249 chars=398335  disk_mb=25882
+ckpt mixed busy plain RESULT writes=353 hold_total_ms=8796 hold_p50=0.5 hold_p99=427.8 hold_max=3748.0 wait_ms=26470 wal_mb=15.1 items=253 chars=421966  disk_mb=21759
+pieces mixed busy plain RESULT writes=360 hold_total_ms=7174 hold_p50=0.5 hold_p99=748.6 hold_max=1832.8 wait_ms=16677 wal_mb=13.6 items=259 chars=414706  disk_mb=17294
+ckpt text busy plain RESULT writes=376 hold_total_ms=5604 hold_p50=0.9 hold_p99=205.8 hold_max=1663.3 wait_ms=13130 wal_mb=29.0 items=20 chars=112627  disk_mb=10262
+pieces text busy plain RESULT writes=370 hold_total_ms=3727 hold_p50=0.3 hold_p99=169.8 hold_max=1523.7 wait_ms=12111 wal_mb=5.4 items=20 chars=111956  disk_mb=19463
+base text busy plain RESULT writes=331 hold_total_ms=19563 hold_p50=0.9 hold_p99=291.1 hold_max=8332.7 wait_ms=94143 wal_mb=16.0 items=20 chars=111152  disk_mb=15741
+both text busy plain RESULT writes=280 hold_total_ms=21093 hold_p50=0.2 hold_p99=435.1 hold_max=17861.1 wait_ms=94932 wal_mb=3.6 items=20 chars=111660  disk_mb=17049
+base mixed busy plain RESULT writes=352 hold_total_ms=12125 hold_p50=0.5 hold_p99=1275.7 hold_max=2651.5 wait_ms=26710 wal_mb=15.2 items=246 chars=402406  disk_mb=24643
+both mixed busy plain RESULT writes=370 hold_total_ms=5475 hold_p50=0.4 hold_p99=53.0 hold_max=2136.9 wait_ms=20285 wal_mb=7.7 items=265 chars=431181  disk_mb=17821
+pieces mixed busy plain RESULT writes=353 hold_total_ms=13883 hold_p50=0.4 hold_p99=796.6 hold_max=4968.6 wait_ms=60468 wal_mb=14.2 items=261 chars=441615  disk_mb=23105
+ckpt mixed busy plain RESULT writes=341 hold_total_ms=14158 hold_p50=0.5 hold_p99=921.9 hold_max=7462.7 wait_ms=60444 wal_mb=15.2 items=265 chars=431189  disk_mb=17988
+both text busy plain RESULT writes=329 hold_total_ms=10918 hold_p50=0.3 hold_p99=116.1 hold_max=8428.4 wait_ms=7369 wal_mb=5.7 items=19 chars=96512  disk_mb=11076
+pieces text busy plain RESULT writes=331 hold_total_ms=13558 hold_p50=0.3 hold_p99=260.8 hold_max=9007.1 wait_ms=64306 wal_mb=3.9 items=20 chars=112568  disk_mb=20813
+ckpt text busy plain RESULT writes=369 hold_total_ms=6407 hold_p50=0.8 hold_p99=281.0 hold_max=2838.1 wait_ms=13874 wal_mb=28.4 items=20 chars=110321  disk_mb=13250
+base text busy plain RESULT writes=317 hold_total_ms=17825 hold_p50=0.9 hold_p99=800.5 hold_max=8646.1 wait_ms=33474 wal_mb=23.9 items=19 chars=96674  disk_mb=21883
+base mixed busy plain RESULT writes=339 hold_total_ms=9746 hold_p50=0.5 hold_p99=177.8 hold_max=6795.5 wait_ms=36759 wal_mb=14.9 items=255 chars=421038  disk_mb=21323
+ckpt mixed busy plain RESULT writes=336 hold_total_ms=8202 hold_p50=0.5 hold_p99=396.8 hold_max=6088.0 wait_ms=2130 wal_mb=14.6 items=238 chars=378477  disk_mb=23415
+pieces mixed busy plain RESULT writes=343 hold_total_ms=19963 hold_p50=0.5 hold_p99=812.6 hold_max=6840.9 wait_ms=78224 wal_mb=12.7 items=237 chars=395117  disk_mb=24633
+both mixed busy plain RESULT writes=368 hold_total_ms=6993 hold_p50=0.4 hold_p99=52.6 hold_max=2587.4 wait_ms=23080 wal_mb=14.3 items=261 chars=441622  disk_mb=12509
+both text busy plain RESULT writes=341 hold_total_ms=10913 hold_p50=0.2 hold_p99=591.2 hold_max=4263.8 wait_ms=9548 wal_mb=6.4 items=19 chars=99244  disk_mb=15654
+base text busy plain RESULT writes=367 hold_total_ms=3454 hold_p50=0.8 hold_p99=302.6 hold_max=760.2 wait_ms=11738 wal_mb=9.4 items=20 chars=111955  disk_mb=22652
+pieces text busy plain RESULT writes=336 hold_total_ms=11812 hold_p50=0.3 hold_p99=445.7 hold_max=6747.5 wait_ms=13336 wal_mb=6.2 items=19 chars=98280  disk_mb=10745
+ckpt text busy plain RESULT writes=352 hold_total_ms=9601 hold_p50=0.8 hold_p99=615.5 hold_max=3573.0 wait_ms=26860 wal_mb=26.7 items=20 chars=108206  disk_mb=9901
+pieces mixed busy plain RESULT writes=347 hold_total_ms=12700 hold_p50=0.5 hold_p99=740.3 hold_max=6528.7 wait_ms=45335 wal_mb=13.8 items=256 chars=424056  disk_mb=19464
+both mixed busy plain RESULT writes=358 hold_total_ms=7772 hold_p50=0.5 hold_p99=323.7 hold_max=2364.9 wait_ms=8885 wal_mb=13.7 items=248 chars=411318  disk_mb=24620
+ckpt mixed busy plain RESULT writes=355 hold_total_ms=8854 hold_p50=0.5 hold_p99=492.4 hold_max=2765.0 wait_ms=13635 wal_mb=15.2 items=254 chars=413674  disk_mb=19174
+base mixed busy plain RESULT writes=306 hold_total_ms=22895 hold_p50=0.5 hold_p99=1729.4 hold_max=6217.5 wait_ms=76156 wal_mb=13.2 items=236 chars=386698  disk_mb=19628
+base text busy plain RESULT writes=353 hold_total_ms=11979 hold_p50=0.8 hold_p99=692.0 hold_max=3044.1 wait_ms=30785 wal_mb=27.0 items=20 chars=107266  disk_mb=16106
+ckpt text busy plain RESULT writes=299 hold_total_ms=18773 hold_p50=0.8 hold_p99=815.1 hold_max=9415.3 wait_ms=36680 wal_mb=22.2 items=19 chars=94891  disk_mb=14655
+both text busy plain RESULT writes=277 hold_total_ms=19737 hold_p50=0.3 hold_p99=12.0 hold_max=17183.1 wait_ms=11153 wal_mb=5.6 items=19 chars=81350  disk_mb=7655
+pieces text busy plain RESULT writes=295 hold_total_ms=24711 hold_p50=0.4 hold_p99=1421.3 hold_max=12714.9 wait_ms=39577 wal_mb=6.7 items=19 chars=87254  disk_mb=14928

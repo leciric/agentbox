@@ -1,0 +1,2 @@
+base mixed busy plain RESULT writes=247 hold_total_ms=46875 hold_p50=0.5 hold_p99=5085.8 hold_max=11137.1 wait_ms=221538 wal_mb=10.1 items=186 chars=324235  disk_mb=7685
+ckpt mixed busy plain RESULT writes=260 hold_total_ms=29552 hold_p50=0.4 hold_p99=2240.6 hold_max=11914.6 wait_ms=87906 wal_mb=11.3 items=198 chars=321768  disk_mb=4090

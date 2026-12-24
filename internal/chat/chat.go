@@ -1862,6 +1862,7 @@ type conversation struct {
 	// in the order they were taken, the newest of an item last.
 	behindMu sync.Mutex
 	behind   map[string]*state.ChatItem
+	pieced   map[string]int // BENCH
 	writing  sync.Mutex
 	// saveFails counts the retries since a save last left nothing waiting,
 	// and retry is the wait before the next one (saveDone).
@@ -3807,6 +3808,7 @@ func (c *conversation) add(kind, turn string) *api.ChatItem {
 // touch marks an item to be published whole and stored.
 func (c *conversation) touch(it *api.ChatItem) {
 	it.UpdatedAt = time.Now()
+	delete(c.pieced, it.ID)
 	c.dirty[it.ID] = true
 	c.unsaved[it.ID] = true
 	c.schedule(flushDelay)
@@ -4030,6 +4032,17 @@ func (c *conversation) queueUnsaved() {
 	for i, it := range c.items {
 		if !c.unsaved[it.ID] {
 			continue
+		}
+		if from, ok := c.pieced[it.ID]; ok && c.behind[it.ID] == nil && from < len(it.Text) {
+			c.behind[it.ID] = &state.ChatItem{ID: it.ID, Position: int64(i), Piece: it.Text[from:], Start: from}
+			c.pieced[it.ID] = len(it.Text)
+			continue
+		}
+		if state.BenchPieces && it.Streaming {
+			if c.pieced == nil {
+				c.pieced = map[string]int{}
+			}
+			c.pieced[it.ID] = len(it.Text)
 		}
 		data, err := json.Marshal(it)
 		if err != nil {
