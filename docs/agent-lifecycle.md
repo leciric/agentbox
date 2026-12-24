@@ -139,6 +139,43 @@ cleared.
 `agentbox list` shows each agent's goal state, and `agentbox goal <project/agent>` its checks and
 budget left.
 
+## Steering from a pull request comment
+
+Somebody reviewing an agent's pull request can tell the agent what to change from there, if you let
+them. In the project's **Settings → Pull requests → Steer from pull request comments**, turn it on
+and list their GitHub usernames, or use `agentbox pr-steering <project> on` and
+`agentbox pr-steering <project> add <login>`. It is off, with nobody listed, until you do, and only
+you can change it: the project's chat and the agents can't.
+
+A listed person steers with a comment that **begins with `/agentbox`**, in the conversation, on a
+line of the diff or as a review's text:
+
+```
+/agentbox call the flag --quiet instead of --silent
+```
+
+The agent gets it as a message from them, usually within two minutes: it joins what the agent is
+doing, starts a turn when it is idle, and starts its machine when it was stopped. The chat shows who
+wrote it, with a link to the comment. They can't approve anything, answer the agent's questions,
+permission or credential requests, or give it access it doesn't have.
+
+| Comment | What happens |
+|---|---|
+| By a listed person, beginning with `/agentbox` | Steers the agent, once |
+| By anybody else, a bot included | Starts nothing |
+| With `/agentbox` anywhere but at the start, as in a quoted reply | Starts nothing |
+| Edited before AgentBox read it, or sent by replying to an email | Starts nothing: write a new one |
+| Edited or deleted after it steered | Changes nothing |
+| From before you turned this on or listed the person | Starts nothing |
+| On a pull request from a fork | Starts nothing |
+| By a GitHub account AgentBox is signed in to | Starts nothing |
+
+The last one includes your own account: agents comment on GitHub as you, so AgentBox can't tell your
+comment from an agent's. Write to the agent in the app or on your phone instead.
+
+People are kept by GitHub's account number, so someone who renames their account stays listed, and
+whoever takes the old name doesn't. It needs the pull request watch on, and works on GitHub only.
+
 ## Jobs
 
 Anything this slow runs as a job (`internal/daemon/jobs.go`), so the caller isn't blocked and can

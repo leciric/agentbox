@@ -278,6 +278,14 @@ func TestAForksPullRequestDoesntSteer(t *testing.T) {
 	st.none(t, "a pull request from a fork")
 }
 
+func TestAClosedPullRequestDoesntSteer(t *testing.T) {
+	t.Parallel()
+	st := newSteerTest(t)
+	st.gh.set(9, st.head, "CLOSED", "MERGEABLE", "SUCCESS", "")
+	st.comment(aliceID, "alice", "/agentbox do it")
+	st.none(t, "a closed pull request")
+}
+
 // GitHub's clock is what a comment's time is on: one written before the
 // setting doesn't steer because this machine's clock runs behind.
 func TestSteeringGoesByGitHubsClock(t *testing.T) {
