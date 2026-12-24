@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentbox/hubapi"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/claudesession"
 	"agentbox/internal/github"
@@ -327,7 +328,13 @@ func (m *Manager) KeepPoolAgents(ctx context.Context) error {
 // startOnPool starts a pool agent: nothing when its runner is connected, a new
 // placement otherwise, which picks its work in progress back up.
 func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
-	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
+	if errors.Is(err, agentrt.ErrUnreachable) {
+		// Its machine most likely runs on, with work its runner hasn't
+		// pushed: a new placement would end it.
+		return fmt.Errorf("%s's pool can't be reached, so its machine is left as it is: %w", a.Ref(), err)
+	}
+	if err == nil && inst.Status == "Running" {
 		m.keepPoolSocket(a)
 		return m.ensureSession(ctx, a)
 	}

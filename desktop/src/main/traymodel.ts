@@ -12,7 +12,8 @@ import { t } from '../shared/i18n/index.ts';
 import type { TrayTone } from './trayicon.ts';
 
 export interface TrayData {
-  agents: T.Agent[];
+  // Absent when they couldn't be read, and never were.
+  agents?: T.Agent[];
   projects: T.Project[];
   questions: T.NotificationPage;
   // Absent when the user turned reviewing off (Settings → General).
@@ -44,6 +45,7 @@ export interface TrayProject {
 
 export interface TrayStatus {
   connected: boolean;
+  agentsKnown: boolean; // false when nothing is known of the agents, which isn't that none works
   working: number;
   waiting: number;
   running: number; // agents whose machine runs, which Pause all would pause
@@ -65,7 +67,7 @@ export function movesTray(event: unknown): boolean {
 export const perProject = 6;
 const labelLength = 60;
 
-export const offline: TrayStatus = { connected: false, working: 0, waiting: 0, running: 0, tone: 'offline', projects: [] };
+export const offline: TrayStatus = { connected: false, agentsKnown: false, working: 0, waiting: 0, running: 0, tone: 'offline', projects: [] };
 
 // oneLine keeps a label to a menu's single line.
 export function oneLine(text: string, limit = labelLength): string {
@@ -73,11 +75,28 @@ export function oneLine(text: string, limit = labelLength): string {
   return flat.length > limit ? `${flat.slice(0, limit - 1).trimEnd()}…` : flat;
 }
 
+type Settled = { [K in keyof TrayData]-?: PromiseSettledResult<TrayData[K]> };
+
+// readings is what the tray's reads got, each that failed as it last was
+// (last): one of them failing leaves the others' news on the tray. undefined,
+// AgentBox out of reach, when none got through.
+export function readings(got: Settled, last: TrayData | undefined): TrayData | undefined {
+  const all = Object.values(got);
+  // The review isn't asked for when reviewing is off, and says nothing then.
+  if (!all.some((r) => r.status === 'fulfilled' && r.value !== undefined)) return undefined;
+  const of = <K extends keyof TrayData>(key: K): TrayData[K] | undefined => {
+    const r = got[key] as PromiseSettledResult<TrayData[K]>;
+    return r.status === 'fulfilled' ? r.value : last?.[key];
+  };
+  return { agents: of('agents'), projects: of('projects') ?? [], questions: of('questions') ?? { items: [], total: 0 }, review: of('review') };
+}
+
 const agentLabel = (a: Pick<T.Agent, 'name' | 'title'>) => a.title || a.name;
 
 export function trayStatus(data: TrayData | undefined): TrayStatus {
   if (!data) return offline;
-  const byRef = new Map(data.agents.map((a) => [a.ref, a]));
+  const agents = data.agents ?? [];
+  const byRef = new Map(agents.map((a) => [a.ref, a]));
   const items = new Map<string, TrayItem[]>();
   const add = (project: string, item: TrayItem) => items.set(project, [...(items.get(project) ?? []), item]);
 
@@ -85,13 +104,13 @@ export function trayStatus(data: TrayData | undefined): TrayStatus {
     const who = n.title || byRef.get(n.ref)?.title || n.agent;
     add(n.project, { kind: 'question', label: oneLine(n.text ? `${who}: ${n.text}` : who), target: { kind: 'question', notice: n } });
   }
-  const permissions = data.agents.filter((a) => a.chat === 'waiting');
+  const permissions = agents.filter((a) => a.chat === 'waiting');
   for (const a of permissions) add(a.project, { kind: 'permission', label: oneLine(t('main.tray.permission', { agent: agentLabel(a) })), target: { kind: 'agent', ref: a.ref } });
   for (const r of data.review?.items ?? []) {
     const label = oneLine(r.pr ? t('main.tray.reviewPR', { agent: r.title || r.agent, number: String(r.pr.number) }) : r.title || r.agent);
     add(r.project, { kind: 'review', label, target: r.pr?.url ? { kind: 'url', url: r.pr.url } : { kind: 'agent', ref: r.ref } });
   }
-  const working = data.agents.filter((a) => a.chat === 'running' && !a.stalledSince);
+  const working = agents.filter((a) => a.chat === 'running' && !a.stalledSince);
   for (const a of working) add(a.project, { kind: 'working', label: oneLine(agentLabel(a)), target: { kind: 'agent', ref: a.ref } });
 
   // In the sidebar's order, with any project the list didn't have after.
@@ -107,9 +126,10 @@ export function trayStatus(data: TrayData | undefined): TrayStatus {
   const waiting = Math.max(data.questions.total, data.questions.items.length) + permissions.length + Math.max(data.review?.total ?? 0, data.review?.items.length ?? 0);
   return {
     connected: true,
+    agentsKnown: !!data.agents,
     working: working.length,
     waiting,
-    running: data.agents.filter((a) => a.state === 'running').length,
+    running: agents.filter((a) => a.state === 'running').length,
     tone: waiting ? 'attention' : working.length ? 'working' : 'idle',
     projects,
   };
@@ -118,8 +138,8 @@ export function trayStatus(data: TrayData | undefined): TrayStatus {
 // summary is the menu's first line and the icon's tooltip.
 export function summary(status: TrayStatus): string {
   if (!status.connected) return t('main.tray.offline');
-  if (!status.working && !status.waiting) return t('main.tray.quiet');
-  const parts: string[] = [];
+  if (status.agentsKnown && !status.working && !status.waiting) return t('main.tray.quiet');
+  const parts: string[] = status.agentsKnown ? [] : [t('main.tray.agentsUnknown')];
   if (status.working) parts.push(t('main.tray.working', { count: status.working }));
   if (status.waiting) parts.push(t('main.tray.waiting', { count: status.waiting }));
   return parts.join(' · ');

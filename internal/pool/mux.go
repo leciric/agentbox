@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"agentbox/hubapi"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/runnerapi"
 )
 
@@ -87,6 +88,11 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 	if c.NoMux || os.Getenv(NoMuxEnv) != "" {
 		return nil, nil, errNoMux
 	}
+	// A mux that is up while its hub isn't is waiting to resume: a stream
+	// opened on it now would wait as long, with nothing to say so.
+	if err := c.hubReady(ctx); err != nil {
+		return nil, nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+	}
 	m := c.muxOf(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -106,6 +112,9 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 		var st statusError
 		if errors.As(err, &st) && (st.code == http.StatusNotFound || st.code == http.StatusMethodNotAllowed) {
 			m.retryAt = time.Now().Add(muxRetryNone)
+		} else if errors.Is(err, agentrt.ErrUnreachable) {
+			// The hub's gate says when to try again, not the mux.
+			return nil, nil, err
 		} else {
 			m.retryAt = time.Now().Add(muxRetryFailed)
 		}

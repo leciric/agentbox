@@ -1292,6 +1292,8 @@ func toAPIAgent(st agent.Status) api.Agent {
 		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
 		PoolRunner: toAPIPoolRunner(st.PoolRunner),
 
+		Unreachable: st.Unreachable,
+
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
 		CodexAccount:     a.CodexAccount,

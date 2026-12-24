@@ -396,7 +396,7 @@ export function connectEvents(queryClient: QueryClient): void {
         if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
           queryClient.setQueryData<T.Agent[]>(
             ['agents'],
-            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
+            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, unreachable: change.unreachable, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
           );
         } else {
           void queryClient.invalidateQueries({ queryKey: ['agents'] });

@@ -1216,7 +1216,7 @@ func describeFleet(fleet api.Fleet) string {
 		if f.Title != "" {
 			fmt.Fprintf(&b, " — %s", f.Title)
 		}
-		fmt.Fprintf(&b, "\n  branch: %s, machine: %s", dash(f.Branch), f.State)
+		fmt.Fprintf(&b, "\n  branch: %s, machine: %s", dash(f.Branch), machineState(f.Agent))
 		if doing := agentDoing(f.Agent); doing != "" {
 			fmt.Fprintf(&b, ", %s", doing)
 		}

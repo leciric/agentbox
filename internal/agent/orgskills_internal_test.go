@@ -109,3 +109,37 @@ func TestOrgSkillEntryKeepsWhatItHadOnAFailure(t *testing.T) {
 		t.Error("the answer's time wasn't recorded")
 	}
 }
+
+// A first fetch that takes long, as offline, holds nobody up past their own
+// patience, and what it brings later is there for the next.
+// Not parallel: it replaces FetchOrgSkills.
+func TestFirstOrgSkillsFetchIsNotWaitedOut(t *testing.T) {
+	creds := credentials.Store{Dir: t.TempDir()}
+	if err := creds.SaveClaudeToken("slow", "tok-slow-org-skills"); err != nil {
+		t.Fatal(err)
+	}
+	answer := make(chan struct{})
+	var asked atomic.Int32
+	prev := FetchOrgSkills
+	FetchOrgSkills = func(context.Context, string) ([]skills.OrgSkill, error) {
+		asked.Add(1)
+		<-answer
+		return []skills.OrgSkill{orgSkill("late")}, nil
+	}
+	t.Cleanup(func() { FetchOrgSkills = prev })
+	m := &Manager{Creds: creds, Store: openInternalStore(t), Paths: paths.Paths{Data: t.TempDir()}}
+	impatient, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 2 {
+		if got := m.OrgSkills(impatient, "slow"); got != nil {
+			t.Fatalf("before the answer: %v", got)
+		}
+	}
+	close(answer)
+	if got := m.OrgSkills(context.Background(), "slow"); len(got) != 1 {
+		t.Errorf("after the answer: %v, want the skill", got)
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("fetched %d times, want once for all three", n)
+	}
+}
