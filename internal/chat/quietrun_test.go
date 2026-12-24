@@ -59,7 +59,7 @@ func waitHeld(t *testing.T, m *Manager, text string) {
 			return
 		}
 	}
-	t.Fatalf("%q never came", text)
+	t.Errorf("%q never came held", text)
 }
 
 func turnOver(t *testing.T, m *Manager) api.ChatThread {
@@ -473,5 +473,141 @@ func TestQuietRunAcrossARestart(t *testing.T) {
 	}
 	if _, known, _, _ := next.ScheduledRun(quietTestLead, "r9"); known {
 		t.Error("a run the chat never had is known")
+	}
+}
+
+// Something else that shows in a run's turn (a message still queued, an
+// agent's request, a notice, a status question) doesn't let out what the lead
+// does after it; and a run that then has something to show is still whole.
+func TestQuietRunStaysHeldWhenOthersJoinItsTurn(t *testing.T) {
+	t.Parallel()
+	joins := map[string]func(m *Manager) error{
+		"a queued message": func(m *Manager) error {
+			_, err := m.Send(quietTestLead, "what time is it?")
+			return err
+		},
+		"an agent's request": func(m *Manager) error {
+			return m.ShowAgentPermission(quietTestLead, api.ChatAgentPermission{Agent: "agent-03", Ref: "hello/agent-03", Item: "p1", Permission: api.ChatPermission{Title: "git push"}})
+		},
+		"a notice": func(m *Manager) error {
+			_, err := m.ShowProjectMessage(quietTestLead, "We moved the API.", api.ChatProjectMessage{Project: "web"})
+			return err
+		},
+		"a page the user published": func(m *Manager) error {
+			_, err := m.Record(quietTestLead, api.ChatTool{Name: "publish_page", Status: "completed"})
+			return err
+		},
+	}
+	for name, join := range joins {
+		for _, quiet := range []bool{false, true} {
+			for _, end := range []string{"nothing", "error", "permission"} {
+				t.Run(fmt.Sprintf("%s, then %s, quiet lead %v", name, end, quiet), func(t *testing.T) {
+					t.Parallel()
+					var m *Manager
+					var joined []string
+					first := true
+					// It takes no message into a running turn: one sent waits.
+					f := newFakeTool(nil)
+					if end == "error" {
+						f.turnErr = &acp.Error{Code: acp.CodeInternalError, Message: "the API said no"}
+					}
+					f.setTurn(func(f *fakeTool, s, _ string) acp.PromptResponse {
+						if !first {
+							return acp.PromptResponse{StopReason: "end_turn"}
+						}
+						first = false
+						f.update(s, textChunk("m1", "Looking at CI."))
+						waitHeld(t, m, "Looking at CI.")
+						if err := join(m); err != nil {
+							t.Error(err)
+						}
+						th, _ := m.Thread(quietTestLead)
+						joined = shows(th.Items)
+						f.update(s, thoughtChunk)
+						f.update(s, listAgents)
+						f.update(s, textChunk("m2", "Nothing to report."))
+						waitHeld(t, m, "Nothing to report.")
+						if th, _ := m.Thread(quietTestLead); !slices.Equal(shows(th.Items), joined) {
+							t.Errorf("what the lead did next shows: %q, was %q", shows(th.Items), joined)
+						}
+						if err := m.NothingToReport(quietTestLead); err != nil {
+							t.Error(err)
+						}
+						if end == "permission" {
+							go f.ask(s, `{"toolCallId":"t2","title":"rm -rf build","kind":"execute"}`)
+							waitThread(t, m, quietTestLead, "the request", func(th api.ChatThread) bool { return th.Session.State == api.ChatWaiting })
+						}
+						return acp.PromptResponse{StopReason: "end_turn"}
+					})
+					var rec *recorded
+					var ends chan RunEnd
+					m, rec, ends = runManager(t, openStore(t), f, quiet)
+					startRun(t, m, "r1")
+					over := waitEnd(t, ends)
+					// A message that waited heads a turn of its own once this one ends.
+					got := shows(waitThread(t, m, quietTestLead, "every turn to end", func(th api.ChatThread) bool {
+						return th.Session.TurnStartedAt == nil && !slices.Contains(kinds(th), "aside") && turnsEnded(1)(th)
+					}).Items)
+					if replayed := shows(client(t, m, rec)); !slices.Equal(replayed, got) {
+						t.Errorf("a client following shows %q, one that opens the chat %q", replayed, got)
+					}
+					if len(joined) != 1 {
+						t.Errorf("when it joined, the chat showed %q", joined)
+					}
+					if end == "nothing" {
+						if !over.Quiet || len(got) != 1 {
+							t.Errorf("the chat shows %q, end %+v", got, over)
+						}
+						return
+					}
+					if over.Quiet || len(got) == 0 || got[0] != "chip" || !slices.Contains(got, "assistant: Looking at CI.") || !slices.Contains(got, "assistant: Nothing to report.") {
+						t.Errorf("the chat shows %q, end %+v; want the whole run", got, over)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A subagent the lead left in the background writes on after a quiet run is
+// over: that goes nowhere, even with the turn's head in the chat, and what is
+// said between turns still shows.
+func TestQuietRunsBackgroundSubagentStaysHeld(t *testing.T) {
+	t.Parallel()
+	var m *Manager
+	f := newFakeTool(nil)
+	session := make(chan string, 1)
+	f.setTurn(func(f *fakeTool, s, _ string) acp.PromptResponse {
+		f.update(s, `{"sessionUpdate":"subagent_spawned","subagentSessionId":"bg-1","name":"general-purpose","task":"run the suite"}`)
+		f.update(s, textChunk("m1", "Left it running."))
+		waitHeld(t, m, "Left it running.")
+		if _, err := m.ShowProjectMessage(quietTestLead, "We moved the API.", api.ChatProjectMessage{Project: "web"}); err != nil {
+			t.Error(err)
+		}
+		if err := m.NothingToReport(quietTestLead); err != nil {
+			t.Error(err)
+		}
+		session <- s
+		return acp.PromptResponse{StopReason: "end_turn"}
+	})
+	m, rec, ends := runManager(t, openStore(t), f, false)
+	startRun(t, m, "r1")
+	if end := waitEnd(t, ends); !end.Quiet {
+		t.Errorf("end = %+v", end)
+	}
+	turnOver(t, m)
+	<-session
+	f.update("bg-1", textChunk("b1", "Two tests fail."))
+	f.update("bg-1", listAgents)
+	waitHeld(t, m, "Two tests fail.")
+	if _, err := m.ShowProjectMessage(quietTestLead, "And the docs.", api.ChatProjectMessage{Project: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"notice: We moved the API.", "notice: And the docs."}
+	if got := shows(turnOver(t, m).Items); !slices.Equal(got, want) {
+		t.Errorf("the chat shows %q, want %q", got, want)
+	}
+	if got := shows(client(t, m, rec)); !slices.Equal(got, want) {
+		t.Errorf("a client following shows %q, want %q", got, want)
 	}
 }

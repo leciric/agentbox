@@ -100,27 +100,47 @@ func (c *conversation) heldRunOf(head *api.ChatItem) *heldRun {
 }
 
 // holdBack decides, for an item just added to a held run's turn, whether it
-// is held with it. Caller holds c.mu.
+// is held with it. What says so is the run, not whether the turn's head is
+// still held: something else that joined the turn, an agent's request or a
+// message of the user's, may have let that in, and the lead's work after it is
+// the run's all the same. So is what a subagent it left in the background does
+// once the turn is over. Caller holds c.mu.
 func (c *conversation) holdBack(it *api.ChatItem) {
 	head := c.byID[it.Turn]
-	if head == nil || !head.Held {
+	if head == nil || head.ScheduledRun == nil {
 		return
 	}
-	if t := c.turn; t != nil && t.id == head.ID && t.run != nil && !t.run.shown {
+	live := c.turn != nil && c.turn.id == head.ID
+	var r *heldRun
+	if live {
+		r = c.turn.run
+	} else {
+		r = c.heldRunOf(head)
+	}
+	if r != nil && !r.shown {
 		switch {
 		case isWorkKind(it.Kind):
-			if !t.run.open {
+			if !r.open {
 				it.Held, it.Hidden = true, true
 				return
 			}
-		case it.Kind == "permission" || it.Kind == "error":
+		case live && (it.Kind == "permission" || it.Kind == "error"):
 			c.showRun()
 			return
 		}
 	}
-	// Something of this turn shows: its head goes with it, hidden as such a
-	// turn's always is, so the app knows which turn it is in.
-	c.unhold(head)
+	if head.Held {
+		// Something of this turn shows: its head goes with it, hidden as such
+		// a turn's always is, so the app knows which turn it is in.
+		c.unhold(head)
+	}
+}
+
+// outOfChat reports whether head heads the turn of a run that isn't in the
+// chat. Caller holds c.mu.
+func (c *conversation) outOfChat(head *api.ChatItem) bool {
+	r := c.heldRunOf(head)
+	return head.Held || (r != nil && !r.shown)
 }
 
 // unhold lets an item into the chat. Caller holds c.mu.

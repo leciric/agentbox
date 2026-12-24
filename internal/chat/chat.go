@@ -731,7 +731,9 @@ func (m *Manager) Record(a state.Agent, tool api.ChatTool) (api.ChatItem, error)
 	// The user's own doing, not a quiet lead's work, nor a scheduled run's.
 	it.Tool, it.Work = &tool, false
 	if it.Held {
-		c.unhold(c.byID[it.Turn])
+		if head := c.byID[it.Turn]; head.Held {
+			c.unhold(head)
+		}
 		c.unhold(it)
 	}
 	c.flush(true)
@@ -3223,7 +3225,7 @@ func (c *conversation) lastTurn() string {
 	for i := len(c.items) - 1; i >= 0; i-- {
 		// What comes between turns joins one the user can see, not a scheduled
 		// run that ended without a word.
-		if c.items[i].Kind == "user" && !c.items[i].Held {
+		if c.items[i].Kind == "user" && !c.outOfChat(c.items[i]) {
 			return c.items[i].ID
 		}
 	}
