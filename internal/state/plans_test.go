@@ -98,3 +98,18 @@ func TestArchivedTokensAreLookedUp(t *testing.T) {
 		t.Errorf("the plan reads the whole ledger:\n%s", plan)
 	}
 }
+
+// What a peer spent is found from its agents and its messages. The settings
+// page asks it of every peer, again and again.
+func TestSharePeerTokensDontReadTheLedger(t *testing.T) {
+	t.Parallel()
+	plan := queryPlan(t, openRemoveTest(t), sharePeerTokensQuery, "peer-1", "peer-1")
+	for _, step := range []string{"token_usage_by_agent (project=? AND agent=?)", "chat_items_by_author (author=?)", "token_usage_by_turn (turn=?)"} {
+		if !strings.Contains(plan, step) {
+			t.Errorf("the plan has no %s:\n%s", step, plan)
+		}
+	}
+	if strings.Contains(plan, "SCAN t\n") || strings.Contains(plan, "SCAN token_usage") || strings.Contains(plan, "SCAN c") {
+		t.Errorf("the plan reads a whole table:\n%s", plan)
+	}
+}

@@ -2584,6 +2584,12 @@ var migrations = []string{
 	// What past agents spent, by their own ids (ArchivedTokens): every page of
 	// the archive summed the whole ledger to find its few.
 	`CREATE INDEX token_usage_by_agent_id ON token_usage (agent_id)`,
+	// What a paired AgentBox spent (SharePeerUsage): the messages its people
+	// wrote, which are few, and the ledger's rows of the turns they started.
+	// Asked of each peer several times a minute, it went through the whole
+	// ledger and looked up the message behind every row of it.
+	`CREATE INDEX chat_items_by_author ON chat_items (author, project, agent, id) WHERE author != ''`,
+	`CREATE INDEX token_usage_by_turn ON token_usage (turn) WHERE turn != ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
