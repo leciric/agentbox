@@ -62,3 +62,21 @@ At 5%, close: `mixed` total 1.27x, longest 1.25x, p99 0.70x, wait 0.77x of the b
 1.50x. So step 2 is run at 5% only (`sched-pairs-5.txt`, the same shuffled order without the 33% runs), and the change, which
 had to pass in all four cells, can at most be "passes where the simulation holds". Runs stop early only once both loads have
 failed by the futility line (six pairs of the ten under 20%).
+
+## Result (22:55 UTC): the checkpoint change fails, no PR
+
+Stopped by the futility line after 13 whole pairs of 20 (`results/pairs-5.txt`, `pairs.py`): every one was short of the 20%.
+
+| 5% tail wait | total lock time | longest lock | chat save delay | save p95 | checkpoint syncs |
+|---|---|---|---|---|---|
+| `mixed`, 6 pairs | -2.4% (p 0.03) | +0.1% | -1.1% (p 0.03) | 0.0% | -69% |
+| `text`, 7 pairs | -0.1% (p 0.19) | 0.0% | -0.3% (p 0.11) | +0.2% | -83% |
+
+(Median change within a pair.) Why: the change removes checkpoint syncs, and a save hardly waits for those. All a save waited
+for them today was 4% of the lock time on `mixed` and 3% on `text`; the rest is the disk taking no writes, which both sides meet alike.
+What this can't say: how much of a sync a save waits for on a really busy disk. 5% is from an idle one, and at 33% the simulation
+didn't match the busy disk, so nothing was compared there.
+
+Step 3, five pairs, no simulated delays, a WAL of 1,250 frames (5.3 MB) against 4,000 (16.5 MB), medians: start after kill -9
+23.7 / 24.6 ms; reading a chat 15.4 / 15.3 ms; searching one 27.6 / 25.6 ms; checkpointing it all 6.0 / 11.3 ms, the longest save
+during it 0.4 / 0.8 ms. Nothing worse by the rule. A power cut would still lose up to 30 s instead of 10 s.

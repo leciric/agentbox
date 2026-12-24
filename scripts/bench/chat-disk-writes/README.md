@@ -15,16 +15,12 @@ with messages four times as long, `text` nonstop long answers.
     ~/bench/run.sh base mixed idle trace                # one run; needs strace for `trace`
     python3 sum.py                                      # reads results1.txt and results2.txt beside it
 
-**`busy` runs saturate the disk, which every agent on the VM shares.** On 2026-12-24, from about 20:10
-to 20:27 UTC, a hung run with no limit on its writers did that to the whole VM. The scripts now have
-limits, but don't run `busy` while other agents work.
+**The question of lock times is settled on a simulated slow disk: `RULE.md`.** `overlay.sh` builds the benchmark with the delays,
+`slow.py` runs a schedule, `cmp.py`, `pairs.py` and `worse.py` judge it.
 
-## The unfinished confirmation test
+**`busy` runs saturate the disk, which every agent on the VM shares: don't run them.** From about 20:07 to 20:27 UTC on 2026-12-24
+the VM froze. A hung `busy` run with no limit on its writers was one cause; the other was a shortage of memory, the VM having been
+shrunk from 10.8 to 8.5 GiB at 20:07:41.
 
-`base` against `ckpt`, ten runs each on `mixed` and `text`, busy disk, in the order of `sched.txt`.
-Rule, set beforehand: the checkpoint change is confirmed only if total lock time and total wait are both
-lower with p < 0.05 on these runs alone (the permutation test in `sum.py`, both loads pooled), and the
-longest hold is no worse. 18 of 40 are done, in `results/confirm-18-of-40-unread.txt`, not analysed as a
-group so that finishing stays fair (runs 14 to 18 were seen as raw lines while looking into the hang). To
-finish: put that file at `~/bench/results.txt` and run `confirm.sh`, which goes on from run 19.
-The two other `confirm-*` files don't count: one is from an older hypervisor, one from a stopped machine.
+The 40-run `busy` confirmation test (`confirm.sh`, `sched.txt`, `results/confirm-*`) is void: it mixes those two causes. Its runs
+are part of no result.

@@ -4,7 +4,7 @@
 A schedule line is `variant load seed rate median sigma tail`. Every run has 1.2 GB of memory, no swap and 100 s.
 If memory's or io's "some avg60" passes 40 the run is killed and thrown away; it is run again once both are under 15."""
 import os, shutil, subprocess, sys, time
-H = os.path.expanduser('~/bench'); R = H + '/r'; out, sched = sys.argv[1:3]
+H = os.path.expanduser('~/bench'); R = H + '/r'
 def psi():
     return max(float(open(f'/proc/pressure/{k}').readline().split('avg60=')[1].split()[0]) for k in ('memory', 'io'))
 def calm(limit=15):
@@ -19,6 +19,7 @@ def scope(cmd, env, limit):
         time.sleep(1)
     return p.stdout.read()
 if __name__ == '__main__':
+    out, sched = sys.argv[1:3]
     jobs = [l.split() for l in open(sched) if l.strip()]
     done = sum(1 for _ in open(out)) if os.path.exists(out) else 0
     bad = 0
