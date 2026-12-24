@@ -96,6 +96,21 @@ choose. From the command line:
 agentbox chat pawly --to agent-31 "Use the new reminders table"
 ```
 
+## Quiet lead (experimental)
+
+By default a project's chat shows everything the lead writes, its running commentary included. With
+**Settings → Experimental → Quiet lead** on (it is off by default), the lead writes to you with a
+tool, `message_user`, and the chat shows those messages. The rest of the turn, its other text, tool
+calls, thoughts and subagents, is behind **Show work**, while it works and after.
+
+- What needs you is never folded away: permission, credential and secret requests, questions, errors,
+  your agents' finish cards, messages from other projects and scheduled runs.
+- If a turn ends without a message to you, however it ends, the last thing the lead wrote is shown.
+- It covers every project's chat, on every AI tool, but not the Home chat or the agents' own chats.
+- A chat already running takes the change up before its next turn: its AI tool restarts and resumes
+  the conversation. Turns from before stay as they were.
+- `agentbox chat` in a terminal still prints everything.
+
 ## Its MCP tools
 
 The lead's AI tool is given an MCP server, `agentbox`, registered from
