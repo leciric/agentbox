@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"agentbox/internal/agent"
 )
 
 // peerPID is the process that connected a Unix socket, 0 when it can't
@@ -31,18 +33,20 @@ func peerPID(c net.Conn) (int, bool) {
 	return int(cred.Pid), true
 }
 
-// processHome is the HOME a process was started with.
-func processHome(pid int) (string, bool) {
+// processEnv is the HOME a process was started with, and whether a project's
+// chat started it (agent.LeadEnv).
+func processEnv(pid int) (home string, lead bool) {
 	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 	if err != nil {
 		return "", false
 	}
 	for kv := range bytes.SplitSeq(env, []byte{0}) {
-		if home, ok := bytes.CutPrefix(kv, []byte("HOME=")); ok {
-			return string(home), true
+		if v, ok := bytes.CutPrefix(kv, []byte("HOME=")); ok {
+			home = string(v)
 		}
+		lead = lead || string(kv) == agent.LeadEnv+"=1"
 	}
-	return "", false
+	return home, lead
 }
 
 func parentOf(pid int) (int, bool) {

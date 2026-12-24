@@ -986,6 +986,9 @@ func (c *conversation) drainOutbox() {
 			o.sending = true
 		}
 		sessionID, dir, embed := ad.sessionID, c.m.imageDir(c.agent), ad.embedded
+		for i, text := range texts {
+			texts[i] = steerSafe(c.agent.AI, text, func() map[string]bool { return c.m.skillNames(c.agent) })
+		}
 		if len(sent.images) > 0 && !ad.images {
 			// Only possible for pictures taken while the adapter was still
 			// starting, before it said it can't read them.
@@ -2794,11 +2797,15 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 		}
 	}
 	handsTask := false
+	safe := func(text string) string {
+		return steerSafe(c.agent.AI, text, func() map[string]bool { return c.m.skillNames(c.agent) })
+	}
+	text = safe(text)
 	if !command {
 		// Nor has one whose agent's task never reached it (tasks.go).
 		text, handsTask = c.withTask(t, text, handoff)
 		if handoff != "" {
-			text = handoff + "\n\n---\n\n" + text
+			text = safe(handoff) + "\n\n---\n\n" + text
 		}
 		if note := c.permissionNote(); note != "" {
 			text = note + "\n\n" + text

@@ -690,6 +690,9 @@ func TestLeadsShellReachesTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := leadEnv(t, f, a)
+	if env[agent.LeadEnv] != "1" {
+		t.Errorf("the lead's chat isn't marked with %s: the daemon can't tell its commands from the user's", agent.LeadEnv)
+	}
 	if env["AGENTBOX_SOCKET"] != f.m.Paths.Socket() || env["AGENTBOX_NO_AUTOSTART"] != "1" {
 		t.Errorf("the lead's chat has AGENTBOX_SOCKET=%q, AGENTBOX_NO_AUTOSTART=%q; want %q and 1",
 			env["AGENTBOX_SOCKET"], env["AGENTBOX_NO_AUTOSTART"], f.m.Paths.Socket())

@@ -174,7 +174,8 @@ The last one includes your own account: agents comment on GitHub as you, so Agen
 comment from an agent's. Write to the agent in the app or on your phone instead.
 
 People are kept by GitHub's account number, so someone who renames their account stays listed, and
-whoever takes the old name doesn't. It needs the pull request watch on, and works on GitHub only.
+whoever takes the old name doesn't. It needs the pull request watch on, and works on GitHub only; a
+comment written while the watch is off counts once it is on again.
 
 ## Jobs
 

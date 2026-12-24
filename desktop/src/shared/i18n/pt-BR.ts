@@ -2448,7 +2448,7 @@ export const ptBR: Messages = {
   'defaults.project.prSteeringKeywords': 'orientar comentário pull request github revisor colega usuário lista permitir quem pode agente mensagem prefixo agentbox steer',
   'defaults.project.prSteeringDescription': 'As pessoas que você listar podem mandar mensagem a um agente pelo pull request aberto dele, com um comentário que começa com {prefix}. Desligado por padrão.',
   'defaults.project.prSteeringDetails': 'O agente recebe o comentário como mensagem dessa pessoa, e é iniciado se estava parado. Ela não pode aprovar nada, responder às perguntas do agente nem dar acesso a ele. Os comentários dos outros não iniciam nada. Não valem comentários editados, enviados por e-mail, anteriores a esta opção ou no pull request de um fork. Só você muda isto: o chat do projeto e os agentes não podem.',
-  'defaults.project.prSteeringNotWatching': 'Nada orienta enquanto “{setting}” estiver desligado neste projeto: é assim que o AgentBox fica sabendo de um comentário.',
+  'defaults.project.prSteeringNotWatching': 'Nada orienta enquanto “{setting}” estiver desligado neste projeto: é assim que o AgentBox fica sabendo de um comentário. Os escritos nesse meio-tempo valem quando ele voltar a ser ligado.',
   'defaults.project.prSteeringPeople': 'Pessoas que podem orientar',
   'defaults.project.prSteeringSince': 'Conta {id} do GitHub, adicionada {when}',
   'defaults.project.prSteeringRemove': 'Remover @{login}',

@@ -11,12 +11,14 @@ import (
 // the shell of a project's chat, all reach it as the same Unix user, so the
 // few things only the user may change ask which process connected: one started
 // by a chat's AI tool descends from a process whose HOME is that chat's own
-// (Paths.LeadSessionHome).
+// (Paths.LeadSessionHome), and carries the mark a chat's processes are
+// started with (agent.LeadEnv), which stays when it is given another HOME or
+// another parent (setsid, nohup).
 //
 // It keeps a chat from changing them with `agentbox`, by mistake or because
 // something it read told it to. It isn't a wall: a shell running as the user
-// can do anything the user can, which is why a chat asks before it runs a
-// command.
+// can clear its environment, or write to the database, and pass for the user.
+// That is why a chat asks before it runs a command.
 
 type peerKey struct{}
 
@@ -43,7 +45,7 @@ func (s *Server) fromLead(ctx context.Context) bool {
 		if pid <= 1 {
 			return false
 		}
-		if home, ok := processHome(pid); ok && strings.HasPrefix(home, homes) {
+		if home, lead := processEnv(pid); lead || strings.HasPrefix(home, homes) {
 			return true
 		}
 		if pid, ok = parentOf(pid); !ok {

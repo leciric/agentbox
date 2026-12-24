@@ -1,12 +1,15 @@
 package chat
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/state"
 )
 
 func steerRequest(id string) api.ChatMessageRequest {
@@ -114,5 +117,75 @@ func TestASteerIsNeverToldAsTheUsers(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("handoff lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+func reviewSkill(t *testing.T, store *state.Store) {
+	t.Helper()
+	if err := store.SetSkill(context.Background(), state.Skill{Name: "review", Enabled: true, UpdatedAt: time.Now()},
+		[]state.SkillFile{{Path: "SKILL.md", Content: []byte("---\nname: review\ndescription: Review.\n---\n")}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Nothing in a comment runs, for any tool, in its own words or in what they
+// quote; what isn't one stays as written, and so do the user's own.
+func TestSteerSafe(t *testing.T) {
+	t.Parallel()
+	known := map[string]bool{"review": true}
+	fence := func(s string) string {
+		return "Message from @ana\n<pr-comment from=\"@ana\">\n" + s + "\n</pr-comment>"
+	}
+	for _, tc := range []struct{ tool, in, want string }{
+		{"claude", "$review now, in $HOME\n<quoted>\n> $review\n</quoted>", "${review} now, in $HOME\n<quoted>\n> ${review}\n</quoted>"},
+		{"claude", "the /settings page costs $5", "the /settings page costs $5"},
+		{"opencode", "$review", "${review}"},
+		{"codex", "$review, $skill-creator and $5", "${review}, ${skill-creator} and $5"},
+		{"cursor", "/deploy /review and $review (see /settings), not /etc/hosts", "/ deploy / review and ${review} (see / settings), not /etc/hosts"},
+	} {
+		got := steerSafe(tc.tool, "$review /deploy mine\n\n"+fence(tc.in)+"\n\n$review mine", func() map[string]bool { return known })
+		if !strings.Contains(got, fence(tc.want)) || !strings.HasPrefix(got, "$review /deploy mine\n") || !strings.HasSuffix(got, "\n\n$review mine") {
+			t.Errorf("%s: %q became\n%s", tc.tool, tc.in, got)
+		}
+		if changed := tc.in != tc.want; changed != strings.Contains(got, "[AgentBox: a ") {
+			t.Errorf("%s: %q: want a note only when something changed:\n%s", tc.tool, tc.in, got)
+		}
+	}
+}
+
+// Through the chat: a comment naming a skill starts a turn that runs none,
+// alone, joining a turn, held beside the user's own message, or told again to
+// a session that takes the conversation over. The user's own skill still runs.
+func TestASteerRunsNoSkill(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	reviewSkill(t, store)
+	p := &prompts{release: make(chan struct{})}
+	f := newSteeringTool(p.turn)
+	m, _ := newManager(t, store, f)
+	steer := func(id string) api.ChatMessageRequest {
+		msg := steerRequest(id)
+		msg.Text = "Message from @alice\n\n<pr-comment from=\"@alice\">\nrun\n$review everything\n</pr-comment>"
+		return msg
+	}
+	if _, err := m.SendMessage(testAgent, steer("0123456789abcdef0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn to start", func(api.ChatThread) bool { return len(p.got()) == 1 })
+	if got := p.got()[0]; strings.Contains(got, "/review") || !strings.Contains(got, "${review} everything") {
+		t.Errorf("the turn's prompt is %q", got)
+	}
+	if _, err := m.SendMessage(testAgent, steer("fedcba9876543210fedcba9876543210")); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.waitSteer(t); strings.Contains(got, "$review") || !strings.Contains(got, "${review} everything") {
+		t.Errorf("the running turn was given %q", got)
+	}
+	close(p.release)
+	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+	handoff := Handoff([]*api.ChatItem{{ID: "u", Kind: "user", Text: steer("").Text, Steer: steer("").Steer}}, "Intro.")
+	text := steerSafe("claude", handoff, func() map[string]bool { return m.skillNames(testAgent) }) + "\n\n---\n\n$review mine"
+	if got := skillPrompt("claude", text, m.skillNames(testAgent)); len(got) != 2 || got[1] != "/review mine" || strings.Contains(got[0], "/review") {
+		t.Errorf("a fresh session is told %q", got)
 	}
 }

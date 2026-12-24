@@ -2447,7 +2447,7 @@ export const enUS = {
   'defaults.project.prSteeringKeywords': 'steer comment pull request github reviewer teammate user allow list who may agent message prefix agentbox',
   'defaults.project.prSteeringDescription': 'People you list can message an agent from its open pull request, with a comment that begins with {prefix}. Off by default.',
   'defaults.project.prSteeringDetails': 'The agent gets the comment as a message from that person, and is started if it was stopped. They can’t approve anything, answer the agent’s questions or give it access. Everybody else’s comments start nothing. An edited comment, one sent by email, one older than this setting and one on a fork’s pull request don’t count. Only you change this: the project’s chat and the agents can’t.',
-  'defaults.project.prSteeringNotWatching': 'Nothing steers while “{setting}” is off for this project: that is how AgentBox hears of a comment.',
+  'defaults.project.prSteeringNotWatching': 'Nothing steers while “{setting}” is off for this project: that is how AgentBox hears of a comment. Comments written meanwhile count once it is on again.',
   'defaults.project.prSteeringPeople': 'People who may steer',
   'defaults.project.prSteeringSince': 'GitHub account {id}, added {when}',
   'defaults.project.prSteeringRemove': 'Remove @{login}',
