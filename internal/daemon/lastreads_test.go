@@ -475,6 +475,44 @@ func TestRestoredPullsAreOldAndUnknown(t *testing.T) {
 	}
 }
 
+// With the account's budget low, the list is read again less often: as old as
+// that lets it get, it isn't stale, or merging would be off with GitHub fine.
+func TestSlowedPullsAreNotStale(t *testing.T) {
+	t.Parallel()
+	c := newPullsCache()
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	gen, _ := c.claimSlowed("r", nil, 8)
+	c.finish("r", gen, pullsEntry{prs: []api.PullRequest{{Number: 1}}})
+	old := func(age time.Duration, slowdown float64) bool {
+		now = now.Add(age)
+		defer func() { now = now.Add(-age) }()
+		c.claimSlowed("r", nil, slowdown)
+		delete(c.fetching, "r") // answered while it is read again
+		e, _ := c.state("r")
+		return e.old(now)
+	}
+	for _, tt := range []struct {
+		age      time.Duration
+		slowdown float64
+		want     bool
+	}{
+		{lastOld, 1, true}, {lastOld, 8, false}, {8 * pullsTTL, 8, false}, {8*pullsTTL + lastOld, 8, true},
+	} {
+		if got := old(tt.age, tt.slowdown); got != tt.want {
+			t.Errorf("read %s ago, slowed %gx: old = %v", tt.age, tt.slowdown, got)
+		}
+	}
+	// Read again, it keeps the pace it is read at.
+	now = now.Add(8 * pullsTTL)
+	if gen, ok := c.claimSlowed("r", nil, 8); ok {
+		c.finish("r", gen, pullsEntry{})
+	}
+	if e, _ := c.state("r"); e.every != 8*pullsTTL {
+		t.Errorf("after a read, every = %s", e.every)
+	}
+}
+
 // What an owner shared shows after a restart without it, at once and dated;
 // and goes when it unpairs this AgentBox.
 func TestRemoteListsAfterARestartOffline(t *testing.T) {

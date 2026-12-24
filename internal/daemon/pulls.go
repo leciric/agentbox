@@ -314,6 +314,9 @@ type pullsEntry struct {
 	// revoked is the list refused to this account after it could be read:
 	// what was read is dropped, and agents' pull requests are unknown.
 	revoked bool
+	// every is how often the list is read again now: the TTL, stretched while
+	// the account's budget is low (claimSlowed).
+	every time.Duration
 	// lookups holds what a lookup found for an agent the list page had no
 	// pull request for, by the commit its branch was at — including that it
 	// found nothing, so an agent whose work was never pushed isn't one GitHub
@@ -407,11 +410,15 @@ func (c *pullsCache) claim(key string, heads []agentHead) (int, bool) {
 func (c *pullsCache) claimSlowed(key string, heads []agentHead, slowdown float64) (int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	e, ok := c.byRepo[key]
+	ttl := time.Duration(float64(c.ttl) * max(slowdown, 1))
+	if ok {
+		e.every = ttl
+		c.byRepo[key] = e
+	}
 	if c.fetching[key] {
 		return 0, false
 	}
-	e, ok := c.byRepo[key]
-	ttl := time.Duration(float64(c.ttl) * max(slowdown, 1))
 	branchTTL := time.Duration(float64(c.branchTTL) * max(slowdown, 1))
 	// An entry whose list failed is only retried on the TTL: an unknown
 	// branch must never turn a broken GitHub into a call per request.
@@ -435,6 +442,7 @@ func (c *pullsCache) finish(key string, gen int, e pullsEntry) (entry pullsEntry
 	}
 	e.at = c.now()
 	before, had := c.byRepo[key]
+	e.every = before.every
 	c.byRepo[key] = e
 	// A stale answer was being served as "reading GitHub": the read that
 	// replaces it is news even when GitHub agrees with it.
@@ -557,7 +565,7 @@ func (e pullsEntry) known() pullsEntry {
 // for a while, or can't.
 func (e pullsEntry) old(now time.Time) bool {
 	at := e.readAt()
-	return !at.IsZero() && (e.restored || e.listErr.failed() || now.Sub(at) >= lastOld)
+	return !at.IsZero() && (e.restored || e.listErr.failed() || now.Sub(at) >= oldAfter(e.every))
 }
 
 // knows reports whether the entry can answer for every one of these agents:

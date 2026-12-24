@@ -20,9 +20,10 @@ import (
 // Last reads: the last successful read of what lives elsewhere (GitHub, the
 // Connect service, a paired AgentBox), in memory and in state.db, so what was
 // on screen yesterday still is with no network, or after a restart without
-// one. Every such read goes through here: readLast for one asked for whole,
-// and token, put and load for the two that keep their own memory (pulls.go,
-// shareremote.go).
+// one. Every such read goes through here. readLast has the ones asked for
+// whole: a pull request and its files, issues, computers and organization
+// skills. The two that keep their own memory use token, put and load: the pull
+// request list (pulls.go) and what a paired AgentBox shares (shareremote.go).
 //
 // What it answers is for showing. It says when it was read and whether that
 // still stands (Stale), and nothing that merges, retires, retargets or tells
@@ -61,6 +62,12 @@ var (
 	lastRemote    = lastKind{"remote", 1, 0}
 	lastOrgSkills = lastKind{"org-skills", 1, 64}
 )
+
+// oldAfter is lastOld for a source asked again only every so often: a copy
+// isn't stale for being as old as AgentBox itself lets it get.
+func oldAfter(every time.Duration) time.Duration {
+	return max(lastOld, every+lastOld-pullsTTL)
+}
 
 type lastReads struct {
 	store *state.Store
@@ -168,7 +175,7 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	// What the copy is worth if the source doesn't answer in time.
 	have := func() lastRead[T] {
 		return lastRead[T]{Value: e.val.(T), At: e.at, Err: e.err,
-			Stale: moved || e.restored || !e.failedAt.IsZero() || now.Sub(e.at) >= lastOld}
+			Stale: moved || e.restored || !e.failedAt.IsZero() || now.Sub(e.at) >= oldAfter(a.ttl(e.val.(T)))}
 	}
 	if e.flight == nil && (!e.has || a.force || now.Sub(e.failedAt) >= lastRetry) {
 		e.flight = &lastFlight{done: make(chan struct{})}
