@@ -7,6 +7,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api } from './api.ts';
+import { projectChatPoll } from './chat.ts';
 import { isAsking } from './agentStatus.ts';
 import { emptyTally, stRows, tally, tallyByProject, type Tally } from './agentCounts.ts';
 import { useReviewHead } from './inboxPages.ts';
@@ -33,7 +34,7 @@ export function useAgentCounts(): AgentCounts {
   const head = useReviewHead(reviewing);
   const names = (projects.data ?? []).map((p) => p.name);
   const questions = useQueries({ queries: names.map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })) });
-  const chats = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })) });
+  const chats = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: projectChatPoll })) });
   // Only the PR numbers are read from every project's fleet (api.agents has none,
   // and pulls is a different shape), and the daemon measures each agent's diff
   // for it, so it isn't re-asked on every focus: a PR number rarely changes, and
