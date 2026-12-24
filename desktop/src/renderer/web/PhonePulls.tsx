@@ -7,6 +7,7 @@ import { ChevronRight, FileDiff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
+import { LastRead } from '../components/LastRead';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { prChecksText } from '../lib/agentStatus';
 import { api } from '../lib/api';
@@ -79,10 +80,10 @@ function useMerge(project: string) {
   return { pulls, ask: setMerging, dialog };
 }
 
-function MergeButton({ pr, onClick }: { pr: T.PullRequest; onClick: () => void }) {
+function MergeButton({ pr, stale, onClick }: { pr: T.PullRequest; stale?: boolean; onClick: () => void }) {
   const t = useT();
   return (
-    <button type="button" disabled={pr.draft} onClick={onClick} className="min-h-11 shrink-0 rounded-full bg-brand-500/20 px-4 text-body font-medium text-brand-200 active:bg-brand-500/30 disabled:opacity-40" data-phone-merge>
+    <button type="button" disabled={pr.draft || stale} title={stale ? t('review.mergeBlocked.stale') : undefined} onClick={onClick} className="min-h-11 shrink-0 rounded-full bg-brand-500/20 px-4 text-body font-medium text-brand-200 active:bg-brand-500/30 disabled:opacity-40" data-phone-merge>
       {t('web.phone.merge')}
     </button>
   );
@@ -134,6 +135,7 @@ export function ProjectPulls({ project, highlight, merge, onOpen }: { project: s
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" data-phone-pulls>
         {pulls.isPending && <p className="px-2 text-sm text-subtle">{t('common.loading')}</p>}
         {pulls.error && <p className="px-2 text-sm text-rose-300">{errorMessage(pulls.error)}</p>}
+        <LastRead of={pulls.data} source="GitHub" className="mb-2" />
         {pulls.data && open.length === 0 && <p className="px-2 text-sm text-subtle">{t('web.phone.noPulls')}</p>}
         <ul className="grid gap-2">
           {open.map((pr) => (
@@ -169,7 +171,7 @@ export function ProjectPulls({ project, highlight, merge, onOpen }: { project: s
               >
                 <FileDiff className="size-5" />
               </button>
-              {merge && <MergeButton pr={pr} onClick={() => ask(pr)} />}
+              {merge && <MergeButton pr={pr} stale={pulls.data?.stale} onClick={() => ask(pr)} />}
             </li>
           ))}
         </ul>
@@ -191,7 +193,7 @@ export function AgentPull({ project, pr: known, merge }: { project: string; pr: 
         <div className="min-w-0 flex-1">
           <PullDetails pr={pr} />
         </div>
-        {merge && pr.state === 'open' && <MergeButton pr={pr} onClick={() => ask(pr)} />}
+        {merge && pr.state === 'open' && <MergeButton pr={pr} stale={pulls.data?.stale} onClick={() => ask(pr)} />}
       </div>
       <PhonePullFiles project={project} pr={pr} />
       {dialog}

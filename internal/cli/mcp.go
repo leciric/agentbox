@@ -1212,6 +1212,9 @@ func describeFleet(fleet api.Fleet) string {
 		return "This project has no agents yet. Create one with create_agent."
 	}
 	var b strings.Builder
+	if fleet.PullsStale && fleet.PullsFetchedAt != nil {
+		fmt.Fprintf(&b, "(GitHub hasn't answered since %s: the pull requests below are as they were then. Don't merge, retire or report anything by them.)\n", fleet.PullsFetchedAt.Local().Format("2 Jan 2006 15:04"))
+	}
 	for range fleet.Creating {
 		b.WriteString("- (being created)\n")
 	}
@@ -1494,10 +1497,13 @@ func describeIssues(in api.ProjectIssues) string {
 		return "This project's checkout has no origin remote, so it has no GitHub issues to read."
 	case in.NonGitHubRemote != "":
 		return fmt.Sprintf("This project's origin (%s) isn't a GitHub repository, so it has no GitHub issues to read.", in.NonGitHubRemote)
-	case in.GitHubError != nil:
+	case in.GitHubError != nil && in.FetchedAt == nil:
 		return "Couldn't read this project's GitHub issues: " + in.GitHubError.Message
 	}
 	var b strings.Builder
+	if in.Stale && in.FetchedAt != nil {
+		fmt.Fprintf(&b, "(GitHub hasn't answered since %s: this is the list as it was then, and it may have changed.)\n", in.FetchedAt.Local().Format("2 Jan 2006 15:04"))
+	}
 	pickup := "off: issues are only handed to agents when you or the user do"
 	if in.PickUpIssues {
 		pickup = "on: open issues labelled \"" + in.Label + "\" get an agent by themselves, a few every five minutes"

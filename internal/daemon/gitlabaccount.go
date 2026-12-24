@@ -38,7 +38,7 @@ func (s *Server) saveGitLabToken(w http.ResponseWriter, r *http.Request) error {
 	if err := s.manager(nil).Creds.SaveGitLabToken(host, token, login); err != nil {
 		return err
 	}
-	s.pulls.reset()
+	s.forgetForgeReads()
 	return writeJSON(w, http.StatusOK, map[string]string{"user": login})
 }
 
@@ -48,7 +48,7 @@ func (s *Server) removeGitLabToken(w http.ResponseWriter, r *http.Request) error
 	if err := s.manager(nil).Creds.RemoveGitLabToken(r.PathValue("host")); err != nil {
 		return err
 	}
-	s.pulls.reset()
+	s.forgetForgeReads()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

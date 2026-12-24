@@ -310,6 +310,8 @@ export function connectEvents(queryClient: QueryClient): void {
         // AgentBox Connect: signed in or out, its tunnel, a device waiting
         // for approval (Settings, Connect).
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        // And the account's computers, read again behind the list shown.
+        void queryClient.invalidateQueries({ queryKey: ['connect-machines'] });
         break;
       case T.EventShare:
         // Another AgentBox paired, unpaired or given projects (Settings,
@@ -358,16 +360,31 @@ export function connectEvents(queryClient: QueryClient): void {
         // slowly without going stale.
         // A re-read that found nothing new still says it ended, so the tab
         // stops showing "refreshing"; the fleet has nothing to redraw.
-        const { project, unchanged } = event.data as T.PullsChange;
+        const { project, unchanged, number } = event.data as T.PullsChange;
+        if (number) {
+          // Only this one's view, or its files: what was last read showed
+          // meanwhile (LastRead).
+          void queryClient.invalidateQueries({ queryKey: ['pull', project, number] });
+          void queryClient.invalidateQueries({ queryKey: ['pullFiles', project, number] });
+          void queryClient.invalidateQueries({ queryKey: ['pullDiff', project, number] });
+          break;
+        }
+        void queryClient.invalidateQueries({ queryKey: ['projectPullRequests', project] });
         void queryClient.invalidateQueries({ queryKey: ['pulls', project] });
         void queryClient.invalidateQueries({ queryKey: ['sessionOutput', project] });
         if (!unchanged) {
           void queryClient.invalidateQueries({ queryKey: ['fleet', project] });
+          // A past agent's shows its state too.
+          void queryClient.invalidateQueries({ queryKey: pastAgentsKey });
           // A pull request fixed brings its agent back to "Ready to review".
           reviewsMoved(queryClient, project);
         }
         break;
       }
+      case T.EventIssues:
+        // A project's issues were read again behind the list shown.
+        void queryClient.invalidateQueries({ queryKey: ['issues', (event.data as T.IssuesChange).project] });
+        break;
       case T.EventRemoteAgents: {
         // One of the lead's agents on another machine moved, or its machine
         // went off or came back: the fleet carries them, and what the agents

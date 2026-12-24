@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Bot, CircleDot, ExternalLink, GitPullRequest, MessageSquare } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
+import { LastRead } from '../components/LastRead';
 import { filterIssues } from '../components/IssuesPanel';
 import { EmptyState, Notice } from '../components/ui/card';
 import { api } from '../lib/api';
@@ -47,6 +48,7 @@ export function PhoneIssuesScreen({ project, header, onOpen }: { project: string
           )}
           <div className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3 py-3">
             {data.githubError && <Notice>{githubErrorSentence(data.githubError)}</Notice>}
+            <LastRead of={data} source="GitHub" />
             {data.issues.length === 0 && !data.githubError && (
               <EmptyState icon={CircleDot} title={t(data.github ? 'issues.none.title' : 'issues.noRepo.title')} />
             )}

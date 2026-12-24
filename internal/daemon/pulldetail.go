@@ -7,75 +7,27 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
-
-	"golang.org/x/sync/singleflight"
 )
 
-// The app's pull request view: one pull request read fresh, its files, each
+// The app's pull request view: one pull request, its files, each
 // file's diff, and the pictures in its description — everything the user
 // would otherwise open GitHub for. Unlike the list (pulls.go) these are read
 // when asked, since only one pull request is open at a time.
 
-// pullFilesTTL is how long a pull request's files, diffs included, are kept
-// for the diffs the view asks for one by one as files are expanded. Listing
-// the files reads them again.
+// What it shows comes from the last read (lastreads.go): at once, dated when
+// it is old, with a fresh read behind it that an EventPulls naming the pull
+// request announces.
+
+// pullFilesTTL is how long a pull request's files, diffs included, stand while
+// its head hasn't moved: GitHub has no endpoint for one file's diff, only the
+// whole list, so each diff is served from the list the files came from.
 const pullFilesTTL = 10 * time.Minute
-
-// pullFilesKept bounds how many pull requests' files are kept.
-const pullFilesKept = 16
-
-// pullFiles keeps the files of the pull requests the app has recently opened,
-// by repository and number: GitHub has no endpoint for one file's diff, only
-// the whole list, so each diff is served from the list the files came from.
-type pullFiles struct {
-	mu   sync.Mutex
-	byPR map[string]pullFilesEntry
-}
-
-type pullFilesEntry struct {
-	files     []github.PullFile
-	truncated bool
-	at        time.Time
-	// head is the commit the pull request's head was at when they were read,
-	// as far as the list knew: while it hasn't moved, neither have they.
-	head string
-}
-
-func pullFilesKey(repo github.Repo, number int) string {
-	return repo.String() + "#" + strconv.Itoa(number)
-}
-
-func (c *pullFiles) get(key string, now time.Time) (pullFilesEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.byPR[key]
-	return e, ok && now.Sub(e.at) < pullFilesTTL
-}
-
-func (c *pullFiles) put(key string, e pullFilesEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.byPR == nil {
-		c.byPR = map[string]pullFilesEntry{}
-	}
-	if _, ok := c.byPR[key]; !ok && len(c.byPR) >= pullFilesKept {
-		oldest := ""
-		for k, v := range c.byPR {
-			if oldest == "" || v.at.Before(c.byPR[oldest].at) {
-				oldest = k
-			}
-		}
-		delete(c.byPR, oldest)
-	}
-	c.byPR[key] = e
-}
 
 // pullDetailTTL is how long a pull request read for the view is served again
 // without asking GitHub: long enough that the read the app starts when the
@@ -90,76 +42,25 @@ const pullDetailTTL = 30 * time.Second
 // was a GitHub call each time for nothing.
 const pullDetailEndedTTL = 10 * time.Minute
 
-// pullDetails keeps the pull requests the view read recently, and shares a
-// read in flight: the hover's read and the click's are one GitHub call.
-type pullDetails struct {
-	mu   sync.Mutex
-	byPR map[string]pullDetailEntry
-	// gen counts drops, so a read that started before one neither stores
-	// what it found nor is joined by a read after it.
-	gen     int
-	flights singleflight.Group
+// keptPullFiles is a pull request's files as they were read.
+type keptPullFiles struct {
+	Files     []github.PullFile
+	Truncated bool
+	// Head is the commit the pull request's head was at when they were read,
+	// as far as the list knew: while it hasn't moved, neither have they.
+	Head string
 }
 
-type pullDetailEntry struct {
-	pr github.PullRequestDetail
-	at time.Time
+func pullFilesKey(repo github.Repo, number int) string {
+	return repo.String() + "#" + strconv.Itoa(number)
 }
 
-// get is the pull request kept for key while it's fresh and the list hasn't
-// seen it move since; listed is the list's row for it, nil when it has none.
-func (c *pullDetails) get(key string, now time.Time, listed *api.PullRequest) (github.PullRequestDetail, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.byPR[key]
-	ttl := pullDetailTTL
-	if e.pr.State != "open" {
-		ttl = pullDetailEndedTTL
+// pullReread tells the app that a pull request's view, or its files, were read
+// again behind an answer.
+func (s *Server) pullReread(p state.Project, repo github.Repo, number int) func() {
+	return func() {
+		s.events.publish(api.EventPulls, api.PullsChange{Project: p.Name, GitHub: repo.String(), Unchanged: true, Number: number})
 	}
-	if !ok || now.Sub(e.at) >= ttl {
-		return github.PullRequestDetail{}, false
-	}
-	if listed != nil && (listed.HeadSHA != e.pr.HeadSHA || listed.State != e.pr.State ||
-		listed.UpdatedAt != nil && e.pr.UpdatedAt != nil && listed.UpdatedAt.After(*e.pr.UpdatedAt)) {
-		return github.PullRequestDetail{}, false
-	}
-	return e.pr, true
-}
-
-func (c *pullDetails) generation() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.gen
-}
-
-// put keeps pr for key unless a drop came after gen.
-func (c *pullDetails) put(key string, gen int, e pullDetailEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if gen != c.gen {
-		return
-	}
-	if c.byPR == nil {
-		c.byPR = map[string]pullDetailEntry{}
-	}
-	if _, ok := c.byPR[key]; !ok && len(c.byPR) >= pullFilesKept {
-		oldest := ""
-		for k, v := range c.byPR {
-			if oldest == "" || v.at.Before(c.byPR[oldest].at) {
-				oldest = k
-			}
-		}
-		delete(c.byPR, oldest)
-	}
-	c.byPR[key] = e
-}
-
-// drop forgets key, after the app changed it on GitHub.
-func (c *pullDetails) drop(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.byPR, key)
-	c.gen++
 }
 
 // pullRequestOf resolves the project, its GitHub client and repository, and
@@ -186,23 +87,25 @@ func (s *Server) pullRequestOf(r *http.Request) (state.Project, forge.Forge, git
 }
 
 // pullRequestDetail reads one pull request, with its description, labels and
-// check runs, marked with the agent behind it like the list's. It is read
-// fresh unless the view read it moments ago (pullDetailTTL).
+// check runs, marked with the agent behind it like the list's. One read
+// before is answered at once (lastreads.go).
 func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
 	}
-	pr, err := s.readPullDetail(ctx, client, repo, number)
+	got, err := s.readPullDetail(ctx, p, client, repo, number)
 	if err != nil {
 		return err
 	}
+	pr := got.Value
 	out := api.PullRequestDetail{
 		PullRequest:  toAPIPullRequests([]github.PullRequest{pr.PullRequest})[0],
 		Body:         pr.Body,
 		ChangedFiles: pr.ChangedFiles,
 		CheckRuns:    []api.PullCheck{},
+		FetchedAt:    &got.At, Stale: got.Stale,
 	}
 	for _, c := range pr.CheckRuns {
 		out.CheckRuns = append(out.CheckRuns, api.PullCheck{Name: c.Name, Status: c.Status, Conclusion: c.Conclusion, URL: c.URL})
@@ -212,33 +115,33 @@ func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// readPullDetail is the pull request the view shows, from pullDetails or from
+// readPullDetail is the pull request the view shows, as last read or from
 // GitHub. The list's row for it, when the list cache has one, says where its
-// head was, so its check runs are read alongside it.
-func (s *Server) readPullDetail(ctx context.Context, client forge.Forge, repo github.Repo, number int) (github.PullRequestDetail, error) {
-	key := pullFilesKey(repo, number)
+// head was, so its check runs are read alongside it, and whether it has moved
+// since it was read.
+func (s *Server) readPullDetail(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int) (lastRead[github.PullRequestDetail], error) {
 	listed := s.listedPull(repo, number)
-	if pr, ok := s.pullDetails.get(key, time.Now(), listed); ok {
-		return pr, nil
-	}
 	head := ""
 	if listed != nil {
 		head = listed.HeadSHA
 	}
-	gen := s.pullDetails.generation()
-	// Shared, so not cut short when the request that started it goes.
-	shared := context.WithoutCancel(ctx)
-	v, err, _ := s.pullDetails.flights.Do(key+"@"+strconv.Itoa(gen), func() (any, error) {
-		pr, err := pullRequestDetailAt(github.WithCaller(shared, "pull request view"), client, repo, number, head)
-		if err == nil {
-			s.pullDetails.put(key, gen, pullDetailEntry{pr: pr, at: time.Now()})
-		}
-		return pr, err
+	return readLast(ctx, s.last, lastAsk[github.PullRequestDetail]{
+		kind: lastPull, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number),
+		ttl: func(pr github.PullRequestDetail) time.Duration {
+			if pr.State != "open" {
+				return pullDetailEndedTTL
+			}
+			return pullDetailTTL
+		},
+		moved: func(pr github.PullRequestDetail) bool {
+			return listed != nil && (listed.HeadSHA != pr.HeadSHA || listed.State != pr.State ||
+				listed.UpdatedAt != nil && pr.UpdatedAt != nil && listed.UpdatedAt.After(*pr.UpdatedAt))
+		},
+		read: func(ctx context.Context) (github.PullRequestDetail, error) {
+			return pullRequestDetailAt(github.WithCaller(ctx, "pull request view"), client, repo, number, head)
+		},
+		changed: s.pullReread(p, repo, number),
 	})
-	if err != nil {
-		return github.PullRequestDetail{}, err
-	}
-	return v.(github.PullRequestDetail), nil
 }
 
 // listedPull is the list cache's row for a pull request, nil when it has none.
@@ -254,33 +157,18 @@ func (s *Server) listedPull(repo github.Repo, number int) *api.PullRequest {
 }
 
 // pullRequestFiles lists the files a pull request changes, without their
-// diffs, and keeps the diffs for pullFileDiff. A listing read at the head the
-// list cache says the pull request is at is served again, as is any younger
-// than pullDetailTTL.
+// diffs, which pullFileDiff serves from the same read.
 func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error {
-	_, client, repo, number, err := s.pullRequestOf(r)
+	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
 	}
-	// The files read moments ago, by the read the app starts when the
-	// pointer reaches a row, are the ones to show; older ones are read again.
-	key := pullFilesKey(repo, number)
-	e, ok := s.pullFiles.get(key, time.Now())
-	head := ""
-	if listed := s.listedPull(repo, number); listed != nil {
-		head = listed.HeadSHA
+	got, err := s.readPullFiles(r.Context(), p, client, repo, number, false)
+	if err != nil {
+		return err
 	}
-	if !ok || time.Since(e.at) >= pullDetailTTL && (head == "" || e.head != head) {
-		v, err, _ := s.pullDetails.flights.Do("files:"+key, func() (any, error) {
-			return s.readPullFiles(context.WithoutCancel(r.Context()), client, repo, number)
-		})
-		if err != nil {
-			return err
-		}
-		e = v.(pullFilesEntry)
-	}
-	out := api.PullRequestFiles{Files: make([]api.PullFile, len(e.files)), Truncated: e.truncated}
-	for i, f := range e.files {
+	out := api.PullRequestFiles{Files: make([]api.PullFile, len(got.Value.Files)), Truncated: got.Value.Truncated, FetchedAt: &got.At, Stale: got.Stale}
+	for i, f := range got.Value.Files {
 		out.Files[i] = api.PullFile{
 			Path: f.Path, PreviousPath: f.PreviousPath, Status: f.Status,
 			Additions: f.Additions, Deletions: f.Deletions, HasDiff: f.Patch != "",
@@ -289,24 +177,40 @@ func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error 
 	return writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) readPullFiles(ctx context.Context, client forge.Forge, repo github.Repo, number int) (pullFilesEntry, error) {
+// readPullFiles is a pull request's files with their diffs. Read at the head
+// the list cache says the pull request is at, they stand for pullFilesTTL;
+// otherwise for as long as the pull request's own read does. again waits for
+// GitHub to list them again.
+func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int, again bool) (lastRead[keptPullFiles], error) {
 	head := ""
 	if listed := s.listedPull(repo, number); listed != nil {
 		head = listed.HeadSHA
 	}
-	files, truncated, err := client.PullRequestFiles(github.WithCaller(ctx, "pull request files"), repo, number)
-	if err != nil {
-		return pullFilesEntry{}, err
+	ask := lastAsk[keptPullFiles]{
+		kind: lastPullFiles, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number), force: again,
+		ttl: func(f keptPullFiles) time.Duration {
+			if head != "" && f.Head == head {
+				return pullFilesTTL
+			}
+			return pullDetailTTL
+		},
+		moved: func(f keptPullFiles) bool { return head != "" && f.Head != "" && f.Head != head },
+		read: func(ctx context.Context) (keptPullFiles, error) {
+			files, truncated, err := client.PullRequestFiles(github.WithCaller(ctx, "pull request files"), repo, number)
+			return keptPullFiles{Files: files, Truncated: truncated, Head: head}, err
+		},
+		changed: s.pullReread(p, repo, number),
 	}
-	e := pullFilesEntry{files: files, truncated: truncated, at: time.Now(), head: head}
-	s.pullFiles.put(pullFilesKey(repo, number), e)
-	return e, nil
+	if again {
+		ask.wait = lastColdWait
+	}
+	return readLast(ctx, s.last, ask)
 }
 
-// pullFileDiff is one file's diff, from the files pullRequestFiles read, or
-// read again when those have gone.
+// pullFileDiff is one file's diff, from the files pullRequestFiles read. One
+// they don't have may be new since: they are read again before it's refused.
 func (s *Server) pullFileDiff(w http.ResponseWriter, r *http.Request) error {
-	_, client, repo, number, err := s.pullRequestOf(r)
+	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
 	}
@@ -314,15 +218,18 @@ func (s *Server) pullFileDiff(w http.ResponseWriter, r *http.Request) error {
 	if path == "" {
 		return errors.New("path is required")
 	}
-	e, ok := s.pullFiles.get(pullFilesKey(repo, number), time.Now())
-	if !ok {
-		if e, err = s.readPullFiles(r.Context(), client, repo, number); err != nil {
+	for _, again := range []bool{false, true} {
+		got, err := s.readPullFiles(r.Context(), p, client, repo, number, again)
+		if err != nil {
 			return err
 		}
-	}
-	for _, f := range e.files {
-		if f.Path == path {
-			return writeJSON(w, http.StatusOK, api.PullFileDiff{Path: f.Path, Patch: f.Patch})
+		for _, f := range got.Value.Files {
+			if f.Path == path {
+				return writeJSON(w, http.StatusOK, api.PullFileDiff{Path: f.Path, Patch: f.Patch, FetchedAt: &got.At, Stale: got.Stale})
+			}
+		}
+		if !got.Stale {
+			break
 		}
 	}
 	return fmt.Errorf("pull request #%d changes no %s: %w", number, path, state.ErrNotFound)

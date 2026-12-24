@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"agentbox/internal/api"
 	"agentbox/internal/credentials"
@@ -16,7 +19,8 @@ import (
 // the stored Claude accounts provision (agent.Manager.OrgSkills). ?account=
 // names one account ("" being the default), ?project= the accounts a project's
 // agents run on; neither is every account. An account whose skills can't be
-// fetched has none: it is never an error.
+// fetched has the ones it last had, dated (lastreads.go), or none: it is never
+// an error.
 func (s *Server) listOrgSkills(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	m := s.manager(nil)
@@ -40,7 +44,44 @@ func (s *Server) listOrgSkills(w http.ResponseWriter, r *http.Request) error {
 			accounts = append(accounts, a.Name)
 		}
 	}
-	return writeJSON(w, http.StatusOK, orgSkillsOf(ctx, m.Creds, accounts, m.OrgSkills))
+	return writeJSON(w, http.StatusOK, orgSkillsOf(ctx, m.Creds, accounts, s.lastOrgSkills))
+}
+
+// lastOrgSkills is an account's org skills as last listed.
+func (s *Server) lastOrgSkills(ctx context.Context, account string) []api.OrgSkill {
+	got, err := readLast(ctx, s.last, lastAsk[[]api.OrgSkill]{
+		kind: lastOrgSkills, owner: state.LastReadClaude(account),
+		ttl: func([]api.OrgSkill) time.Duration { return orgSkillsTTL },
+		read: func(ctx context.Context) ([]api.OrgSkill, error) {
+			list, err := s.manager(nil).ListOrgSkills(ctx, account)
+			return toAPIOrgSkills(list), err
+		},
+	})
+	if err != nil {
+		return nil
+	}
+	out := slices.Clone(got.Value)
+	for i := range out {
+		out[i].FetchedAt, out[i].Stale = &got.At, got.Stale
+	}
+	return out
+}
+
+// orgSkillsTTL is how long an account's listed org skills stand.
+const orgSkillsTTL = 30 * time.Minute
+
+func toAPIOrgSkills(list []skills.OrgSkill) []api.OrgSkill {
+	out := make([]api.OrgSkill, len(list))
+	for i, sk := range list {
+		out[i] = api.OrgSkill{Name: sk.Name, Description: sk.Description, UserInvocable: sk.UserInvocable, FileCount: len(sk.Files), UpdatedAt: sk.UpdatedAt}
+		for _, f := range sk.Files {
+			out[i].Size += int64(len(f.Content))
+			if f.Path == skills.File {
+				out[i].Content = string(f.Content)
+			}
+		}
+	}
+	return out
 }
 
 // projectClaudeAccounts are the Claude accounts a project's agents run on: its
@@ -59,32 +100,36 @@ func projectClaudeAccounts(ctx context.Context, store *state.Store, p state.Proj
 
 // orgSkillsOf merges the org skills of accounts, by name, each saying which of
 // them has it.
-func orgSkillsOf(ctx context.Context, creds credentials.Store, accounts []string, fetch func(context.Context, string) []skills.OrgSkill) []api.OrgSkill {
+func orgSkillsOf(ctx context.Context, creds credentials.Store, accounts []string, fetch func(context.Context, string) []api.OrgSkill) []api.OrgSkill {
 	out := []api.OrgSkill{}
 	at := map[string]int{}
-	seen := map[string]bool{}
+	var names []string
 	for _, account := range accounts {
-		name, err := creds.ClaudeAccountOf(account)
-		if err != nil || name == "" || seen[name] {
-			continue
+		if name, err := creds.ClaudeAccountOf(account); err == nil && name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
 		}
-		seen[name] = true
-		for _, sk := range fetch(ctx, name) {
+	}
+	// At once, so several accounts never read wait for Anthropic together.
+	found := make([][]api.OrgSkill, len(names))
+	var g errgroup.Group
+	for i, name := range names {
+		g.Go(func() error {
+			found[i] = fetch(ctx, name)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	for n, name := range names {
+		for _, sk := range found[n] {
 			if i, ok := at[sk.Name]; ok {
 				if !slices.Contains(out[i].Accounts, name) {
 					out[i].Accounts = append(out[i].Accounts, name)
 				}
 				continue
 			}
-			info := api.OrgSkill{Name: sk.Name, Description: sk.Description, Accounts: []string{name}, UserInvocable: sk.UserInvocable, FileCount: len(sk.Files), UpdatedAt: sk.UpdatedAt}
-			for _, f := range sk.Files {
-				info.Size += int64(len(f.Content))
-				if f.Path == skills.File {
-					info.Content = string(f.Content)
-				}
-			}
+			sk.Accounts = []string{name}
 			at[sk.Name] = len(out)
-			out = append(out, info)
+			out = append(out, sk)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

@@ -2749,6 +2749,14 @@ pub struct PullsChange {
     pub fetched_at: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub unchanged: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub number: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuesChange {
+    pub project: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4008,6 +4016,10 @@ pub struct OrgSkill {
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
     pub content: String,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4746,6 +4758,8 @@ pub struct ProjectPullRequests {
     #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<String>,
     #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub refreshing: bool,
 }
 
@@ -4820,6 +4834,8 @@ pub struct ProjectIssues {
     pub label: String,
     #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4907,6 +4923,10 @@ pub struct PullRequestDetail {
     pub check_runs: Vec<PullCheck>,
     #[serde(rename = "changedFiles")]
     pub changed_files: i64,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4927,6 +4947,10 @@ pub struct PullRequestFiles {
     pub files: Vec<PullFile>,
     #[serde(skip_serializing_if = "is_empty")]
     pub truncated: bool,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4947,6 +4971,10 @@ pub struct PullFile {
 pub struct PullFileDiff {
     pub path: String,
     pub patch: String,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5171,6 +5199,8 @@ pub struct Fleet {
     pub github_error: Option<GitHubError>,
     #[serde(rename = "pullsFetchedAt", skip_serializing_if = "Option::is_none")]
     pub pulls_fetched_at: Option<String>,
+    #[serde(rename = "pullsStale", skip_serializing_if = "is_empty")]
+    pub pulls_stale: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub remote: Vec<RemoteAgent>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
@@ -6732,6 +6762,10 @@ pub struct ConnectRedeemRefusal {
 pub struct ConnectMachines {
     #[serde(deserialize_with = "nullable")]
     pub machines: Vec<ConnectMachine>,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6911,6 +6945,10 @@ pub struct ProjectRemote {
     pub owner: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub access: String,
+    #[serde(rename = "fetchedAt", skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -9951,6 +9989,7 @@ pub const NOTIFY_MEDIA: &str = "media";
 pub const NOTIFY_FINISHED: &str = "finished";
 pub const NOTIFY_FAILED: &str = "failed";
 pub const EVENT_PULLS: &str = "pulls";
+pub const EVENT_ISSUES: &str = "issues";
 pub const EVENT_REMOTE_AGENTS: &str = "remote-agents";
 pub const EVENT_THEME: &str = "theme";
 pub const EVENT_SETTINGS: &str = "settings";

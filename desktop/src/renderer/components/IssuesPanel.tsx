@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { labelStyle } from '../lib/pulls';
 import { errorMessage, githubAccountLabel, githubErrorSentence, timeAgo } from '../lib/utils';
+import { LastRead } from './LastRead';
 import { FilterChip } from './media/MediaParts';
 import { GitHubErrorFix, stateLabels, stateVariants } from './PullRequestsPanel';
 import { Badge } from './ui/badge';
@@ -102,6 +103,7 @@ export function IssuesPanel({ project, onSelect, onOpenAccount, onOpenSettings }
           {githubErrorSentence(data.githubError)} <GitHubErrorFix err={data.githubError} onOpenAccount={onOpenAccount} onOpenSetup={() => onSelect({ kind: 'settings' })} />
         </Notice>
       )}
+      <LastRead of={data} source="GitHub" />
       {data.github && (
         // Whether labelled issues get agents is a project setting, changed in
         // Settings → Pull requests, the one place it lives; here it's said.

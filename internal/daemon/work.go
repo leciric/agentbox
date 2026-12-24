@@ -324,17 +324,7 @@ func (s *Server) refreshPastPRs(project string) {
 	if err != nil || len(past) == 0 {
 		return
 	}
-	before := make([]state.ArchivedPR, len(past))
-	for i, a := range past {
-		before[i] = a.PR
-	}
-	moved := map[string]bool{}
-	for i, a := range s.refreshArchivedPRs(ctx, past) {
-		if a.PR != before[i] && !moved[a.Project] {
-			moved[a.Project] = true
-			s.events.publish(api.EventPulls, api.PullsChange{Project: a.Project})
-		}
-	}
+	s.refreshAndTell(ctx, past)
 }
 
 // filledWork is a page's entries as its items: each with its report, its

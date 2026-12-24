@@ -29,7 +29,7 @@ import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
 import { usePrefetchMedia } from '../../lib/mediaPages';
-import { useT, type MessageKey } from '../../lib/i18n';
+import { formatDateTime, useT, type MessageKey } from '../../lib/i18n';
 import { useHiddenNav, type NavId } from '../../lib/hiddenNav';
 import { HideNavMenu } from '../HideNavMenu';
 import { activeProjects, filterCount, foldLeads, leadLine, leadBusy, liveOrder, projectRows, toggle, type AgentSt, type Filters, type ProjectRows, type Row } from '../../lib/leadFirst';
@@ -1266,8 +1266,10 @@ function ProjectLead({
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-ui font-medium text-title">{name}</span>
                 {project.remote && (
-                  <span className="max-w-[45%] shrink-0 truncate text-micro text-subtle" data-v2-remote-owner title={t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}>
-                    {t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}
+                  <span className="max-w-[45%] shrink-0 truncate text-micro text-subtle" data-v2-remote-owner title={project.remote.stale && project.remote.fetchedAt ? t('lastRead.note', { date: formatDateTime(project.remote.fetchedAt), source: project.remote.owner }) : t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}>
+                    {project.remote.stale && project.remote.fetchedAt
+                      ? t('shell.sidebar.remoteOwnerRead', { owner: project.remote.owner, when: timeAgo(project.remote.fetchedAt) })
+                      : t('shell.sidebar.remoteOwner', { owner: project.remote.owner })}
                   </span>
                 )}
                 <Avatars people={people} size="xs" max={2} />

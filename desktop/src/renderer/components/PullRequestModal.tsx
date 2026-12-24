@@ -38,6 +38,7 @@ import {
   type TreeNode,
 } from '../lib/pulls';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
+import { LastRead } from './LastRead';
 import { DiffTable, useHighlighted } from './DiffTable';
 import { LabelRemoveButton } from './LabelRemoveButton';
 import { Markdown } from './chat/Markdown';
@@ -223,6 +224,8 @@ export function PullRequestView({
   const [files, setFiles] = useState<FilesState>(() => ({ open: null, loaded: new Set(), folded: new Set() }));
   // What the list had shows at once; what's read fresh replaces it.
   const pr: T.PullRequest = detail.data ?? listed;
+  // Nor is one merged by a description and checks read a while ago.
+  const blocked = mergeBlocked ?? (detail.data?.stale ? t('review.mergeBlocked.stale') : undefined);
   const imageSrc = useCallback((src: string) => (isGitHubImage(src) ? api.pullImageUrl(project, src) : undefined), [project]);
   const into = pr.state === 'merged' ? 'pulls.detail.intoMerged' : pr.state === 'closed' ? 'pulls.detail.intoClosed' : 'pulls.detail.into';
 
@@ -285,6 +288,7 @@ export function PullRequestView({
               <LabelChip key={label.name} label={label} onRemove={() => onToggleLabel(label, false)} />
             ))}
           </div>
+          <LastRead of={detail.data} source="GitHub" />
           <TabsList className={cn('mt-1 justify-self-start', view && 'hidden')}>
             <TabsTrigger value="description">{t('pulls.detail.tab.description')}</TabsTrigger>
             <TabsTrigger value="files" data-pull-files-tab>
@@ -328,8 +332,8 @@ export function PullRequestView({
           </Button>
           {canMerge && (
             <>
-              {mergeBlocked && <MergeBlocked reason={mergeBlocked} />}
-              <Button size="sm" disabled={mergeRunning || !!mergeBlocked} title={mergeBlocked} onClick={onMerge} data-merge-running={mergeRunning || undefined}>
+              {blocked && <MergeBlocked reason={blocked} />}
+              <Button size="sm" disabled={mergeRunning || !!blocked} title={blocked} onClick={onMerge} data-merge-running={mergeRunning || undefined}>
                 {mergeRunning ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitMerge className="size-3.5" />}
                 {t('memory.pulls.merge')}
               </Button>

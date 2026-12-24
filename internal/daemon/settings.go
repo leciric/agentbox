@@ -255,7 +255,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 		if err := s.store.SetFlag(r.Context(), state.SettingForgeGitLab, *req.ForgeGitLab); err != nil {
 			return err
 		}
-		s.pulls.reset()
+		s.forgetForgeReads()
 	}
 	if req.ClaudeCompactWindow != nil {
 		// Stored as a count, and checked against the bounds Claude Code holds

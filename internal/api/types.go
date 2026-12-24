@@ -2850,6 +2850,10 @@ type ProjectPullRequests struct {
 	// means it never has yet. The daemon serves what it has at once and
 	// re-reads GitHub behind the answer, so this can be a few seconds old.
 	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	// Stale is set when that was a while ago, or before the daemon started,
+	// and GitHub hasn't answered since: it is for showing, with FetchedAt,
+	// and not for merging by.
+	Stale bool `json:"stale,omitempty"`
 	// Refreshing is true while a re-read is running. With no FetchedAt, it
 	// means the first read is still out: an empty list isn't an empty
 	// repository yet.
@@ -2913,9 +2917,13 @@ type ProjectIssues struct {
 	Issues          []Issue      `json:"issues"`
 	// PickUpIssues is the project's setting, so the view can say whether
 	// issues labelled Label are picked up by themselves.
-	PickUpIssues bool       `json:"pickUpIssues"`
-	Label        string     `json:"label"`
-	FetchedAt    *time.Time `json:"fetchedAt,omitempty"`
+	PickUpIssues bool   `json:"pickUpIssues"`
+	Label        string `json:"label"`
+	// FetchedAt and Stale say how old the issues are, as
+	// ProjectPullRequests' do; stale ones are read again behind the answer,
+	// and EventIssues says when that ended.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // MergePullRequestRequest merges a pull request with the given method:
@@ -2984,6 +2992,9 @@ type PullRequestDetail struct {
 	CheckRuns []PullCheck `json:"checkRuns"`
 	// ChangedFiles is how many files it changes, before they are listed.
 	ChangedFiles int `json:"changedFiles"`
+	// FetchedAt and Stale are as in ProjectPullRequests.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // PullCheck is one check run on a pull request's head. Status is queued,
@@ -3002,6 +3013,9 @@ type PullCheck struct {
 type PullRequestFiles struct {
 	Files     []PullFile `json:"files"`
 	Truncated bool       `json:"truncated,omitempty"`
+	// FetchedAt and Stale are as in ProjectPullRequests.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // PullFile is one file a pull request changes. Status is GitHub's: added,
@@ -3021,6 +3035,9 @@ type PullFile struct {
 type PullFileDiff struct {
 	Path  string `json:"path"`
 	Patch string `json:"patch"`
+	// FetchedAt and Stale are as in ProjectPullRequests.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // FleetAgent is one agent of a project, with enough to follow it without
@@ -4171,6 +4188,8 @@ type Fleet struct {
 	// rest of the fleet is read fresh; only the pull requests are served
 	// from cache.
 	PullsFetchedAt *time.Time `json:"pullsFetchedAt,omitempty"`
+	// PullsStale is ProjectPullRequests' Stale.
+	PullsStale bool `json:"pullsStale,omitempty"`
 	// Remote are the agents this project's lead runs on other machines of
 	// its hub account, as their notices last described them, while those
 	// machines can be reached; Away are those of the machines that can't,
@@ -4206,6 +4225,9 @@ const (
 	// something moved, so a client can refresh instead of waiting for its
 	// next poll.
 	EventPulls = "pulls"
+	// EventIssues carries an IssuesChange: a project's issues were read again
+	// behind an answer that was already given, or couldn't be.
+	EventIssues = "issues"
 	// EventRemoteAgents carries a RemoteAgentsChange: one of a project's
 	// agents on another machine moved (Fleet.Remote).
 	EventRemoteAgents = "remote-agents"
@@ -4429,6 +4451,14 @@ type PullsChange struct {
 	// Unchanged is a re-read that found what was already there. It is still
 	// sent, so a client showing "refreshing" can stop.
 	Unchanged bool `json:"unchanged,omitempty"`
+	// Number is set when it is only this pull request's view, or its files,
+	// that was read again behind an answer; the list says nothing new.
+	Number int `json:"number,omitempty"`
+}
+
+// IssuesChange is EventIssues' data.
+type IssuesChange struct {
+	Project string `json:"project"`
 }
 
 // ProjectChange reports a project added or removed, from the CLI or the app.

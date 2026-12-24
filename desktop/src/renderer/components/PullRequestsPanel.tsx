@@ -12,6 +12,7 @@ import { mergeBlockReason } from '../lib/review';
 import { stackHead, stackOrder } from '../lib/stacks';
 import { cn, errorMessage, githubAccountLabel, githubErrorSentence, timeAgo } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LastRead } from './LastRead';
 import { FilterChip } from './media/MediaParts';
 import { Badge, type BadgeVariant } from './ui/badge';
 import { Button } from './ui/button';
@@ -154,6 +155,7 @@ export function PullRequestsPanel({
           {githubErrorSentence(data.githubError)} <GitHubErrorFix err={data.githubError} onOpenAccount={onOpenAccount} onOpenSetup={() => onSelect({ kind: 'settings' })} />
         </Notice>
       )}
+      <LastRead of={data} source="GitHub" />
       {data.canMergeKnown && !data.canMerge && (
         <Notice tone="info">{t('memory.pulls.cannotMerge', { repo: data.github ?? '' })}</Notice>
       )}
