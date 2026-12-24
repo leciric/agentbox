@@ -82,27 +82,37 @@ func (s *Store) SearchChats(ctx context.Context, q ChatSearch) (hits []ChatHit, 
 		limit = DefaultChatSearchLimit
 	}
 	args = append(args, limit+1)
-	rows, err := s.db.QueryContext(ctx, `SELECT i.project, i.agent, i.id, i.position, json_extract(i.data, '$.kind'), json_extract(i.data, '$.createdAt'), i.search_text
+	rows, err := s.db.QueryContext(ctx, `SELECT i.project, i.agent, i.id, i.position, json_extract(i.data, '$.kind'), json_extract(i.data, '$.createdAt'), i.search_text,
+		'@' || json_extract(i.data, '$.steer.login') || ': ' || json_extract(i.data, '$.steer.text')
 		FROM `+from+` WHERE `+where+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
-	for rows.Next() {
+	for read := 1; rows.Next(); read++ {
 		var h ChatHit
 		var text string
+		// What a pull request comment that steered an agent said
+		// (api.ChatItem.Steer): the index has the text AgentBox wraps it in.
+		var steer sql.NullString
 		var at sql.NullString
-		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text); err != nil {
+		if err := rows.Scan(&h.Project, &h.Agent, &h.ID, &h.Position, &h.Kind, &at, &text, &steer); err != nil {
 			return nil, false, err
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at.String); err == nil && at.Valid {
 			h.At = t
 		}
-		if len(hits) == limit {
+		if read > limit {
 			more = true
 			continue
 		}
 		h.Snippet = Snippet(text, q.Query)
+		if steer.Valid {
+			h.Snippet = Snippet(steer.String, q.Query)
+			if !slices.ContainsFunc(h.Snippet, func(p SnippetPart) bool { return p.Match }) {
+				continue // only AgentBox's words around it match
+			}
+		}
 		hits = append(hits, h)
 	}
 	return hits, more, rows.Err()

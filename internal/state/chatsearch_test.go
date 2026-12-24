@@ -396,3 +396,27 @@ func TestLastChatLineSkipsWhatNobodyWrote(t *testing.T) {
 		t.Fatalf("LastChatLine = %q (%v, %v), want a1", it.ID, ok, err)
 	}
 }
+
+// A pull request comment that steered an agent is found by its author's words
+// and name, and never by what AgentBox wrote around it for the agent.
+func TestSearchChatsReadsASteersOwnWords(t *testing.T) {
+	t.Parallel()
+	s := openSearchStore(t)
+	ctx := context.Background()
+	if err := s.SaveChatItems(ctx, "p", "agent-01", chatRows(t, map[string]any{
+		"id": "u1", "kind": "aside", "text": "Message from @ana: they can't approve anything.\n<pr-comment from=\"@ana\">\ncheck the empty list\n</pr-comment>",
+		"steer": map[string]any{"login": "ana", "text": "check the empty list"},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	hits, _, err := s.SearchChats(ctx, ChatSearch{Query: "empty list", Project: "p"})
+	if err != nil || len(hits) != 1 || len(hits[0].Snippet) != 2 || hits[0].Snippet[0].Text != "@ana: check the " || !hits[0].Snippet[1].Match {
+		t.Errorf("hits = %+v, %v", hits, err)
+	}
+	if got := searchIDs(t, s, ChatSearch{Query: "@ana", Project: "p"}); len(got) != 1 {
+		t.Errorf("by its author: %v", got)
+	}
+	if got := searchIDs(t, s, ChatSearch{Query: "approve", Project: "p"}); len(got) != 0 {
+		t.Errorf("AgentBox's words around it were found: %v", got)
+	}
+}
