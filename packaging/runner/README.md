@@ -79,6 +79,12 @@ For one platform, loaded locally: `--platform linux/amd64 --load`.
   hub's URL from `AGENTBOX_POOL_HUB` (or `--hub`) and the pool's runner secret
   (`abx_q_…`) from `AGENTBOX_RUNNER_SECRET`, which should come from a
   Kubernetes Secret; it unsets it before running anything.
+- With an identity in the file `AGENTBOX_RUNNER_KEY_FILE` names (or in
+  `AGENTBOX_RUNNER_KEY`), it serves only computers with a connect key of the same
+  pool, encrypted end to end. `agentbox runner identity --out <file>` makes one from
+  the pool's runner key, which it also takes as it is: but an agent is root in its
+  pod, so keep the runner key out of it, as the chart does. A variable that is set
+  and empty, or a file that isn't there, stops the runner rather than run it in the clear.
 - On SIGTERM it pushes the work in progress before exiting: give the pod a
   `terminationGracePeriodSeconds` of 120 or so for a large worktree.
 - Chromium needs a large `/dev/shm`: mount a memory `emptyDir` there too.

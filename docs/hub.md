@@ -163,6 +163,83 @@ for another pod, and fails after three.
 The hub keeps runners' connections in memory, as it does environments': run one hub process, not
 several behind a load balancer.
 
+### Encrypt a pool end to end
+
+Without a key, what goes between your computer and an agent on a pool is encrypted only as far as the
+hub, or as far as whatever ends TLS in front of it (a cloud provider's proxy, an Ingress). They can
+read it: the GitHub token, the AI tools' logins, your secrets, the terminal, the files. With a key it is
+encrypted from your computer to the agent's machine, and they pass on what they can't read or change.
+
+It takes two keys, made on the computer of whoever sets up the pool's machines, never on the hub:
+
+```bash
+agentbox pool key new > runner.key                  # the runner key (abx_rk_…), once for a pool
+agentbox pool key connect ana-laptop < runner.key   # a connect key (abx_ck_…), one per computer
+```
+
+- **The runner key** goes to the pool's machines. With the Helm chart, put it in a Secret and name it:
+
+  ```bash
+  kubectl -n agentbox-pool create secret generic agentbox-runner-key --from-file=key=runner.key
+  helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox-pool --reset-then-reuse-values \
+    --set encryption.existingSecret=agentbox-runner-key
+  ```
+
+  The key stays in an init container, which makes each pod an identity of its own from it: the agent,
+  which has root in its pod, never sees the key. Without Kubernetes, give `agentbox runner` the same
+  kind of identity in the file `AGENTBOX_RUNNER_KEY_FILE` names, made with `agentbox runner identity
+  --out <file>` somewhere the agents can't reach, and mark the pool `"encrypted": true` in the hub's
+  `AGENTBOX_HUB_POOLS`.
+- **A connect key** goes to one computer, with its pool token. Send it as you would a password, and not
+  through the hub:
+
+  ```bash
+  agentbox pool connect team https://hub.example.com --token-stdin --key-file connect.key
+  ```
+
+Your computer then takes only machines with an identity made from that runner key, and a machine
+serves only the first computer that proves it has a connect key, the one that started its agent. A hub
+that puts itself in between has neither, and is refused before anything is sent. `agentbox pool list`
+says whether each pool is encrypted, and what is wrong when it can't be.
+
+**It never falls back.** A pool connected with a key is reached encrypted or not at all, and one that was
+can't be connected again without its key until you disconnect it. Machines with a key refuse everything
+else. So give out connect keys before you turn the chart's `encryption` on, stop a pool's agents before
+you connect it with a key, and update AgentBox on the computers and the runner image first: an
+AgentBox without a key is told that it needs one. The hub's version doesn't matter, except that an older
+one can't say so before a machine starts.
+
+To change a leaked runner key, make a new one, replace the Secret, stop the agents, and connect each
+computer again with a new connect key. There is no way yet to take back one computer's connect key alone:
+revoke its pool token, which the hub checks.
+
+#### What the hub still sees
+
+Someone with the hub, its database or a proxy in front of it still sees:
+
+- the **repository** and **branch** of each agent, the project's and the agent's name, the commit it
+  started from and the temporary ref that holds it;
+- **whose** it is: the pool token and its label, and the computer's and the machine's IP addresses;
+- **when**: when each agent was asked for, started, was last reached and ended, why its machine went
+  and whether it had pushed its work, and the size and timing of what goes through, which show when
+  somebody is working;
+- the **machine**: its pod's and node's names, its processor architecture and its AgentBox version;
+- the **load**: how much processor and memory its node and its pod use, each minute;
+- of each **Claude Code session** kept for the agent's next machine: its ID, its size and when it was
+  saved. Sessions are encrypted on the machine with a key that only your computer and that agent's
+  machines have, whether or not the pool has a key; on a pool without one, that key goes through the
+  hub like everything else. Sessions an older hub kept in the clear are deleted when it is upgraded, but
+  not from backups of its database.
+
+It can also still refuse, delay or end agents, start machines for nothing, delete a session, or give an
+agent back an older version of its own.
+
+**Whoever controls the machine itself can still read everything on it**, its memory included: whoever
+administers the cluster or the node, the cloud provider under it, and an agent on the same node
+where Docker is on without Kata, since its pod is privileged. A hub that runs on the same machine as
+its runners, or an [AgentBox server](#agentbox-server), whose AgentBox is the hub's own process, is in
+that position: encryption then protects only from what is between it and you.
+
 ### AgentBox server
 
 > Coming: the hub's `--agentbox` flag is not in a released hub yet. The image and the chart are ready

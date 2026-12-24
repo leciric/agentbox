@@ -53,6 +53,23 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## End-to-end encryption
+
+`encryption.existingSecret` names a Secret with the pool's runner key (`abx_rk_…`, under
+`encryption.key`), which `agentbox pool key new` makes on your computer. Everything
+between a user's computer and its agents' pods is then encrypted past the hub and the
+ingress, and the runners refuse a computer with no connect key: how to make those, and what
+the hub still sees, is in [docs/hub.md](../../../docs/hub.md#encrypt-a-pool-end-to-end).
+
+- Only an init container of each runner pod reads the key: it makes the pod an identity
+  that lasts `runner.activeDeadlineSeconds` and an hour, on a memory volume.
+- The hub gets no key: it is only told `"encrypted": true` for its pools, and refuses a
+  computer that has none before a pod starts.
+- With `server.enabled`, set `encryption.server.existingSecret` too: a connect key for the
+  server's own AgentBox.
+- To turn it off, unset `encryption.existingSecret`: computers connected with a key then
+  refuse the pool until they disconnect it and connect it without one.
+
 ## Upgrades without downtime
 
 On Postgres (`database.mode` `postgres` or `external`) the hub runs as
