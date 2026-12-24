@@ -280,6 +280,8 @@ type pullsCache struct {
 	// lose one.
 	edits map[string]*sync.Mutex
 	now   func() time.Time
+	// looked is the projects and repositories whose copy on disk was looked for.
+	looked map[string]*sync.Once
 }
 
 type pullsEntry struct {
@@ -304,6 +306,17 @@ type pullsEntry struct {
 	// it's still served, so no list empties while GitHub is re-read, but
 	// the next request re-reads it whatever its age.
 	stale bool
+	// restored is what an earlier daemon read (lastreads.go): GitHub hasn't
+	// answered this one yet. at is zero until it was asked, and listedAt says
+	// when it was read. Only what is for showing sees it
+	// (projectPullsShown); everyone else gets known's.
+	restored bool
+	// revoked is the list refused to this account after it could be read:
+	// what was read is dropped, and agents' pull requests are unknown.
+	revoked bool
+	// every is how often the list is read again now: the TTL, stretched while
+	// the account's budget is low (claimSlowed).
+	every time.Duration
 	// lookups holds what a lookup found for an agent the list page had no
 	// pull request for, by the commit its branch was at — including that it
 	// found nothing, so an agent whose work was never pushed isn't one GitHub
@@ -322,7 +335,7 @@ func newPullsCache() *pullsCache {
 	return &pullsCache{
 		ttl: pullsTTL, branchTTL: pullsBranchTTL,
 		byRepo: map[string]pullsEntry{}, fetching: map[string]bool{}, gen: map[string]int{},
-		projects: map[string][]string{}, edits: map[string]*sync.Mutex{}, now: time.Now,
+		projects: map[string][]string{}, edits: map[string]*sync.Mutex{}, now: time.Now, looked: map[string]*sync.Once{},
 	}
 }
 
@@ -332,6 +345,31 @@ func (c *pullsCache) state(key string) (pullsEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.byRepo[key], c.fetching[key]
+}
+
+// restore puts what an earlier daemon read of a repository in the cache, load
+// reading it from disk, unless GitHub has answered by now. Whoever asks while
+// it loads waits for it: answered without, it would show nothing, and a refresh
+// it started would put its own failure where the copy goes.
+func (c *pullsCache) restore(project, key string, load func() (pullsEntry, bool)) {
+	k := project + " " + key
+	c.mu.Lock()
+	once := c.looked[k]
+	if once == nil {
+		once = &sync.Once{}
+		c.looked[k] = once
+	}
+	c.mu.Unlock()
+	once.Do(func() {
+		e, ok := load()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// Not when everything was forgotten meanwhile (reset).
+		if _, has := c.byRepo[key]; ok && !has && c.looked[k] == once {
+			e.stale, e.restored = true, true
+			c.byRepo[key] = e
+		}
+	})
 }
 
 // readFor records that key is project's repository.
@@ -372,11 +410,15 @@ func (c *pullsCache) claim(key string, heads []agentHead) (int, bool) {
 func (c *pullsCache) claimSlowed(key string, heads []agentHead, slowdown float64) (int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	e, ok := c.byRepo[key]
+	ttl := time.Duration(float64(c.ttl) * max(slowdown, 1))
+	if ok {
+		e.every = ttl
+		c.byRepo[key] = e
+	}
 	if c.fetching[key] {
 		return 0, false
 	}
-	e, ok := c.byRepo[key]
-	ttl := time.Duration(float64(c.ttl) * max(slowdown, 1))
 	branchTTL := time.Duration(float64(c.branchTTL) * max(slowdown, 1))
 	// An entry whose list failed is only retried on the TTL: an unknown
 	// branch must never turn a broken GitHub into a call per request.
@@ -400,6 +442,7 @@ func (c *pullsCache) finish(key string, gen int, e pullsEntry) (entry pullsEntry
 	}
 	e.at = c.now()
 	before, had := c.byRepo[key]
+	e.every = before.every
 	c.byRepo[key] = e
 	// A stale answer was being served as "reading GitHub": the read that
 	// replaces it is news even when GitHub agrees with it.
@@ -500,7 +543,29 @@ func (c *pullsCache) reset() {
 	for key := range c.byRepo {
 		c.gen[key]++
 	}
+	for key := range c.fetching {
+		if _, ok := c.byRepo[key]; !ok {
+			c.gen[key]++
+		}
+	}
 	clear(c.byRepo)
+	clear(c.looked)
+}
+
+// known is e for whoever acts on it: without what only an earlier daemon
+// read, as though GitHub had never answered.
+func (e pullsEntry) known() pullsEntry {
+	if !e.restored {
+		return e
+	}
+	return pullsEntry{at: e.at, listErr: e.listErr, infoErr: e.infoErr, stale: e.stale}
+}
+
+// old says what e holds may well have changed since: GitHub hasn't answered
+// for a while, or can't.
+func (e pullsEntry) old(now time.Time) bool {
+	at := e.readAt()
+	return !at.IsZero() && (e.restored || e.listErr.failed() || now.Sub(at) >= oldAfter(e.every))
 }
 
 // knows reports whether the entry can answer for every one of these agents:
@@ -524,7 +589,7 @@ func (e pullsEntry) knows(heads []agentHead, now time.Time, lookupTTL time.Durat
 // its tip. With the list refused, what is served is all there is to go by.
 // A head git couldn't read has no tip to ask about, and no answer.
 func (e pullsEntry) answered(h agentHead) bool {
-	if e.at.IsZero() || h.failed {
+	if e.at.IsZero() || h.failed || e.revoked {
 		return false
 	}
 	if h.tip == "" || e.listErr.failed() || e.listed(h) != nil {
@@ -602,18 +667,19 @@ func laterPR(pr, than *api.PullRequest) bool {
 	return pr.Number > than.Number
 }
 
-// same reports whether two answers say the same thing, ignoring when they
-// were read: an event is only worth sending when something moved.
-// readAt is when the pull requests e holds were read from GitHub.
+// readAt is when the pull requests e holds were read from GitHub, zero when
+// they never were.
 func (e pullsEntry) readAt() time.Time {
-	if !e.listedAt.IsZero() {
+	if !e.listedAt.IsZero() || e.listErr.failed() {
 		return e.listedAt
 	}
 	return e.at
 }
 
+// same reports whether two answers say the same thing, ignoring when they
+// were read: an event is only worth sending when something moved.
 func (e pullsEntry) same(o pullsEntry) bool {
-	if e.listErr != o.listErr || e.infoErr != o.infoErr {
+	if e.listErr != o.listErr || e.infoErr != o.infoErr || e.restored != o.restored {
 		return false
 	}
 	if e.canMerge != o.canMerge || e.canMergeKnown != o.canMergeKnown || !slices.Equal(e.mergeMethods, o.mergeMethods) {
@@ -664,6 +730,14 @@ func (s *Server) projectPulls(p state.Project, agents []state.Agent) (github.Rep
 // projectPullsFresh is projectPulls, re-reading GitHub behind its answer
 // whatever the age of what it has when fresh is set.
 func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh bool) (github.Repo, pullsEntry, []agentHead, bool, error) {
+	repo, entry, heads, refreshing, err := s.projectPullsShown(p, agents, fresh)
+	return repo, entry.known(), heads, refreshing, err
+}
+
+// projectPullsShown is projectPullsFresh for showing them: until GitHub
+// answers this daemon, it answers with what the last one read. Nothing may be
+// decided from it (pullsEntry.old).
+func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh bool) (github.Repo, pullsEntry, []agentHead, bool, error) {
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return repo, pullsEntry{}, nil, false, err
@@ -671,11 +745,12 @@ func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh 
 	heads := agentHeads(p.Root, agents)
 	key := repo.String()
 	s.pulls.readFor(key, p.Name)
+	s.pulls.restore(p.Name, key, func() (pullsEntry, bool) { return s.keptPulls(p.Name, key) })
 	if fresh {
 		s.pulls.invalidate(key)
 	}
 	if gen, ok := s.pulls.claimSlowed(key, heads, slowdown(client)); ok {
-		go s.refreshPulls(p.Name, client, repo, gen, heads)
+		s.last.behind.Go(func() { s.refreshPulls(p.Name, client, repo, gen, heads) })
 	}
 	entry, refreshing := s.pulls.state(key)
 	return repo, entry, heads, refreshing, nil
@@ -689,12 +764,24 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 	before, _ := s.pulls.state(key)
 	ctx, cancel := context.WithTimeout(github.InBackground(s.background(), "pulls"), pullsFetchTimeout)
 	defer cancel()
+	keep := s.keepPulls(key)
 	entry, stored, changed := s.pulls.finish(key, gen, s.fetchPulls(ctx, client, repo, heads, before))
+	if stored {
+		keep(entry)
+	}
 	if !stored {
 		// A merge overtook this read, so what it read was dropped. Nothing
 		// else will read again until the app next polls, and it is showing
 		// the pre-merge list, "reading GitHub", meanwhile: read again now.
-		if e, _ := s.pulls.state(key); e.stale || e.at.IsZero() {
+		// With the account the project has now, which may be why.
+		p, err := s.store.Project(ctx, project)
+		if err == nil {
+			var now github.Repo
+			if client, now, err = s.forgeFor(p); err == nil && now != repo {
+				err = github.ErrNoRepo
+			}
+		}
+		if e, _ := s.pulls.state(key); err == nil && (e.stale || e.at.IsZero()) {
 			if gen, ok := s.pulls.claim(key, heads); ok {
 				s.refreshPulls(project, client, repo, gen, heads)
 				return
@@ -709,6 +796,12 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 		// so, and without this it heard at its next poll, a minute later:
 		// the list looked stuck.
 		s.events.publish(api.EventPulls, api.PullsChange{Project: project, GitHub: key, FetchedAt: entry.at, Unchanged: true})
+		if before.old(entry.at) {
+			// But the review ranked its checks as unknown until now (liveWork).
+			for _, name := range s.pulls.projectsOf(key) {
+				s.events.publish(api.EventReview, name)
+			}
+		}
 		return
 	}
 	// Something moved — a pull request opened, pushed to, its checks — so
@@ -717,6 +810,67 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 	// Every project of the repository, as the app reads again only the ones named.
 	for _, name := range s.pulls.projectsOf(key) {
 		s.events.publish(api.EventPulls, api.PullsChange{Project: name, GitHub: key, FetchedAt: entry.at})
+	}
+}
+
+// keptPull is what is kept on disk of a repository's pull requests: a
+// pullsEntry's answer, by nobody's account.
+type keptPull struct {
+	PRs           []api.PullRequest
+	CanMerge      bool
+	CanMergeKnown bool
+	MergeMethods  []string
+	Lookups       map[string]keptLookup
+}
+
+type keptLookup struct {
+	PRs []api.PullRequest
+	Via string
+	At  time.Time
+}
+
+// keptPulls is what was last read of a project's repository, from disk.
+func (s *Server) keptPulls(project, key string) (pullsEntry, bool) {
+	var k keptPull
+	at, ok := s.last.load(s.background(), state.LastReadKey{Kind: lastPulls.name, Owner: state.LastReadProject(project), Key: key}, &k)
+	if !ok {
+		return pullsEntry{}, false
+	}
+	e := pullsEntry{prs: k.PRs, canMerge: k.CanMerge, canMergeKnown: k.CanMergeKnown, mergeMethods: k.MergeMethods, listedAt: at, lookups: map[string]lookedUp{}}
+	for tip, l := range k.Lookups {
+		e.lookups[tip] = lookedUp{prs: l.PRs, via: l.Via, at: l.At}
+	}
+	return e, true
+}
+
+// keepPulls is asked before a repository is read, and what it returns keeps
+// the answer on disk for each project of the repository, or drops everything
+// kept of theirs when the account can't see it any more.
+func (s *Server) keepPulls(key string) func(pullsEntry) {
+	projects := s.pulls.projectsOf(key)
+	tokens := make([]*lastEntry, len(projects))
+	for i, p := range projects {
+		tokens[i] = s.last.token(lastPulls, state.LastReadProject(p), key)
+	}
+	return func(e pullsEntry) {
+		if e.listErr.revoked() {
+			for _, p := range projects {
+				s.last.forget(state.LastReadProject(p))
+			}
+			return
+		}
+		if e.listErr.failed() {
+			return
+		}
+		k := keptPull{PRs: e.prs, CanMerge: e.canMerge, CanMergeKnown: e.canMergeKnown, MergeMethods: e.mergeMethods, Lookups: map[string]keptLookup{}}
+		for tip, l := range e.lookups {
+			if !l.failed {
+				k.Lookups[tip] = keptLookup{PRs: l.prs, Via: l.via, At: l.at}
+			}
+		}
+		for i, p := range projects {
+			s.last.put(lastPulls, state.LastReadProject(p), key, tokens[i], k, e.at)
+		}
 	}
 }
 
@@ -761,17 +915,14 @@ func (s *Server) fetchPulls(ctx context.Context, client forge.Forge, repo github
 	var entry pullsEntry
 	if listErr != nil {
 		entry.listErr = newPullsErr(listErr)
-		if errors.Is(listErr, github.ErrRateLimited) {
-			// What was read last is still the best there is, and the app shows
-			// it under the sentence saying when GitHub is read again, as read
-			// when it was.
-			entry.prs, entry.listedAt = before.prs, before.readAt()
-		}
 	} else {
 		entry.prs = toAPIPullRequests(prs)
 	}
 	if infoErr != nil {
 		entry.infoErr = newPullsErr(infoErr)
+		if entry.listErr.failed() {
+			entry.canMerge, entry.canMergeKnown, entry.mergeMethods = before.canMerge, before.canMergeKnown, before.mergeMethods
+		}
 	} else {
 		entry.canMerge, entry.canMergeKnown = info.CanPush, info.CanPushKnown
 		entry.mergeMethods = mergeMethodsOf(info)
@@ -782,11 +933,18 @@ func (s *Server) fetchPulls(ctx context.Context, client forge.Forge, repo github
 		// it said last is still served, as a stale answer is: an empty list
 		// would have every agent whose pull request was merged look like one
 		// that never opened any, back on Ready to review until GitHub answers.
-		entry.prs = before.prs
-		entry.lookups = before.lookups
+		// The app shows it with when it was read. Not when the account may no
+		// longer see them: those go, and the agents' are then unknown.
+		if entry.listErr.revoked() {
+			entry.revoked = before.revoked || !before.readAt().IsZero()
+			return entry
+		}
+		entry.prs, entry.lookups = before.prs, before.lookups
+		entry.listedAt, entry.restored, entry.revoked = before.readAt(), before.restored, before.revoked
 		return entry
 	}
-	entry.lookups = s.lookupPulls(ctx, client, repo, heads, entry, before.lookups)
+	// Lookups an earlier daemon made are asked again: they were for showing.
+	entry.lookups = s.lookupPulls(ctx, client, repo, heads, entry, before.known().lookups)
 	return entry
 }
 
@@ -899,7 +1057,7 @@ func (s *Server) projectPullRequests(w http.ResponseWriter, r *http.Request) err
 	agents, _ := s.store.Agents(ctx, project)
 	// ?refresh=1 is the tab's refresh button: re-read GitHub now, not when
 	// the cache's answer is old enough.
-	repo, entry, heads, refreshing, err := s.projectPullsFresh(p, agents, r.URL.Query().Get("refresh") == "1")
+	repo, entry, heads, refreshing, err := s.projectPullsShown(p, agents, r.URL.Query().Get("refresh") == "1")
 	if err != nil {
 		out.GitHubError = s.githubErrorFor(p, repo, err)
 		out.NoOrigin, out.NonGitHubRemote = remoteProblemOf(err)
@@ -908,7 +1066,7 @@ func (s *Server) projectPullRequests(w http.ResponseWriter, r *http.Request) err
 	out.GitHub = repo.String()
 	out.Refreshing = refreshing
 	if at := entry.readAt(); !at.IsZero() {
-		out.FetchedAt = &at
+		out.FetchedAt, out.Stale = &at, entry.old(s.pulls.now())
 	}
 	// entry.prs is shared with the cache, and with whoever else is reading it,
 	// so the agent link goes on a copy rather than mutating it. make+copy,
@@ -1046,6 +1204,7 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client forge.Forg
 	// Without a row (rare: the view listed it), the answer has no title or
 	// branches; the app fills them in from what it showed (usePullMerge).
 	out := api.PullRequest{Number: number, HeadSHA: headSHA}
+	entry, _ := s.pulls.state(repo.String())
 	if listed := s.listedPull(repo, number); listed != nil {
 		out = *listed
 		if headSHA != "" {
@@ -1054,7 +1213,7 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client forge.Forg
 	}
 	out.State = "merged"
 	s.pulls.merged(repo.String(), number)
-	s.pullDetails.drop(pullFilesKey(repo, number))
+	s.last.forgetKey(lastPull, pullFilesKey(repo, number))
 	s.countFeature(api.FeaturePullMerge)
 	// Merged by hand, it no longer waits to be merged when green.
 	if err := s.store.ForgetMergeWhenGreen(ctx, p.Name, number); err != nil {
@@ -1070,8 +1229,9 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client forge.Forg
 	s.mergeFrees.Go(func() {
 		ctx := s.background()
 		pr, ok := mergedPR(freed)
-		if !ok {
-			// Not in the list cache (yet): GitHub says where it was from.
+		if !ok || entry.old(s.pulls.now()) {
+			// Not in the list cache (yet), or it was read a while ago and may
+			// have been retargeted since: GitHub says where it was from.
 			read, err := client.PullRequestByNumber(github.WithCaller(ctx, "merge"), repo, number)
 			if err != nil {
 				s.logf("%s: #%d merged; reading it to free its agent: %v", p.Name, number, err)
@@ -1253,7 +1413,7 @@ func (s *Server) editPullRequestLabels(w http.ResponseWriter, r *http.Request) e
 	}
 	out := toAPILabels(labels)
 	s.pulls.labelled(key, number, out)
-	s.pullDetails.drop(pullFilesKey(repo, number))
+	s.last.forgetKey(lastPull, pullFilesKey(repo, number))
 	s.events.publish(api.EventPulls, api.PullsChange{Project: project, GitHub: key})
 	s.countFeature(api.FeaturePullLabels)
 	if out == nil {

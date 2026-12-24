@@ -70,6 +70,9 @@ export interface ComputerSources {
   // computer's, or on a Connect computer that one's (the same account).
   connect?: Pick<ConnectStatus, 'linked' | 'machineId'>;
   connectMachines?: ConnectMachine[];
+  // connectStale: that list is how it was when Connect last answered, so
+  // whether one is on isn't known.
+  connectStale?: boolean;
   // thisMachineId is this computer's own Connect machine, which the account
   // lists too: the "this" row stands for it. Known from this computer's
   // daemon; on a Connect computer, as it was last read here.
@@ -110,7 +113,7 @@ export function listComputers(src: ComputerSources): Computer[] {
         key: `connect:${m.id}`,
         kind: 'connect',
         name: m.name || m.hostname,
-        online: m.connected,
+        online: src.connectStale ? undefined : m.connected,
         route: 'connect',
         via: m.url ? hostOf(m.url) : undefined,
         current: m.id === onConnect,

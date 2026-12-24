@@ -140,9 +140,13 @@ type mountList struct {
 	// reviewed is the review list's other half (?reviewed=1), which the Work page shows.
 	questions, review, reviewed, fleet []json.RawMessage
 	fleetAt                            time.Time
-	at                                 time.Time // when it last answered
-	tried                              time.Time // when it was last asked
-	busy                               bool
+	// pullsAt is when that computer had read fleet's pull requests from
+	// GitHub, and pullsStale its word that they may have changed since.
+	pullsAt    time.Time
+	pullsStale bool
+	at         time.Time // when it last answered
+	tried      time.Time // when it was last asked
+	busy       bool
 }
 
 type mountProject struct {
@@ -542,6 +546,22 @@ func sameJSON(a, b any) bool {
 	return bytes.Equal(x, y)
 }
 
+// mountFleet is what is read of another computer's fleet (api.Fleet).
+type mountFleet struct {
+	Agents         []json.RawMessage `json:"agents"`
+	PullsFetchedAt *time.Time        `json:"pullsFetchedAt"`
+	PullsStale     bool              `json:"pullsStale"`
+}
+
+// took keeps agents, those of f this list shows, as read now. Their pull
+// requests are as old as that computer's own read of them.
+func (l *mountList) took(f mountFleet, agents []json.RawMessage, now time.Time) {
+	l.fleet, l.fleetAt, l.pullsAt, l.pullsStale = agents, now, now, f.PullsStale
+	if f.PullsFetchedAt != nil {
+		l.pullsAt = *f.PullsFetchedAt
+	}
+}
+
 func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string, was mountList) (mountList, error) {
 	var out mountList
 	rp, err := s.mountProjectName(ctx, m, project)
@@ -604,13 +624,11 @@ func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string,
 	}
 	out.reviewed = keep(items)
 	// The fleet measures each agent's changes there: read less often.
-	out.fleet, out.fleetAt = was.fleet, was.fleetAt
+	out.fleet, out.fleetAt, out.pullsAt, out.pullsStale = was.fleet, was.fleetAt, was.pullsAt, was.pullsStale
 	if time.Since(was.fleetAt) > 30*time.Second {
-		var fleet struct {
-			Agents []json.RawMessage `json:"agents"`
-		}
+		var fleet mountFleet
 		if err := get(base+"/fleet", &fleet); err == nil {
-			out.fleet, out.fleetAt = keep(fleet.Agents), time.Now()
+			out.took(fleet, keep(fleet.Agents), time.Now())
 		}
 	}
 	out.sessions = []api.LeadSession{}

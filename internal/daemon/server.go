@@ -197,12 +197,10 @@ type Server struct {
 	jobs         *jobs
 	chat         *chat.Manager // the agents' conversations in the app's Chat tab
 	pulls        *pullsCache   // what GitHub said about each repository, served stale
-	pullFiles    pullFiles     // the files of the pull requests the app opened, for their diffs
-	pullDetails  pullDetails   // the pull requests the app opened, for a moment (pulldetail.go)
+	last         *lastReads    // the last read of what lives elsewhere, kept on disk (lastreads.go)
 	prWatch      *prWatcher    // the agents' pull requests being watched (prwatch.go)
 	presence     *viewLeases   // what the clients are looking at (presence.go)
 	agentSamples *agentSampler // watched agents' live resources (agentresources.go)
-	issues       issuesCache   // projects' open GitHub issues (issues.go)
 	issuePickup  *issuePicker  // wakes the loop that picks labelled issues up (issues.go)
 
 	// processes reads what agents have running, and kills it (processes.go);
@@ -832,6 +830,7 @@ func New(cfg Config) (*Server, error) {
 		workerMemory:     newWorkerMemory(),
 		connectorsGiven:  map[string]bool{},
 	}
+	s.last = newLastReads(store, s.background, s.logf)
 	store.SetLog(s.logf)
 	// A pool agent whose runner is taken away comes back on a new one by
 	// itself (poolreplace.go).
@@ -1080,6 +1079,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 		s.connectorSyncs.Wait()
 		s.briefRewrites.Wait()
 		s.mergeFrees.Wait()
+		s.last.behind.Wait()
 		s.finishReviews.Wait()
 		s.vgpu.wg.Wait()
 	}()

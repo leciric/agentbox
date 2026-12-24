@@ -1442,6 +1442,13 @@
     "height": 780
   },
   {
+    "id": "phone-issues-offline-390-dark",
+    "description": "A project's issues on a phone as last read, GitHub out of reach: the date over them",
+    "query": "phone=issues&read=offline&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
     "id": "phone-search-390-light",
     "description": "Search, before anything is typed",
     "query": "phone=search&theme=light",
@@ -1531,6 +1538,13 @@
     "query": "phone=pulls&theme=light",
     "width": 375,
     "height": 812
+  },
+  {
+    "id": "phone-pulls-offline-390-dark",
+    "description": "A project's pull requests on a phone as last read, GitHub out of reach: the date over them and Merge off",
+    "query": "phone=pulls&read=offline&theme=dark",
+    "width": 390,
+    "height": 844
   },
   {
     "id": "phone-chat-390-dark",

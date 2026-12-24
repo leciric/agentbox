@@ -208,7 +208,9 @@
 //                           (&app=work), each removed or, synced, continued here
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
-//                           (?connect=link: a sign-in waiting for its code)
+//                           (?connect=link: a sign-in waiting for its code;
+//                           ?connect=offline: linked, with the computers as last
+//                           read, the service out of reach)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
 //                           (Settings' "Detailed top bar") rather than the bubble
 //   ?conn=connecting|disconnected|slow|starting
@@ -233,6 +235,7 @@
 //   &version=V&since=S      ... open on version V, after an update from S
 //   ?pulls=1                a project's pull requests list, with a long
 //                           GitHub login on one row
+//   ?pulls=offline          the same, as last read, with GitHub out of reach
 //   ?pulls=limited          the same, read before the account's GitHub rate
 //                           limit ran out, under the sentence saying when
 //                           AgentBox reads GitHub again
@@ -559,7 +562,7 @@ const defaults = params.get('defaults') === '1';
 const github = params.get('github') === '1';
 const usage = params.get('usage') === '1';
 const topbar = params.get('topbar');
-const pulls = params.get('pulls') === '1' || params.get('pulls') === 'limited';
+const pulls = params.get('pulls') === '1' || params.get('pulls') === 'limited' || params.get('pulls') === 'offline';
 const home = params.get('home') === '1';
 const review = params.get('review'); // "Ready to review" (dev/review.tsx)
 const fileview = params.get('fileview'); // 'image' | 'large': the Files panel's viewer on a picture
@@ -2113,7 +2116,8 @@ function settingsBridge(): void {
             { id: 'm2', label: 'Poke on my phone', client: 'poke', access: 'read', projects: ['agentbox'], createdAt: '2026-11-05T10:00:00Z', route: 'hub' },
           ],
         };
-  const connectMode = params.get('connect');
+  const connectOffline = params.get('connect') === 'offline';
+  const connectMode = connectOffline ? 'linked' : params.get('connect');
   const soon = new Date(Date.now() + 9 * 60_000).toISOString();
   const connectStatus: T.ConnectStatus = {
     linked: connectMode === 'linked',
@@ -2173,7 +2177,7 @@ function settingsBridge(): void {
               : []),
           ]
         : [];
-      return answer({ machines } satisfies T.ConnectMachines);
+      return answer({ machines, ...(connectOffline && { fetchedAt: ago(60 * 14), stale: true }) } satisfies T.ConnectMachines);
     }
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
     if (method === 'PATCH' && path === '/v1/remote/mcp') {

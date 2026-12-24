@@ -964,6 +964,8 @@ export const ptBR: Messages = {
   'review.mergeBlocked.failing': 'As verificações estão falhando.',
   'review.mergeBlocked.conflict': 'Tem conflito com {base}.',
   'review.mergeBlocked.noPermission': 'A conta do GitHub do projeto não pode fazer merge aqui.',
+  'review.mergeBlocked.stale': 'O merge volta quando o GitHub responder.',
+  'lastRead.note': 'Última leitura: {date}, até o {source} responder.',
   'media.view.subtitle': 'Capturas de tela, gravações, relatórios, notas e páginas do Hatch de todos os agentes, das mais recentes às mais antigas.',
   'media.view.scope': 'Mídia de quem',
   'media.view.scope.agent': 'Este agente',

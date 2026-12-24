@@ -17,8 +17,9 @@ import (
 // are found). Claude Code inside an agent can't fetch them itself, so AgentBox
 // does, per Claude account, and installs them beside the stored skills into
 // every agent and lead running Claude Code on that account. They are the
-// organization's: read-only here, never stored, and gone from an agent when
-// the organization drops them.
+// organization's: read-only here, never stored among the user's, and gone from
+// an agent when the organization drops them. The daemon keeps only the list it
+// last showed, for when Anthropic can't be reached.
 
 const (
 	// orgSkillsFresh is how long a fetch is used before asking again; a
@@ -37,6 +38,19 @@ var orgCache = &orgSkillCache{entries: map[string]*orgSkillEntry{}}
 type orgSkillCache struct {
 	mu      sync.Mutex
 	entries map[string]*orgSkillEntry
+}
+
+func (c *orgSkillCache) entry(token string) *orgSkillEntry {
+	sum := sha256.Sum256([]byte(token))
+	key := hex.EncodeToString(sum[:])
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.entries[key]
+	if e == nil {
+		e = &orgSkillEntry{}
+		c.entries[key] = e
+	}
+	return e
 }
 
 type orgSkillEntry struct {
@@ -63,17 +77,7 @@ func (m *Manager) OrgSkills(ctx context.Context, account string) []skills.OrgSki
 	if err != nil || token == "" {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(token))
-	key := hex.EncodeToString(sum[:])
-	c := orgCache
-	c.mu.Lock()
-	e := c.entries[key]
-	if e == nil {
-		e = &orgSkillEntry{}
-		c.entries[key] = e
-	}
-	c.mu.Unlock()
-
+	e := orgCache.entry(token)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.at.IsZero() {
@@ -90,6 +94,29 @@ func (m *Manager) OrgSkills(ctx context.Context, account string) []skills.OrgSki
 	list, err := FetchOrgSkills(ctx, token)
 	e.store(list, err)
 	return e.skills
+}
+
+// ListOrgSkills fetches an account's org skills for the list the app shows, and
+// says why when it can't. The daemon keeps what it last answered
+// (internal/daemon/orgskills.go), so it is asked again only when that is old.
+func (m *Manager) ListOrgSkills(ctx context.Context, account string) ([]skills.OrgSkill, error) {
+	token, err := m.Creds.ClaudeToken(account)
+	if err != nil || token == "" {
+		return nil, err
+	}
+	e := orgCache.entry(token)
+	list, err := FetchOrgSkills(ctx, token)
+	e.mu.Lock()
+	first := e.at.IsZero()
+	changed := e.store(list, err)
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if changed && !first {
+		go func() { _ = m.RewriteSkills(context.WithoutCancel(ctx), "") }()
+	}
+	return list, nil
 }
 
 // store records a fetch. A failure keeps what an earlier fetch found: a

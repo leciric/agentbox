@@ -88,6 +88,7 @@ function handedChat(): T.ChatThread {
 export function seedIssues(queryClient: QueryClient): void {
   const list = issues();
   let handedAt = 0;
+  const offline = new URLSearchParams(location.search).get('read') === 'offline'; // dev/phone.tsx
   const answer = (): T.ProjectIssues => {
     const out = list.map((i) => ({ ...i }));
     if (handedAt) {
@@ -97,7 +98,7 @@ export function seedIssues(queryClient: QueryClient): void {
         ? { agent: handedName, agentTitle: handedTitle, status: 'running', at: new Date(handedAt).toISOString() }
         : { job: 'job-issue-454', at: new Date(handedAt).toISOString() };
     }
-    return { project: PROJECT, github: repo, githubAccount: 'default', issues: out, pickUpIssues: true, label: 'agentbox', fetchedAt: ago(12_000) };
+    return { project: PROJECT, github: repo, githubAccount: 'default', issues: out, pickUpIssues: true, label: 'agentbox', fetchedAt: ago(offline ? 14 * 3600_000 : 12_000), ...(offline && { stale: true }) };
   };
   queryClient.setQueryData(['issues', PROJECT], answer());
   queryClient.setQueryData(['chat', `${PROJECT}/${handedName}`], handedChat());

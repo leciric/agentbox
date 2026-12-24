@@ -963,6 +963,8 @@ export const enUS = {
   'review.mergeBlocked.failing': 'Its checks are failing.',
   'review.mergeBlocked.conflict': 'It conflicts with {base}.',
   'review.mergeBlocked.noPermission': 'The project’s GitHub account can’t merge here.',
+  'review.mergeBlocked.stale': 'It can be merged once GitHub answers.',
+  'lastRead.note': 'As last read on {date}, until {source} answers.',
   'media.view.subtitle': 'Screenshots, recordings, reports, notes and Hatch pages from every agent, newest first.',
   'media.view.scope': 'Whose media',
   'media.view.scope.agent': 'This agent',

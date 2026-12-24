@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,7 +45,7 @@ func (s *Server) listArchived(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	found = s.refreshArchivedPRs(r.Context(), found)
+	s.refreshArchivedSoon(found)
 	out, err := s.apiArchived(r.Context(), found)
 	if err != nil {
 		return err
@@ -96,7 +97,8 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	found := s.refreshArchivedPRs(r.Context(), []state.ArchivedAgent{a})
+	found := []state.ArchivedAgent{a}
+	s.refreshArchivedSoon(found)
 	out, err := s.apiArchived(r.Context(), found)
 	if err != nil {
 		return err
@@ -237,6 +239,33 @@ func continueBrief(a state.ArchivedAgent, start, last, message string) string {
 		b.WriteString("\n---\n\nRead the branch, check where the work stands, and carry it on.")
 	}
 	return b.String()
+}
+
+// refreshArchivedSoon is refreshArchivedPRs behind the answer, which says what
+// was last known: with GitHub out of reach it held the list ten seconds. What
+// moved is announced, and the app reads the list again.
+func (s *Server) refreshArchivedSoon(found []state.ArchivedAgent) {
+	if !slices.ContainsFunc(found, func(a state.ArchivedAgent) bool { return a.PR.Number != 0 && a.PR.State == state.PROpen }) {
+		return
+	}
+	found = slices.Clone(found)
+	s.last.behind.Go(func() { s.refreshAndTell(s.background(), found) })
+}
+
+// refreshAndTell is refreshArchivedPRs, telling the app of each project where
+// one moved.
+func (s *Server) refreshAndTell(ctx context.Context, past []state.ArchivedAgent) {
+	before := make([]state.ArchivedPR, len(past))
+	for i, a := range past {
+		before[i] = a.PR
+	}
+	moved := map[string]bool{}
+	for i, a := range s.refreshArchivedPRs(ctx, past) {
+		if a.PR != before[i] && !moved[a.Project] {
+			moved[a.Project] = true
+			s.events.publish(api.EventPulls, api.PullsChange{Project: a.Project})
+		}
+	}
 }
 
 // refreshArchivedPRs reads again, from GitHub, the pull requests of these

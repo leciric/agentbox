@@ -32,6 +32,7 @@
 //   ?phone=archived         agent-41's past chat, to restore or continue
 //   ?phone=pages            the pages the project's agents made
 //   ?phone=issues           the project's open issues
+//   &read=offline           its pull requests and issues as last read, 14 hours ago
 //   ?phone=search           search, across the projects
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
@@ -66,6 +67,8 @@ const pulls = (project: string): T.ProjectPullRequests => ({
   project,
   canMerge: true,
   mergeMethods: ['squash'],
+  // &read=offline: as last read, GitHub out of reach since.
+  ...(new URLSearchParams(location.search).get('read') === 'offline' && { stale: true, fetchedAt: new Date(Date.now() - 14 * 3600_000).toISOString() }),
   pullRequests:
     project === OTHER
       ? []

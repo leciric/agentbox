@@ -45,6 +45,10 @@ func newPullsErr(err error) pullsErr {
 // failed reports whether this is a failure at all.
 func (e pullsErr) failed() bool { return e.kind != "" }
 
+// revoked reports whether the account may not see what it asked for, rather
+// than the forge not answering.
+func (e pullsErr) revoked() bool { return e.kind == api.GitHubNoAccess || e.kind == api.GitHubBadToken }
+
 // githubErrKind is what kind of failure an error from GitHub is, in the terms
 // the app says a sentence in.
 func githubErrKind(err error) string {

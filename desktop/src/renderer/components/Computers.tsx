@@ -10,6 +10,7 @@ import { formatDate, t, useT } from '../lib/i18n';
 import { hubRows } from '../lib/placement';
 import type { SettingGroup } from '../lib/settingsSearch';
 import { cn, errorMessage } from '../lib/utils';
+import { LastRead } from './LastRead';
 import { appsGroups } from './AppsSettings';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectAccount, ConnectApproval, openHubSignIn, useConnect } from './ConnectSettings';
@@ -50,7 +51,7 @@ const thisMachineKey = 'agentbox.connect.thisMachine';
 // and this computer's name come from this computer's daemon, so only while
 // this window manages it; on a Connect computer, the account's computers come
 // from that one's daemon (the same account).
-export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loading: boolean } {
+export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loading: boolean; connectList?: T.ConnectMachines } {
   const web = useWeb();
   const target = useTarget();
   const local = !web && target?.kind === 'local';
@@ -76,10 +77,12 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loa
     thisName: share.data?.name,
     connect: local || onConnect ? connect.data : undefined,
     connectMachines: machines.data?.machines,
+    connectStale: machines.data?.stale,
     thisMachineId: thisMachine,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
   });
-  return { computers, hubs: hubs.data ?? [], loading: !target || hubs.isPending };
+  // connectList says how old the Connect account's part of the list is.
+  return { computers, hubs: hubs.data ?? [], loading: !target || hubs.isPending, connectList: connect.data?.linked ? machines.data : undefined };
 }
 
 // useShowComputers: whether there is another computer than this one to show
@@ -280,12 +283,13 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
 // its route, and the button that opens it.
 function ComputerList() {
   const t = useT();
-  const { computers } = useComputers();
+  const { computers, connectList } = useComputers();
   const { open, opening, waiting } = useOpenComputer();
   const connect = useConnect();
   const web = useWeb();
   return (
     <SettingRow label={t('computers.listLabel')} description={t('computers.listDescription')}>
+      <LastRead of={connectList} source="AgentBox Connect" className="mb-2" />
       <ul className="grid gap-2" data-computers>
         {computers.map((c) => {
           const code = waiting[c.key] || c.approvalCode;

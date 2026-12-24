@@ -11,10 +11,10 @@ import { useLocalSearchParams } from 'expo-router';
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleDot, CircleMinus, Clock, GitPullRequest, Tag } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type * as T from '../../shared/api.ts';
+import * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
-import { useT } from '../../lib/i18n.tsx';
+import { formatDateTime, useT } from '../../lib/i18n.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Note, ScreenHeader } from '../../ui/parts.tsx';
@@ -46,7 +46,9 @@ export function PullsScreen() {
   const [open, setOpen] = useState<number | null>(null);
   const login = pulls.data?.githubLogin;
   const list = shown(pulls.data?.pullRequests ?? [], state, mine, login);
-  const error = pulls.data?.githubError;
+  // As last read until GitHub answers; that it can't be reached needs no second note.
+  const readAt = pulls.data?.stale ? pulls.data.fetchedAt : undefined;
+  const error = readAt && pulls.data?.githubError?.kind === T.GitHubOtherErr ? undefined : pulls.data?.githubError;
   return (
     <View style={styles.root}>
       <ScreenHeader title={t('mobile.pulls.title')} subtitle={p?.displayName || project} icon={p && <ProjectIcon project={p} size={28} />} />
@@ -77,6 +79,7 @@ export function PullsScreen() {
         {pulls.isPending && <ActivityIndicator color={colors.muted} />}
         {pulls.error && !pulls.data && <Note tone="error">{pulls.error.message}</Note>}
         {error && <Note tone="error">{t('mobile.pulls.unavailable', { error: error.message || error.kind })}</Note>}
+        {readAt && <Note>{t('lastRead.note', { date: formatDateTime(readAt), source: 'GitHub' })}</Note>}
         {pulls.data && list.length === 0 && (
           <View style={styles.emptyBox}>
             <GitPullRequest size={28} color={colors.faint} />

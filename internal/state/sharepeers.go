@@ -471,7 +471,7 @@ func (s *Store) RemoveShareRemote(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return s.ForgetLastReads(ctx, LastReadRemote(id))
 }
 
 func boolInt(b bool) int {

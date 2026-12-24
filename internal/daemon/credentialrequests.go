@@ -349,7 +349,7 @@ func (s *Server) giveGitHubAccount(ctx context.Context, q state.Question, accoun
 	if err := s.store.SetProjectGitHubAccount(ctx, q.Project, account); err != nil {
 		return "", err
 	}
-	s.pulls.reset()
+	s.forgetForgeReads()
 	s.events.publish(api.EventProject, api.ProjectChange{Name: q.Project})
 	if _, err := s.manager(nil).SetGitHubAccount(ctx, a, account); err != nil {
 		return "", fmt.Errorf("%q is the project's GitHub account now, but couldn't be written into %s: %w", account, a.Ref(), err)

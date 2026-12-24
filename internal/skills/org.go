@@ -89,6 +89,14 @@ const orgSkillsTimeout = 30 * time.Second
 // as Claude Code insists.
 var uuidish = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
+// OrgStatusError is Anthropic refusing to list an organization's skills.
+type OrgStatusError struct {
+	Code int
+	msg  string
+}
+
+func (e *OrgStatusError) Error() string { return e.msg }
+
 // OrgSkills lists the organization's skills for an OAuth token, with their
 // files. A skill that can't be downloaded or read is left out; an error means
 // none could be listed.
@@ -207,7 +215,7 @@ func (c OrgClient) orgUUID(ctx context.Context, token string) (string, error) {
 	if org := resp.Header.Get("anthropic-organization-id"); uuidish.MatchString(org) {
 		return org, nil
 	}
-	return "", fmt.Errorf("no organization named for the token (Anthropic answered %s)", resp.Status)
+	return "", &OrgStatusError{resp.StatusCode, fmt.Sprintf("no organization named for the token (Anthropic answered %s)", resp.Status)}
 }
 
 func (c OrgClient) list(ctx context.Context, token, org string) ([]listedSkill, error) {
@@ -217,7 +225,7 @@ func (c OrgClient) list(ctx context.Context, token, org string) ([]listedSkill, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("listing the organization's skills: %s", resp.Status)
+		return nil, &OrgStatusError{resp.StatusCode, "listing the organization's skills: " + resp.Status}
 	}
 	var out struct {
 		Skills []listedSkill `json:"skills"`

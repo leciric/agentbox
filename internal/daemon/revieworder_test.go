@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,5 +219,46 @@ func TestLateReviewDoesNotHideThisFinishs(t *testing.T) {
 	_, found, ok := d.srv.finishRead(ctx, a)
 	if !ok || found.review == nil || found.review.Finish != fin.ID || found.adversarial == nil || found.adversarial.Finish != fin.ID {
 		t.Errorf("finishRead found %+v, %v; want the reviews of %s", found, ok, fin.ID)
+	}
+}
+
+// Checks GitHub last said a while ago, or before it stopped answering, rank as
+// unknown, not as they were. Once it answers again, though nothing moved, the
+// app hears that the order did.
+func TestStaleChecksRankAsUnknown(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, d, repo)
+	newOfflineGitHub(t, d).status.Store(http.StatusBadGateway)
+	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Task")
+	d.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Done.", time.Now()))
+	prs := []api.PullRequest{{Number: 1, State: "open", Checks: "failing", Additions: 1, HeadBranch: a.Branch, HeadSHA: a.BaseCommit}}
+	for _, tt := range []struct {
+		name  string
+		entry pullsEntry
+		known bool
+	}{
+		{"just read", pullsEntry{at: time.Now()}, true},
+		{"read a while ago", pullsEntry{at: time.Now().Add(-lastOld)}, false},
+		{"GitHub out of reach since", pullsEntry{at: time.Now(), listedAt: time.Now(), listErr: newPullsErr(errors.New("no route to host"))}, false},
+	} {
+		tt.entry.prs = prs
+		d.srv.pulls.mu.Lock()
+		d.srv.pulls.byRepo["acme/hello-stack"] = tt.entry
+		d.srv.pulls.mu.Unlock()
+		var items []api.ReviewItem
+		getJSON(t, d, "/v1/review", &items)
+		if len(items) != 1 || items[0].Risk == nil {
+			t.Fatalf("%s: items = %+v", tt.name, items)
+		}
+		why := reasonCodes(items[0].Risk)
+		if strings.Contains(why, "checksFailing") != tt.known || strings.Contains(why, "checks)") == tt.known {
+			t.Errorf("%s: ranks for %q; checks known should be %v", tt.name, why, tt.known)
+		}
 	}
 }

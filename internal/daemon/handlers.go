@@ -619,7 +619,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		// Pull requests are read with this account, so what was read with the
 		// other one says nothing about this one: a 404 there can be a list
 		// here. Dropped the same way as when an account is saved or removed.
-		s.pulls.reset()
+		s.forgetForgeReads()
 		// The chat uses the project's account too, and its git config says
 		// whether it has one. Its session keeps the token it started with.
 		rewriteBrief()
@@ -900,6 +900,7 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	if err := s.store.RemoveProject(r.Context(), name); err != nil {
 		return err
 	}
+	s.last.forget(state.LastReadProject(name)) // and what was still being read for it
 	if err := s.deliverTo(r.Context(), peers); err != nil {
 		s.logf("taking the secrets %s shared from the agents that had them: %v", name, err)
 	}
@@ -2367,7 +2368,7 @@ func (s *Server) storeGitHubToken(ctx context.Context, account, token string) (s
 	if err := creds.SaveGitHubLogin(account, login); err != nil {
 		return "", err
 	}
-	s.pulls.reset()
+	s.forgetForgeReads()
 	s.reconfigureLeads(ctx)
 	return login, nil
 }
@@ -2394,7 +2395,7 @@ func (s *Server) removeGitHubAccount(w http.ResponseWriter, r *http.Request) err
 	if err := s.manager(nil).Creds.RemoveGitHubAccount(r.PathValue("account")); err != nil {
 		return err
 	}
-	s.pulls.reset()
+	s.forgetForgeReads()
 	s.reconfigureLeads(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -2404,6 +2405,7 @@ func (s *Server) setDefaultGitHubAccount(w http.ResponseWriter, r *http.Request)
 	if err := s.manager(nil).Creds.SetDefaultGitHubAccount(r.PathValue("account")); err != nil {
 		return err
 	}
+	s.forgetForgeReads()
 	s.reconfigureLeads(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -2450,7 +2452,7 @@ func (s *Server) renameGitHubAccount(w http.ResponseWriter, r *http.Request) err
 	}
 	s.logf("Renamed the GitHub account %q to %q", old, name)
 	// Pull requests and the fleet say which account they were read with.
-	s.pulls.reset()
+	s.forgetForgeReads()
 	for _, p := range done.Projects {
 		s.events.publish(api.EventProject, api.ProjectChange{Name: p})
 	}

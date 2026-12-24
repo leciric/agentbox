@@ -15,9 +15,11 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentbox/internal/api"
@@ -69,7 +71,12 @@ type remoteConn struct {
 	projects []json.RawMessage // its shared projects, renamed, the last time it answered
 	agents   []json.RawMessage
 	listedAt time.Time
-	err      string
+	// readAt is when those were read, kept on disk with them (lastreads.go),
+	// and stale that the owner hasn't answered since: it's away, or hasn't
+	// answered this daemon yet.
+	readAt time.Time
+	stale  bool
+	err    string
 	// A remote that didn't answer is asked again only after retryAt, each
 	// failure in a row waiting longer (backoff), and by one list at a time
 	// (listing): the others are served what it last shared meanwhile.
@@ -179,8 +186,13 @@ func (s *Server) runRemoteFrom(ctx context.Context, r state.ShareRemote, was *re
 	c := &remoteConn{r: r, token: token, cancel: cancel, parent: parent, srv: s, outbox: make(chan struct{}, 1)}
 	if was != nil {
 		was.mu.Lock()
-		c.projects, c.agents = was.projects, was.agents
+		c.projects, c.agents, c.readAt, c.stale = was.projects, was.agents, was.readAt, true
 		was.mu.Unlock()
+	} else {
+		var kept keptRemote
+		if at, ok := s.last.load(ctx, state.LastReadKey{Kind: lastRemote.name, Owner: state.LastReadRemote(r.ID)}, &kept); ok {
+			c.projects, c.agents, c.readAt, c.stale = kept.Projects, kept.Agents, at, true
+		}
 	}
 	rs := s.peering.remotes
 	rs.mu.Lock()
@@ -304,6 +316,7 @@ func (s *Server) removeShareRemote(w http.ResponseWriter, r *http.Request) error
 		delete(rs.conns, id)
 	}
 	rs.mu.Unlock()
+	s.last.forget(state.LastReadRemote(id))
 	s.forgetRemoteHere(id)
 	_ = s.store.ForgetPairedLeadOps(r.Context(), id, time.Now().Add(-30*24*time.Hour))
 	s.publishShare(r.Context())
@@ -331,6 +344,9 @@ func (s *Server) remoteEvents(ctx context.Context, c *remoteConn) {
 		c.mu.Lock()
 		changed := c.err != errText(err)
 		c.err = errText(err)
+		if lastRevoked(err) {
+			s.dropRemoteLists(c)
+		}
 		// Unless it answered itself (it unpaired this AgentBox, say), what
 		// is written in its projects waits for it.
 		c.away = !errors.As(err, new(remoteRefusal))
@@ -526,16 +542,96 @@ type remoteStatus struct {
 
 func (e remoteStatus) Error() string { return e.msg }
 
+// keptRemote is what is kept on disk of what a remote shares.
+type keptRemote struct{ Projects, Agents []json.RawMessage }
+
+// dropRemoteLists forgets what a remote shared, which it no longer does with
+// this AgentBox. The caller holds c.mu.
+func (s *Server) dropRemoteLists(c *remoteConn) {
+	c.projects, c.agents, c.readAt = nil, nil, time.Time{}
+	s.last.forget(state.LastReadRemote(c.r.ID))
+}
+
+// remoteWait is how long the app's lists wait for an owner that answered last
+// time, or that never has: an online one takes far less, and the event of its
+// that has the app asking is then in the answer.
+const remoteWait = time.Second
+
+// remoteListsShown is remoteLists for the app's lists, which don't wait for an
+// owner that can't be reached: they get what it last shared, each project
+// saying when that was, and EventProject once it has answered again.
+func (s *Server) remoteListsShown(ctx context.Context, c *remoteConn) (projects, agents []json.RawMessage) {
+	c.mu.Lock()
+	wait := remoteWait
+	if c.stale && !c.readAt.IsZero() {
+		wait = 0
+	}
+	c.mu.Unlock()
+	listed := make(chan struct{})
+	var late atomic.Bool
+	late.Store(wait == 0)
+	s.last.behind.Go(func() {
+		changed := s.listRemote(s.background(), c)
+		close(listed)
+		if changed && late.Load() {
+			s.events.publish(api.EventProject, struct{}{})
+		}
+	})
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-listed:
+		case <-ctx.Done():
+			late.Store(true)
+		case <-timer.C:
+			late.Store(true)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	projects = make([]json.RawMessage, len(c.projects))
+	for i, p := range c.projects {
+		projects[i] = withReadAt(p, c.readAt, c.stale)
+	}
+	return projects, c.agents
+}
+
+// withReadAt says in a remote project when it was read.
+func withReadAt(project json.RawMessage, at time.Time, stale bool) json.RawMessage {
+	var m map[string]json.RawMessage
+	var r api.ProjectRemote
+	if json.Unmarshal(project, &m) != nil || json.Unmarshal(m["remote"], &r) != nil {
+		return project
+	}
+	r.FetchedAt, r.Stale = &at, stale
+	m["remote"], _ = json.Marshal(r)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return project
+	}
+	return out
+}
+
 // remoteLists are a remote's shared projects and their agents, renamed, read
 // again when older than a few seconds or when its events said a project
 // changed. A remote that doesn't answer is left alone a while (retryAt), so
 // a list of projects doesn't wait on it each time: what it last shared, or
 // nothing, shows meanwhile.
 func (s *Server) remoteLists(ctx context.Context, c *remoteConn) (projects, agents []json.RawMessage) {
+	s.listRemote(ctx, c)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.projects, c.agents
+}
+
+// listRemote is remoteLists' read, saying whether it changed what there is to
+// show.
+func (s *Server) listRemote(ctx context.Context, c *remoteConn) (changed bool) {
 	c.mu.Lock()
 	if time.Since(c.listedAt) < 5*time.Second || time.Now().Before(c.retryAt) || c.listing {
-		defer c.mu.Unlock()
-		return c.projects, c.agents
+		c.mu.Unlock()
+		return false
 	}
 	c.listing = true
 	c.mu.Unlock()
@@ -564,6 +660,7 @@ func (s *Server) remoteLists(ctx context.Context, c *remoteConn) (projects, agen
 		}
 		return items, nil
 	}
+	token := s.last.token(lastRemote, state.LastReadRemote(c.r.ID), "")
 	projects, err := get("/v1/projects")
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -571,7 +668,15 @@ func (s *Server) remoteLists(ctx context.Context, c *remoteConn) (projects, agen
 		c.err = err.Error()
 		c.backoff = min(max(2*c.backoff, remoteRetryFirst), remoteRetryMax)
 		c.retryAt = time.Now().Add(c.backoff)
-		return c.projects, c.agents // what it last shared, until it answers again
+		// What it last shared shows until it answers again, unless it answered
+		// that it doesn't share with this AgentBox any more.
+		changed = !c.stale
+		c.stale = true
+		if lastRevoked(err) {
+			changed = changed || len(c.projects) > 0
+			s.dropRemoteLists(c)
+		}
+		return changed
 	}
 	// Its agents can fail on their own (its machines unreadable a moment):
 	// the projects still show, with the agents it last listed.
@@ -584,10 +689,15 @@ func (s *Server) remoteLists(ctx context.Context, c *remoteConn) (projects, agen
 	for i, p := range projects {
 		projects[i] = withRemote(p, api.ProjectRemote{ID: c.r.ID, Owner: c.r.Name})
 	}
+	changed = c.stale || !slices.EqualFunc(c.projects, projects, bytesEqual) || !slices.EqualFunc(c.agents, agents, bytesEqual)
 	c.projects, c.agents, c.listedAt, c.err = projects, agents, time.Now(), ""
+	c.readAt, c.stale = c.listedAt, false
 	c.retryAt, c.backoff = time.Time{}, 0
-	return projects, agents
+	s.last.put(lastRemote, state.LastReadRemote(c.r.ID), "", token, keptRemote{projects, agents}, c.readAt)
+	return changed
 }
+
+func bytesEqual(a, b json.RawMessage) bool { return bytes.Equal(a, b) }
 
 // ownerAccess is the access an owner gives this AgentBox, as the projects it
 // last listed carry it (withRemote): one level per peer, so the first says.
@@ -751,7 +861,7 @@ func (s *Server) shareProxy(next http.Handler) http.Handler {
 				return
 			}
 			for _, c := range s.remoteConns() {
-				projects, agents := s.remoteLists(r.Context(), c)
+				projects, agents := s.remoteListsShown(r.Context(), c)
 				if path == "/v1/projects" {
 					items = append(items, projects...)
 				} else {

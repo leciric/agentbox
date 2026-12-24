@@ -32,6 +32,9 @@ const (
 	// issuesTTL is how long a repository's issue list is served before the
 	// next read asks GitHub again.
 	issuesTTL = 30 * time.Second
+	// leadIssuesWait is how long a lead's read waits for GitHub past that: it
+	// asks once, and no event tells it that a newer list has come.
+	leadIssuesWait = 3 * time.Second
 	// issuePickupEvery is how often projects that pick issues up look for
 	// new ones.
 	issuePickupEvery = 5 * time.Minute
@@ -46,42 +49,6 @@ const (
 	issueCommentLimit = 3_000
 	issueTaskLimit    = 40_000
 )
-
-// issuesCache holds each repository's open issues for issuesTTL.
-type issuesCache struct {
-	mu      sync.Mutex
-	entries map[string]issuesEntry // by owner/name
-}
-
-type issuesEntry struct {
-	at     time.Time
-	issues []github.Issue
-}
-
-func (c *issuesCache) get(key string, now time.Time) ([]github.Issue, time.Time, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.entries[key]
-	if !ok || now.Sub(e.at) >= issuesTTL {
-		return nil, time.Time{}, false
-	}
-	return e.issues, e.at, true
-}
-
-func (c *issuesCache) put(key string, issues []github.Issue, at time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = map[string]issuesEntry{}
-	}
-	c.entries[key] = issuesEntry{at: at, issues: issues}
-}
-
-func (c *issuesCache) invalidate(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, key)
-}
 
 // issuePicker wakes the pickup loop before its next pass, when a project just
 // turned picking up on, and remembers the issues it failed to hand over, so
@@ -134,7 +101,7 @@ func (s *Server) projectIssues(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := s.listIssues(r.Context(), p, r.URL.Query().Get("refresh") == "1")
+	out := s.listIssues(r.Context(), p, r.URL.Query().Get("refresh") == "1", 0)
 	phoneIssues(r.Context(), &out)
 	return writeJSON(w, http.StatusOK, out)
 }
@@ -145,14 +112,15 @@ func (s *Server) leadIssues(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, s.listIssues(r.Context(), p, false))
+	return writeJSON(w, http.StatusOK, s.listIssues(r.Context(), p, false, leadIssuesWait))
 }
 
 // listIssues reads a project repository's open issues and marks the ones
 // handed to an agent with that agent and its pull request. Like
 // projectPullRequests it always answers, saying why it couldn't read them
-// when it couldn't.
-func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool) api.ProjectIssues {
+// when it couldn't. What was last read is answered at once, dated, and read
+// again behind the answer (lastreads.go), or after waiting that long for it.
+func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool, wait time.Duration) api.ProjectIssues {
 	account, _ := s.githubAccountFor(p)
 	out := api.ProjectIssues{Project: p.Name, GitHubAccount: account, Issues: []api.Issue{}, PickUpIssues: p.PickUpIssues, Label: api.IssueLabel}
 	client, repo, err := s.forgeFor(p)
@@ -162,21 +130,27 @@ func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool) ap
 		return out
 	}
 	out.GitHub = repo.String()
-	key := repo.String()
-	if fresh {
-		s.issues.invalidate(key)
+	got, err := readLast(ctx, s.last, lastAsk[[]github.Issue]{
+		kind: lastIssues, owner: state.LastReadProject(p.Name), key: repo.String(), force: fresh, wait: wait,
+		ttl: func([]github.Issue) time.Duration { return issuesTTL },
+		read: func(ctx context.Context) ([]github.Issue, error) {
+			read, err := client.Issues(github.WithCaller(ctx, "issues"), repo, "")
+			for i := range read {
+				read[i].Body = "" // the list doesn't show it
+			}
+			return read, err
+		},
+		changed: func() { s.events.publish(api.EventIssues, api.IssuesChange{Project: p.Name}) },
+	})
+	if err != nil {
+		out.GitHubError = s.githubErrorFor(p, repo, err)
+		return out
 	}
-	issues, at, ok := s.issues.get(key, time.Now())
-	if !ok {
-		read, err := client.Issues(github.WithCaller(ctx, "issues"), repo, "")
-		if err != nil {
-			out.GitHubError = s.githubErrorFor(p, repo, err)
-			return out
-		}
-		issues, at = read, time.Now()
-		s.issues.put(key, issues, at)
+	if got.Err != nil {
+		out.GitHubError = s.githubErrorFor(p, repo, got.Err)
 	}
-	out.FetchedAt = &at
+	issues := got.Value
+	out.FetchedAt, out.Stale = &got.At, got.Stale
 	handed := s.issueHandoffs(ctx, p, repo)
 	for _, is := range issues {
 		one := api.Issue{
@@ -519,8 +493,5 @@ func (s *Server) pickUpProjectIssues(ctx context.Context, p state.Project) {
 		s.tellLead(ctx, p.Name, fmt.Sprintf("Issue #%d of %s (%q) is labelled %s, and this project picks those up, so an agent is being made for it "+
 			"(job %s), with the issue as its task and a pull request that closes it. You hear when it finishes; nothing to do now.",
 			is.Number, repo, is.Title, api.IssueLabel, job.ID), false)
-	}
-	if made > 0 {
-		s.issues.invalidate(repo.String())
 	}
 }

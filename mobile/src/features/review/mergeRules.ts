@@ -4,9 +4,11 @@
 // decides (review.mergeBlocked.*, #329's remembered method).
 import type * as T from '../../shared/api.ts';
 
-export type MergeBlock = 'draft' | 'failing' | 'conflict' | 'noPermission';
+export type MergeBlock = 'stale' | 'draft' | 'failing' | 'conflict' | 'noPermission';
 
 export function mergeBlock(pr: T.PullRequest, pulls: T.ProjectPullRequests | undefined): MergeBlock | undefined {
+  // As last read, before GitHub stopped answering: nothing of it is known to be so.
+  if (pulls?.stale) return 'stale';
   if (pr.draft) return 'draft';
   if (pr.conflict) return 'conflict';
   if (pr.checks === 'failing') return 'failing';
