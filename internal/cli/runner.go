@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -14,12 +15,37 @@ import (
 
 	"agentbox/internal/runner"
 	"agentbox/internal/runnerapi"
+	"agentbox/internal/runnerdisk"
 )
 
 // RunnerSecretEnv is where a runner pod finds its pool's runner secret: an
 // environment variable from a Kubernetes Secret, never a flag, which every
 // process in the pod could read off its command line.
 const RunnerSecretEnv = "AGENTBOX_RUNNER_SECRET"
+
+// RunnerSecretFileEnv names a file with the secret instead, which the runner
+// deletes once read: Docker keeps a container's environment on its disk.
+const RunnerSecretFileEnv = RunnerSecretEnv + "_FILE"
+
+// runnerSecret is the pool's runner secret, taken out of where it was given.
+func runnerSecret() (string, error) {
+	secret := os.Getenv(RunnerSecretEnv)
+	// Nothing the runner starts may see it.
+	_ = os.Unsetenv(RunnerSecretEnv)
+	path := os.Getenv(RunnerSecretFileEnv)
+	_ = os.Unsetenv(RunnerSecretFileEnv)
+	if secret != "" || path == "" {
+		return secret, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("the pool's runner secret: %w", err)
+	}
+	if err := os.Remove(path); err != nil {
+		return "", fmt.Errorf("the pool's runner secret must not outlive its reading: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
 
 // newRunnerCmd is agentbox runner, which a pool's pod runs.
 func newRunnerCmd() *cobra.Command {
@@ -39,17 +65,19 @@ Its work in progress is pushed every few minutes and when it ends, to
 daemon releases it, when its placement ends, after --idle with nothing to do,
 or on SIGTERM, pushing first each time.
 
-The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
+The pool's runner secret comes from $` + RunnerSecretEnv + `, or from the file
+$` + RunnerSecretFileEnv + ` names, which it deletes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg.Secret = os.Getenv(RunnerSecretEnv)
-			// Nothing the runner starts may see it.
-			_ = os.Unsetenv(RunnerSecretEnv)
+			var err error
+			if cfg.Secret, err = runnerSecret(); err != nil {
+				return err
+			}
 			if cfg.Hub == "" {
 				return errors.New("say which hub with --hub, or $AGENTBOX_POOL_HUB")
 			}
 			if cfg.Secret == "" {
-				return fmt.Errorf("the runner needs its pool's runner secret in $%s", RunnerSecretEnv)
+				return fmt.Errorf("the runner needs its pool's runner secret in $%s, or a file that has it in $%s", RunnerSecretEnv, RunnerSecretFileEnv)
 			}
 			cfg.Log = cmd.ErrOrStderr()
 			if prepare != "" {
@@ -61,7 +89,13 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 			defer stop()
-			err := runner.Run(ctx, cfg)
+			err = runner.Run(ctx, cfg)
+			if os.Getenv(runnerdisk.MethodEnv) == runnerdisk.Fscrypt {
+				// The agent is over: its key goes before its container does.
+				if err := runnerdisk.ForgetKey(cfg.Workspace); err != nil {
+					_, _ = fmt.Fprintf(cfg.Log, "the agent's disk: %v\n", err)
+				}
+			}
 			if errors.Is(err, runner.ErrNothingToClaim) {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Nothing to claim: another runner took the placement this one was started for.")
 				return nil

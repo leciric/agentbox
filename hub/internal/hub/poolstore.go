@@ -114,6 +114,9 @@ type PoolStore interface {
 	// ClaimedRunners are the claimed placements, by id: the pool each is in
 	// and the node its runner reported, if it did.
 	ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner, error)
+	// RunnersClaimed answers which of the runners with these hostnames ever
+	// claimed a placement, ended or not.
+	RunnersClaimed(ctx context.Context, hostnames []string) (map[string]bool, error)
 	// PlacementConnected records that the runner of a claimed placement
 	// connected, answering ErrNotFound when it isn't claimed any more.
 	PlacementConnected(ctx context.Context, id string, now time.Time) error
@@ -482,6 +485,30 @@ func (s *SQLStore) ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner
 			return nil, err
 		}
 		out[id] = c
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) RunnersClaimed(ctx context.Context, hostnames []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(hostnames) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(hostnames))
+	for i, h := range hostnames {
+		args[i] = h
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT DISTINCT runner FROM pool_placements WHERE runner IN (?`+strings.Repeat(`, ?`, len(args)-1)+`)`), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out[h] = true
 	}
 	return out, rows.Err()
 }

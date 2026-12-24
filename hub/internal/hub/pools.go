@@ -152,6 +152,13 @@ func (s *Server) hubPool(name string) (HubPool, error) {
 	return HubPool{}, httpError{http.StatusBadRequest, fmt.Sprintf("this hub has no pool %q: it serves %s", maxLen(name, 60), strings.Join(names, ", "))}
 }
 
+// SamePool is whether two names are the same pool's, "" being the default one.
+func (s *Server) SamePool(a, b string) bool {
+	x, xerr := s.hubPool(a)
+	y, yerr := s.hubPool(b)
+	return xerr == nil && yerr == nil && x.Name == y.Name
+}
+
 // moveLegacyQueue moves what waits in the queue called hubapi.PoolDefault
 // to the default pool when this hub doesn't serve one by that name: a hub
 // upgraded from one pool to several keeps, under that name, the placements

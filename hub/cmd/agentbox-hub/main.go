@@ -76,6 +76,7 @@ func newServerCmd() *cobra.Command {
 	var openSignup bool
 	var agentbox bool
 	var agentboxData string
+	var rf runnerFlags
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Run a hub: accounts, and the environments (machines running AgentBox) that connect to it",
@@ -142,6 +143,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 				files = os.DirFS(web)
 			}
+			if err := rf.fromEnv(cmd.Flags().Changed); err != nil {
+				return err
+			}
 			s := &hub.Server{Store: store, Log: cmd.ErrOrStderr(), Web: files, Version: version, URL: publicURL}
 			if cluster != nil {
 				s.Cluster = cluster.Cluster
@@ -154,6 +158,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 			}
 			s.PoolMax = poolMax
+			if s.PoolMax == 0 {
+				s.PoolMax = rf.max
+			}
 			if v := cmp.Or(poolCost, os.Getenv("AGENTBOX_HUB_POOL_COST")); v != "" {
 				if s.PoolCost, err = hub.ParsePoolCost(v); err != nil {
 					return err
@@ -297,8 +304,17 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				defer func() { _ = msrv.Close() }()
 				_, _ = fmt.Fprintf(out, "Prometheus metrics on %s/metrics\n", addressOf(addr))
 			}
+			local, err := rf.runners(ctx, s, cluster != nil)
+			if err != nil {
+				return err
+			}
 			h := s.Handler()
 			ready.Store(&h)
+			if local != nil {
+				runnersDone := make(chan struct{})
+				go func() { defer close(runnersDone); local.Run(ctx) }()
+				defer func() { <-runnersDone }() // deleting an agent's files
+			}
 			var agentboxDone chan error
 			if agentbox {
 				agentboxDone = make(chan error, 1)
@@ -344,6 +360,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
 	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")
+	rf.add(cmd.Flags())
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")
@@ -353,7 +370,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&ts.tailnet, "tailscale-tailnet", "", "with --transport tailscale, the tailnet environments join, as its admin console names it (default: $AGENTBOX_HUB_TAILSCALE_TAILNET, or \"-\", the key's own)")
 	cmd.Flags().StringVar(&ts.tag, "tailscale-tag", "", "with --transport tailscale, the tag environments' nodes get (default: $AGENTBOX_HUB_TAILSCALE_TAG, or "+hub.DefaultTailscaleTag+")")
 	cmd.Flags().StringVar(&ts.clientID, "tailscale-oauth-client", "", "with --transport tailscale, the ID of an OAuth client that makes each environment a key, with its secret in $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET or the file $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET_FILE (default: $AGENTBOX_HUB_TAILSCALE_OAUTH_CLIENT; none: the auth key in $AGENTBOX_HUB_TAILSCALE_AUTHKEY or the file $AGENTBOX_HUB_TAILSCALE_AUTHKEY_FILE)")
-	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL))
+	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL), newInstallCmd(), newUninstallCmd())
 	return cmd
 }
 
