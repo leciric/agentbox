@@ -8,8 +8,9 @@ import { download, localName } from './chatfiles';
 import type { Target } from './connection';
 import { t } from '../shared/i18n/index.ts';
 
-// sharePath is the one daemon path this reads: an agent's page.
-export const sharePath = /^\/v1\/agents\/[^/]+\/[^/]+\/share$/;
+// sharePath is the one daemon path this reads: an agent's page, or the one
+// that plays its run.
+export const sharePath = /^\/v1\/agents\/[^/]+\/[^/]+\/share(\?replay=1)?$/;
 
 // saveShare answers where the page was saved, or '' when the user didn't pick a place.
 export async function saveShare(win: BrowserWindow | undefined, path: string, name: string, target: Target): Promise<string> {

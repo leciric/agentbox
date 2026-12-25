@@ -559,6 +559,11 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	if makesAgent(r.Method, route) {
+		if err := s.checkMachinePlace(r.Context(), project, m.ID, m.Name); err != nil {
+			return err
+		}
+	}
 	repo, err := s.projectRepo(r.Context(), project)
 	if err != nil {
 		return err
@@ -784,6 +789,8 @@ func (s *Server) servePeer(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return writeJSON(w, http.StatusOK, peerProjectAnswer{Has: true, Project: p.Name})
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/peer/load":
+		return writeJSON(w, http.StatusOK, s.placeLoadHere(r.Context()))
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/peer/events":
 		return s.peerEventIn(w, r, peer)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/peer/share-address":

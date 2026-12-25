@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { Check, Copy, Plus, Star, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Copy, FolderGit2, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
@@ -22,6 +22,9 @@ import { useT } from '../lib/i18n';
 import { fiveHour } from '../lib/leadRunner';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
+import { ChoiceChip } from './ChoiceChip';
+import { PlaceChips } from './PlaceChips';
+import { ServerNote, useServer } from './ServerOff';
 import { openSettingsSection } from './SettingsPage';
 import { aiLabel } from './state';
 import { accountKind } from './ToolAccounts';
@@ -32,10 +35,10 @@ import { Select, SelectOption } from './ui/select';
 import { SettingNote, SettingRow } from './ui/settings';
 
 // Account profiles (internal/state/accountprofiles.go): a named set of
-// account choices across every AI tool, which each project uses instead of
-// choosing each tool's accounts itself. Settings → AI accounts makes and
-// edits them (AccountProfiles) and says which project uses which
-// (ProjectProfiles); a project's Settings shows and changes its own
+// account choices across every AI tool, and the places its projects' agents may
+// run (T.ProfilePlaces), which each project uses instead of choosing them
+// itself. Settings → Profiles makes and edits them (AccountProfiles) and says
+// which project uses which (ProjectProfiles); a project's Settings shows and changes its own
 // (ProjectProfileRow), and can choose one tool's accounts itself.
 //
 // Every change shows at once (optimistic): the query's data is changed
@@ -110,48 +113,23 @@ function AccountChips({ choices, table, onPatch, who, titled = true }: { choices
           const toggle = togglePatch(choices, table.key, table.accounts, a.name);
           const isDefault = on && a.name === def;
           return (
-            <div
+            <ChoiceChip
               key={a.name}
-              className={cn('flex min-w-0 items-center gap-0.5 rounded-lg border py-0.5 pl-0.5 pr-2', on ? 'border-line bg-surface-raised' : 'border-line-faint')}
-              data-account-chip={a.name}
+              id={a.name}
+              name={a.name}
+              on={on}
+              isDefault={isDefault}
+              allowLabel={t('accounts.matrix.allow', { project: who, account: a.name })}
+              defaultLabel={t('accounts.matrix.makeDefault', { project: who, account: a.name })}
+              defaultTip={isDefault ? t('accounts.matrix.isDefault') : t('accounts.matrix.makeDefaultShort')}
+              lastOne={t('accounts.matrix.lastOne')}
+              onToggle={toggle ? () => onPatch(toggle) : undefined}
+              onDefault={() => onPatch(defaultPatch(choices, table.key, a.name))}
             >
-              <button
-                type="button"
-                aria-pressed={on}
-                aria-label={t('accounts.matrix.allow', { project: who, account: a.name })}
-                title={toggle ? undefined : t('accounts.matrix.lastOne')}
-                disabled={!toggle}
-                onClick={() => toggle && onPatch(toggle)}
-                data-allow={a.name}
-                className={cn(
-                  'flex size-6 shrink-0 items-center justify-center rounded-md border border-line text-muted transition hover:bg-surface disabled:cursor-default disabled:opacity-60',
-                  on && 'border-transparent bg-surface-strong text-title',
-                )}
-              >
-                {on && <Check className="size-3.5" />}
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isDefault}
-                aria-label={t('accounts.matrix.makeDefault', { project: who, account: a.name })}
-                title={isDefault ? t('accounts.matrix.isDefault') : t('accounts.matrix.makeDefaultShort')}
-                disabled={!on || isDefault}
-                onClick={() => onPatch(defaultPatch(choices, table.key, a.name))}
-                data-default={a.name}
-                className={cn(
-                  'flex size-6 shrink-0 items-center justify-center rounded-md text-faint transition hover:bg-surface hover:text-secondary disabled:cursor-default',
-                  !on && 'invisible',
-                  isDefault && 'text-brand-400',
-                )}
-              >
-                <Star className={cn('size-3.5', isDefault && 'fill-current')} />
-              </button>
-              <span className="min-w-0 truncate font-mono text-ui text-secondary">{a.name}</span>
               {a.default && <Badge variant="brand">{t('accounts.matrix.machineDefault')}</Badge>}
               {a.expired && <Badge variant="danger">{t('settings.toolAccounts.expired')}</Badge>}
               <Usage reading={a.reading} />
-            </div>
+            </ChoiceChip>
           );
         })}
       </div>
@@ -200,7 +178,7 @@ function useProfileSave() {
     mutationFn: ({ id, patch }: { id: number; patch: T.UpdateAccountProfileRequest }) => api.updateAccountProfile(id, patch),
     onMutate: async ({ id, patch }) => {
       const undoProfiles = await optimistic<T.AccountProfile[]>(queryClient, profilesKey, (list) =>
-        list.map((p) => (p.id === id ? { ...applyPatch(p, patch), name: patch.name ?? p.name } : p)),
+        list.map((p) => (p.id === id ? { ...applyPatch(p, patch), name: patch.name ?? p.name, places: { ...p.places, ...patch.places } } : p)),
       );
       const profile = queryClient.getQueryData<T.AccountProfile[]>(profilesKey)?.find((p) => p.id === id);
       const undoProjects = profile
@@ -209,6 +187,8 @@ function useProfileSave() {
       return [undoProfiles, undoProjects];
     },
     onError: (err, _vars, rollbacks) => saveFailed(queryClient, err, rollbacks, [profilesKey, ['projects']]),
+    // Which profiles use a place is read with the places.
+    onSuccess: (_saved, { patch }) => void (patch.places && queryClient.invalidateQueries({ queryKey: ['places'] })),
   });
 }
 
@@ -233,13 +213,15 @@ export function useAssignProfile() {
 }
 
 // AccountProfiles makes, renames, duplicates and removes profiles, and edits
-// each one's accounts per tool.
+// everything each one is on one page: its accounts per tool, its places, and
+// the projects that use it.
 export function AccountProfiles() {
   const t = useT();
   const queryClient = useQueryClient();
   const profiles = useQuery({ queryKey: profilesKey, queryFn: api.accountProfiles });
   const { tables: all, pending } = useTables();
   const [selected, setSelected] = useState<number | null>(null);
+  const server = useServer();
   const save = useProfileSave();
   const refresh = () => Promise.all([profilesKey, ['projects']].map((key) => queryClient.invalidateQueries({ queryKey: key })));
   const create = useMutation({
@@ -308,20 +290,106 @@ export function AccountProfiles() {
               <DeleteProfile profile={current} onDelete={() => remove.mutate(current.id)} />
             </div>
           </div>
-          {all.length === 0 ? (
-            <p className="text-ui text-muted">{t('accounts.matrix.noAccounts')}</p>
-          ) : (
-            <div className="min-w-0">
-              {all.map((table) => (
-                <AccountChips key={table.key} choices={current} table={table} who={current.name} onPatch={(patch) => save.mutate({ id: current.id, patch })} />
-              ))}
-            </div>
+          <ProfilePart id="accounts" title={t('accounts.profiles.accounts')} hint={t('accounts.profiles.accountsHint')}>
+            {all.length === 0 ? (
+              <p className="text-ui text-muted">{t('accounts.matrix.noAccounts')}</p>
+            ) : (
+              all.map((table) => <AccountChips key={table.key} choices={current} table={table} who={current.name} onPatch={(patch) => save.mutate({ id: current.id, patch })} />)
+            )}
+          </ProfilePart>
+          {current.places && (
+            <ProfilePart id="places" title={t('accounts.profiles.places')} hint={server ? undefined : t('accounts.profiles.placesHint')}>
+              {/* A server has one place, its pool, and refuses choosing any. */}
+              {server ? <ServerNote server={server} className="py-2" /> : <PlaceChips choices={current.places} who={current.name} onPatch={(places) => save.mutate({ id: current.id, patch: { places } })} />}
+            </ProfilePart>
           )}
+          <ProfilePart id="projects" title={t('accounts.profiles.projects')}>
+            <ProfileProjects profile={current} fallback={list.find((p) => p.default)} />
+          </ProfilePart>
         </section>
       )}
       <p className="text-caption leading-relaxed text-subtle">{t('accounts.profiles.note')}</p>
     </div>
   );
+}
+
+function ProfilePart({ id, title, hint, children }: { id: string; title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="grid min-w-0 gap-0.5 border-t border-line-faint pt-3" data-profile-part={id}>
+      <h3 className="text-ui font-medium text-title">{title}</h3>
+      {hint && <p className="text-caption text-subtle">{hint}</p>}
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
+
+// ProfileProjects is the projects that use a profile. Every project uses one,
+// so one taken off goes to the profile new projects get, and that profile's
+// own only leave it by joining another.
+const shownProjects = 12;
+function ProfileProjects({ profile, fallback }: { profile: T.AccountProfile; fallback?: T.AccountProfile }) {
+  const t = useT();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const assign = useAssignProfile();
+  const [all, setAll] = useState(false);
+  const list = (projects.data ?? []).filter((p) => p.name !== '');
+  const using = list.filter((p) => p.accountProfile === profile.id);
+  const others = list.filter((p) => p.accountProfile !== profile.id);
+  const shown = all ? using : using.slice(0, shownProjects);
+  return (
+    <div className="grid min-w-0 gap-2 py-2" data-profile-projects={using.length}>
+      {using.length === 0 && <p className="text-caption text-subtle">{t('accounts.profiles.noProjects')}</p>}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {shown.map((p) => {
+          const own = ownParts(t, p);
+          return (
+            <span key={p.name} className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-line-faint px-2 py-1 text-ui text-secondary" data-profile-project={p.name}>
+              <FolderGit2 className="size-3.5 shrink-0 text-subtle" />
+              <button type="button" className="min-w-0 truncate hover:text-primary hover:underline" onClick={() => openSettingsSection(`project:${p.name}`, 'ai-accounts')}>
+                {projectLabel(p)}
+              </button>
+              {own && <span className="shrink-0 text-caption text-subtle">{t('accounts.profiles.overrides', { tools: own })}</span>}
+              {fallback && !profile.default && (
+                <button
+                  type="button"
+                  aria-label={t('accounts.profiles.moveTo', { project: projectLabel(p), profile: fallback.name })}
+                  title={t('accounts.profiles.moveTo', { project: projectLabel(p), profile: fallback.name })}
+                  className="shrink-0 rounded text-faint hover:text-primary"
+                  onClick={() => assign.mutate({ id: fallback.id, projects: [p.name] })}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {using.length > shownProjects && (
+          <button type="button" className="text-caption text-brand-300 hover:underline" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {all ? t('pools.users.fewer') : t('pools.users.more', { count: using.length - shownProjects })}
+          </button>
+        )}
+      </div>
+      {others.length > 0 && (
+        <div className="w-56 max-w-full">
+          <Select value="" placeholder={t('accounts.profiles.addProject')} aria-label={t('accounts.profiles.addProject')} onChange={(name) => assign.mutate({ id: profile.id, projects: [name] })}>
+            {others.map((p) => (
+              <SelectOption key={p.name} value={p.name}>
+                {projectLabel(p)}
+              </SelectOption>
+            ))}
+          </Select>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ownParts names what a project chooses itself instead of taking it from its
+// profile; undefined when that is nothing.
+function ownParts(t: ReturnType<typeof useT>, project: T.Project): string | undefined {
+  const parts = (project.accountOverrides ?? []).map(aiLabel);
+  if (project.places?.ownAllowed || project.places?.ownDefault) parts.push(t('accounts.profiles.ownPlaces'));
+  return parts.length ? parts.join(', ') : undefined;
 }
 
 function ProfileName({ profile, onRename }: { profile: T.AccountProfile; onRename: (name: string) => void }) {
@@ -462,9 +530,7 @@ export function ProjectProfiles() {
                 </td>
                 <th scope="row" className="max-w-64 truncate px-3 py-1.5 text-left font-normal text-secondary">
                   {projectLabel(p)}
-                  {(p.accountOverrides ?? []).length > 0 && (
-                    <div className="truncate text-caption text-subtle">{t('accounts.profiles.overrides', { tools: (p.accountOverrides ?? []).map(aiLabel).join(', ') })}</div>
-                  )}
+                  {ownParts(t, p) && <div className="truncate text-caption text-subtle">{t('accounts.profiles.overrides', { tools: ownParts(t, p)! })}</div>}
                 </th>
                 <td className="px-3 py-1.5">
                   <ProfileSelect project={p} profiles={all} onChange={(id) => assign.mutate({ id, projects: [p.name] })} />
@@ -541,7 +607,7 @@ export function ProjectProfileRow({ project }: { project: T.Project }) {
       <SettingRow htmlFor="project-account-profile" label={t('accounts.profiles.profile')} description={t('accounts.profiles.projectDescription', { name: projectLabel(project) })}>
         <div className="flex flex-wrap items-center gap-2">
           {profiles.data && <ProfileSelect id="project-account-profile" project={project} profiles={profiles.data} onChange={(id) => assign.mutate({ id, projects: [project.name] })} />}
-          <Button size="sm" variant="ghost" onClick={() => openSettingsSection('accounts', 'account-profiles')} data-open-ai-accounts>
+          <Button size="sm" variant="ghost" onClick={() => openSettingsSection('profiles', 'account-profiles')} data-open-ai-accounts>
             {t('accounts.profiles.edit')}
           </Button>
         </div>

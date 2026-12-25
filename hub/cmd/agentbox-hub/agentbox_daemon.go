@@ -43,6 +43,13 @@ const (
 // runAgentbox waits until the hub has an owner and a pool, then runs the
 // daemon until ctx ends. It returns when the daemon stopped, with why.
 func runAgentbox(ctx context.Context, c agentboxConfig) error {
+	// The connect key of a pool whose runners have a runner key. The daemon
+	// runs in the hub's own process, so it is for reaching those runners, and
+	// past the proxies between: it hides nothing from this hub.
+	poolKey, err := daemon.PoolKeyFromEnv()
+	if err != nil {
+		return err
+	}
 	if err := waitForOwnerAndPool(ctx, c); err != nil {
 		return err
 	}
@@ -84,6 +91,7 @@ func runAgentbox(ctx context.Context, c agentboxConfig) error {
 		PoolOnly:  agentboxPool,
 		PoolHub:   c.hubURL,
 		PoolToken: token,
+		PoolKey:   poolKey,
 		PhoneURL:  c.phoneURL,
 		// Where its leads run: a container of their own (the chart's
 		// "leads"), not this one, whose environment and files hold the

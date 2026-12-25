@@ -22,8 +22,8 @@ import (
 // asks about every machine, the services that carry the app's requests in
 // (sshd, the vsock forwarders, lxcfs) and the lead chats. The VM has no swap
 // (zram.go), and agents' memory is bounded by their own memory.max and by
-// agentbox.agents' memory.high and memory.max (sharedmemory.go), so an
-// agent that wants more is throttled and then has a process killed. What was
+// agentbox.agents' memory.max, which leaves what all of these hold
+// (sharedmemory.go), so an agent that wants more has a process killed. What was
 // left was the kernel's reclaim: with the VM short, it took the daemon's and
 // Incus's pages (their code, the state database's cache) as readily as an
 // agent's, and they read them back from the disk the agents kept busy. On 19
@@ -58,11 +58,12 @@ import (
 
 const (
 	// ServicesMin and ServicesLow are system.slice's memory.min and
-	// memory.low. What runs there — incusd, lxcfs, sshd, journald, the
-	// forwarders, dbus — holds 300 to 600 MiB, and the daemon's scope is
-	// there too, with its own (DaemonMin, DaemonLow). Protection only covers
-	// what a cgroup uses, so a slice using less leaves the rest to the
-	// agents.
+	// memory.low (servicesMin on a small VM). What runs there — the daemon
+	// in its scope, incusd, lxcfs, sshd, journald, the forwarders, dbus —
+	// held 2.2 GB on 24 Dec 2026 and 4.1 at most, the daemon 1.1 and 2.6 of
+	// it and Incus 1.1 and 1.5. Protection only covers what a cgroup uses,
+	// so a slice using less leaves the rest to the agents, and what it does
+	// cover is left out of the agents' shared limit (VMMemory).
 	//
 	// With no swap, a cgroup's anonymous memory can't be taken anyway: what
 	// reclaim takes is its file pages, its code and its caches, and a
@@ -75,17 +76,17 @@ const (
 	// p95 of 77 ms, against 5.9 GiB and 4.4 s unprotected with swap. And
 	// memory.low gives way before an OOM kill does, which with no swap comes
 	// soon: it is for what's beyond the floor.
-	ServicesMin = int64(1536) << 20
-	ServicesLow = int64(3) << 30
+	ServicesMin = int64(3) << 30
+	ServicesLow = int64(4) << 30
 	// IncusMin is incus.service's memory.min, for a VM whose cgroup2 has no
 	// memory_recursiveprot: incusd and what it caches of its database.
-	IncusMin = int64(512) << 20
-	// DaemonMin and DaemonLow are the daemon's scope's: what it holds after
-	// a day (700 MB, lockmem_linux.go) and its code, which a memory.min
-	// keeps even when only an OOM kill would do; its caches beyond that,
-	// best effort.
-	DaemonMin = int64(1) << 30
-	DaemonLow = int64(2) << 30
+	IncusMin = int64(1) << 30
+	// DaemonMin and DaemonLow are the daemon's scope's: what it holds on a
+	// busy day (0.8 to 1.5 GB on 24 Dec 2026) and its code, which a
+	// memory.min keeps even when only an OOM kill would do; its caches beyond
+	// that, best effort.
+	DaemonMin = int64(1536) << 20
+	DaemonLow = int64(3) << 30
 	// DaemonWeight is the daemon's scope's cpu.weight and io.weight, twice
 	// the default 100 of everything beside it.
 	DaemonWeight = 200
@@ -159,9 +160,10 @@ func recursiveProtOpts(mountinfo string) (opts string, ok bool) {
 
 // ProtectServices gives system.slice and Incus their memory protection, and
 // takes swap from them, for as long as the VM runs (systemctl --runtime).
-func ProtectServices() error {
+// total is the most memory the VM may have.
+func ProtectServices(total int64) error {
 	var errs []error
-	for _, u := range serviceProtections() {
+	for _, u := range serviceProtections(total) {
 		if err := sudo("systemctl", "", append([]string{"set-property", "--runtime", u.unit}, u.props...)...); err != nil {
 			if u.optional && strings.Contains(err.Error(), "not loaded") {
 				continue
@@ -178,10 +180,20 @@ type unitProtection struct {
 	optional bool // a unit the VM may not have
 }
 
-func serviceProtections() []unitProtection {
+// servicesMin is system.slice's memory.min in a VM that may have total
+// bytes: ServicesMin, or a quarter of a VM under 12 GiB, but at least half
+// of ServicesMin. 0, an unknown size, gets ServicesMin.
+func servicesMin(total int64) int64 {
+	if total <= 0 {
+		return ServicesMin
+	}
+	return min(ServicesMin, max(total/4, ServicesMin/2))
+}
+
+func serviceProtections(total int64) []unitProtection {
 	return []unitProtection{
 		{unit: "system.slice", props: []string{
-			"MemoryMin=" + strconv.FormatInt(ServicesMin, 10),
+			"MemoryMin=" + strconv.FormatInt(servicesMin(total), 10),
 			"MemoryLow=" + strconv.FormatInt(ServicesLow, 10),
 			"MemorySwapMax=0",
 		}},

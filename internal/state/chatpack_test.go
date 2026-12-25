@@ -169,7 +169,7 @@ func TestPackChatLosesNothing(t *testing.T) {
 		note(fmt.Sprint("last ", ok), string(last.Data), err)
 		line, ok, err := s.LastChatLine(ctx, "shop", "agent-01")
 		note(fmt.Sprint("line ", ok), string(line.Data), err)
-		calls, err := s.ToolCallsNamed(ctx, "shop", "publish_page")
+		calls, err := s.PageCalls(ctx, "shop")
 		note("calls", calls, err)
 		msg, err := s.LastMessage(ctx, "shop", "agent-01", "assistant")
 		note("message", msg, err)

@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"agentbox/internal/api"
 )
 
 // A quiet event stream says it's still there: as a comment, which a browser's
@@ -45,4 +48,65 @@ func TestEventStreamKeepalive(t *testing.T) {
 	if got := beat("?ping=1"); got != "event: ping" {
 		t.Errorf("keepalive with ?ping=1 = %q, want a ping event", got)
 	}
+}
+
+// slowWriter is a client that stops reading after the stream's first bytes,
+// until resume is closed.
+type slowWriter struct {
+	*httptest.ResponseRecorder
+	stuck, resume chan struct{}
+	once          sync.Once
+}
+
+func (w *slowWriter) Write(b []byte) (int, error) {
+	if strings.HasPrefix(string(b), "event: usage") {
+		w.once.Do(func() { close(w.stuck); <-w.resume })
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+// A client that fell behind missed events for good, and nothing told it: what
+// it showed stayed wrong until something else read it again. Its stream ends
+// once it has read what was kept, as the app reads everything on reconnecting.
+func TestEventStreamThatMissedEventsEnds(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	stream := func(ctx context.Context, publish int) (*slowWriter, chan struct{}) {
+		w := &slowWriter{ResponseRecorder: httptest.NewRecorder(), stuck: make(chan struct{}), resume: make(chan struct{})}
+		ended := make(chan struct{})
+		before := d.srv.events.subscribers()
+		go func() {
+			defer close(ended)
+			_ = d.srv.eventStream(w, httptest.NewRequest("GET", "/v1/events", nil).WithContext(ctx))
+		}()
+		for d.srv.events.subscribers() == before {
+			time.Sleep(time.Millisecond)
+		}
+		d.srv.events.publish(api.EventUsage, api.Usage{})
+		<-w.stuck
+		for range publish {
+			d.srv.events.publish(api.EventSettings, nil)
+		}
+		close(w.resume)
+		return w, ended
+	}
+	w, ended := stream(t.Context(), 400)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream went on, missing events")
+	}
+	if n := strings.Count(w.Body.String(), "event: "+api.EventSettings+"\n"); n < 200 {
+		t.Errorf("the client got %d of the events kept for it", n)
+	}
+	// One that kept up in time goes on.
+	ctx, cancel := context.WithCancel(t.Context())
+	_, ended = stream(ctx, 100)
+	select {
+	case <-ended:
+		t.Error("the stream ended with nothing missed")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	<-ended
 }
