@@ -397,6 +397,7 @@ export interface Settings {
   continueAfterRestart: boolean;
   compactIdleChats: boolean;
   fewerWorkersForMemory: boolean;
+  slowHeavyWriters: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
@@ -526,6 +527,7 @@ export interface UpdateSettingsRequest {
   continueAfterRestart?: boolean;
   compactIdleChats?: boolean;
   fewerWorkersForMemory?: boolean;
+  slowHeavyWriters?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
@@ -627,6 +629,7 @@ export interface Agent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -1473,6 +1476,7 @@ export interface AgentChange {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   reclaimed?: string;
   hold?: string;
   queuePosition?: number;
@@ -3103,6 +3107,7 @@ export interface FleetAgent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;

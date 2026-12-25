@@ -153,25 +153,27 @@ func TestPlacedListsBothRuntimes(t *testing.T) {
 	}
 }
 
-// A runtime that can't be listed fails the listing: a partial list would make
-// the daemon think the other's machines are gone.
-func TestPlacedListingFailsWhenEitherRuntimeFails(t *testing.T) {
+// Local's machines are listed whatever becomes of Remote; Local failing fails
+// the listing, since a partial one would make its machines look gone, which
+// for Remote's whoever knows them to be Remote's tells apart.
+func TestPlacedListsLocalWithoutRemote(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	ctx := context.Background()
-	for _, which := range []string{"local", "remote"} {
-		p, local, remote := newPlaced()
-		if which == "local" {
-			local.failing = boom
-		} else {
-			remote.failing = boom
-		}
-		if _, err := p.Instances(ctx); !errors.Is(err, boom) {
-			t.Errorf("%s down: Instances err = %v", which, err)
-		}
-		if st, err := p.Statuses(ctx); !errors.Is(err, boom) || st != nil {
-			t.Errorf("%s down: Statuses = %v %v", which, st, err)
-		}
+	p, local, remote := newPlaced()
+	remote.failing = boom
+	if insts, err := p.Instances(ctx); err != nil || len(insts) != 1 || insts[0].Name != "local" {
+		t.Errorf("remote down: Instances = %v, %v; want local's", insts, err)
+	}
+	if st, err := p.Statuses(ctx); err != nil || len(st) != 1 || st["local"] != "Running" {
+		t.Errorf("remote down: Statuses = %v, %v; want local's", st, err)
+	}
+	remote.failing, local.failing = nil, boom
+	if _, err := p.Instances(ctx); !errors.Is(err, boom) {
+		t.Errorf("local down: Instances err = %v", err)
+	}
+	if st, err := p.Statuses(ctx); !errors.Is(err, boom) || len(st) != 0 {
+		t.Errorf("local down: Statuses = %v %v", st, err)
 	}
 }
 

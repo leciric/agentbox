@@ -457,6 +457,8 @@ type Server struct {
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
 	peerPost func(peerID string, ev peerEvent) error
+	// watched is the use of every agent as watch last measured it (watch.go).
+	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
@@ -465,8 +467,8 @@ type Server struct {
 	// quotaFailed is, by project, the quota planner's last start that failed
 	// (quota.go).
 	quotaFailed sync.Map
-	// quotaCreating has the projects whose planner's last start is still
-	// making its agent, and quotaClock is a test's clock (quotaNow).
+	// quotaCreating is, by project, the todo of the planner's last start while
+	// it is still making its agent, and quotaClock is a test's clock (quotaNow).
 	quotaCreating sync.Map
 	quotaClock    func() time.Time
 	// quietRuns are the runs that may end without a word (schedules.go) this
@@ -659,8 +661,8 @@ type Server struct {
 	idle           *idleState
 	idleCgroups    idleCgroups
 	vmMemory       func() int64
-	vmMemoryNow    func() int64 // what the VM has now (agent.MemoryNow), which hotplug and a balloon move
-	vmCap          func() int64 // the VM's memory cap as its front end set it (configuredCap)
+	vmMemoryNow    func() agent.VMMemory // what the VM has now, which hotplug and a balloon move, and what of it isn't the agents' (agent.ReadVMMemory)
+	vmCap          func() int64          // the VM's memory cap as its front end set it (configuredCap)
 	setMemoryLimit func(instance string, limit int64) error
 	setIOWeight    func(instance string, weight int) error
 	vmSwap         func() int64 // the VM's swap in bytes, -1 unknown
@@ -687,6 +689,8 @@ type Server struct {
 	// oomScorer raises agents' processes' OOM score (vmprotect.go); nil in
 	// tests.
 	oomScorer *agent.OOMScorer
+	// diskCaps holds agents that keep writing to a steady rate (diskcap.go).
+	diskCaps *diskCaps
 	// wakes makes one start of each stopped machine for a message at a time
 	// (wake.go, wakeLock).
 	wakes keyedMutex
@@ -812,7 +816,7 @@ func New(cfg Config) (*Server, error) {
 		idle:             newIdleState(),
 		idleCgroups:      agentIdleCgroups{},
 		vmMemory:         agent.HostMemory,
-		vmMemoryNow:      agent.MemoryNow,
+		vmMemoryNow:      agent.ReadVMMemory,
 		vmCap:            configuredCap,
 		setMemoryLimit:   agent.SetMemoryLimit,
 		setIOWeight:      agent.SetIOWeight,
@@ -928,6 +932,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.incus = s.newIncusWatch()
 	s.disk = s.newDiskWatch()
+	s.diskCaps = s.newDiskCaps()
 	s.imageCache = s.newImageCache()
 	s.packageCache = s.newPackageCache()
 	s.nodeModules = s.newNodeModules()
@@ -1115,6 +1120,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		if s.guest == "" {
 			loops.Go(func() { s.runIdleReclaim(ctx) })
+			loops.Go(func() { s.runDiskCaps(ctx) })
 		}
 		loops.Go(func() { s.runTrim(ctx) })
 		loops.Go(func() {
@@ -2004,7 +2010,7 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
-	case errors.Is(err, errUserOnly):
+	case errors.Is(err, errUserOnly), errors.Is(err, state.ErrTodoMarked):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden

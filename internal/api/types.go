@@ -878,6 +878,12 @@ type Settings struct {
 	// share of the cores alone. On unless it was turned off; it reaches each
 	// command as it starts.
 	FewerWorkersForMemory bool `json:"fewerWorkersForMemory"`
+	// SlowHeavyWriters says whether an agent that keeps writing a lot to the
+	// disk has its commands paused in turns to hold it to a steady rate
+	// ("Slow agents that keep writing to the disk"), so AgentBox and the
+	// others get their share. On unless it was turned off; it reaches every
+	// agent at once.
+	SlowHeavyWriters bool `json:"slowHeavyWriters"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
@@ -1195,6 +1201,9 @@ type UpdateSettingsRequest struct {
 	// FewerWorkersForMemory turns "Fewer build workers when memory is short"
 	// on or off.
 	FewerWorkersForMemory *bool `json:"fewerWorkersForMemory,omitempty"`
+	// SlowHeavyWriters turns "Slow agents that keep writing to the disk" on
+	// or off.
+	SlowHeavyWriters *bool `json:"slowHeavyWriters,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`
@@ -1420,7 +1429,7 @@ type Agent struct {
 	// (RequestChangesRequest), while it works on that: set from the request
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
-	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing or queued
+	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing, queued or unknown (Unreachable)
 	// QueuePosition is a queued agent's place in its project's queue, 1 for
 	// the next to start; 0 for any agent that isn't queued.
 	QueuePosition int `json:"queuePosition,omitempty"`
@@ -1444,6 +1453,10 @@ type Agent struct {
 	// runner took its placement; absent before, and for an agent on this
 	// machine.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is set for a pool agent whose hub can't be reached right
+	// now: State is what its machine last was, "unknown" when AgentBox
+	// hasn't heard since it started. The machine may well be running.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// CreateJob is the job making the agent, while one is: cancelling it
 	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
 	CreateJob string `json:"createJob,omitempty"`
@@ -1728,12 +1741,11 @@ type PressureStatus struct {
 }
 
 // AgentsMemory is every agent's machine together under the shared limit
-// they are placed in (agentbox.agents): what they use, the memory.high they
-// are throttled at and the memory.max past which the kernel kills in them
-// (0 for none), and the share of the last 10 seconds, in percent, some task
-// of theirs stalled on memory. The VM's cap less a small reserve, it is what
-// they may have of the VM; nothing waits for it, they slow and then are
-// killed at it.
+// they are placed in (agentbox.agents): what they use, its memory.high (none,
+// 0, since nothing waits for memory) and the memory.max past which the kernel
+// kills in them (0 for none), and the share of the last 10 seconds, in
+// percent, some task of theirs stalled on memory. The limit is the VM's
+// memory less what everything else in it holds and a margin.
 type AgentsMemory struct {
 	Used    int64   `json:"used"`
 	High    int64   `json:"high,omitempty"`
@@ -4460,6 +4472,8 @@ type AgentChange struct {
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// PoolRunner is Agent.PoolRunner.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is Agent.Unreachable.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.

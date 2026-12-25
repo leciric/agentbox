@@ -579,7 +579,7 @@ const newAgent = params.get('newagent') === '1';
 const whatsNew = params.get('whatsnew') === '1';
 const moveAgent = params.get('move') === '1';
 const addProject = params.get('addproject'); // 'existing' | 'new' | 'clone': the Add a project dialog on that tab
-const pool = params.get('pool') === '1';
+const pool = params.get('pool') === '1' || params.get('pool') === 'away'; // 'away': its hub can't be reached
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
@@ -917,6 +917,7 @@ if (pool) {
     { ...onTeam, ref: `${PROJECT}/agent-111`, name: 'agent-111', instance: 'ab-agentbox-agent-111', title: 'Index the audit log by tenant', branch: 'agentbox/audit-index', state: 'initializing', poolQueue: { position: 1, waiting: true }, createJob: 'job-create-111' },
     { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17', poolRunner: { pod: 'agentbox-runner-7x2kq', node: 'aks-agents-38212945-vmss000004' } },
   );
+  if (params.get('pool') === 'away') Object.assign(fixtures.agents.find((a) => a.name === 'agent-112')!, { chat: 'running', unreachable: true });
   for (const p of fixtures.projects) {
     if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
   }
@@ -1427,6 +1428,11 @@ if (params.get('restarthold') === '1') seedRestartHold(queryClient);
 // ?settle=demo: the Onboarding copy session, its work all in, settles into
 // History a few seconds in, with its Undo toast.
 if (appView) settleDemo(queryClient);
+// After the demo's own answers, which are the agents'.
+if (params.get('agents') === 'fail') {
+  failingAgentsBridge();
+  queryClient.removeQueries({ queryKey: ['agents'] });
+}
 if (chvSize) seedLinuxVM(queryClient, chvSize);
 const macVZ = params.get('mac'); // 'brew' | 'driver' | 'manual' | 'nodriver' | 'ready' | null
 if (macVZ) seedMacVZ(queryClient, macVZ);
@@ -2261,6 +2267,16 @@ function switchAgentTool(ref: string): void {
     if (key && (key[0] === 'chat' || key[0] === 'agents')) return Promise.resolve();
     return invalidate(filters);
   }) as typeof invalidate;
+}
+
+// failingAgentsBridge is a daemon that can't list the agents (?agents=fail):
+// the projects are there, and what they are up to isn't known.
+function failingAgentsBridge(): void {
+  type Bridge = { request: (method: string, path: string, body?: unknown) => Promise<unknown> };
+  const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) =>
+    method === 'GET' && (path === '/v1/agents' || path.endsWith('/fleet')) ? { status: 400, body: JSON.stringify({ error: 'the agents can’t be listed' }), contentType: 'application/json' } : inner(method, path, body);
 }
 
 // slowListsBridge answers the lists the sidebar and Home read from
