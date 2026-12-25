@@ -21,6 +21,9 @@ import (
 // exactly once: the list changed under whoever sent it.
 var ErrTodoOrder = errors.New("the order must name each of the project's todos once: the list changed, so read it again")
 
+// ErrTodoMarked is PatchTodo refusing a KeepRun change to a marked todo.
+var ErrTodoMarked = errors.New("the todo is marked to run when there's quota to spare: only someone who may start agents changes its text or reopens it")
+
 // Todo is one entry of a project's todo list.
 type Todo struct {
 	ID      string
@@ -33,6 +36,13 @@ type Todo struct {
 	// agent's name once the job made it; both empty until then.
 	Job   string
 	Agent string
+	// Spare is a todo marked "run when there's quota to spare", which the
+	// quota planner may start by itself (daemon's quota.go). Any start uses
+	// the mark up, so a todo is never started twice for one marking.
+	Spare bool
+	// SpareAt is when the planner started it; zero when it didn't, or when it
+	// was started by hand or marked again since.
+	SpareAt time.Time
 	// CreatedBy is "user" or "lead".
 	CreatedBy string
 	CreatedAt time.Time
@@ -41,7 +51,7 @@ type Todo struct {
 	DoneAt time.Time
 }
 
-const todoColumns = `id, project, text, done, position, job, agent, created_by, created_at, updated_at, done_at`
+const todoColumns = `id, project, text, done, position, job, agent, created_by, created_at, updated_at, done_at, spare, spare_at`
 
 // AddTodo puts a new todo at the end of its project's list, and returns it
 // with its position.
@@ -54,8 +64,8 @@ func (s *Store) AddTodo(ctx context.Context, t Todo) (Todo, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM todos WHERE project = ?`, t.Project).Scan(&t.Position); err != nil {
 		return Todo{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO todos (`+todoColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Project, t.Text, t.Done, t.Position, t.Job, t.Agent, t.CreatedBy, t.CreatedAt.UnixMilli(), t.UpdatedAt.UnixMilli(), msOrZero(t.DoneAt)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO todos (`+todoColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Project, t.Text, t.Done, t.Position, t.Job, t.Agent, t.CreatedBy, t.CreatedAt.UnixMilli(), t.UpdatedAt.UnixMilli(), msOrZero(t.DoneAt), t.Spare, msOrZero(t.SpareAt)); err != nil {
 		return Todo{}, err
 	}
 	return t, tx.Commit()
@@ -65,8 +75,15 @@ func (s *Store) AddTodo(ctx context.Context, t Todo) (Todo, error) {
 // are, so a change never writes back a column someone else changed meanwhile
 // (an edit racing a start would otherwise clear the agent it was given).
 type TodoPatch struct {
-	Text *string
-	Done *bool
+	Text  *string
+	Done  *bool
+	Spare *bool
+	// KeepRun refuses with ErrTodoMarked, for a todo marked Spare, what would
+	// change the agent the planner starts for it: other text, or reopening it.
+	KeepRun bool
+	// MarkPending has KeepRun treat an unmarked todo as marked: the planner's
+	// start of it is under way, and gives the mark back if it fails.
+	MarkPending bool
 }
 
 // PatchTodo changes only what patch sets, and returns the todo as it now is,
@@ -78,15 +95,27 @@ func (s *Store) PatchTodo(ctx context.Context, project, id string, patch TodoPat
 		return Todo{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var was bool
-	if err := tx.QueryRowContext(ctx, `SELECT done FROM todos WHERE id = ? AND project = ?`, id, project).Scan(&was); err != nil {
+	var was, spare bool
+	var text string
+	if err := tx.QueryRowContext(ctx, `SELECT done, spare, text FROM todos WHERE id = ? AND project = ?`, id, project).Scan(&was, &spare, &text); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Todo{}, false, fmt.Errorf("todo %s: %w", id, ErrNotFound)
 		}
 		return Todo{}, false, err
 	}
+	if patch.KeepRun && (spare || patch.MarkPending) && (patch.Text != nil && *patch.Text != text || patch.Done != nil && was && !*patch.Done) {
+		return Todo{}, false, ErrTodoMarked
+	}
 	if patch.Text != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE todos SET text = ?, updated_at = ? WHERE id = ? AND project = ?`, *patch.Text, now.UnixMilli(), id, project); err != nil {
+			return Todo{}, false, err
+		}
+	}
+	if patch.Spare != nil {
+		// Marking it again is asking for it to run again, so what the planner
+		// did with the last mark no longer shows.
+		if _, err := tx.ExecContext(ctx, `UPDATE todos SET spare = ?, spare_at = CASE WHEN ? THEN 0 ELSE spare_at END, updated_at = ? WHERE id = ? AND project = ?`,
+			*patch.Spare, *patch.Spare, now.UnixMilli(), id, project); err != nil {
 			return Todo{}, false, err
 		}
 	}
@@ -108,13 +137,19 @@ func (s *Store) PatchTodo(ctx context.Context, project, id string, patch TodoPat
 }
 
 // ClaimTodo hands a todo to whoever is about to start an agent for it, if it
-// is still with the job and agent the caller saw (job, agent): a compare and
-// swap, so of two starts at once only one claims it. claim takes the job's
-// place until the job exists (SetTodoJob) or the start gives up
-// (ReleaseTodo).
-func (s *Store) ClaimTodo(ctx context.Context, project, id, job, agent, claim string, now time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE todos SET job = ?, agent = '', updated_at = ? WHERE id = ? AND project = ? AND job = ? AND agent = ?`,
-		claim, now.UnixMilli(), id, project, job, agent)
+// is still with the job and agent the caller saw (was): a compare and swap,
+// so of two starts at once only one claims it. claim takes the job's place
+// until the job exists (SetTodoJob) or the start gives up (ReleaseTodo).
+//
+// The claim uses the todo's Spare mark up. planned is the quota planner's
+// start, which also needs the mark to be there still and the todo to be open.
+func (s *Store) ClaimTodo(ctx context.Context, was Todo, claim string, planned bool, now time.Time) (bool, error) {
+	spareAt, still := int64(0), ""
+	if planned {
+		spareAt, still = now.UnixMilli(), " AND spare = 1 AND done = 0"
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE todos SET job = ?, agent = '', spare = 0, spare_at = ?, updated_at = ? WHERE id = ? AND project = ? AND job = ? AND agent = ?`+still,
+		claim, spareAt, now.UnixMilli(), was.ID, was.Project, was.Job, was.Agent)
 	if err != nil {
 		return false, err
 	}
@@ -128,10 +163,11 @@ func (s *Store) SetTodoJob(ctx context.Context, project, id, claim, job string) 
 	return err
 }
 
-// ReleaseTodo gives a claimed todo back its job and agent from before, when
-// the start it was claimed for failed.
-func (s *Store) ReleaseTodo(ctx context.Context, project, id, claim, job, agent string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE todos SET job = ?, agent = ? WHERE id = ? AND project = ? AND job = ?`, job, agent, id, project, claim)
+// ReleaseTodo gives a claimed todo back what it had before (was), when the
+// start it was claimed for failed.
+func (s *Store) ReleaseTodo(ctx context.Context, was Todo, claim string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE todos SET job = ?, agent = ?, spare = ?, spare_at = ? WHERE id = ? AND project = ? AND job = ?`,
+		was.Job, was.Agent, was.Spare, msOrZero(was.SpareAt), was.ID, was.Project, claim)
 	return err
 }
 
@@ -254,11 +290,12 @@ func (s *Store) queryTodos(ctx context.Context, where string, args ...any) ([]To
 	var out []Todo
 	for rows.Next() {
 		var t Todo
-		var created, updated, done int64
-		if err := rows.Scan(&t.ID, &t.Project, &t.Text, &t.Done, &t.Position, &t.Job, &t.Agent, &t.CreatedBy, &created, &updated, &done); err != nil {
+		var created, updated, done, spareAt int64
+		if err := rows.Scan(&t.ID, &t.Project, &t.Text, &t.Done, &t.Position, &t.Job, &t.Agent, &t.CreatedBy, &created, &updated, &done, &t.Spare, &spareAt); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.UpdatedAt, t.DoneAt = time.UnixMilli(created), time.UnixMilli(updated), msTimeOrZero(done)
+		t.SpareAt = msTimeOrZero(spareAt)
 		out = append(out, t)
 	}
 	return out, rows.Err()

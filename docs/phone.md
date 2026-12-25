@@ -38,7 +38,9 @@ Each paired phone has its own switches in **Settings → Computers**, under its 
 - **Answer questions**: agents' questions and permission requests; mark work reviewed or ask for
   changes.
 - **Keep todos**: add, check off, reorder and delete a project's todos. Starting one, which
-  creates an agent, takes the last switch below.
+  creates an agent, takes the last switch below. So does changing the text of, or reopening, a todo
+  marked to [run when there's quota to spare](tokens.md), since that decides what its agent does. A
+  phone never marks one or changes that plan.
 - **Merge and label pull requests**: off until you turn it on. Merge a pull request, at once or when
   its checks pass, each merge confirmed on the phone too; and put labels on it or take them off.
 - **Create agents and change schedules**: off until you turn it on. Create an agent from a task or a

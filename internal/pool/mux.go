@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"agentbox/hubapi"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/runnerapi"
 )
 
@@ -101,6 +102,11 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 	if !secure && (c.NoMux || os.Getenv(NoMuxEnv) != "") {
 		return nil, nil, errNoMux
 	}
+	// A mux that is up while its hub isn't is waiting to resume: a stream
+	// opened on it now would wait as long, with nothing to say so.
+	if err := c.hubReady(ctx); err != nil {
+		return nil, nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+	}
 	m := c.muxOf(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -129,6 +135,10 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 		switch {
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()
+		case errors.Is(err, agentrt.ErrUnreachable):
+			// The hub's gate says when to try again, not the mux. It isn't
+			// errNoMux either: nothing goes the old way.
+			return nil, nil, err
 		case secure || errors.Is(err, ErrEncryptedOnly):
 			// Never the old way, which is in the clear.
 			c.problem(id, err)

@@ -377,7 +377,7 @@ func newListCmd(a *app) *cobra.Command {
 			var goals []string
 			for _, ag := range agents {
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					ag.Ref, describeAI(ag.AI, ag.Autonomous), ag.State, ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
+					ag.Ref, describeAI(ag.AI, ag.Autonomous), machineState(ag), ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
 				if g := ag.Goal; g != nil && g.Status != api.GoalCleared {
 					goals = append(goals, fmt.Sprintf("  %s: %s", ag.Ref, g.Objective))
 				}

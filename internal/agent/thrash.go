@@ -89,6 +89,10 @@ func Thrash(instance string) (ThrashSample, bool) {
 	return thrash(agentCgroup(cgroupRoot, instance), time.Now())
 }
 
+// ThrashAgents is Thrash of every agent's machine together, at the limit they
+// share.
+func ThrashAgents() (ThrashSample, bool) { return thrash(AgentsDir, time.Now()) }
+
 func thrash(dir string, now time.Time) (ThrashSample, bool) {
 	out := ThrashSample{At: now}
 	b, err := os.ReadFile(filepath.Join(dir, "memory.pressure"))
@@ -124,7 +128,7 @@ func thrash(dir string, now time.Time) (ThrashSample, bool) {
 	st := string(stat)
 	out.Limit = limit
 	out.Anon, out.Shmem = statValue(st, "anon"), statValue(st, "shmem")
-	out.Cache = statValue(st, "active_file") + statValue(st, "inactive_file") + statValue(st, "slab_reclaimable")
+	out.Cache = reclaimable(st)
 	out.Held = max(current-out.Cache, 0)
 	out.Spent = out.Held >= limit-spentSlack(limit)
 	return out, true

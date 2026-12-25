@@ -70,7 +70,7 @@ func (s *Server) repaintAgents(ctx context.Context, theme api.Theme) {
 		return
 	}
 	for _, st := range agents {
-		if st.State != "running" {
+		if st.State != "running" || st.Unreachable {
 			continue
 		}
 		a, err := m.Get(ctx, st.Ref())

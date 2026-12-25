@@ -313,6 +313,8 @@ func NewRootCmd() *cobra.Command {
 		newExportCmd(a),
 		newImportCmd(a),
 		newScheduleCmd(a),
+		newTodoCmd(a),
+		newQuotaCmd(a),
 		newHooksCmd(a),
 		newAuthCmd(a),
 		newClaudeAccountCmd(a),

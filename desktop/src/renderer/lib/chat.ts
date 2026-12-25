@@ -5,7 +5,7 @@ import { diffLines } from 'diff';
 import { isYours, ownWords } from '../../shared/chatWords.ts';
 import type * as T from '../../shared/api';
 import { formatNumber, t } from '../../shared/i18n/index.ts';
-import { api, isProjectChat } from './api.ts';
+import { api, isProjectChat, sessionOfRef } from './api.ts';
 
 export const chatKey = (ref: string) => ['chat', ref];
 
@@ -63,10 +63,46 @@ export function loadErrorMessage(err: unknown, fallback: string): string {
 const recent = new Map<string, T.ChatEvent[]>();
 const keepEvents = 4000;
 
-// resetChatEvents forgets them, when the daemon or the environment changes and
-// its events start counting again.
+// streams counts the event streams followed so far. A read that began under an
+// earlier one may miss what was sent before the stream now followed opened.
+let streams = 0;
+// behindAt is the event each chat's last read stopped at, when that read was
+// still behind the events held (settle).
+const behindAt = new Map<string, number>();
+
+// resetChatEvents forgets them, when the stream opens again: what was sent
+// while it was away is in none of them.
 export function resetChatEvents(): void {
   recent.clear();
+  behindAt.clear();
+  leadStates.clear();
+  streams++;
+}
+
+// settle applies to a chat just read the events that came meanwhile. When the
+// read may still miss something, because it began before the stream opened
+// again (under is the stream it began under) or there is a hole between it and
+// the events held, it is shown as it is and the chat is read once more: the
+// turn may be over, with no event left to come and say so. A read that is no
+// further than the last one that was behind isn't followed by another, so
+// that never loops; the chat's next event asks again.
+function settle(queryClient: QueryClient, ref: string, thread: T.ChatThread, under: number): T.ChatThread {
+  const next = advance(thread, recent.get(ref) ?? []);
+  const hole = next === 'gap';
+  if (under !== streams || (hole && thread.seq > (behindAt.get(ref) ?? -1))) {
+    // Once this read is in the cache; one that took its place is kept.
+    setTimeout(() => readAgain(queryClient, ref), 0);
+  }
+  if (hole) behindAt.set(ref, thread.seq);
+  else behindAt.delete(ref);
+  return hole ? thread : next;
+}
+
+// readAgain reads a chat again, unless it is being read: that read applies the
+// events that came meanwhile (settle). Starting it over at each event, as a
+// chat that streams sends them, kept the text frozen until the turn ended.
+function readAgain(queryClient: QueryClient, ref: string): void {
+  void queryClient.invalidateQueries({ queryKey: chatKey(ref) }, { cancelRefetch: false });
 }
 
 // A chat opens on its latest messages, and older ones come a page at a time as
@@ -87,10 +123,10 @@ export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 
 export async function fetchThread(queryClient: QueryClient, ref: string, from?: string): Promise<T.ChatThread> {
   const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
   const limit = Math.max(pageSize, held?.items.filter(isMessage).length ?? 0);
+  const under = streams;
   const thread = await api.chat(ref, { limit, from: from ?? held?.items[0]?.id });
-  const next = advance(thread, recent.get(ref) ?? []);
-  const now = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
-  return keepHeld(next === 'gap' ? thread : next, now);
+  const next = settle(queryClient, ref, thread, under);
+  return keepHeld(next, queryClient.getQueryData<T.ChatThread>(chatKey(ref)));
 }
 
 // forgetThread lets go of what the app holds of ref's chat, for a session
@@ -109,10 +145,10 @@ export function forgetThread(queryClient: QueryClient, ref: string): void {
 // time to fill its view (ChatTab). A chat already held is read the usual way.
 export async function peekThread(queryClient: QueryClient, ref: string): Promise<T.ChatThread> {
   if (queryClient.getQueryData<T.ChatThread>(chatKey(ref))) return fetchThread(queryClient, ref);
+  const under = streams;
   const thread = await api.chat(ref, { limit: 1 });
-  const next = advance(thread, recent.get(ref) ?? []);
-  const now = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
-  return keepHeld(next === 'gap' ? thread : next, now);
+  const next = settle(queryClient, ref, thread, under);
+  return keepHeld(next, queryClient.getQueryData<T.ChatThread>(chatKey(ref)));
 }
 
 // keepHeld puts back in front of a thread just read the older items the chat
@@ -293,6 +329,39 @@ export function prependPage(thread: T.ChatThread, page: T.ChatThread, events: T.
   return { ...thread, items: [...catchUp(items, page.seq, events), ...thread.items], older: page.older };
 }
 
+// projectChatPoll is how often a project's chat (GET …/lead) is read again with
+// nothing said to have moved. Events carry what it shows, and a stream that
+// lost any is read again whole (events.ts), so this only catches a daemon from
+// before that. Each project's was read every minute: with 57 of them, 58 of
+// the requests the app sent a minute, for answers it had.
+export const projectChatPoll = 5 * 60_000;
+
+// chatRank orders a chat's states by how much they say it is doing, as the
+// daemon does for a project's chat across its sessions (internal/daemon/lead.go).
+const chatRank: Record<string, number> = { off: 0, error: 1, ready: 2, starting: 3, waiting: 4, running: 5 };
+const rankOf = (state: string | undefined) => chatRank[state ?? ''] ?? 0;
+
+// projectChatMoved puts a lead's state on its project's chat, which is the
+// busiest of its sessions'. One that got busier than the chat is the chat's
+// state. One that was the busiest and calmed down leaves it to the others:
+// known when this is the only one, asked otherwise.
+function projectChatMoved(queryClient: QueryClient, ref: string, state: string): void {
+  const project = ref.split('/')[0];
+  const key = ['projectChat', project];
+  const was = leadStates.get(ref);
+  leadStates.set(ref, state);
+  const info = queryClient.getQueryData<T.ProjectChat>(key);
+  if (!info || info.chat === state) return;
+  const others = queryClient.getQueryData<T.LeadSession[]>(['leadSessions', project]);
+  const only = info.ref === ref && (!others || others.length <= 1);
+  if (only || rankOf(state) > rankOf(info.chat)) queryClient.setQueryData<T.ProjectChat>(key, { ...info, chat: state });
+  else if (was !== state) void queryClient.invalidateQueries({ queryKey: key, exact: true });
+}
+
+// The last state each lead's events gave, by ref: a chat says its state with
+// every change to its session, and most don't move it.
+const leadStates = new Map<string, string>();
+
 export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void {
   const list = recent.get(ev.agent) ?? [];
   list.push(ev);
@@ -309,11 +378,8 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
         ? agents.map((a) => (a.ref === ev.agent ? { ...a, chat: state, stalledSince, background } : a))
         : agents,
     );
-    // The lead isn't in the agents list: its state is on the project's chat,
-    // which the rail's Project chat avatar reads.
-    queryClient.setQueryData<T.ProjectChat>(['projectChat', ev.agent.split('/')[0]], (info) =>
-      info && info.ref === ev.agent && info.chat !== state ? { ...info, chat: state } : info,
-    );
+    // A lead isn't in the agents list: its state is on the project's chat.
+    if (sessionOfRef(ev.agent)) projectChatMoved(queryClient, ev.agent, state);
   }
   // A lead's last message, for UI v2's sidebar row (ProjectChat.last).
   const line = lastLineOf(ev.item);
@@ -330,7 +396,7 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
   }
   if (!thread) return;
   const next = advance(thread, [ev]);
-  if (next === 'gap') void queryClient.invalidateQueries({ queryKey: chatKey(ev.agent) });
+  if (next === 'gap') readAgain(queryClient, ev.agent);
   else if (next !== thread) queryClient.setQueryData(chatKey(ev.agent), next);
   // A rollback into the window leaves it at the chat's end: it is the chat now.
   const left = queryClient.getQueryData<T.ChatThread | null>(chatWindowKey(ev.agent));

@@ -16,6 +16,9 @@ test('each state has its own screen, and the live desktop shows unless it needs 
   assert.equal(monitorScreen('error', { live: true }), 'error');
   // A stopped machine has no desktop to show.
   assert.equal(monitorScreen('done', { live: true, running: false }), 'idle');
+  // Out of reach, it doesn't act out what it last did.
+  assert.equal(monitorScreen('working', { live: true, unreachable: true }), 'idle');
+  assert.equal(monitorScreen('needs', { unreachable: true }), 'needs');
 });
 
 test('the lines scroll faster the more tool calls it made in the last two minutes', () => {
