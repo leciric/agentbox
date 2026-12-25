@@ -45,24 +45,40 @@ type Client struct {
 	// NoMux reaches the runner the old way, a WebSocket or request through
 	// the hub for each, rather than on its mux (mux.go).
 	NoMux bool
+	// ProbeEvery is how long after a failed probe of an unreachable hub the
+	// next may start (hub.go), growing to five times that; a second when
+	// zero.
+	ProbeEvery time.Duration
 }
 
 // hubHTTP is the hub's client when a Client has none: it keeps more
 // connections to the hub open than http.DefaultClient's two, since every new
 // one costs a TCP and a TLS handshake across a WAN, and an agent list asks
 // about each machine at once.
-var hubHTTP = &http.Client{Transport: func() *http.Transport {
+var hubHTTP = &http.Client{Transport: hubTransport()}
+
+func hubTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConnsPerHost = 32
 	t.IdleConnTimeout = 5 * time.Minute
+	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	// An HTTP/2 connection the network went from under is found out in
+	// seconds, not when TCP gives up on it.
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 10 * time.Second, PingTimeout: 5 * time.Second}
 	return t
-}()}
+}
 
+// http is the client for the hub, through its gate (hub.go).
 func (c *Client) http() *http.Client {
+	cl := *hubHTTP
 	if c.HTTP != nil {
-		return c.HTTP
+		cl = *c.HTTP
 	}
-	return hubHTTP
+	if cl.Transport == nil {
+		cl.Transport = http.DefaultTransport
+	}
+	cl.Transport = gated{c: c, inner: cl.Transport}
+	return &cl
 }
 
 // do sends a JSON request to the hub with the pool token and decodes the

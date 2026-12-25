@@ -132,6 +132,19 @@ func renderTokens(w io.Writer, r api.TokenReport, oneAgent bool) error {
 	return tw.Flush()
 }
 
+// agoWords is how old a figure is, in its largest unit.
+func agoWords(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
 // renderLimits writes each Claude account's usage limits, as last reported. A
 // window that has reset since the reading is said to have, rather than shown
 // with a number that no longer describes it.
@@ -147,13 +160,21 @@ func renderLimits(w io.Writer, limits []api.ClaudeLimit, now time.Time) {
 				parts = append(parts, fmt.Sprintf("%s reset at %s", win.Label, win.ResetsAt.Local().Format("Jan 2 15:04")))
 				continue
 			}
-			parts = append(parts, fmt.Sprintf("%s %.0f%% (resets %s)", win.Label, win.Utilization*100, win.ResetsAt.Local().Format("Jan 2 15:04")))
+			resets := win.ResetsAt.Local().Format("Jan 2 15:04")
+			switch {
+			case win.Old:
+				parts = append(parts, fmt.Sprintf("%s unknown now, last %.0f%% (resets %s)", win.Label, win.Utilization*100, resets))
+			case win.LeftAtReset != nil:
+				parts = append(parts, fmt.Sprintf("%s %.0f%% (resets %s, about %.0f%% left by then)", win.Label, win.Utilization*100, resets, *win.LeftAtReset*100))
+			default:
+				parts = append(parts, fmt.Sprintf("%s %.0f%% (resets %s)", win.Label, win.Utilization*100, resets))
+			}
 		}
 		status := ""
 		if l.Status != "" && l.Status != "allowed" {
 			status = " · " + strings.ReplaceAll(l.Status, "_", " ")
 		}
-		_, _ = fmt.Fprintf(w, "  %s: %s%s · as of %s\n", l.Account, strings.Join(parts, ", "), status, l.At.Local().Format("Jan 2 15:04"))
+		_, _ = fmt.Fprintf(w, "  %s: %s%s · as of %s (%s)\n", l.Account, strings.Join(parts, ", "), status, l.At.Local().Format("Jan 2 15:04"), agoWords(now.Sub(l.At)))
 	}
 	_, _ = fmt.Fprintln(w)
 }

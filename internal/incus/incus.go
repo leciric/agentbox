@@ -164,6 +164,10 @@ type Instance struct {
 	Devices map[string]map[string]string `json:"devices"`
 	// LastUsedAt is when the instance was last started.
 	LastUsedAt time.Time `json:"last_used_at"`
+	// Unreachable is never Incus's: it marks a pool's machine whose hub
+	// can't be reached, or doesn't say, so Status is what it last was
+	// ("Unknown" when nothing said). It says nothing of whether it runs.
+	Unreachable bool `json:"-"`
 }
 
 type InstanceState struct {
@@ -335,6 +339,17 @@ func (c Client) fastList(ctx context.Context) ([]fastInstance, error) {
 			out = append(out, fastInstance{inst.Name, inst.Status, inst.LastUsedAt})
 		}
 		return out, err
+	}
+	// A full listing says all of it: while an app is connected the daemon
+	// takes one every two seconds (watch), and each was followed by one of
+	// these from another loop.
+	if full, ok := storedListing(ctx, listKey{bin: c.Bin}); ok {
+		instances := full.([]Instance)
+		out := make([]fastInstance, len(instances))
+		for i, inst := range instances {
+			out[i] = fastInstance{inst.Name, inst.Status, inst.LastUsedAt}
+		}
+		return out, nil
 	}
 	v, err := cachedListing(ctx, listKey{fast: true}, func(ctx context.Context) (any, error) {
 		var list []fastInstance
