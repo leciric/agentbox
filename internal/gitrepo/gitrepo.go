@@ -693,17 +693,17 @@ func run(dir string, args ...string) (string, error) {
 }
 
 func output(dir string, env []string, args ...string) (out string, err error) {
-	return outputAt(false, dir, env, args...)
+	return outputAt(context.Background(), false, dir, env, args...)
 }
 
 // lowOutput is output for git run in the background: at the lowest CPU and
 // I/O priority, so a sweep over many worktrees waits for the disk behind
 // what anyone is waiting on.
 func lowOutput(dir string, env []string, args ...string) (string, error) {
-	return outputAt(true, dir, env, args...)
+	return outputAt(context.Background(), true, dir, env, args...)
 }
 
-func outputAt(low bool, dir string, env []string, args ...string) (out string, err error) {
+func outputAt(ctx context.Context, low bool, dir string, env []string, args ...string) (out string, err error) {
 	span := trace.Begin(gitSpan(args), "dir", dir)
 	defer func() {
 		// Exit status 1 with nothing said is git's "no", to "is this an
@@ -717,13 +717,15 @@ func outputAt(low bool, dir string, env []string, args ...string) (out string, e
 	if ferr := faultAt(dir); ferr != nil {
 		return "", &gitError{args: args, err: ferr}
 	}
-	cmd := gitsafe.Command(context.Background(), dir, args...)
+	cmd := gitsafe.Command(ctx, dir, args...)
 	if low {
 		name, argv := lowPriority(cmd.Args[0], cmd.Args[1:])
-		lc := exec.Command(name, argv...)
+		lc := exec.CommandContext(ctx, name, argv...)
 		lc.Env = cmd.Env
 		cmd = lc
 	}
+	// What git started holds the output open after git is killed.
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
