@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/state"
+	"agentbox/internal/testutil"
 )
 
 func replayAgent(t *testing.T, d testDaemon, branch, worktree string) state.Agent {
@@ -149,6 +153,49 @@ func TestAgentReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+}
+
+// An open replay reads its index again every few seconds while the agent
+// works: it must neither wait for GitHub nor ask it something each time.
+func TestReplayDoesNotAskGitHubEachTime(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, d, repo)
+	// A GitHub that takes the question and doesn't answer.
+	var asked atomic.Int32
+	release := make(chan struct{})
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(gh.Close)
+	t.Cleanup(func() { close(release) })
+	d.setGitHub(t, gh.URL)
+
+	testutil.Git(t, repo, "branch", "agentbox/agent-08", "HEAD")
+	a := replayAgent(t, d, "agentbox/agent-08", "")
+	now := time.Now()
+	saveItems(t, d, a, []api.ChatItem{{ID: "u1", Turn: "u1", Kind: "user", Text: "Go", CreatedAt: now, UpdatedAt: now}})
+	const reads = 12
+	for range reads {
+		if _, err := d.client.AgentReplay(ctx, a.Ref()); err != nil {
+			t.Fatalf("a replay waits for GitHub: %v", err)
+		}
+	}
+	// The project's one read of its pull requests, behind the answer.
+	if n := asked.Load(); n >= reads {
+		t.Errorf("%d reads of a replay asked GitHub %d times", reads, n)
+	}
 }
 
 // A past agent's long run: its tool output is compressed, its index stays

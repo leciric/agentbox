@@ -132,7 +132,9 @@ func (s *Server) replayRun(r *http.Request, a state.Agent) (timeline.Run, error)
 			run.PR = &api.PullRequest{Number: past.PR.Number, Title: past.PR.Title, URL: past.PR.URL, State: past.PR.State}
 		}
 	} else {
-		run.PR = s.prFor(ctx, a)
+		// As the cache has it, never prFor: an open replay asks again every
+		// few seconds while the agent works, and prFor asks GitHub each time.
+		run.PR = s.cachedPR(ctx, a)
 	}
 	return run, nil
 }

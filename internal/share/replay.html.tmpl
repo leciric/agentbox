@@ -152,15 +152,16 @@ footer { border: 0; padding: 0 20px 10px; font-size: 12px; color: var(--faint); 
     });
     var c = last(changeTimes, t);
     once('files', c, function () {
-      var state = {};
-      for (var i = 0; i <= c; i++) state[run.changes[i].file] = run.changes[i];
-      var list = Object.keys(state).filter(function (f) { return !state[f].gone; }).reverse(), ul = $('files');
+      // The last one touched first.
+      var state = new Map();
+      for (var i = 0; i <= c; i++) { state.delete(run.changes[i].file); if (!run.changes[i].gone) state.set(run.changes[i].file, run.changes[i]); }
+      var list = Array.from(state.values()).reverse(), ul = $('files');
       ul.textContent = '';
       $('files-n').textContent = list.length;
       list.slice(0, 300).forEach(function (f) {
         var li = document.createElement('li'), p = document.createElement('span'), n = document.createElement('span'), a = document.createElement('span'), r = document.createElement('span');
-        p.className = 'p mono'; p.textContent = '\u200e' + run.files[f]; p.title = run.files[f];
-        n.className = 'n'; a.className = 'plus'; a.textContent = '+' + (state[f].added || 0) + ' '; r.className = 'minus'; r.textContent = '−' + (state[f].removed || 0);
+        p.className = 'p mono'; p.textContent = '\u200e' + run.files[f.file]; p.title = run.files[f.file];
+        n.className = 'n'; a.className = 'plus'; a.textContent = '+' + (f.added || 0) + ' '; r.className = 'minus'; r.textContent = '−' + (f.removed || 0);
         n.append(a, r); li.append(p, n); ul.append(li);
       });
     });

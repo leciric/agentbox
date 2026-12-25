@@ -156,6 +156,9 @@ export function connectEvents(queryClient: QueryClient): void {
         if (chat.item?.kind === 'goal') void queryClient.invalidateQueries({ queryKey: ['agents'] });
         // A message sends a finished agent back to work: no longer to review.
         if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: [agentReviewPrefix, chat.agent] });
+        // An open replay of an agent at rest goes on with its new turn, and
+        // reads itself again from there while it works.
+        if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: ['replay', chat.agent] });
         // A tool call that finished may have changed files the tree shows.
         if (chat.item && changesFiles(chat.item)) refreshFiles(queryClient, chat.agent, api.fileStatus);
         // A page published on Hatch joins the project's pages.

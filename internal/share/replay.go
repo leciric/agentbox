@@ -204,7 +204,7 @@ func (r Redactor) item(it api.ChatItem) api.ChatItem {
 	}
 	if it.Tool != nil {
 		t := *it.Tool
-		t.Title, t.Command, t.Output, t.Paths = r.Redact(t.Title), r.Redact(t.Command), r.Redact(t.Output), r.all(t.Paths)
+		t.Name, t.Title, t.Command, t.Output, t.Paths = r.Redact(t.Name), r.Redact(t.Title), r.Redact(t.Command), r.Redact(t.Output), r.all(t.Paths)
 		diffs := make([]api.ChatDiff, len(t.Diffs))
 		for j, d := range t.Diffs {
 			d.Path, d.OldText, d.NewText = r.Redact(d.Path), r.Redact(d.OldText), r.Redact(d.NewText)
@@ -221,6 +221,14 @@ func (r Redactor) item(it api.ChatItem) api.ChatItem {
 	if it.Permission != nil {
 		p := *it.Permission
 		p.Title, p.Detail = r.Redact(p.Title), r.Redact(p.Detail)
+		// The option chosen is the answer a replay shows, and "always allow"
+		// ones name the command. Outcome is an option's ID, so both change
+		// alike.
+		p.Outcome = r.Redact(p.Outcome)
+		p.Options = mapped(p.Options, func(o api.ChatPermissionOption) api.ChatPermissionOption {
+			o.ID, o.Name = r.Redact(o.ID), r.Redact(o.Name)
+			return o
+		})
 		it.Permission = &p
 	}
 	plan := make([]api.ChatPlanEntry, len(it.Plan))

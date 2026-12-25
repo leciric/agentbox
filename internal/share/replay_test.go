@@ -31,6 +31,11 @@ func sampleReplay(secret string) (Run, timeline.Run) {
 			item(api.ChatItem{Kind: "assistant", Text: "I'll read `/home/lint/notes` with **" + secret + "**."}, 1),
 			item(api.ChatItem{Kind: "tool", Tool: &api.ChatTool{Kind: "execute", Command: long, Output: "TOKEN=" + secret + "\n" + strings.Repeat("z", maxReplayOutput-8), Status: "failed"}}, 2),
 			item(api.ChatItem{Kind: "tool", Tool: &api.ChatTool{Kind: "edit", Status: "completed", Paths: []string{"/workspace/footer.go"}, Diffs: []api.ChatDiff{{Path: "/workspace/footer.go", OldText: "a\n", NewText: line + "\n"}}}}, 3),
+			item(api.ChatItem{Kind: "permission", Permission: &api.ChatPermission{
+				Title: "Run deploy", Detail: "deploy --key " + secret, Outcome: "always:" + secret,
+				Options: []api.ChatPermissionOption{{ID: "once", Name: "Allow"}, {ID: "always:" + secret, Name: "Always allow deploy --key " + secret}},
+			}}, 4),
+			item(api.ChatItem{Kind: "permission", Permission: &api.ChatPermission{Title: "Run it again", Outcome: "gone:" + secret}}, 5),
 		},
 		Questions: []timeline.Question{{Text: "Use " + secret + "?", Answer: "No, not " + secret, Asked: t0.Add(4 * time.Minute), Answered: t0.Add(5 * time.Minute)}},
 		Commits:   []timeline.Commit{{SHA: "abcdef1234", Subject: "add " + secret, At: t0.Add(6 * time.Minute), Files: []timeline.Change{{Path: "gen/" + secret, Added: 3}}}},
@@ -64,7 +69,10 @@ func TestReplayIsSelfContainedAndRedacted(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if what.Items[1].Text == "" || !strings.Contains(what.Items[2].Tool.Command, secret) {
+	if !strings.Contains(page, "Always allow deploy --key [redacted]") {
+		t.Error("the page lacks the option the permission was answered with")
+	}
+	if what.Items[4].Permission.Options[1].Name != "Always allow deploy --key "+secret || what.Items[1].Text == "" || !strings.Contains(what.Items[2].Tool.Command, secret) {
 		t.Error("redacting the page changed the chat's own items")
 	}
 }
