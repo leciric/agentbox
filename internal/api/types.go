@@ -2986,6 +2986,30 @@ type PullRequestDetail struct {
 	ChangedFiles int `json:"changedFiles"`
 }
 
+// ForgeLink is the pull request or issue a link in a terminal names, for the
+// card shown while the link is pointed at.
+type ForgeLink struct {
+	Kind   string `json:"kind"` // pull or issue
+	Repo   string `json:"repo"` // owner/name
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"` // open or closed; a pull request also merged
+	// Checks and Draft are a pull request's, as PullRequest has them.
+	Checks string `json:"checks,omitempty"`
+	Draft  bool   `json:"draft,omitempty"`
+	Author string `json:"author,omitempty"`
+	URL    string `json:"url"`
+	// Project is the AgentBox project whose repository it is in, which can
+	// show it in the app; empty for any other repository.
+	Project string `json:"project,omitempty"`
+}
+
+// What a ForgeLink is (ForgeLink.Kind).
+const (
+	ForgeLinkPull  = "pull"
+	ForgeLinkIssue = "issue"
+)
+
 // PullCheck is one check run on a pull request's head. Status is queued,
 // in_progress or completed; Conclusion, once completed, is GitHub's: success,
 // failure, neutral, cancelled, skipped, timed_out or action_required.
