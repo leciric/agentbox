@@ -1371,7 +1371,7 @@ func (m *Manager) ClaudeAccountFor(p state.Project, account string) (string, err
 		return "", err
 	}
 	if len(p.ClaudeAccounts) > 0 && !slices.Contains(p.ClaudeAccounts, name) {
-		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
+		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q: use one of those, or allow it for the project under Settings → Profiles", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
 	}
 	return name, nil
 }

@@ -1662,6 +1662,11 @@ type CreateAgentRequest struct {
 	// ToolNotice is the daemon's own, never sent: why an agent that named no
 	// AI tool runs Claude Code rather than its lead's (Job.Notice).
 	ToolNotice string `json:"-"`
+	// RanOn and PlaceNotice are the daemon's own too, never sent: where the
+	// past agent it continues ran, and where an agent that named no place is
+	// made and why (Job.Notice; internal/daemon/places.go).
+	RanOn       string `json:"-"`
+	PlaceNotice string `json:"-"`
 	// OriginID, OriginName and OriginProject are, for an agent another
 	// machine's lead asked for through the hub, that machine's environment
 	// and the project there, whose lead its notices go to. Only the daemon
@@ -2090,14 +2095,17 @@ type Job struct {
 	// AI and Notice are on the reply that starts a create job only: the AI
 	// tool the agent runs, which a request naming none leaves to the
 	// project's lead, and why it runs Claude Code instead when the lead's
-	// tool can't run agents here.
+	// tool can't run agents here; and, for a request naming no place, where
+	// the agent runs and why.
 	AI     string `json:"ai,omitempty"`
 	Notice string `json:"notice,omitempty"`
 	// Machine is on that reply when the agent is made on another computer, the
 	// one the request named or, when it named none, the one its project's new
-	// agents go to by default: as CreateAgentRequest.Machine names it. The job
-	// is that computer's, so it can't be followed or cancelled here; the
-	// project's chat hears how it goes.
+	// agents go to by default: as CreateAgentRequest.Machine names it. It is
+	// made by a job of that computer's, which can't be followed or cancelled
+	// here; the project's chat hears how it goes. The job answered is that one
+	// when the request named the computer, and else one here that has already
+	// ended, whose log says where the agent went.
 	Machine string `json:"machine,omitempty"`
 }
 

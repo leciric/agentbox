@@ -1436,7 +1436,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if strings.TrimSpace(req.Machine) != "" {
-		return s.createAgentOnMachine(w, r, req, false) // connectlead.go
+		return s.createAgentOnMachine(w, r, req) // connectlead.go
 	}
 	return s.createAgentFrom(w, r, req, false)
 }
@@ -1447,8 +1447,11 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 // byLead says the project's chat asked for the agent, so it is waiting to hear
 // how its task went (D87).
 func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byLead bool) error {
-	if s.goesToDefaultMachine(r.Context(), &req) {
-		return s.createAgentOnMachine(w, r, req, true) // connectlead.go
+	if err := s.placeNew(r.Context(), &req, s.reachFor(r.Context(), req, byLead, true)); err != nil {
+		return err
+	}
+	if req.Machine != "" {
+		return s.createAgentOnMachine(w, r, req) // connectlead.go
 	}
 	j, err := s.createAgentJob(r.Context(), req, byLead)
 	if err != nil {
@@ -1473,10 +1476,14 @@ func (s *Server) createAgentJob(ctx context.Context, req api.CreateAgentRequest,
 }
 
 // withTool puts on the reply that started an agent's job the tool it runs and
-// why, when it isn't the lead's.
+// why, when it isn't the lead's, and where it runs when the request didn't say.
 func withTool(j api.Job, req api.CreateAgentRequest) api.Job {
+	if req.OriginID != "" && req.Placement == pool.Local {
+		// Another computer's lead chose this one, which its own answer says.
+		req.PlaceNotice = ""
+	}
 	if j.ID != "" {
-		j.AI, j.Notice = req.AI, req.ToolNotice
+		j.AI, j.Notice = req.AI, strings.TrimSpace(req.ToolNotice+" "+req.PlaceNotice)
 	}
 	return j
 }
@@ -1510,10 +1517,9 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			req.From = a.Branch
 		}
 	}
-	// Where the machine runs: the project's default, unless the request says.
-	// "local" stays said, so that a creator reading "" as that default doesn't
-	// send a local agent to the pool.
-	if req.Placement, err = s.checkAgentPlacement(p, req.Placement, req.OriginID != ""); err != nil {
+	// Where the machine runs (places.go). "local" stays said, so that a
+	// creator reading "" as the project's default doesn't send it elsewhere.
+	if err := s.placeNew(ctx, &req, s.reachFor(ctx, req, byLead, false)); err != nil {
 		return fail(err)
 	}
 	if req.AI == "" {
@@ -1665,6 +1671,13 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 	}
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		began := time.Now()
+		if req.Placement == "" {
+			// Queued by a daemon from before places were always decided first.
+			if err := s.placeNew(ctx, &req, reachPools); err != nil {
+				return nil, err
+			}
+		}
+		_, _ = fmt.Fprintln(log, placedLine(req))
 		// A peer's slot held for it is given back as the job ends: the agent
 		// it made counts by its machine from then.
 		defer s.releaseShareSlot(req.ShareHold)

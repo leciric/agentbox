@@ -538,9 +538,9 @@ func (s *Server) deliverConnectEvent(id, name string, ev peerEvent) {
 // createAgentOnMachine is the app's create (POST /v1/agents) with a machine:
 // sent to it as the project's lead sends its create_agent there
 // (leadOnMachine), so the agent's notices come back to the project's chat.
-// byDefault says that nobody named it: the project's new agents go there
-// (goesToDefaultMachine), which the reply then says.
-func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byDefault bool) error {
+// When nobody named it (placeNew chose it), the reply is a job here, ended
+// already, that says so: what follows the job it is answered finds one.
+func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest) error {
 	machine := strings.TrimSpace(req.Machine)
 	if peer, ok := sharePeerFrom(r.Context()); ok && peer.ID != "" {
 		return shareRefused{"run agents on this AgentBox's other machines"}
@@ -568,12 +568,23 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 		copyRecorded(w, rec)
 		return nil
 	}
-	// The job is that computer's: whoever asked can't follow it here.
 	j.Machine = to
-	if byDefault {
-		j.Notice = strings.TrimSpace(j.Notice + fmt.Sprintf(" It is made on %s, where this project's new agents go by default.",
-			s.placeCalled(r.Context(), state.PlaceMachinePrefix+to)))
+	if req.PlaceNotice == "" {
+		return writeJSON(w, http.StatusAccepted, j)
 	}
+	said, err := s.jobs.start("create", p.Name, func(_ context.Context, log io.Writer) (any, error) {
+		_, _ = fmt.Fprintf(log, "%s Job %s there makes it.\n", req.PlaceNotice, j.ID)
+		return nil, nil
+	})
+	if err == nil {
+		var ended api.Job
+		if ended, err = said.follow(r.Context(), 0, func(string) error { return nil }); err == nil {
+			ended.AI, ended.Machine, ended.Notice = j.AI, j.Machine, strings.TrimSpace(j.Notice+" "+req.PlaceNotice)
+			return writeJSON(w, http.StatusAccepted, ended)
+		}
+	}
+	// It is being made all the same: that must not read as a failure.
+	s.logf("connect: saying where %s's agent went: %v", p.Name, err)
 	return writeJSON(w, http.StatusAccepted, j)
 }
 

@@ -178,8 +178,8 @@ type ProjectPlaces struct {
 	OwnAllowed bool `json:"ownAllowed"`
 	OwnDefault bool `json:"ownDefault"`
 	// Problem is why the default can't be used now: a default of its own that
-	// its places no longer allow. An agent that names no place is refused
-	// with it.
+	// its places no longer allow. An agent that names no place is made on this
+	// computer meanwhile, or refused when that isn't allowed either.
 	Problem string `json:"problem,omitempty"`
 }
 

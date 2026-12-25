@@ -139,13 +139,13 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	}
 	// An agent goes only to a place its project may use: the lead can't
 	// send one anywhere else.
-	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); !errors.Is(err, state.ErrPlaceRefused) || !strings.Contains(err.Error(), "the pool gke") {
+	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke"); !errors.Is(err, state.ErrPlaceRefused) || !strings.Contains(err.Error(), "the pool gke") {
 		t.Errorf("an agent on a pool its project may not use: %v", err)
 	}
 	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); err != nil || got != "pool:gke" {
+	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke"); err != nil || got != "pool:gke" {
 		t.Errorf("an agent on a pool its project may use: %q, %v", got, err)
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {

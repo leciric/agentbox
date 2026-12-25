@@ -317,9 +317,9 @@ func (p *Project) usePlaces(a AccountProfile, own Places) {
 }
 
 // ForgetPlace takes a place out of every profile's and project's list, once
-// it is gone or stands for something else. A default that was it stays, and
-// is refused until another is chosen (Project.PlaceProblem): no agent goes
-// anywhere nobody chose.
+// it is gone or stands for something else. A default that was it stays until
+// another is chosen (Project.PlaceProblem), and takes no agent: they are made
+// on this computer meanwhile, when that is allowed (daemon.placeNew).
 func (s *Store) ForgetPlace(ctx context.Context, id string) error {
 	tx, err := trace.BeginTx(ctx, s.db)
 	if err != nil {

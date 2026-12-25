@@ -2594,6 +2594,8 @@ var migrations = []string{
 			WHERE p.account_profile = account_profiles.id AND u.place LIKE 'pool:%'
 			ORDER BY u.place)), '')`,
 	`DROP TABLE pool_projects`,
+	// Where a past agent ran, which one that continues it goes back to.
+	`ALTER TABLE archived_agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

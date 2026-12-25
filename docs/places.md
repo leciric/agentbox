@@ -29,8 +29,8 @@ for every computer at once, those you add later included, which is what a new pr
 ## What a profile allows
 
 - **Any allowed place can take a single agent**: `agentbox create --placement pool:eu`, `agentbox create
-  --machine Laptop`, or asking the project's chat for it. Leaving the place out uses the default one.
-- **Anywhere else is refused**, saying which profile doesn't allow it, whoever asks: creating an
+  --machine Laptop`, or asking the project's chat for it. Leaving the place out uses the default one (below).
+- **Naming anywhere else is refused**, saying which profile doesn't allow it, whoever asks: creating an
   agent, moving one, forking one, or running a task on several.
 - **Agents already running stay** when you take their place out of the profile, on a pool that
   replaces a runner too. A stopped one isn't started again on a pool its project may no longer use.
@@ -39,11 +39,24 @@ for every computer at once, those you add later included, which is what a new pr
 - Another AgentBox you [share a project](connect.md) with isn't a place of yours: whether its computer
   runs the project's agents is set where you share the project.
 
-A default place that is another computer takes the agents that name no place. What is followed from here,
-such as an issue handed over, a todo, a scheduled task's agent or a group of agents, says so instead:
-name a place for it. A project's base is always refreshed on this computer. That computer needs
-the project already on it when you reach it over AgentBox Connect. A pool needs the project's origin to
-be on GitHub.
+## When no place is named
+
+An agent goes to the project's default place when it can, and otherwise runs on this computer, if the
+profile allows it. The answer and the job's log say where it went and why. It is refused only when
+neither can take it, and never goes to a pool you didn't choose.
+
+| What makes the agent | Goes to the default when that is |
+| --- | --- |
+| you, a project's chat or the Home chat | anywhere |
+| an issue, a todo, a scheduled task, a group to compare | this computer or a pool |
+| someone you share the project with, `--catch-up`, a project's base | always runs on this computer |
+
+- A default can't take an agent when it is a computer that is off or doesn't have the project, a pool that
+  isn't connected, or a place the profile no longer allows. A pool also needs the project's origin to be on
+  GitHub.
+- Continuing a past agent goes back to where it ran, if that is still allowed, else to this computer.
+  Restoring one always brings it back on this computer.
+- A computer reached over AgentBox Connect needs the project already on it.
 
 ## A project of its own
 
@@ -56,8 +69,8 @@ agentbox project places web --disallow pool:eu         # its own list of places
 agentbox project places web --follow-profile           # its profile's again
 ```
 
-A default the profile stops allowing isn't replaced by another one: new agents are refused until you
-choose, so nothing goes somewhere you didn't pick.
+When the profile stops allowing a project's own default, `agentbox project places` says so, and new
+agents run on this computer until you choose another.
 
 ## The rest of a profile
 

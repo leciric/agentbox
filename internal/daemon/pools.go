@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -330,25 +329,10 @@ func onGitHub(p state.Project) error {
 	return nil
 }
 
-// checkAgentPlacement is where one agent of p is made, "local" or
-// "pool:<name>": the placement asked for, or p's default. p's places must
-// allow it (places.go), so neither the lead nor anyone else sends agents
-// anywhere else. forPeer says another computer's lead asked: when p's default
-// is a computer, the agent is made on this one, which that lead chose.
-func (s *Server) checkAgentPlacement(p state.Project, placement string, forPeer bool) (string, error) {
-	if s.onServer() {
-		return s.serverCheckPlacement(cmp.Or(placement, s.serverPlacement()))
-	}
-	if placement == "" {
-		placement = p.Places.Default
-		if defaultMachine(p) != "" {
-			if !forPeer {
-				return "", fmt.Errorf("%s's new agents go to another computer by default, and this can't start one there: "+
-					"name a place for it here (local, or pool:<name>), create the agent there with create_agent, or change the project's default place", p.Name)
-			}
-			placement = pool.Local
-		}
-	}
+// checkAgentPlacement checks the placement named for one agent of p, "local" or
+// "pool:<name>", and returns its id: p's places must allow it (places.go), so
+// neither the lead nor anyone else sends agents anywhere else.
+func (s *Server) checkAgentPlacement(p state.Project, placement string) (string, error) {
 	name, err := s.checkPool(placement)
 	if err != nil {
 		return "", err
