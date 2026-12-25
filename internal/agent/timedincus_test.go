@@ -331,5 +331,3 @@ func (i *timedIncus) one(t *testing.T, prefix string) timedCall {
 	}
 	return got[0]
 }
-
-func (c timedCall) during(o timedCall) bool { return c.start < o.end && o.start < c.end }
