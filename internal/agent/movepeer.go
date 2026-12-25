@@ -78,6 +78,9 @@ func (m *Manager) CheckLeave(ctx context.Context, a state.Agent) (string, error)
 	if pool, ok := PoolOf(a); ok {
 		return "", fmt.Errorf("%s runs on the pool %s: move it to this machine first, then to the other AgentBox", a.Ref(), pool)
 	}
+	if err := stayUntrusted(a); err != nil {
+		return "", err
+	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return "", err
@@ -252,13 +255,17 @@ func (m *Manager) ArrivalName(ctx context.Context, project, name string, reserve
 }
 
 // CheckArrive refuses an agent running ai that couldn't be made here in
-// project: no login for its AI tool, or no base image to make its machine.
+// project: its places leave this computer out, it has no login for its AI tool,
+// or no base image to make its machine.
 func (m *Manager) CheckArrive(ctx context.Context, project, ai string) error {
 	if _, ok := Tools[ai]; !ok {
 		return fmt.Errorf("this AgentBox doesn't know the AI tool %q", ai)
 	}
 	p, _, err := m.project(ctx, project)
 	if err != nil {
+		return err
+	}
+	if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
 		return err
 	}
 	if _, err := m.CheckLogin(ai, p, Logins{}); err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/api"
 	"agentbox/internal/trace"
 )
 
@@ -35,6 +36,12 @@ type ArchivedAgent struct {
 	// CreatedBySession is the chat session that made it, while that session
 	// is kept; "" for none.
 	CreatedBySession string
+	// Placement is where it ran, as Agent.Placement; "" also for one archived
+	// before this was kept.
+	Placement string
+	// Untrusted is Agent.Untrusted: an agent restored or continued from this
+	// one is as untrusted as it was.
+	Untrusted *api.UntrustedPull
 }
 
 // ArchivedChanges is what a past agent's kept branch changed, measured when
@@ -84,8 +91,8 @@ const archivedColumns = `project, name, id, title, task, ai, interface, branch, 
 
 // archivedSelect is what a read of the archive takes: archivedColumns, which
 // archiving writes, the changes measured later (SetArchivedChanges) and the
-// session that made the agent.
-const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, no_files`
+// session that made the agent and where it ran.
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, placement, untrusted, no_files`
 
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
@@ -128,6 +135,15 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		a.CreatedAt.Unix(), at.Unix(), pr.Number, pr.Title, pr.URL, pr.State); err != nil {
 		return err
 	}
+	if a.Untrusted != nil {
+		untrusted, err := untrustedColumn(a.Untrusted)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET untrusted = ? WHERE project = ? AND name = ?`, untrusted, a.Project, a.Name); err != nil {
+			return err
+		}
+	}
 	// So restoring or continuing it gives it none of the files either.
 	if a.NoFiles {
 		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET no_files = 1 WHERE project = ? AND name = ?`, a.Project, a.Name); err != nil {
@@ -137,9 +153,9 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 	// Kept apart from archivedColumns, the insert's: reads take it with
 	// archivedSelect, for the session's own output (daemon/sessionoutput.go)
 	// and the Home Dashboard's graph.
-	if a.CreatedBySession != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET created_by_session = ? WHERE project = ? AND name = ?`,
-			a.CreatedBySession, a.Project, a.Name); err != nil {
+	if a.CreatedBySession != "" || a.Placement != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET created_by_session = ?, placement = ? WHERE project = ? AND name = ?`,
+			a.CreatedBySession, a.Placement, a.Project, a.Name); err != nil {
 			return err
 		}
 	}
@@ -320,8 +336,7 @@ func (s *Store) ArchivedTokens(ctx context.Context, ids []string) (map[string]To
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), sum(cost_usd)
-		FROM token_usage WHERE agent_id IN (?`+strings.Repeat(`, ?`, len(ids)-1)+`) GROUP BY agent_id`, args...)
+	rows, err := s.db.QueryContext(ctx, archivedTokensQuery(len(ids)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +350,11 @@ func (s *Store) ArchivedTokens(ctx context.Context, ids []string) (map[string]To
 		out[id] = sum
 	}
 	return out, rows.Err()
+}
+
+func archivedTokensQuery(ids int) string {
+	return `SELECT agent_id, sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), sum(cost_usd)
+		FROM token_usage WHERE agent_id IN (?` + strings.Repeat(`, ?`, ids-1) + `) GROUP BY agent_id`
 }
 
 // TokenSum is a total of token_usage rows.
@@ -353,9 +373,13 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 	for rows.Next() {
 		var a ArchivedAgent
 		var created, archived int64
+		var untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.NoFiles); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted, &a.NoFiles); err != nil {
+			return nil, err
+		}
+		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {
 			return nil, err
 		}
 		a.CreatedAt, a.ArchivedAt = time.Unix(created, 0), time.Unix(archived, 0)

@@ -90,6 +90,7 @@ func (m *Manager) Move(ctx context.Context, a state.Agent, to string) (MoveResul
 		return res, err
 	}
 	if name, ok := strings.CutPrefix(res.To, pool.PoolPrefix); ok {
+		m.Finished(ctx, a)
 		return m.moveToPool(ctx, a, p, repo, name, res)
 	}
 	return m.moveHere(ctx, a, p, repo, res)
@@ -106,6 +107,9 @@ func (m *Manager) CheckMove(ctx context.Context, a state.Agent, to string) (Move
 	}
 	if a.Status != state.AgentReady {
 		return res, fmt.Errorf("%s is %s: only an agent that has its machine can move", a.Ref(), a.Status)
+	}
+	if err := stayUntrusted(a); err != nil {
+		return res, err
 	}
 	target, err := pool.ParsePlacement(to)
 	if err != nil {
@@ -131,7 +135,10 @@ func (m *Manager) CheckMove(ctx context.Context, a state.Agent, to string) (Move
 			// first one's WIP ref: not offered yet.
 			return res, errors.New("an agent moves between this machine and a pool, not from one pool to another: move it here first")
 		}
-		_, err := m.placementFor(ctx, p, repo, res.To)
+		_, err := m.placementFor(p, repo, res.To)
+		return res, err
+	}
+	if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
 		return res, err
 	}
 	if m.Pools == nil {
@@ -321,7 +328,13 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	worktree := m.WorktreeFor(p, a.Name)
 
 	running := false
-	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
+	if errors.Is(err, agentrt.ErrUnreachable) {
+		// Taken for gone, its runner's work since its last push would be
+		// left behind.
+		return res, fmt.Errorf("%s's pool can't be reached, and its machine may hold work it hasn't pushed: move it once the pool can: %w", a.Ref(), err)
+	}
+	if err == nil && inst.Status == "Running" {
 		running = true
 	}
 	var home string
@@ -339,7 +352,6 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	ref := moveRef(a)
 	defer func() { _ = repo.DeleteRef(ref) }()
 	var wip, head string
-	var err error
 	if running {
 		m.logf("Having its runner push its work in progress")
 		if wip, head, err = m.snapshotOnPool(ctx, a, ref, runnerapi.WIPMarker); err != nil {

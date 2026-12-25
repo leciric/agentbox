@@ -69,7 +69,7 @@ func TestEnvPathIsUnderTheAgentUsersConfig(t *testing.T) {
 func TestShellCommandQuotesTheWorktree(t *testing.T) {
 	got := agent.ShellCommand("/usr/bin/incus", "ab-hello-agent-01", "dev", "/work/it's mine")
 	want := []string{"/usr/bin/incus", "exec", "ab-hello-agent-01", "-t", "--", "runuser", "-l", "dev", "-c",
-		`tmux new-session -A -s main -c '/work/it'\''s mine'`}
+		`tmux -T hyperlinks new-session -A -s main -c '/work/it'\''s mine'`}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ShellCommand() = %#v, want %#v", got, want)
 	}

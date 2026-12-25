@@ -21,6 +21,9 @@ import (
 // exactly once: the list changed under whoever sent it.
 var ErrTodoOrder = errors.New("the order must name each of the project's todos once: the list changed, so read it again")
 
+// ErrTodoMarked is PatchTodo refusing a KeepRun change to a marked todo.
+var ErrTodoMarked = errors.New("the todo is marked to run when there's quota to spare: only someone who may start agents changes its text or reopens it")
+
 // Todo is one entry of a project's todo list.
 type Todo struct {
 	ID      string
@@ -75,6 +78,12 @@ type TodoPatch struct {
 	Text  *string
 	Done  *bool
 	Spare *bool
+	// KeepRun refuses with ErrTodoMarked, for a todo marked Spare, what would
+	// change the agent the planner starts for it: other text, or reopening it.
+	KeepRun bool
+	// MarkPending has KeepRun treat an unmarked todo as marked: the planner's
+	// start of it is under way, and gives the mark back if it fails.
+	MarkPending bool
 }
 
 // PatchTodo changes only what patch sets, and returns the todo as it now is,
@@ -86,12 +95,16 @@ func (s *Store) PatchTodo(ctx context.Context, project, id string, patch TodoPat
 		return Todo{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var was bool
-	if err := tx.QueryRowContext(ctx, `SELECT done FROM todos WHERE id = ? AND project = ?`, id, project).Scan(&was); err != nil {
+	var was, spare bool
+	var text string
+	if err := tx.QueryRowContext(ctx, `SELECT done, spare, text FROM todos WHERE id = ? AND project = ?`, id, project).Scan(&was, &spare, &text); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Todo{}, false, fmt.Errorf("todo %s: %w", id, ErrNotFound)
 		}
 		return Todo{}, false, err
+	}
+	if patch.KeepRun && (spare || patch.MarkPending) && (patch.Text != nil && *patch.Text != text || patch.Done != nil && was && !*patch.Done) {
+		return Todo{}, false, ErrTodoMarked
 	}
 	if patch.Text != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE todos SET text = ?, updated_at = ? WHERE id = ? AND project = ?`, *patch.Text, now.UnixMilli(), id, project); err != nil {

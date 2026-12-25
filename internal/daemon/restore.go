@@ -33,17 +33,27 @@ func (s *Server) restoreArchived(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	j, err := s.launchJob("create", past.Project, s.restoreJob(past))
+	// What it is restored from is on this computer, wherever it ran.
+	req := api.CreateAgentRequest{Project: past.Project, RanOn: cmp.Or(past.Placement, state.PlaceLocal)}
+	if past.Untrusted != nil {
+		req.Fork = api.ForkRead{Done: true, Stranger: strangersPull(*past.Untrusted)}
+	}
+	if err := s.placeNew(r.Context(), &req, reachHere); err != nil {
+		return err
+	}
+	j, err := s.launchJob("create", past.Project, s.restoreJob(past, req))
 	if err != nil {
 		return err
 	}
+	j.Notice = req.PlaceNotice
 	return writeJSON(w, http.StatusAccepted, j)
 }
 
 // restoreJob is the job that restores past.
-func (s *Server) restoreJob(past state.ArchivedAgent) func(context.Context, io.Writer) (any, error) {
+func (s *Server) restoreJob(past state.ArchivedAgent, req api.CreateAgentRequest) func(context.Context, io.Writer) (any, error) {
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		m := s.manager(log)
+		_, _ = fmt.Fprintln(log, placedLine(req))
 		_, _ = fmt.Fprintf(log, "Looking for %s's work\n", past.Ref())
 		pt, err := m.FindRestorePoint(ctx, past)
 		p, perr := s.store.Project(ctx, past.Project)
@@ -94,7 +104,8 @@ func (s *Server) restoreJob(past state.ArchivedAgent) func(context.Context, io.W
 		}
 		a, err := m.Create(ctx, past.Project, agent.CreateOptions{
 			Name: past.Name, Title: past.Title, AI: past.AI, Interface: past.Interface, Autonomous: true,
-			From: from, StartAt: pt.Commit, Placement: "local", GitHubAccount: github, CopyEnv: !past.NoFiles,
+			Untrusted: past.Untrusted,
+			From:      from, StartAt: pt.Commit, Placement: req.Placement, GitHubAccount: github, CopyEnv: !past.NoFiles,
 			Restore: &agent.RestoreOptions{ID: past.ID, Branch: past.Branch, BaseCommit: past.BaseCommit, Tree: pt.Tree},
 			Added: func(ctx context.Context, a state.Agent) error {
 				making = s.beingMade(ctx, a.Ref())

@@ -20,11 +20,12 @@ import (
 const StdioArg = "fake-stdio-mcp"
 
 // MaybeStdio runs the fake stdio MCP server and exits, when this process was
-// started as one: <binary> fake-stdio-mcp <dir> [stubborn] [mute]. Like Roblox
+// started as one: <binary> fake-stdio-mcp <dir> [stubborn] [mute] [textids]. Like Roblox
 // Studio's, it says why on stderr and exits 1 while it can't work (dir/down is
 // there), and writes warnings there all the while. It keeps dir/starts and
 // dir/ends, a line each; stubborn doesn't end when it is told to, and mute
-// answers nothing.
+// answers nothing; textids answers with each request's id as text ("5" for 5),
+// after an answer under text that isn't its id ("05").
 func MaybeStdio() {
 	if len(os.Args) < 3 || os.Args[1] != StdioArg {
 		return
@@ -40,7 +41,7 @@ func MaybeStdio() {
 	if slices.Contains(how, "stubborn") {
 		signal.Ignore(syscall.SIGTERM)
 	}
-	f := &stdio{dir: dir, mute: slices.Contains(how, "mute"), answers: map[string]chan json.RawMessage{}, cancelled: map[string]chan struct{}{}}
+	f := &stdio{dir: dir, mute: slices.Contains(how, "mute"), textIDs: slices.Contains(how, "textids"), answers: map[string]chan json.RawMessage{}, cancelled: map[string]chan struct{}{}}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	for {
 		line, err := in.ReadBytes('\n')
@@ -74,8 +75,9 @@ func Lines(dir, file string) []string {
 }
 
 type stdio struct {
-	dir  string
-	mute bool
+	dir     string
+	mute    bool
+	textIDs bool
 
 	out       sync.Mutex
 	mu        sync.Mutex
@@ -112,7 +114,14 @@ func (f *stdio) take(line []byte) {
 	if json.Unmarshal(line, &m) != nil || f.mute {
 		return
 	}
-	reply := func(result any) { f.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result}) }
+	reply := func(result any) {
+		var id any = m.ID
+		if f.textIDs {
+			f.send(map[string]any{"jsonrpc": "2.0", "id": "0" + string(m.ID), "result": map[string]any{}})
+			id = string(m.ID)
+		}
+		f.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
 	text := func(s string) {
 		reply(map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}})
 	}

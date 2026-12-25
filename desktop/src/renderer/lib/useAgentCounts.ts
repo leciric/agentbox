@@ -7,6 +7,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api } from './api.ts';
+import { projectChatPoll } from './chat.ts';
 import { isAsking } from './agentStatus.ts';
 import { emptyTally, stRows, tally, tallyByProject, type Tally } from './agentCounts.ts';
 import { useReviewHead } from './inboxPages.ts';
@@ -16,6 +17,8 @@ import { useReviewing } from './reviewAlert.ts';
 export type AgentCounts = {
   // Until the agents are in, every count would be 0.
   loaded: boolean;
+  // The last read of the agents failed, and none did before it.
+  failed: boolean;
   rows: Row[];
   st: (ref: string) => AgentSt | undefined;
   // Each project's lead's chat state.
@@ -29,11 +32,12 @@ export type AgentCounts = {
 export function useAgentCounts(): AgentCounts {
   const reviewing = useReviewing();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  const agentsFailed = agents.errorUpdateCount + agents.failureCount > 0;
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const head = useReviewHead(reviewing);
   const names = (projects.data ?? []).map((p) => p.name);
   const questions = useQueries({ queries: names.map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })) });
-  const chats = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })) });
+  const chats = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: projectChatPoll })) });
   // Only the PR numbers are read from every project's fleet (api.agents has none,
   // and pulls is a different shape), and the daemon measures each agent's diff
   // for it, so it isn't re-asked on every focus: a PR number rarely changes, and
@@ -59,6 +63,7 @@ export function useAgentCounts(): AgentCounts {
     const by = tallyByProject(rows, leads);
     return {
       loaded: !!agents.data,
+      failed: !agents.data && agentsFailed,
       rows,
       st: (ref: string) => byRef.get(ref),
       leads,
@@ -67,5 +72,5 @@ export function useAgentCounts(): AgentCounts {
       all: tally(rows, leads),
       of: (project: string) => by.get(project) ?? emptyTally(),
     };
-  }, [agents.data, reviewKey, askKey, leadKey, prKey]);
+  }, [agents.data, agentsFailed, reviewKey, askKey, leadKey, prKey]);
 }

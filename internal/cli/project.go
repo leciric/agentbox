@@ -208,7 +208,7 @@ func newProjectCmd(a *app) *cobra.Command {
 		Short: "Settings of one project",
 		Long:  `Settings that belong to one project, rather than to this installation.`,
 	}
-	cmd.AddCommand(newAddCmd(a), newProjectModelCmd(a), newProjectBranchPrefixCmd(a), newProjectRenameCmd(a), newProjectIOSPortsCmd(a), newProjectPlacementCmd(a), newProjectFilesCmd(a))
+	cmd.AddCommand(newAddCmd(a), newProjectModelCmd(a), newProjectBranchPrefixCmd(a), newProjectRenameCmd(a), newProjectIOSPortsCmd(a), newProjectPlacementCmd(a), newProjectPlacesCmd(a), newProjectFilesCmd(a))
 	return cmd
 }
 
@@ -362,12 +362,15 @@ func branchPrefixWords(prefix string) string {
 // newProjectBranchPrefixCmd's show-or-set shape.
 func newProjectPlacementCmd(a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:   "placement <project> [local|pool:<name>]",
+		Use:   "placement <project> [local|machine:<id>|pool:<name>]",
 		Short: "Where this project's new agents run",
-		Long: `Shows or sets where this project's new agents' machines run: local, on this
-machine, or pool:<name>, on a pool of a hub (agentbox pool list). A pool needs the
-project's origin to be on GitHub, since its agents clone it from there. Agents that
-already exist stay where they are; agentbox create --placement overrides it for one.`,
+		Long: `Shows or sets the project's own default place: local, on this machine,
+machine:<id>, on another of your computers, or pool:<name>, on a pool of a hub
+(agentbox places). One its profile doesn't allow is allowed for this project
+alone. A pool needs the project's origin to be on GitHub, since its agents clone
+it from there. Agents that already exist stay where they are; agentbox create
+--placement overrides it for one. agentbox project places shows every place it
+may use, and has it follow its profile again.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client(cmd)
@@ -381,7 +384,7 @@ already exist stay where they are; agentbox create --placement overrides it for 
 				}
 				for _, p := range projects {
 					if p.Is(args[0]) {
-						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Placement))
+						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Places.Default))
 						return nil
 					}
 				}
@@ -391,15 +394,18 @@ already exist stay where they are; agentbox create --placement overrides it for 
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Placement))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Places.Default))
 			return nil
 		},
 	}
 }
 
 func placementWords(placement string) string {
-	if placement == "" {
+	switch {
+	case placement == "" || placement == api.PlaceLocal:
 		return "local — new agents run on this machine"
+	case strings.HasPrefix(placement, api.PlaceMachinePrefix):
+		return placement + " — new agents run on that computer"
 	}
 	return placement + " — new agents run on that pool"
 }

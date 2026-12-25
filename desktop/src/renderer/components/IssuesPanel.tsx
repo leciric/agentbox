@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CircleDot, ExternalLink, GitPullRequest, LoaderCircle, MessageSquare, RotateCw, Sparkles, User } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { View } from '../App';
 import * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { labelStyle } from '../lib/pulls';
+import { pendingReveal, useReveal } from '../lib/reveal';
 import { errorMessage, githubAccountLabel, githubErrorSentence, timeAgo } from '../lib/utils';
 import { FilterChip } from './media/MediaParts';
 import { GitHubErrorFix, stateLabels, stateVariants } from './PullRequestsPanel';
@@ -47,6 +48,11 @@ export function IssuesPanel({ project, onSelect, onOpenAccount, onOpenSettings }
   });
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth });
   const [filter, setFilter] = useState<IssuesFilter>('waiting');
+  // A link to one of them: it may be handed to an agent, so list them all.
+  const reveal = useReveal();
+  useEffect(() => {
+    if (pendingReveal()?.issue?.project === project) setFilter('all');
+  }, [reveal, project]);
   const refresh = useMutation({
     mutationFn: () => api.projectIssues(project, true),
     onSuccess: (data) => queryClient.setQueryData(['issues', project], data),

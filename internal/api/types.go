@@ -227,8 +227,12 @@ type Project struct {
 	// back to be fixed before the project's chat is told what is left.
 	ReviewRounds int `json:"reviewRounds"`
 	// Placement is where the project's new agents run: "pool:<name>" for a
-	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	// pool connected with PUT /v1/pools/{name}, absent for this machine or
+	// another computer. Places.Default says which of all places it is.
 	Placement string `json:"placement,omitempty"`
+	// Places is where its agents may run, and go by default: its profile's
+	// places, with what it overrides.
+	Places ProjectPlaces `json:"places"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool `json:"prWatching"`
 	// PRSteering is whether comments on its agents' pull requests may steer
@@ -570,8 +574,12 @@ type UpdateProjectRequest struct {
 	ReviewRounds *int `json:"reviewRounds,omitempty"`
 	// Placement sets where the project's new agents run: "local" or "" for
 	// this machine, or "pool:<name>". A pool needs the project's origin to be
-	// on GitHub, and the pool to be connected.
+	// on GitHub, and the pool to be connected. It is the project's own
+	// default from then on (ProjectPlaces.OwnDefault); a place its profile
+	// doesn't allow starts overriding which are (OwnAllowed).
 	Placement *string `json:"placement,omitempty"`
+	// Places changes where its agents may run, or follows its profile again.
+	Places *UpdateProjectPlaces `json:"places,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -878,6 +886,12 @@ type Settings struct {
 	// share of the cores alone. On unless it was turned off; it reaches each
 	// command as it starts.
 	FewerWorkersForMemory bool `json:"fewerWorkersForMemory"`
+	// SlowHeavyWriters says whether an agent that keeps writing a lot to the
+	// disk has its commands paused in turns to hold it to a steady rate
+	// ("Slow agents that keep writing to the disk"), so AgentBox and the
+	// others get their share. On unless it was turned off; it reaches every
+	// agent at once.
+	SlowHeavyWriters bool `json:"slowHeavyWriters"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
@@ -1195,6 +1209,9 @@ type UpdateSettingsRequest struct {
 	// FewerWorkersForMemory turns "Fewer build workers when memory is short"
 	// on or off.
 	FewerWorkersForMemory *bool `json:"fewerWorkersForMemory,omitempty"`
+	// SlowHeavyWriters turns "Slow agents that keep writing to the disk" on
+	// or off.
+	SlowHeavyWriters *bool `json:"slowHeavyWriters,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`
@@ -1357,6 +1374,11 @@ const (
 )
 
 type Agent struct {
+	// Untrusted is set on an agent made for a pull request from a fork the
+	// user hadn't allowed: it was given no secrets, connectors or GitHub
+	// account, for as long as it lives.
+	Untrusted *UntrustedPull `json:"untrusted,omitempty"`
+
 	Ref        string `json:"ref"`
 	Project    string `json:"project"`
 	Name       string `json:"name"`
@@ -1398,6 +1420,13 @@ type Agent struct {
 	// (ChatSession.StalledSince): its chat still says running, but nothing
 	// has come of it since then.
 	StalledSince *time.Time `json:"stalledSince,omitempty"`
+	// Context is how full its chat's context window is; absent when the AI
+	// tool hasn't said, and for an agent without a chat.
+	Context *AgentContext `json:"context,omitempty"`
+	// Stuck is the git operation its worktree was left in the middle of,
+	// while the agent sits idle. Absent while it works, and for a pool agent,
+	// whose worktree is in its pod.
+	Stuck *AgentStuck `json:"stuck,omitempty"`
 	// Background is what its chat left running when its last turn ended — a
 	// background command, a monitor — by description (ChatSession.Background).
 	// While any runs, an agent whose chat is ready is awaiting, not idle: the
@@ -1420,7 +1449,7 @@ type Agent struct {
 	// (RequestChangesRequest), while it works on that: set from the request
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
-	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing or queued
+	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing, queued or unknown (Unreachable)
 	// QueuePosition is a queued agent's place in its project's queue, 1 for
 	// the next to start; 0 for any agent that isn't queued.
 	QueuePosition int `json:"queuePosition,omitempty"`
@@ -1444,6 +1473,10 @@ type Agent struct {
 	// runner took its placement; absent before, and for an agent on this
 	// machine.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is set for a pool agent whose hub can't be reached right
+	// now: State is what its machine last was, "unknown" when AgentBox
+	// hasn't heard since it started. The machine may well be running.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// CreateJob is the job making the agent, while one is: cancelling it
 	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
 	CreateJob string `json:"createJob,omitempty"`
@@ -1474,6 +1507,28 @@ type Agent struct {
 	// Connect session (connectview.go), and its name here is "<name>@<id>".
 	Computer *OnComputer `json:"computer,omitempty"`
 }
+
+// AgentContext is how full an agent's context window is.
+type AgentContext struct {
+	// Percent is of the window it compacts at (ChatSession.ContextSize), at
+	// most 100: what the app's context ring shows.
+	Percent int `json:"percent"`
+	// At is when the AI tool said so; absent when that isn't known.
+	At *time.Time `json:"at,omitempty"`
+}
+
+// AgentStuck is a git operation left unfinished in an agent's worktree.
+type AgentStuck struct {
+	Git   string    `json:"git"` // GitRebase, GitMerge or GitCherryPick
+	Since time.Time `json:"since"`
+}
+
+// The git operations an AgentStuck names.
+const (
+	GitRebase     = "rebase"
+	GitMerge      = "merge"
+	GitCherryPick = "cherry-pick"
+)
 
 // OnComputer is the other AgentBox Connect computer an agent or a session of
 // a project's chat is on, shown in this computer's project as its own are.
@@ -1550,6 +1605,19 @@ type CreateAgentRequest struct {
 	// Task, when set, is sent to the agent as its first message once it is
 	// ready. A project's chat uses it to hand work over in one step.
 	Task string `json:"task,omitempty"`
+	// Pull is the number of the pull request the agent is made for: to review
+	// it, try it or carry it on. When it is from a fork the user hasn't
+	// allowed, the agent is made untrusted (Agent.Untrusted). Left out, the
+	// daemon takes it from a pull request's number in Title or Task, or from
+	// where the agent starts.
+	Pull int `json:"pull,omitempty"`
+	// Continues is the daemon's own, never sent: what the past agent this one
+	// carries on was made for, when that was untrusted. Allowing the pull
+	// request since changes nothing about the work it left.
+	Continues *UntrustedPull `json:"-"`
+	// Fork is the daemon's own, never sent: what it found out about the pull
+	// request the agent is for, before it chose where the agent runs.
+	Fork ForkRead `json:"-"`
 	// Issue, when set, is the number of one of the project's GitHub issues
 	// the agent is made for: its task is the issue (title, body and comments)
 	// followed by Task, when there is one, its pull request is to say
@@ -1654,6 +1722,11 @@ type CreateAgentRequest struct {
 	// ToolNotice is the daemon's own, never sent: why an agent that named no
 	// AI tool runs Claude Code rather than its lead's (Job.Notice).
 	ToolNotice string `json:"-"`
+	// RanOn and PlaceNotice are the daemon's own too, never sent: where the
+	// past agent it continues ran, and where an agent that named no place is
+	// made and why (Job.Notice; internal/daemon/places.go).
+	RanOn       string `json:"-"`
+	PlaceNotice string `json:"-"`
 	// OriginID, OriginName and OriginProject are, for an agent another
 	// machine's lead asked for through the hub, that machine's environment
 	// and the project there, whose lead its notices go to. Only the daemon
@@ -1728,12 +1801,11 @@ type PressureStatus struct {
 }
 
 // AgentsMemory is every agent's machine together under the shared limit
-// they are placed in (agentbox.agents): what they use, the memory.high they
-// are throttled at and the memory.max past which the kernel kills in them
-// (0 for none), and the share of the last 10 seconds, in percent, some task
-// of theirs stalled on memory. The VM's cap less a small reserve, it is what
-// they may have of the VM; nothing waits for it, they slow and then are
-// killed at it.
+// they are placed in (agentbox.agents): what they use, its memory.high (none,
+// 0, since nothing waits for memory) and the memory.max past which the kernel
+// kills in them (0 for none), and the share of the last 10 seconds, in
+// percent, some task of theirs stalled on memory. The limit is the VM's
+// memory less what everything else in it holds and a margin.
 type AgentsMemory struct {
 	Used    int64   `json:"used"`
 	High    int64   `json:"high,omitempty"`
@@ -2082,9 +2154,18 @@ type Job struct {
 	// AI and Notice are on the reply that starts a create job only: the AI
 	// tool the agent runs, which a request naming none leaves to the
 	// project's lead, and why it runs Claude Code instead when the lead's
-	// tool can't run agents here.
+	// tool can't run agents here; and, for a request naming no place, where
+	// the agent runs and why.
 	AI     string `json:"ai,omitempty"`
 	Notice string `json:"notice,omitempty"`
+	// Machine is on that reply when the agent is made on another computer, the
+	// one the request named or, when it named none, the one its project's new
+	// agents go to by default: as CreateAgentRequest.Machine names it. It is
+	// made by a job of that computer's, which can't be followed or cancelled
+	// here; the project's chat hears how it goes. The job answered is that one
+	// when the request named the computer, and else one here that has already
+	// ended, whose log says where the agent went.
+	Machine string `json:"machine,omitempty"`
 }
 
 const (
@@ -2732,6 +2813,9 @@ type PullRequest struct {
 	// Fork is set when its head branch is in another repository, which no
 	// other pull request can be stacked on.
 	Fork bool `json:"fork,omitempty"`
+	// From is whose fork that is and whether the user trusts it, for a pull
+	// request that has Fork set.
+	From *PullFork `json:"from,omitempty"`
 	// HeadSHA is the commit its branch is at. That, not HeadBranch, is what
 	// ties it to an agent: an agent's work is pushed under any branch name.
 	HeadSHA string `json:"headSha,omitempty"`
@@ -2985,6 +3069,30 @@ type PullRequestDetail struct {
 	// ChangedFiles is how many files it changes, before they are listed.
 	ChangedFiles int `json:"changedFiles"`
 }
+
+// ForgeLink is the pull request or issue a link in a terminal names, for the
+// card shown while the link is pointed at.
+type ForgeLink struct {
+	Kind   string `json:"kind"` // pull or issue
+	Repo   string `json:"repo"` // owner/name
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"` // open or closed; a pull request also merged
+	// Checks and Draft are a pull request's, as PullRequest has them.
+	Checks string `json:"checks,omitempty"`
+	Draft  bool   `json:"draft,omitempty"`
+	Author string `json:"author,omitempty"`
+	URL    string `json:"url"`
+	// Project is the AgentBox project whose repository it is in, which can
+	// show it in the app; empty for any other repository.
+	Project string `json:"project,omitempty"`
+}
+
+// What a ForgeLink is (ForgeLink.Kind).
+const (
+	ForgeLinkPull  = "pull"
+	ForgeLinkIssue = "issue"
+)
 
 // PullCheck is one check run on a pull request's head. Status is queued,
 // in_progress or completed; Conclusion, once completed, is GitHub's: success,
@@ -3360,6 +3468,8 @@ type AgentEvent struct {
 	// Flagged are the files of its changes that make tools run code, on a
 	// finish.
 	Flagged []FlaggedFile `json:"flagged,omitempty"`
+	// Untrusted is the agent's own (Agent.Untrusted), on a finish.
+	Untrusted *UntrustedPull `json:"untrusted,omitempty"`
 	// FlaggedUnread is set instead when they couldn't be read: not the same
 	// as none.
 	FlaggedUnread bool `json:"flaggedUnread,omitempty"`
@@ -4460,6 +4570,8 @@ type AgentChange struct {
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// PoolRunner is Agent.PoolRunner.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is Agent.Unreachable.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
@@ -5868,6 +5980,37 @@ type Pool struct {
 	// itself); InfoError says why, when it is an error.
 	Info      *HubPoolInfo `json:"info,omitempty"`
 	InfoError string       `json:"infoError,omitempty"`
+	// Encryption says whether what goes between this machine and the pool's
+	// is encrypted end to end, past the hub. Nil from a daemon older than
+	// that, whose pools are all in the clear.
+	Encryption *PoolEncryption `json:"encryption,omitempty"`
+}
+
+// What a pool's encryption is (PoolEncryption.State).
+const (
+	// PoolEncrypted: the pool was connected with its connect key, and its
+	// machines are reached only encrypted.
+	PoolEncrypted = "encrypted"
+	// PoolEncryptionFailing: it was, and a machine can't be reached that way:
+	// Reason says why. Nothing was sent to it in the clear.
+	PoolEncryptionFailing = "failing"
+	// PoolInTheClear: it was connected with no key. It works, and its hub, and
+	// any proxy that ends TLS on the way, can read what goes through.
+	PoolInTheClear = "clear"
+	// PoolNeedsKey: it was connected with no key, and its machines take only
+	// encrypted connections: agents can't run there until it is connected
+	// again with its connect key.
+	PoolNeedsKey = "needs-key"
+)
+
+// PoolEncryption is a pool's encryption (Pool.Encryption).
+type PoolEncryption struct {
+	State string `json:"state"`
+	// Reason is why, in words, when it is failing or needs a key.
+	Reason string `json:"reason,omitempty"`
+	// Fingerprint names the runner key the pool's machines must have, for
+	// comparing with what agentbox pool key new said; "" with no key.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // HubPoolsRequest is POST /v1/pools/discover: the pools a hub serves to a
@@ -5950,6 +6093,10 @@ type PoolConnectRequest struct {
 	// HubPool is the hub's pool to place on; "" is its default. The hub must
 	// serve it.
 	HubPool string `json:"hubPool,omitempty"`
+	// Key is the pool's connect key (abx_ck_…), for one that is encrypted end
+	// to end; "" connects it in the clear, which a pool connected with a key
+	// before refuses.
+	Key string `json:"key,omitempty"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.
@@ -6060,6 +6207,7 @@ const (
 	FeatureMenuInfo            = "menu.agent.info"
 	FeatureMenuLifecycle       = "menu.agent.lifecycle"
 	FeatureMenuRetire          = "menu.agent.retire"
+	FeatureMenuReplay          = "menu.agent.replay"
 	FeatureMenuMove            = "menu.agent.move"
 	FeatureMenuCopyBranch      = "menu.agent.copy_branch"
 	FeatureMenuOpenPullRequest = "menu.agent.open_pr"
@@ -6117,7 +6265,7 @@ var AppFeatures = []string{
 	FeaturePullList, FeatureMemoryView, FeatureTokensView,
 	FeatureSettingsEnvironment, FeatureSettingsAccounts, FeatureSettingsLead, FeatureSettingsAgents,
 	FeatureSettingsGeneral, FeatureSettingsModels, FeatureSettingsResources, FeatureSettingsProject, FeatureSettingsSearch, FeatureSearchOpen,
-	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuMove,
+	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuReplay, FeatureMenuMove,
 	FeatureMenuCopyBranch, FeatureMenuOpenPullRequest, FeatureMenuDestroy,
 }
 
@@ -6332,6 +6480,8 @@ type AccountProfile struct {
 	// AllowedAccounts are the accounts each tool may use, keyed as
 	// Project.AllowedAccounts; a tool it doesn't list may use every account.
 	AllowedAccounts map[string][]string `json:"allowedAccounts"`
+	// Places is where its projects' agents may run, and go by default.
+	Places ProfilePlaces `json:"places"`
 	// Projects are the projects (slugs) that use it.
 	Projects []string `json:"projects"`
 }
@@ -6355,6 +6505,8 @@ type UpdateAccountProfileRequest struct {
 	CopilotAccount   *string             `json:"copilotAccount,omitempty"`
 	OpenCodeAccounts *map[string]string  `json:"openCodeAccounts,omitempty"`
 	AllowedAccounts  map[string][]string `json:"allowedAccounts,omitempty"`
+	// Places changes where its projects' agents may run.
+	Places *UpdateProfilePlaces `json:"places,omitempty"`
 }
 
 // AssignAccountProfileRequest makes every project named use a profile

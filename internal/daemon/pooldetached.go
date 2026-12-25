@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/chat"
 	"agentbox/internal/pool"
 	"agentbox/internal/state"
@@ -35,6 +36,11 @@ const (
 )
 
 var reattachWait = 3 * time.Second
+
+// reattachUnreachable is how long it goes on trying while the hub can't be
+// reached at all, which fails at once and so uses up no try: about what three
+// tries took when each waited for its own timeout.
+var reattachUnreachable = 30 * time.Second
 
 // firstRequestID is where a pool chat's requests start: above those of any
 // daemon before this one, whose answers the adapter may still give
@@ -178,11 +184,14 @@ func (s *Server) reattachPoolChat(ctx context.Context, a state.Agent) bool {
 	}
 	stderr := chat.NewTail()
 	var d *pool.Detached
-	for try := range reattachTries {
+	giveUp := time.Now().Add(reattachUnreachable)
+	for try := 0; ; try++ {
 		actx, cancel := context.WithTimeout(ctx, reattachTimeout)
 		d, err = s.pools.Reattach(actx, a.Instance, rec.ExecID, rec.OutputAt, stderr)
 		cancel()
-		if err == nil || errors.Is(err, pool.ErrNoDetached) || try == reattachTries-1 {
+		if errors.Is(err, agentrt.ErrUnreachable) && ctx.Err() == nil && time.Now().Before(giveUp) {
+			try--
+		} else if err == nil || errors.Is(err, pool.ErrNoDetached) || try >= reattachTries-1 {
 			break
 		}
 		select {

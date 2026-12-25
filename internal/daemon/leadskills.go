@@ -24,12 +24,17 @@ import (
 // nothing changes.
 var errRefused = errors.New("the user refused")
 
-// approveInChat is Server.approve: a card in the project's chat.
+// approveInChat is Server.approve: a card in the project's chat, or the Home
+// chat's.
 func (s *Server) approveInChat(ctx context.Context, project string, req api.ChatPermission) (bool, error) {
 	// The card goes in the chat session that asked: the one whose turn waits.
 	session := leadSessionOf(ctx)
 	if session == "" {
 		session = state.MigratedSession
+	}
+	if project == state.HomeProject {
+		// No row to find: a Home session's lead is built whole.
+		return s.chat.Approve(ctx, s.manager(nil).HomeSession(session), req)
 	}
 	lead, err := s.manager(nil).LeadSession(ctx, project, session)
 	if err != nil {

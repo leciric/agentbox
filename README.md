@@ -200,6 +200,7 @@ agentbox diff my-app/agent-01                           # what an agent changed
 agentbox merge my-app/agent-01                          # merge its branch here, for a project with no remote
 agentbox media list my-app/agent-01                     # what it kept to show its work
 agentbox share my-app/agent-01 -o run.html              # what it did, as one page to send anyone
+agentbox share my-app/agent-01 --replay                 # the same, as a page that plays its run
 ```
 
 `agentbox --help` lists the rest; [`docs/`](docs/README.md) has the architecture behind both.

@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"agentbox/internal/incus"
 	"agentbox/internal/pkgcache"
 	"agentbox/internal/state"
 )
@@ -136,7 +137,8 @@ func (m *Manager) EnsurePackageCache(ctx context.Context, a state.Agent) {
 
 func (m *Manager) applyPackageCache(ctx context.Context, a state.Agent) error {
 	source := ""
-	if m.PackageCacheDir != nil {
+	// What a stranger's install left there, every other agent would run.
+	if m.PackageCacheDir != nil && a.Untrusted == nil {
 		source = m.PackageCacheDir(ctx)
 	}
 	devices, err := m.devices().Devices(ctx, a.Instance)
@@ -155,11 +157,15 @@ func (m *Manager) applyPackageCache(ctx context.Context, a state.Agent) error {
 		has = false
 	}
 	if source != "" && !has {
-		if err := m.devices().AddDevice(ctx, a.Instance, packageCacheDevice, "disk",
-			"source="+source, "path="+PackageCachePath); err != nil {
+		if err := m.devices().Edit(ctx, a.Instance, packageCacheEdit(source)); err != nil {
 			return err
 		}
 	}
 	_, err = m.Runtime.Exec(ctx, a.Instance, "sh", "-c", m.packageCacheSetup())
 	return err
+}
+
+// packageCacheEdit mounts the package caches kept in source.
+func packageCacheEdit(source string) incus.Edit {
+	return incus.AddDeviceEdit(packageCacheDevice, "disk", "source="+source, "path="+PackageCachePath)
 }

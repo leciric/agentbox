@@ -220,6 +220,7 @@ pub struct Project {
     pub review_rounds: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
+    pub places: ProjectPlaces,
     #[serde(rename = "prWatching")]
     pub pr_watching: bool,
     #[serde(rename = "prSteering")]
@@ -253,6 +254,52 @@ pub struct PRSteerUser {
     pub login: String,
     #[serde(rename = "addedAt")]
     pub added_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullFork {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub repo: String,
+    #[serde(rename = "ownerId", skip_serializing_if = "is_empty")]
+    pub owner_id: i64,
+    #[serde(rename = "authorId", skip_serializing_if = "is_empty")]
+    pub author_id: i64,
+    pub trust: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub moved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UntrustedPull {
+    pub number: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub repo: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForkAuthors {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
+    #[serde(deserialize_with = "nullable")]
+    pub users: Vec<PRSteerUser>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AllowForkPullRequest {
+    #[serde(rename = "headSha")]
+    pub head_sha: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -510,6 +557,8 @@ pub struct UpdateProjectRequest {
     pub review_rounds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placement: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<UpdateProjectPlaces>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -736,6 +785,8 @@ pub struct Settings {
     pub compact_idle_chats: bool,
     #[serde(rename = "fewerWorkersForMemory")]
     pub fewer_workers_for_memory: bool,
+    #[serde(rename = "slowHeavyWriters")]
+    pub slow_heavy_writers: bool,
     #[serde(rename = "creditAITool")]
     pub credit_ai_tool: bool,
     #[serde(rename = "builtWithBadge")]
@@ -994,6 +1045,8 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub fewer_workers_for_memory: Option<bool>,
+    #[serde(rename = "slowHeavyWriters", skip_serializing_if = "Option::is_none")]
+    pub slow_heavy_writers: Option<bool>,
     #[serde(rename = "creditAITool", skip_serializing_if = "Option::is_none")]
     pub credit_ai_tool: Option<bool>,
     #[serde(rename = "builtWithBadge", skip_serializing_if = "Option::is_none")]
@@ -1153,6 +1206,8 @@ pub struct UpdateSettingsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Agent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     pub r#ref: String,
     pub project: String,
     pub name: String,
@@ -1194,6 +1249,10 @@ pub struct Agent {
     pub lead_session: String,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<AgentContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<AgentStuck>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -1217,6 +1276,8 @@ pub struct Agent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1395,6 +1456,8 @@ pub struct ContinueArchivedRequest {
 pub struct CreateAgentRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub task: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub pull: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub issue: i64,
     pub project: String,
@@ -1847,6 +1910,12 @@ pub struct TimingTotals {
     pub command_ms: i64,
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1876,6 +1945,12 @@ pub struct AgentTiming {
     pub command_ms: i64,
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
     #[serde(rename = "lastAt")]
     pub last_at: String,
 }
@@ -1923,6 +1998,25 @@ pub struct TimedCommand {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct TimingPart {
+    pub part: String,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimedWait {
+    pub agent: String,
+    pub turn: String,
+    pub part: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#for: String,
+    pub at: String,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TimingReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
@@ -1951,6 +2045,12 @@ pub struct TimingReport {
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
     #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
+    #[serde(deserialize_with = "nullable")]
     pub agents: Vec<AgentTiming>,
     #[serde(deserialize_with = "nullable")]
     pub tools: Vec<ToolTiming>,
@@ -1958,6 +2058,8 @@ pub struct TimingReport {
     pub slow_calls: Vec<TimedCall>,
     #[serde(rename = "slowCommands", deserialize_with = "nullable")]
     pub slow_commands: Vec<TimedCommand>,
+    #[serde(rename = "longWaits", deserialize_with = "nullable")]
+    pub long_waits: Vec<TimedWait>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1979,6 +2081,8 @@ pub struct Job {
     pub ai: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub notice: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2582,6 +2686,8 @@ pub struct AgentChange {
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
     #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub hold: String,
@@ -2599,6 +2705,21 @@ pub struct FileOverlap {
     pub agent: String,
     #[serde(deserialize_with = "nullable")]
     pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentContext {
+    pub percent: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentStuck {
+    pub git: String,
+    pub since: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3199,6 +3320,89 @@ pub struct TimelinePage {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Replay {
+    pub start: String,
+    pub end: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub working: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub times: Vec<i64>,
+    #[serde(deserialize_with = "nullable")]
+    pub kinds: Vec<String>,
+    #[serde(rename = "pageSize")]
+    pub page_size: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub pages: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub marks: Vec<ReplayMark>,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub changes: Vec<ReplayChange>,
+    #[serde(deserialize_with = "nullable")]
+    pub media: Vec<MediaItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMark {
+    pub kind: String,
+    pub at: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayChange {
+    pub at: i64,
+    pub file: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub added: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub gone: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayPage {
+    pub page: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub moments: Vec<ReplayMoment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMoment {
+    pub item: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub command: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub output: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub paths: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub lines: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub took: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub subagent: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AddMediaRequest {
     pub path: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -3757,8 +3961,153 @@ pub struct AccountProfile {
     pub open_code_accounts: BTreeMap<String, String>,
     #[serde(rename = "allowedAccounts", deserialize_with = "nullable")]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    pub places: ProfilePlaces,
     #[serde(deserialize_with = "nullable")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Places {
+    #[serde(deserialize_with = "nullable")]
+    pub places: Vec<Place>,
+    #[serde(deserialize_with = "nullable")]
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub self_: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hostname: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub version: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+    #[serde(rename = "lastSeenAt", skip_serializing_if = "is_empty")]
+    pub last_seen_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<PlaceLoad>,
+    #[serde(deserialize_with = "nullable")]
+    pub profiles: Vec<PlaceProfile>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<PlaceProject>,
+    #[serde(rename = "canOpen")]
+    pub can_open: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub pools: Vec<PlacePool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlacePool {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
+    pub hub_pool: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<PlaceLoad>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<PoolInfo>,
+    #[serde(deserialize_with = "nullable")]
+    pub profiles: Vec<PlaceProfile>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<PlaceProject>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceLoad {
+    pub running: i64,
+    pub queued: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub max: i64,
+    #[serde(rename = "memoryTotal", skip_serializing_if = "is_empty")]
+    pub memory_total: i64,
+    #[serde(rename = "memoryAvailable", skip_serializing_if = "is_empty")]
+    pub memory_available: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceProfile {
+    pub id: i64,
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceProject {
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfilePlaces {
+    #[serde(rename = "allComputers")]
+    pub all_computers: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub allowed: Vec<String>,
+    pub default: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPlaces {
+    #[serde(rename = "allComputers")]
+    pub all_computers: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub allowed: Vec<String>,
+    pub default: String,
+    #[serde(rename = "ownAllowed")]
+    pub own_allowed: bool,
+    #[serde(rename = "ownDefault")]
+    pub own_default: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateProfilePlaces {
+    #[serde(rename = "allComputers", skip_serializing_if = "Option::is_none")]
+    pub all_computers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateProjectPlaces {
+    #[serde(rename = "allComputers", skip_serializing_if = "Option::is_none")]
+    pub all_computers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    #[serde(rename = "ownAllowed", skip_serializing_if = "Option::is_none")]
+    pub own_allowed: Option<bool>,
+    #[serde(rename = "ownDefault", skip_serializing_if = "Option::is_none")]
+    pub own_default: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3792,6 +4141,8 @@ pub struct UpdateAccountProfileRequest {
         skip_serializing_if = "is_empty"
     )]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<UpdateProfilePlaces>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4687,6 +5038,8 @@ pub struct PullRequest {
     pub head_branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub fork: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<PullFork>,
     #[serde(rename = "headSha", skip_serializing_if = "is_empty")]
     pub head_sha: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4917,6 +5270,8 @@ pub struct PullRequestDetail {
     pub head_branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub fork: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<PullFork>,
     #[serde(rename = "headSha", skip_serializing_if = "is_empty")]
     pub head_sha: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4940,6 +5295,25 @@ pub struct PullRequestDetail {
     pub check_runs: Vec<PullCheck>,
     #[serde(rename = "changedFiles")]
     pub changed_files: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForgeLink {
+    pub kind: String,
+    pub repo: String,
+    pub number: i64,
+    pub title: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub checks: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub draft: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5093,6 +5467,8 @@ pub struct RetireAdvice {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FleetAgent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     pub r#ref: String,
     pub project: String,
     pub name: String,
@@ -5134,6 +5510,10 @@ pub struct FleetAgent {
     pub lead_session: String,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<AgentContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<AgentStuck>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -5157,6 +5537,8 @@ pub struct FleetAgent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5414,6 +5796,8 @@ pub struct AgentEvent {
     pub pr: Option<PullRequest>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub flagged: Vec<FlaggedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     #[serde(rename = "flaggedUnread", skip_serializing_if = "is_empty")]
     pub flagged_unread: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -6169,6 +6553,8 @@ pub struct PoolInfo {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
     pub running: i64,
     pub queued: i64,
 }
@@ -6187,6 +6573,8 @@ pub struct PoolDescriptor {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6202,6 +6590,18 @@ pub struct Pool {
     pub info: Option<PoolInfo>,
     #[serde(rename = "infoError", skip_serializing_if = "is_empty")]
     pub info_error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<PoolEncryption>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolEncryption {
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reason: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6227,6 +6627,8 @@ pub struct PoolConnectRequest {
     pub token: String,
     #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
     pub hub_pool: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7241,6 +7643,8 @@ pub struct ChatSession {
     pub turn_started_at: Option<String>,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(rename = "quietSince", skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub options: Vec<ChatOption>,
     #[serde(deserialize_with = "nullable")]
@@ -8073,6 +8477,10 @@ pub struct ChatTurnResult {
     pub stop_reason: String,
     #[serde(rename = "endedAt")]
     pub ended_at: String,
+    #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub waits: Vec<TimingPart>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
 }
@@ -9779,6 +10187,48 @@ pub struct DiagnosticsStalls {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DiagnosticsCreates {
+    pub since: String,
+    #[serde(deserialize_with = "nullable")]
+    pub creates: Vec<AgentCreate>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentCreate {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
+    pub start: String,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: f64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub steps: Vec<CreateStep>,
+    #[serde(rename = "untracedMs")]
+    pub untraced_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateStep {
+    pub name: String,
+    #[serde(rename = "startMs")]
+    pub start_ms: f64,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: f64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub after: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub calls: Vec<CreateStep>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VMResourceSample {
     pub at: String,
     pub cpu: f64,
@@ -10064,6 +10514,10 @@ pub const NOTIFY_MEDIA: &str = "media";
 pub const NOTIFY_FINISHED: &str = "finished";
 pub const NOTIFY_FAILED: &str = "failed";
 pub const EVENT_PULLS: &str = "pulls";
+pub const FORK_UNTRUSTED: &str = "untrusted";
+pub const FORK_ALLOWED: &str = "allowed";
+pub const FORK_AUTHOR: &str = "author";
+pub const FORK_OWN: &str = "own";
 pub const EVENT_REMOTE_AGENTS: &str = "remote-agents";
 pub const EVENT_THEME: &str = "theme";
 pub const EVENT_SETTINGS: &str = "settings";
@@ -10364,6 +10818,7 @@ pub const FEATURE_MENU_OPEN_TERMINAL: &str = "menu.agent.open_terminal";
 pub const FEATURE_MENU_INFO: &str = "menu.agent.info";
 pub const FEATURE_MENU_LIFECYCLE: &str = "menu.agent.lifecycle";
 pub const FEATURE_MENU_RETIRE: &str = "menu.agent.retire";
+pub const FEATURE_MENU_REPLAY: &str = "menu.agent.replay";
 pub const FEATURE_MENU_MOVE: &str = "menu.agent.move";
 pub const FEATURE_MENU_COPY_BRANCH: &str = "menu.agent.copy_branch";
 pub const FEATURE_MENU_OPEN_PULL_REQUEST: &str = "menu.agent.open_pr";
@@ -10381,6 +10836,8 @@ pub const VM_MISSING: &str = "missing";
 pub const SPAN_LEVEL_WARN: &str = "warn";
 pub const SPAN_SOURCE_APP: &str = "app";
 pub const EVENT_CUSTOMIZATION: &str = "customization";
+pub const EVENT_PROFILES: &str = "profiles";
+pub const PLACE_LOCAL: &str = "local";
 pub const EVENT_SPEECH: &str = "speech";
 pub const SPEECH_ENGINE_LOCAL: &str = "local";
 pub const SPEECH_ENGINE_OPEN_AI: &str = "openai";

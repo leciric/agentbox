@@ -107,3 +107,16 @@ func (r Repo) Visible() ([]string, error) {
 	}
 	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), nil
 }
+
+// TrackedAmong are those of paths that worktree's git tracks.
+func TrackedAmong(worktree string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	args := []string{"--literal-pathspecs", "ls-files", "-z", "--"}
+	out, err := run(worktree, append(args, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
+}

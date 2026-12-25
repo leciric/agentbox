@@ -134,6 +134,7 @@ func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error
 	if err != nil {
 		return fmt.Errorf("%s has no snapshot %q", a.Ref(), name)
 	}
+	m.Finished(ctx, a)
 	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err
@@ -262,6 +263,9 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 	if poolName, onPool := PoolOf(src); onPool {
 		return m.forkOnPool(ctx, src, poolName, opts, p, repo, title, logins, cp)
 	}
+	if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+		return state.Agent{}, err
+	}
 	name := opts.Snapshot
 	if name == "" {
 		name = "fork-" + time.Now().UTC().Format("20060102-150405")
@@ -299,8 +303,9 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 		baseRef:    baseRef,
 		baseCommit: head,
 		tree:       tree,
-		copyEnv:    !src.NoFiles,
+		copyEnv:    src.Untrusted == nil && !src.NoFiles,
 		connectors: src.Connectors, // a copy is given what its source was
+		untrusted:  src.Untrusted,
 	})
 }
 
@@ -313,7 +318,7 @@ func (m *Manager) forkOnPool(ctx context.Context, src state.Agent, poolName stri
 	if opts.Snapshot != "" {
 		return state.Agent{}, fmt.Errorf("%s is on a pool, which has no snapshots: fork it from a checkpoint", src.Ref())
 	}
-	if err := m.poolAllows(ctx, poolName, src.Project); err != nil {
+	if err := m.poolAllows(p, poolName); err != nil {
 		return state.Agent{}, err
 	}
 	tree, head, baseRef := cp.Commit, cp.Head, src.Ref()+"@"+cp.ID

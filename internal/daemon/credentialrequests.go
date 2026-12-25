@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
@@ -58,6 +59,9 @@ func (s *Server) requestCredentialFor(ctx context.Context, a state.Agent, req ap
 	if a.IsLead() {
 		return state.Question{}, errNotAnAgent
 	}
+	if err := agent.RefuseUntrusted(a, "a credential"); err != nil {
+		return state.Question{}, err
+	}
 	q := state.Question{
 		ID: newID(), Project: a.Project, Agent: a.Name, Kind: strings.TrimSpace(req.Kind),
 		Text:   strings.TrimSpace(req.Reason),
@@ -96,6 +100,7 @@ func (s *Server) askUser(ctx context.Context, a state.Agent, q state.Question) (
 	if err := s.store.AddQuestion(ctx, q); err != nil {
 		return state.Question{}, err
 	}
+	defer s.chat.Waits(a, api.PartCredential)()
 	s.captureEvent(ctx, a.Project, a.Name, "credential_requested", map[string]any{
 		"kind": q.Kind, "name": q.SecretName, "ports": q.Ports, "reason": q.Text,
 	}, "")

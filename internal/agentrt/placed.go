@@ -61,33 +61,51 @@ func (p Placed) Instance(ctx context.Context, name string) (incus.Instance, erro
 	return p.on(name).Instance(ctx, name)
 }
 
-// Instances is both runtimes' machines.
+// Instances is both runtimes' machines, listed at the same time. Remote
+// failing leaves its machines out and fails nothing: Local's are there
+// whatever becomes of the network. Whoever knows a machine to be Remote's
+// must take its absence for unknown, not for gone.
 func (p Placed) Instances(ctx context.Context) ([]incus.Instance, error) {
-	out, err := p.Local.Instances(ctx)
-	if err != nil || p.Remote == nil {
-		return out, err
-	}
-	more, err := p.Remote.Instances(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return append(out, more...), nil
+	return both(ctx, p, Runtime.Instances, func(local, remote []incus.Instance) []incus.Instance {
+		return append(local, remote...)
+	})
 }
 
+// Statuses is both runtimes' machines, as Instances is.
 func (p Placed) Statuses(ctx context.Context) (map[string]string, error) {
-	out, err := p.Local.Statuses(ctx)
-	if err != nil || p.Remote == nil {
+	return both(ctx, p, Runtime.Statuses, func(local, remote map[string]string) map[string]string {
+		out := maps.Clone(local)
+		if out == nil {
+			out = map[string]string{}
+		}
+		maps.Copy(out, remote)
+		return out
+	})
+}
+
+// both is list of p's two runtimes at once, joined: Local's alone when
+// Remote's fails.
+func both[T any](ctx context.Context, p Placed, list func(Runtime, context.Context) (T, error), join func(local, remote T) T) (T, error) {
+	if p.Remote == nil {
+		return list(p.Local, ctx)
+	}
+	type answer struct {
+		out T
+		err error
+	}
+	remote := make(chan answer, 1)
+	go func() {
+		out, err := list(p.Remote, ctx)
+		remote <- answer{out, err}
+	}()
+	out, err := list(p.Local, ctx)
+	if err != nil {
 		return out, err
 	}
-	more, err := p.Remote.Statuses(ctx)
-	if err != nil {
-		return nil, err
+	if r := <-remote; r.err == nil {
+		out = join(out, r.out)
 	}
-	if out == nil {
-		out = map[string]string{}
-	}
-	maps.Copy(out, more)
-	return out, nil
+	return out, ctx.Err()
 }
 
 func (p Placed) WaitReady(ctx context.Context, name string, timeout time.Duration) (incus.Instance, error) {
@@ -168,6 +186,9 @@ func (p Placed) SetConfig(ctx context.Context, name string, pairs ...string) err
 }
 func (p Placed) UnsetConfig(ctx context.Context, name, key string) error {
 	return p.devices(name).UnsetConfig(ctx, name, key)
+}
+func (p Placed) Edit(ctx context.Context, name string, edits ...incus.Edit) error {
+	return p.devices(name).Edit(ctx, name, edits...)
 }
 
 // snapshots is name's runtime's Snapshots.

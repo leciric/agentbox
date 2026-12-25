@@ -136,13 +136,17 @@ func (s *Store) StartQueued(ctx context.Context, a Agent) error {
 	if err != nil {
 		return err
 	}
+	untrusted, err := untrustedColumn(a.Untrusted)
+	if err != nil {
+		return err
+	}
 	res, err = tx.ExecContext(ctx, `UPDATE agents SET instance = ?, ai = ?, autonomous = ?, branch = ?, base_ref = ?, base_commit = ?,
 		worktree = ?, status = ?, source = ?, title = ?, claude_account = ?, interface = ?, github_account = ?, finish_notice = ?, connectors = ?,
-		codex_account = ?, opencode_accounts = ?, cursor_account = ?, gemini_account = ?, copilot_account = ?, placement = ?, no_files = ?
+		codex_account = ?, opencode_accounts = ?, cursor_account = ?, gemini_account = ?, copilot_account = ?, placement = ?, untrusted = ?, no_files = ?
 		WHERE project = ? AND name = ? AND status = ?`,
 		a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, AgentCreating, a.Source, a.Title,
 		a.ClaudeAccount, a.Interface, a.GitHubAccount, a.FinishNotice, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.GeminiAccount, a.CopilotAccount, a.Placement, a.NoFiles, a.Project, a.Name, AgentQueued)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.GeminiAccount, a.CopilotAccount, a.Placement, untrusted, a.NoFiles, a.Project, a.Name, AgentQueued)
 	if err != nil {
 		return err
 	}
@@ -201,6 +205,37 @@ func (s *Store) ProjectMaxRunning(ctx context.Context, name string) (int, error)
 		return 0, fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return n, err
+}
+
+// ProjectListing is what the projects list shows of a project that isn't in
+// its Project: each is kept somewhere of its own.
+type ProjectListing struct {
+	MaxRunning  int   // ProjectMaxRunning
+	PRSteering  bool  // PRSteering's On
+	IconVersion int64 // ProjectIconVersion
+}
+
+// ProjectListings reads every project's, by name, or only that of the one
+// named: one query, where the list, which the app polls, asked four of each.
+func (s *Store) ProjectListings(ctx context.Context, name string) (map[string]ProjectListing, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.name, p.max_running,
+			EXISTS (SELECT 1 FROM pr_steering t WHERE t.project = p.name),
+			coalesce((SELECT i.updated_at FROM project_icons i WHERE i.project = p.name), 0)
+		FROM projects p WHERE ? IN ('', p.name)`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]ProjectListing{}
+	for rows.Next() {
+		var name string
+		var l ProjectListing
+		if err := rows.Scan(&name, &l.MaxRunning, &l.PRSteering, &l.IconVersion); err != nil {
+			return nil, err
+		}
+		out[name] = l
+	}
+	return out, rows.Err()
 }
 
 // SetProjectMaxRunning sets the project's own number of agents at once, 0 to

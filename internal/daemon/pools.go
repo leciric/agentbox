@@ -100,6 +100,7 @@ func (s *Server) setPoolProjects(w http.ResponseWriter, r *http.Request) error {
 	if err := s.store.SetPoolProjects(r.Context(), name, req.Projects); err != nil {
 		return err
 	}
+	s.profilesChanged()
 	out, err := s.pool(r.Context(), name)
 	if err != nil {
 		return err
@@ -107,7 +108,8 @@ func (s *Server) setPoolProjects(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// allowPoolProject lets a pool serve one more project.
+// allowPoolProject lets one more project onto a pool, as the project's own
+// choice (state.AllowPoolProject): its profile's other projects don't get it.
 func (s *Server) allowPoolProject(w http.ResponseWriter, r *http.Request) error {
 	name, project := r.PathValue("name"), r.PathValue("project")
 	if _, err := s.pool(r.Context(), name); err != nil {
@@ -119,6 +121,7 @@ func (s *Server) allowPoolProject(w http.ResponseWriter, r *http.Request) error 
 	if err := s.store.AllowPoolProject(r.Context(), name, project); err != nil {
 		return err
 	}
+	s.profilesChanged()
 	out, err := s.pool(r.Context(), name)
 	if err != nil {
 		return err
@@ -136,6 +139,7 @@ func (s *Server) disallowPoolProject(w http.ResponseWriter, r *http.Request) err
 	if err := s.store.DisallowPoolProject(r.Context(), name, project); err != nil {
 		return err
 	}
+	s.profilesChanged()
 	out, err := s.pool(r.Context(), name)
 	if err != nil {
 		return err
@@ -149,20 +153,35 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token, HubPool: req.HubPool}
+	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token, HubPool: req.HubPool, Key: req.Key}
 	if err := cfg.Check(); err != nil {
+		return err
+	}
+	if err := s.checkPoolRekey(r.Context(), cfg); err != nil {
 		return err
 	}
 	if err := checkHubAnswers(r.Context(), cfg.Hub); err != nil {
 		return err
 	}
-	if cfg.HubPool != "" {
-		// Only a hub that serves it: a hub older than named pools would
-		// put its agents in its one pool, whatever the name.
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		_, err := (&pool.Client{Pool: cfg}).HubPool(ctx)
-		cancel()
-		if err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	info, err := (&pool.Client{Pool: cfg}).HubPool(ctx)
+	cancel()
+	// Only a hub that serves it: a hub older than named pools would put its
+	// agents in its one pool, whatever the name.
+	if err != nil && cfg.HubPool != "" {
+		return err
+	}
+	if err == nil && info != nil && info.Encrypted && !cfg.Encrypted() {
+		return fmt.Errorf("%s is encrypted end to end: connect it with its connect key (abx_ck_…), from whoever runs the pool", cfg.Name)
+	}
+	// The name stands for another pool from here on: nobody chose to send
+	// anything there, so what still goes to it by that name must leave it
+	// first, and no profile or project keeps it.
+	if had, err := pool.Find(s.poolsPath(), cfg.Name); err == nil && (had.Hub != cfg.Hub || had.HubPool != cfg.HubPool) {
+		if err := s.checkPoolUnused(r.Context(), cfg.Name, "connect the other one under another name, or move them off it first"); err != nil {
+			return err
+		}
+		if err := s.store.ForgetPlace(r.Context(), pool.PoolPrefix+cfg.Name); err != nil {
 			return err
 		}
 	}
@@ -170,11 +189,40 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.forgetPoolInfo()
+	s.profilesChanged()
 	out, err := s.pool(r.Context(), cfg.Name)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// checkPoolRekey refuses to change the key of a pool while agents hold
+// machines on it: those were reached with the key it had, or in the clear, and
+// can't be with another. Stopping them saves their work and closes whatever
+// is still open to them.
+func (s *Server) checkPoolRekey(ctx context.Context, cfg pool.Config) error {
+	old, err := pool.Find(s.poolsPath(), cfg.Name)
+	if err != nil || old.Key == cfg.Key {
+		return nil // a new pool, or the same key
+	}
+	if old.Encrypted() && !cfg.Encrypted() {
+		return nil // which pool.Save refuses, saying why
+	}
+	agents, err := s.store.Agents(ctx, "")
+	if err != nil {
+		return err
+	}
+	var running []string
+	for _, a := range agents {
+		if a.Placement == pool.PoolPrefix+cfg.Name && a.PoolPlacement != "" {
+			running = append(running, a.Ref())
+		}
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("agents still run on %s with the key it has now, or none: stop %s, then connect it with the new one", cfg.Name, strings.Join(running, ", "))
+	}
+	return nil
 }
 
 // checkHubAnswers asks a hub for its info, which needs no session.
@@ -196,32 +244,54 @@ func checkHubAnswers(ctx context.Context, hub string) error {
 	return nil
 }
 
-// disconnectPool forgets a pool, unless a project or an agent still uses it.
+// checkPoolUnused refuses while new agents go to pool name by default, a
+// profile's or a project's, or agents are on it. how is what to do about it.
+func (s *Server) checkPoolUnused(ctx context.Context, name, how string) error {
+	projects, agents, err := s.poolUsers(ctx, name)
+	if err != nil {
+		return err
+	}
+	profiles, err := s.store.AccountProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	var parts, defaults []string
+	for _, a := range profiles {
+		if a.Places.Default == pool.PoolPrefix+name {
+			defaults = append(defaults, a.Name)
+		}
+	}
+	for _, used := range []struct {
+		what string
+		by   []string
+	}{{"profiles", defaults}, {"projects", projects}, {"agents", agents}} {
+		if len(used.by) > 0 {
+			parts = append(parts, used.what+" "+strings.Join(used.by, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return fmt.Errorf("pool %s is still used by %s: %s", name, strings.Join(parts, " and "), how)
+}
+
+// disconnectPool forgets a pool, unless a profile, a project or an agent still
+// uses it, and takes it out of every profile's and project's places.
 func (s *Server) disconnectPool(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
 	if _, err := pool.Find(s.poolsPath(), name); err != nil {
 		return fmt.Errorf("%w: %w", state.ErrNotFound, err)
 	}
-	projects, agents, err := s.poolUsers(r.Context(), name)
-	if err != nil {
+	if err := s.checkPoolUnused(r.Context(), name, "move them off it first"); err != nil {
 		return err
-	}
-	if len(projects)+len(agents) > 0 {
-		var parts []string
-		if len(projects) > 0 {
-			parts = append(parts, "projects "+strings.Join(projects, ", "))
-		}
-		if len(agents) > 0 {
-			parts = append(parts, "agents "+strings.Join(agents, ", "))
-		}
-		return fmt.Errorf("pool %s is still used by %s: move them off it first", name, strings.Join(parts, " and "))
 	}
 	if _, err := pool.Remove(s.poolsPath(), name); err != nil {
 		return err
 	}
-	if err := s.store.SetPoolProjects(r.Context(), name, nil); err != nil {
+	if err := s.store.ForgetPlace(r.Context(), pool.PoolPrefix+name); err != nil {
 		return err
 	}
+	s.profilesChanged()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -251,43 +321,60 @@ func (s *Server) poolUsers(ctx context.Context, name string) (projects, agents [
 	return projects, agents, nil
 }
 
-// checkPlacement checks a placement for a project's agents and returns it as
-// stored: "" for this machine. A pool must be connected, and the project's
-// origin must be on GitHub, which is where a pool's agents clone it from. It
-// is what the project's own setting checks: choosing a pool there is what
-// gives the project access to it (state.SetProjectPlacement).
-func (s *Server) checkPlacement(p state.Project, placement string) (string, error) {
+// checkPlacement checks the place a project's new agents are to go to by
+// default, and returns its id. A pool must be connected, and the project's
+// origin on GitHub, which is where a pool's agents clone it from. It is what
+// the project's own setting checks: choosing a place there also allows it for
+// the project (state.SetProjectPlacement).
+func (s *Server) checkPlacement(ctx context.Context, p state.Project, placement string) (string, error) {
 	if s.onServer() {
 		return s.serverCheckPlacement(placement)
 	}
-	name, err := pool.ParsePlacement(placement)
+	if strings.HasPrefix(placement, state.PlaceMachinePrefix) {
+		return s.resolvePlace(ctx, placement, []string{p.Places.Default})
+	}
+	name, err := s.checkPool(placement)
 	if err != nil {
 		return "", err
 	}
 	if name == "" {
-		return "", nil
+		return pool.Local, nil
 	}
-	if _, err := pool.Find(s.poolsPath(), name); err != nil {
-		return "", err
-	}
-	if _, err := github.RepoOf(p.Root); err != nil {
-		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
-	}
-	return pool.PoolPrefix + name, nil
+	return pool.PoolPrefix + name, onGitHub(p)
 }
 
-// checkAgentPlacement is checkPlacement for one agent, which may go only to a
-// pool its project chose (#862): the lead can't send agents anywhere else.
-func (s *Server) checkAgentPlacement(ctx context.Context, p state.Project, placement string) (string, error) {
-	out, err := s.checkPlacement(p, placement)
-	if err != nil || out == "" {
-		return out, err
-	}
-	name := strings.TrimPrefix(out, pool.PoolPrefix)
-	if ok, err := s.store.PoolAllows(ctx, name, p.Name); err != nil {
+// checkPool is the pool a placement names, which must be connected; "" for
+// this machine.
+func (s *Server) checkPool(placement string) (string, error) {
+	name, err := pool.ParsePlacement(placement)
+	if err != nil || name == "" {
 		return "", err
-	} else if !ok {
-		return "", pool.NotAllowed(name, p.Name)
 	}
-	return out, nil
+	_, err = pool.Find(s.poolsPath(), name)
+	return name, err
+}
+
+func onGitHub(p state.Project) error {
+	if _, err := github.RepoOf(p.Root); err != nil {
+		return fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
+	}
+	return nil
+}
+
+// checkAgentPlacement checks the placement named for one agent of p, "local" or
+// "pool:<name>", and returns its id: p's places must allow it (places.go), so
+// neither the lead nor anyone else sends agents anywhere else.
+func (s *Server) checkAgentPlacement(p state.Project, placement string) (string, error) {
+	name, err := s.checkPool(placement)
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		return pool.Local, p.CheckPlace(state.PlaceLocal, "")
+	}
+	id := pool.PoolPrefix + name
+	if err := p.CheckPlace(id, ""); err != nil {
+		return "", err
+	}
+	return id, onGitHub(p)
 }

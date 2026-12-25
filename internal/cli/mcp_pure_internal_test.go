@@ -38,6 +38,24 @@ func TestDescribeFleet(t *testing.T) {
 	}
 }
 
+func TestDescribeFleetContextAndStuck(t *testing.T) {
+	at := time.Now().Add(-12 * time.Minute)
+	got := describeFleet(api.Fleet{Agents: []api.FleetAgent{
+		{Agent: api.Agent{Name: "agent-01", Context: &api.AgentContext{Percent: 83, At: &at},
+			Stuck: &api.AgentStuck{Git: api.GitRebase, Since: time.Now().Add(-3 * time.Hour)}}},
+		{Agent: api.Agent{Name: "agent-02"}},
+	}})
+	first, second, _ := strings.Cut(got, "- agent-02")
+	for _, want := range []string{"context: 83% full, as of 12m ago", "stuck: idle in the middle of a rebase since 3h ago"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("describeFleet missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(second, "context:") || strings.Contains(second, "stuck:") {
+		t.Errorf("an agent without either says something:\n%s", got)
+	}
+}
+
 func TestDescribeSecrets(t *testing.T) {
 	if got := describeSecrets(nil); !strings.Contains(got, "have no secrets") {
 		t.Errorf("describeSecrets(none) = %q", got)
@@ -264,11 +282,11 @@ func TestDescribePools(t *testing.T) {
 		{Name: "aks-arm", Hub: "https://a.example", HubPool: "default", Info: &api.HubPoolInfo{Name: "default", Arch: "arm64", Isolation: "runc"}},
 		{Name: "gke", Hub: "https://b.example", Projects: []string{"web"}, InfoError: "connection refused"},
 	}
-	got := describePools(pools, api.Project{Name: "web", Placement: "pool:aks-arm"})
+	got := describePools(pools, api.Project{Name: "web", AccountProfileName: "Work", Places: api.ProjectPlaces{Allowed: []string{"pool:aks-kata", "pool:gke"}, Default: "pool:gke"}})
 	for _, want := range []string{
-		"default placement: pool:aks-arm",
+		"default place: pool:gke",
 		"Hub https://a.example:\n- pool:aks-kata (hub pool kata): x86 (amd64), Kata (a VM per agent), Spot (may be interrupted), Standard_D16ds_v5, 3 running, 1 queued, at most 8\n",
-		"- pool:aks-arm (hub pool default): arm64, runc, 0 running, 0 queued; not open to this project",
+		"- pool:aks-arm (hub pool default): arm64, runc, 0 running, 0 queued; not for this project: its profile Work doesn't allow it",
 		"Hub https://b.example:\n- pool:gke: the hub didn't say what it is (connection refused)\n",
 	} {
 		if !strings.Contains(got, want) {

@@ -124,6 +124,9 @@ func (c *conversation) taskUpdate(ad *adapter, u acp.SessionUpdate) {
 	}
 	if u.ToolCallID != "" {
 		t.callID = u.ToolCallID
+		if t.kind != taskTurn {
+			c.leaveCall(t.callID)
+		}
 	}
 	if u.OutputFilePath != "" {
 		t.outputPath = u.OutputFilePath
@@ -585,7 +588,7 @@ func (c *conversation) wake(ad *adapter) {
 	ad.woke = nil
 	// What the turn reacts to never passes through AgentBox, so there is no
 	// prompt to send, and none to send again after a restart (recordTurn).
-	t := &turn{id: it.ID, woken: true, startedAt: it.CreatedAt, progressAt: it.CreatedAt}
+	t := &turn{id: it.ID, woken: true, startedAt: it.CreatedAt, progressAt: it.CreatedAt, on: ad}
 	c.endLimit()
 	c.busyAgain()
 	c.turn = t

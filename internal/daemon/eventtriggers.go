@@ -55,6 +55,8 @@ type triggerEvent struct {
 	URL     string
 	// Details is what the task is given about it.
 	Details string
+	// Pull is the number of the pull request it is about, 0 for none.
+	Pull int
 }
 
 // eventTriggers are a project's triggers the watch reads for, and the
@@ -76,13 +78,18 @@ func (s *Server) eventTriggers(ctx context.Context, project string) ([]state.Sch
 }
 
 // agentPR says whether a pull request is an agent's: from a branch under the
-// project's prefix, or carrying an agent's commits.
+// project's prefix, or carrying an agent's commits. One from a fork is an
+// agent's only at the very commit of an agent's: its branch is called whatever
+// its author likes, an agent's name included.
 func agentPR(p state.Project, heads []agentHead) func(github.WatchedPR) bool {
 	prefix := p.BranchPrefix
 	if prefix == "" {
 		prefix = state.DefaultBranchPrefix
 	}
 	return func(pr github.WatchedPR) bool {
+		if pr.Fork {
+			return slices.ContainsFunc(heads, func(h agentHead) bool { return h.tip != "" && h.tip == pr.HeadSHA })
+		}
 		if strings.HasPrefix(pr.HeadBranch, prefix) {
 			return true
 		}
@@ -137,7 +144,8 @@ func matchEvents(sc state.Schedule, repo github.Repo, ev *github.RepoEvents, ope
 				continue
 			}
 			out = append(out, triggerEvent{
-				Key: key, Summary: fmt.Sprintf("review requested from %s on PR #%d %q", ev.Viewer, pr.Number, pr.Title),
+				Pull: pr.Number,
+				Key:  key, Summary: fmt.Sprintf("review requested from %s on PR #%d %q", ev.Viewer, pr.Number, pr.Title),
 				Short: "#" + strconv.Itoa(pr.Number), URL: pr.URL,
 				Details: fmt.Sprintf("A review was requested from %s (the user) on pull request #%d of %s, %q, by %s: %s\nBranch %s into %s, head %s. Read it with `gh pr view %d` and `gh pr diff %d`.",
 					ev.Viewer, pr.Number, repo, pr.Title, orSomeone(pr.Author), pr.URL, pr.HeadBranch, pr.BaseBranch, shortSHA(pr.HeadSHA), pr.Number, pr.Number),
@@ -174,7 +182,8 @@ func matchEvents(sc state.Schedule, repo github.Repo, ev *github.RepoEvents, ope
 				draft = " (a draft)"
 			}
 			out = append(out, triggerEvent{
-				Key: "pr:" + strconv.Itoa(pr.Number), Summary: fmt.Sprintf("PR #%d %q opened by %s", pr.Number, pr.Title, orSomeone(pr.Author)),
+				Pull: pr.Number,
+				Key:  "pr:" + strconv.Itoa(pr.Number), Summary: fmt.Sprintf("PR #%d %q opened by %s", pr.Number, pr.Title, orSomeone(pr.Author)),
 				Short: "#" + strconv.Itoa(pr.Number), URL: pr.URL,
 				Details: fmt.Sprintf("Pull request #%d of %s, %q, was opened by %s%s, not by an agent: %s\nBranch %s into %s, head %s. Read it with `gh pr view %d` and `gh pr diff %d`.",
 					pr.Number, repo, pr.Title, orSomeone(pr.Author), draft, pr.URL, pr.HeadBranch, pr.BaseBranch, shortSHA(pr.HeadSHA), pr.Number, pr.Number),
@@ -193,11 +202,12 @@ func orSomeone(login string) string {
 }
 
 // fireEventTriggers fires a project's triggers for what a look read.
-func (s *Server) fireEventTriggers(ctx context.Context, p state.Project, repo github.Repo, triggers []state.Schedule, watch github.Watch, heads []agentHead) {
+func (s *Server) fireEventTriggers(ctx context.Context, p state.Project, repo github.Repo, triggers []state.Schedule, watch github.Watch, heads []agentHead, forks forkJudge) {
 	isAgents := agentPR(p, heads)
 	now := s.prWatch.now()
 	for _, sc := range triggers {
 		events, answered := matchEvents(sc, repo, watch.Events, watch.Open, isAgents)
+		forks.tell(events)
 		looked, err := s.store.ScheduleEventsSeen(ctx, sc.ID)
 		if err != nil {
 			s.logf("event trigger %s of %s: %v", sc.ID, p.Name, err)
@@ -249,6 +259,7 @@ func (s *Server) fireEventTriggers(ctx context.Context, p state.Project, repo gi
 // makes.
 func withEvent(sc state.Schedule, e triggerEvent) state.Schedule {
 	sc.Task = sc.Task + "\n\nWhat happened (AgentBox's event trigger, " + schedule.DescribeEvent(sc.Event, sc.EventLabel) + "):\n\n" + e.Details
+	sc.Pull = e.Pull
 	if e.Short != "" {
 		sc.Title = sc.Title + " · " + e.Short
 	}

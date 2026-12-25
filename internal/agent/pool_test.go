@@ -96,9 +96,9 @@ func TestPoolAgent(t *testing.T) {
 	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:nope"}); err == nil || !strings.Contains(err.Error(), "no pool") {
 		t.Fatalf("creating on an unknown pool = %v", err)
 	}
-	// And one that serves the project.
-	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team"}); err == nil || !strings.Contains(err.Error(), "doesn't serve project") {
-		t.Fatalf("creating on a pool that doesn't serve the project = %v", err)
+	// And one its places allow.
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team"}); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Fatalf("creating on a pool the project's places don't allow = %v", err)
 	}
 	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)
@@ -214,12 +214,12 @@ func TestPoolAgent(t *testing.T) {
 	ws2 := filepath.Join(dir, "ws2")
 	runnerDone = startRunner(t, hub, ws2, filepath.Join(dir, "secrets2"))
 	a, _ = f.st.Agent(ctx, "hello-stack", a.Name)
-	// Not on a pool that stopped serving the project.
+	// Not on a pool the project's places no longer allow.
 	if err := f.st.DisallowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.m.Start(ctx, a); err == nil || !strings.Contains(err.Error(), "doesn't serve project") {
-		t.Fatalf("starting on a pool that no longer serves the project = %v", err)
+	if _, err := f.m.Start(ctx, a); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Fatalf("starting on a pool the project's places no longer allow = %v", err)
 	}
 	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)
@@ -488,8 +488,16 @@ func TestPoolAgentReplaced(t *testing.T) {
 	if l.Why != hubapi.PoolLeftDraining || !l.Pushed || l.Placement != a.PoolPlacement {
 		t.Fatalf("lost = %+v; want draining, pushed, of %s", l, a.PoolPlacement)
 	}
+	// It was running there, so it stays there, though its project's places
+	// no longer allow the pool.
+	if err := f.st.DisallowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
 	if ok, err := f.m.ReplaceLost(ctx, current(a), l); err != nil || !ok {
 		t.Fatalf("replacing after SIGTERM = %v, %v", ok, err)
+	}
+	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
 		t.Fatalf("hello.txt on the new runner = %q, %v", b, err)

@@ -231,6 +231,58 @@ People are kept by GitHub's account number, so someone who renames their account
 whoever takes the old name doesn't. It needs the pull request watch on, and works on GitHub only; a
 comment written while the watch is off counts once it is on again.
 
+## Pull requests from forks
+
+A pull request whose branch is in another repository is code and text from somebody you may not know.
+The Pull requests tab marks each one and, when you open it, says whose fork it is and whether you
+allowed it. `agentbox forks <project>` lists them.
+
+An agent made for one you haven't allowed is **untrusted**, however it was made: from the app, by the
+project's chat, by a trigger, or because its task names the pull request (`#12`) or starts from its
+branch. It:
+
+- has no secrets, env files, connectors, GitHub or GitLab access or project memory, and can't ask for
+  them;
+- is signed in to its own AI tool only (with OpenCode, to its model's provider), and can't switch
+  tools. It can't run on GitHub Copilot, which signs in with a GitHub token: creating one is refused;
+- starts from the base image rather than the project's saved base, and shares no package caches;
+- can read and change files but can't commit: the repository's `.git` is read-only to it;
+- has none of the files that tools load by themselves in its folder, the project's included: AI tools'
+  settings, hooks, instructions and MCP servers, git hook managers', `.env`, `mise.toml`;
+- is told so, and marked "Untrusted fork" in the app.
+
+You can allow a pull request two ways:
+
+| | Holds for |
+|---|---|
+| **Allow at this commit**, on the pull request, or `agentbox forks <project> allow <number>` | That pull request as it is: after a push, allow it again |
+| **Always allow** its author, there or in the project's **Settings → Pull requests**, or `agentbox forks <project> always <login>` | Everything they open from a fork of their own, on GitHub |
+
+Allowing changes the agents made from then on. One already made stays untrusted, since the fork's code
+may have run in its machine. Only you can allow: the project's chat, the agents and a phone can't.
+People are kept by GitHub's account number, on a list apart from who may steer agents. Your own
+accounts' forks count as yours.
+
+**What this doesn't stop.** An untrusted agent can still decide to run the fork's code: its tests, its
+install scripts. That code can read the login of the agent's AI tool and use the network. An agent
+that already has the project's access isn't affected either: don't give it a fork's pull request to
+work on.
+
+## Links in an agent's terminal
+
+In the desktop app, rest the pointer on a link in an agent's terminal to see where it goes, and
+Ctrl+click it (⌘+click on a Mac) to open it. A plain click never opens anything.
+
+| Link | Opens |
+| --- | --- |
+| A web address, also one wrapped over several rows | your browser |
+| `http://localhost:5173`, `127.0.0.1` | the agent’s preview address (`http://5173.<agent>.<project>.localhost:7777`), never your own computer |
+| A GitHub or GitLab pull request or issue: its address, or `#123` in the project's own repository (`!123` for a GitLab merge request) | the app, for a pull request of one of your projects and for this project's open issues; else your browser |
+| A path with a line, `internal/chat/chat.go:572`, for a file the agent's worktree has | the file panel, at that line |
+
+A program can also give a link a text of its own (OSC 8). Its card shows the real address, and it
+opens only once that has been on screen for a moment. No other kind of address opens from a terminal.
+
 ## Jobs
 
 Anything this slow runs as a job (`internal/daemon/jobs.go`), so the caller isn't blocked and can

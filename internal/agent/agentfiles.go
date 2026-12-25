@@ -302,10 +302,54 @@ func (m *Manager) agentFilesFor(ctx context.Context, a state.Agent) []string {
 	if onPool {
 		return given
 	}
-	return slices.DeleteFunc(given, func(rel string) bool {
+	return m.filesThere(a, given)
+}
+
+// filesThere are those of files that a's worktree on this computer has.
+func (m *Manager) filesThere(a state.Agent, files []string) []string {
+	return slices.DeleteFunc(slices.Clone(files), func(rel string) bool {
 		_, err := os.Lstat(filepath.Join(a.Worktree, rel))
 		return errors.Is(err, fs.ErrNotExist)
 	})
+}
+
+// filesOnNewBase looks again at the files a new agent was given, once its
+// untouched worktree was moved to a newer base (moveToBase), whose ignore rules
+// are others: one it doesn't ignore goes, rather than be committed, and one
+// it has itself is the branch's now.
+func (m *Manager) filesOnNewBase(ctx context.Context, a state.Agent, files []string) error {
+	tracked, err := gitrepo.TrackedAmong(a.Worktree, files)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(a.Worktree)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	var given []string
+	for _, rel := range files {
+		if _, err := root.Lstat(rel); err == nil && !slices.Contains(tracked, rel) && !linked(root, rel) {
+			given = append(given, rel)
+		}
+	}
+	ignored, err := gitrepo.IgnoreIn(a.Worktree, given)
+	if err != nil {
+		return fmt.Errorf("ignoring the files in the worktree: %w", err)
+	}
+	var kept []string
+	for _, rel := range given {
+		if slices.Contains(ignored, rel) {
+			kept = append(kept, rel)
+			continue
+		}
+		m.logf(leftUnignored, rel)
+		if err := root.Remove(rel); err != nil {
+			return err
+		}
+	}
+	m.recordFiles(ctx, a, kept)
+	return nil
 }
 
 // recordFiles keeps what a's machine was just given.

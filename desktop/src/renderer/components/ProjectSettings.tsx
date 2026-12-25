@@ -28,6 +28,7 @@ import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { AgentFilesRow, SendAgentFilesRow } from './AgentFiles';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
+import { ForkAuthors } from './ForkPull';
 import { PRSteering } from './PRSteering';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
@@ -172,7 +173,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               description: t('placement.description'),
               label: t('placement.label'),
               keywords: t('settings.entry.pools.keywords'),
-              modified: !!project.placement,
+              modified: !!(project.places?.ownDefault || project.places?.ownAllowed),
               render: () => <ProjectPlacement project={project} />,
             },
             {
@@ -339,6 +340,13 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.prSteeringKeywords'),
               modified: project.prSteering,
               render: () => <PRSteering project={project} />,
+            },
+            {
+              id: 'fork-authors',
+              description: t('pulls.fork.settingDescription'),
+              label: t('pulls.fork.settingLabel'),
+              keywords: t('pulls.fork.settingKeywords'),
+              render: () => <ForkAuthors project={project} />,
             },
             {
               id: 'pick-up-issues',
