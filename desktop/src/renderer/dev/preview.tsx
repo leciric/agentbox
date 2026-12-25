@@ -101,6 +101,9 @@
 //   ?chat=stopped|paused    a stopped (or paused) agent's stored conversation,
 //                           readable, with Start (Resume) on the composer.
 //                           Start, or sending a message, wakes it after 1.5s
+//   ?chat=waits             an agent's chat whose last turn says what it waited
+//                           for, and whose running one the model leaves without
+//                           an answer
 //   ?chat=limited           a running agent's chat stopped on its Claude Code
 //                           account's usage limit, with another account that
 //                           has room; "Continue on work" moves it there
@@ -496,7 +499,7 @@ import { AddProjectDialog } from '../components/AddProjectDialog';
 import type { EncryptedPool } from '../components/PoolEncryption';
 import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
-import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -1081,6 +1084,13 @@ if (chat === 'lead') {
 if (params.get('switch') && appView?.startsWith('agent-')) switchAgentTool(`${PROJECT}/${appView}`);
 // An agent stopped on its account's limit, with the composer's accounts.
 const limitedRef = `${PROJECT}/limited`;
+const waitsRef = `${PROJECT}/agent-99`;
+if (chat === 'waits') {
+  queryClient.setQueryData(['chat', waitsRef], waitsChat(waitsRef));
+  seedSignedIn(queryClient);
+  queryClient.setQueryDefaults(['orgSkills'], { queryFn: () => [] });
+  queryClient.setQueryData(['orgSkills', 'account', fixtures.agents.find((a) => a.ref === waitsRef)?.claudeAccount], []);
+}
 if (chat === 'limited') {
   const [personal, work] = claudeLimits();
   const spent = { ...personal, status: 'rejected', windows: personal.windows.map((w) => (w.name === 'five_hour' ? { ...w, utilization: 1 } : w)) };
@@ -1837,6 +1847,10 @@ function Preview() {
         ) : chat === 'imagewait' ? (
           <div style={{ height: '100%', margin: -24 }} data-image-wait-preview>
             <ChatTab agent={fixtures.agents.find((a) => a.ref === imageWaitRef)!} starting={false} autoStart={false} onStart={() => {}} />
+          </div>
+        ) : chat === 'waits' ? (
+          <div style={{ height: '100%', margin: -24 }}>
+            <ChatTab agent={{ ...fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!, ref: waitsRef, state: 'running', ai: 'claude' }} starting={false} onStart={() => {}} autoStart={false} />
           </div>
         ) : chat === 'limited' ? (
           <div style={{ height: '100%', margin: -24 }}>

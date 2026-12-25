@@ -1005,6 +1005,9 @@ export interface TimingTotals {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
 }
 
 export interface AgentTiming {
@@ -1022,6 +1025,9 @@ export interface AgentTiming {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
   lastAt: string;
 }
 
@@ -1054,6 +1060,20 @@ export interface TimedCommand {
   ms: number;
 }
 
+export interface TimingPart {
+  part: string;
+  ms: number;
+}
+
+export interface TimedWait {
+  agent: string;
+  turn: string;
+  part: string;
+  for?: string;
+  at: string;
+  ms: number;
+}
+
 export interface TimingReport {
   since?: string;
   until: string;
@@ -1070,10 +1090,14 @@ export interface TimingReport {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
   agents: AgentTiming[];
   tools: ToolTiming[];
   slowCalls: TimedCall[];
   slowCommands: TimedCommand[];
+  longWaits: TimedWait[];
 }
 
 export interface Job {
@@ -4505,6 +4529,7 @@ export interface ChatSession {
   adapter?: string;
   turnStartedAt?: string;
   stalledSince?: string;
+  quietSince?: string;
   options: ChatOption[];
   commands: ChatCommand[];
   contextUsed?: number;
@@ -4993,6 +5018,8 @@ export interface ChatTurnResult {
   state: string;
   stopReason?: string;
   endedAt: string;
+  startedAt?: string;
+  waits?: TimingPart[];
   background?: string[];
 }
 

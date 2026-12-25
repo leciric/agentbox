@@ -266,6 +266,8 @@ type Manager struct {
 	// as it starts and ends (prompt, drainOutbox, and the hooks a finished or
 	// idle turn calls). Wait joins all of them, not only the adapter's own.
 	background sync.WaitGroup
+	// lookedAt is when the stall watch last looked at the running turns (Looked).
+	lookedAt atomic.Pointer[time.Time]
 	// compactStuck is compactStuckAfter for a test, 0 for the real one.
 	compactStuck time.Duration
 }
@@ -890,11 +892,14 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 		// Tasks that end from here on end during this turn, which reads them.
 		c.adapter.woke = nil
 	}
-	t := &turn{id: it.ID, text: text, sent: sent, startedAt: it.CreatedAt, progressAt: it.CreatedAt, resumes: resumes}
+	// From now, not from when the message was written: one that waited behind
+	// a running turn would count all of that one's time as its own, and look
+	// stalled the moment it began.
+	started := time.Now()
+	t := &turn{id: it.ID, text: text, sent: sent, startedAt: started, progressAt: started, resumes: resumes}
 	t.run = c.heldRunOf(it)
 	c.turn = t
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
-	started := it.CreatedAt
 	c.session.TurnStartedAt = &started
 	if c.m.TurnStarted != nil && !c.agent.IsLead() {
 		agent := c.agent
@@ -1295,6 +1300,8 @@ func (m *Manager) Answer(a state.Agent, itemID, optionID string) (api.ChatItem, 
 		it.Permission.Outcome = optionID
 	}
 	delete(c.pending, itemID)
+	c.clockPending("")
+	c.callAnswered(it.Permission.CallID)
 	reply(out, nil)
 	// However long the question waited, that was somebody's time, not the
 	// turn's: its clock starts again from the answer.
@@ -1708,6 +1715,11 @@ func (m *Manager) Close() {
 	for _, c := range convs {
 		if detached[c] {
 			c.mu.Lock()
+			if t := c.turn; t != nil {
+				// It goes on without AgentBox: what it took so far is this
+				// daemon's to say, the rest the next one's (Adopt).
+				c.timeTurn(t, state.TimingDetached, time.Now())
+			}
 			c.loseOutbox("AgentBox stopped.")
 			c.cancelResume()
 			c.stopCacheClock()
@@ -1863,6 +1875,8 @@ type conversation struct {
 	resumeTimer Timer
 	resumeGen   int64
 	resumeTry   int
+	// limitedAt is since when the chat waits on a usage limit, for its timing.
+	limitedAt time.Time
 	// asleep says the adapter was stopped because the chat sat idle: the
 	// session reads as ready, and the next turn resumes it (idle.go).
 	// idleTimer is the wait before that, idleGen names it, and activeAt is
@@ -1980,6 +1994,21 @@ type turn struct {
 	firstToken, ttft  time.Duration
 	clocks            map[string]*toolClock
 	toolSpans         []span
+	// And what it waited for (parts.go): model is when the model worked and
+	// lulls when it streamed nothing for long; perms when the turn waited on
+	// a permission request, permFrom since when it does now and permFor on
+	// what; others what the daemon told of; left the calls that went on in
+	// the background, by call id. on is the adapter it runs on. resumedAt,
+	// for an adopted turn, is where the time an earlier daemon recorded ends.
+	model     []span
+	lulls     []lull
+	perms     []span
+	permFrom  time.Time
+	permFor   string
+	others    []*wait
+	left      map[string]bool
+	on        *adapter
+	resumedAt time.Time
 	// progressAt is when the adapter last sent anything while this turn ran,
 	// or the turn began, or somebody last answered it: the clock the daemon's
 	// stall watch reads (Progress).
@@ -1997,10 +2026,10 @@ type turn struct {
 	// subagents is whether the turn started any subagent (subagents.go).
 	subagents bool
 	// compactedAt is when a compaction in this turn ended with nothing from
-	// the model since, zero otherwise; carryOn is a turn AgentBox stopped
-	// for going silent from there, to be told to carry on (compact.go).
+	// the model since, zero otherwise; carryOn is set on a turn AgentBox
+	// stopped for going silent, and is how to go on with it (silent.go).
 	compactedAt time.Time
-	carryOn     bool
+	carryOn     *carryOn
 	carries     int // how many stuck turns before it this one carries on
 	// run is the scheduled run the turn does, when it may end without a word
 	// (quietrun.go); nil for any other turn.
@@ -2012,6 +2041,7 @@ type turn struct {
 func (t *turn) streamed(now time.Time) {
 	if !t.genFrom.IsZero() && now.After(t.genFrom) {
 		t.generated += now.Sub(t.genFrom)
+		t.generatedSpan(t.genFrom, now, !t.askedAt.IsZero())
 	}
 	t.genFrom = now
 	if !t.askedAt.IsZero() {
@@ -2041,6 +2071,9 @@ func (t *turn) waits() { t.genFrom, t.askedAt = time.Time{}, time.Time{} }
 // With calls in parallel the last result is the one that counts, since
 // each one starts the stretch over.
 func (t *turn) toolUpdate(u acp.SessionUpdate, now time.Time) {
+	if t.left[u.ToolCallID] {
+		return // it runs in the background: the model waits on it no more
+	}
 	switch toolPhase(u) {
 	case toolDone:
 		t.asked(now)
@@ -2082,6 +2115,7 @@ type adapter struct {
 	detaching bool
 	sessionID string
 	started   chan struct{} // closed once the session is ready, or failed to start
+	steps     []startStep   // what starting it went through (silent.go)
 	ready     bool
 	steering  bool   // it takes a message into a running turn, per acp.MethodSessionSteer
 	images    bool   // it takes images in a prompt, per promptCapabilities.image
@@ -2355,6 +2389,9 @@ func (c *conversation) run(ad *adapter) {
 	if err == nil && c.adapter != ad {
 		err = errStopped
 	}
+	if took := ad.startTook(time.Now()); took != "" && !errors.Is(err, errStopped) {
+		c.m.logf("chat %s: %s took %s", c.agent.Ref(), ToolNames[c.agent.AI], took)
+	}
 	if err != nil {
 		ad.err = err
 		close(ad.started)
@@ -2441,6 +2478,7 @@ func (c *conversation) connect(ad *adapter) error {
 	c.mu.Lock()
 	a := c.agent
 	model, window := c.launchSettings()
+	ad.step("getting ready")
 	ad.window = window
 	ad.thinking = a.AI == "claude" && acp.ClaudeAdaptiveThinking(model)
 	ad.models, _ = c.windows()
@@ -2465,6 +2503,7 @@ func (c *conversation) connect(ad *adapter) error {
 		defer c.mu.Unlock()
 		if c.adapter == ad {
 			c.session.Detail = detail
+			ad.step(detail)
 			c.markSession()
 		}
 	}
@@ -2522,6 +2561,7 @@ func (c *conversation) connect(ad *adapter) error {
 		}
 		proc = launched
 		c.mu.Lock()
+		ad.step("waiting for its first answer")
 		ad.proc = proc
 		if c.adapter != ad {
 			c.mu.Unlock()
@@ -2565,6 +2605,7 @@ func (c *conversation) connect(ad *adapter) error {
 		return c.adopted(ad)
 	}
 	c.mu.Lock()
+	ad.step("opening the session")
 	previous := c.stored.SessionID
 	c.mu.Unlock()
 
@@ -2945,6 +2986,7 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	if t.promptAt.IsZero() {
 		t.promptAt = now
 	}
+	t.on = ad
 	if handsTask {
 		c.handTaskOver(a)
 	}
@@ -3130,6 +3172,10 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	slices.Sort(open)
 	c.cancelPending()
 	result := &api.ChatTurnResult{EndedAt: time.Now()}
+	if user := c.byID[t.id]; user != nil && t.startedAt.Sub(user.CreatedAt) >= time.Second {
+		started := t.startedAt
+		result.StartedAt = &started // it waited its turn
+	}
 	limited := false
 	switch {
 	case t.cancelled:
@@ -3202,19 +3248,20 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		Shutdown:    c.m.closing.Load(),
 		Woken:       t.woken,
 	}
+	result.Waits = timingParts(c.timeTurn(t, result.State, now), longWait)
 	if user := c.byID[t.id]; user != nil {
 		user.Result = result
 		c.touch(user)
 	}
 	c.turn, c.tools, c.plan = nil, map[string]*api.ChatItem{}, nil
-	c.session.TurnStartedAt, c.session.StalledSince = nil, nil
+	c.session.TurnStartedAt, c.session.StalledSince, c.session.QuietSince = nil, nil, nil
 	c.session.State = c.stateNow()
 	c.markSession()
 	c.flush(true)
 
-	// A turn stopped for going silent after a compaction goes on in another.
-	if t.carryOn {
-		c.carryOnCompacted(t)
+	// A turn stopped for going silent goes on in another.
+	if t.carryOn != nil {
+		c.carryOnStuck(t)
 	}
 	// Anything that arrived while the turn ran. Several become one notice, so
 	// three agents finishing at once wake the chat once, not three times.
@@ -3240,7 +3287,6 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		agent.CodexAccount = c.adapter.login
 		c.m.background.Go(func() { c.m.CodexIdle(agent) })
 	}
-	c.timeTurn(t, result.State, now)
 	if c.m.TurnFinished != nil {
 		agent, stats := c.agent, c.turnStats(t, res, result.State)
 		c.m.background.Go(func() { c.m.TurnFinished(agent, stats) })
@@ -3277,6 +3323,7 @@ func (c *conversation) cancelPending() {
 		}
 	}
 	c.pending = map[string]func(any, error){}
+	c.clockPending("")
 }
 
 // conversed says whether the session has anything to remember: an item the
@@ -3598,6 +3645,7 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 		// Asked again by an adapter reattached to (adopt.go): the question
 		// on screen is this one, and its answer goes to this request.
 		c.pending[it.ID] = reply
+		c.clockPending(cmp(req.ToolCall.Meta.ClaudeCode.ToolName, "a tool call"))
 		c.session.State = c.stateNow()
 		c.markSession()
 		c.flush(true)
@@ -3624,6 +3672,7 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 		c.markPlanApproval(it.Permission)
 	}
 	c.pending[it.ID] = reply
+	c.clockPending(cmp(toolName, "a tool call"))
 	c.session.State = c.stateNow()
 	c.markSession()
 	c.flush(true)
@@ -3746,6 +3795,7 @@ func (c *conversation) toolEnded(callID string) {
 		gaveUp = true
 	}
 	if gaveUp {
+		c.clockPending("")
 		c.session.State = c.stateNow()
 		c.markSession()
 	}
