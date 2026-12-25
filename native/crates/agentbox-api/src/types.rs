@@ -703,6 +703,8 @@ pub struct Settings {
     pub compact_idle_chats: bool,
     #[serde(rename = "fewerWorkersForMemory")]
     pub fewer_workers_for_memory: bool,
+    #[serde(rename = "slowHeavyWriters")]
+    pub slow_heavy_writers: bool,
     #[serde(rename = "creditAITool")]
     pub credit_ai_tool: bool,
     #[serde(rename = "builtWithBadge")]
@@ -961,6 +963,8 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub fewer_workers_for_memory: Option<bool>,
+    #[serde(rename = "slowHeavyWriters", skip_serializing_if = "Option::is_none")]
+    pub slow_heavy_writers: Option<bool>,
     #[serde(rename = "creditAITool", skip_serializing_if = "Option::is_none")]
     pub credit_ai_tool: Option<bool>,
     #[serde(rename = "builtWithBadge", skip_serializing_if = "Option::is_none")]

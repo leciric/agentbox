@@ -397,6 +397,7 @@ export interface Settings {
   continueAfterRestart: boolean;
   compactIdleChats: boolean;
   fewerWorkersForMemory: boolean;
+  slowHeavyWriters: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
@@ -526,6 +527,7 @@ export interface UpdateSettingsRequest {
   continueAfterRestart?: boolean;
   compactIdleChats?: boolean;
   fewerWorkersForMemory?: boolean;
+  slowHeavyWriters?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;

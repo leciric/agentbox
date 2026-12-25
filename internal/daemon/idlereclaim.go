@@ -270,6 +270,9 @@ const idleUnfinishedStop = 3 * time.Hour
 // freezeIdle freezes what an idle agent left running and takes its cold file
 // cache, aside.
 func (s *Server) freezeIdle(ctx context.Context, a state.Agent, idleFor time.Duration) bool {
+	if s.diskHeld(a.Instance) {
+		return false // its writers are paused in turns (diskcap.go)
+	}
 	f, err := s.idleCgroups.Freeze(a.Instance)
 	if err != nil {
 		s.logf("idle reclaim: freezing %s: %v", a.Ref(), err)
