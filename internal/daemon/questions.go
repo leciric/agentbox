@@ -96,6 +96,9 @@ func (s *Server) ask(instance string) func(http.ResponseWriter, *http.Request) e
 // the one stopping: a question then waits for the next one, whose answer is
 // told to the agent (answerQuestion).
 func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about string) (state.Question, error) {
+	if u := a.Untrusted; u != nil {
+		about = strings.TrimSpace(untrustedLabel(*u) + " " + about)
+	}
 	q := state.Question{
 		ID: newID(), Project: a.Project, Agent: a.Name,
 		Text: question, Context: about,

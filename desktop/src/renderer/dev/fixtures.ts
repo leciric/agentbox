@@ -427,7 +427,13 @@ export function buildFixtures(): FixtureData {
     agent({ ref: `${PROJECT}/agent-96`, title: 'Fix the agent rail overflowing on wide text', ai: 'cursor', chat: 'running', leadSession: 'main' }),
     agent({ ref: `${PROJECT}/agent-97`, title: 'Long path agent', ai: 'opencode', chat: 'ready', leadSession: 'onboarding-copy' }),
     agent({ ref: `${PROJECT}/agent-98`, title: 'Question agent', ai: 'codex', chat: 'waiting', leadSession: 'prod-login-500s' }),
-    agent({ ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal() }),
+    agent({
+      ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal(),
+      // ?untrusted=1: made for a pull request from a fork nobody allowed.
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('untrusted') === '1' && {
+        githubAccount: '', untrusted: { number: 12, repo: 'mallory-dev/pawly', author: 'mallory-dev', title: 'Faster reminders list' },
+      }),
+    }),
     agent({ ref: `${PROJECT}/agent-60`, title: 'Waits for a free slot', state: 'queued', queuePosition: 2, waiting: '2 of 2 agents running' }),
     agent({ ref: `${PROJECT}/agent-61`, title: 'Touches files agent-12 also changed', chat: 'running', overlaps: [{ agent: 'agent-12', files: ['internal/daemon/start.go', 'desktop/src/renderer/components/Sidebar.tsx'] }] }),
     // Its turn ended on a CI watch it left running in the background: awaiting,

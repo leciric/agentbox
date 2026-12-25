@@ -87,6 +87,9 @@ func TestForkAuthorsAreAListOfTheirOwn(t *testing.T) {
 // is given no connectors, its own included.
 func TestAnUntrustedAgentStaysOne(t *testing.T) {
 	s, ctx := openRemoveTest(t), context.Background()
+	if err := s.AddProject(ctx, Project{Name: "pawly", Root: "/src/pawly", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	want := &api.UntrustedPull{Number: 12, Repo: "mallory/pawly", Author: "mallory", Ref: "refs/agentbox/pulls/12"}
 	a := Agent{Project: "pawly", Name: "agent-01", Instance: "ab-pawly-agent-01", Status: AgentReady, CreatedAt: time.Now(), Untrusted: want}
 	if err := s.AddAgent(ctx, a); err != nil {
