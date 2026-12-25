@@ -39,8 +39,9 @@ for every computer at once, those you add later included, which is what a new pr
 - Another AgentBox you [share a project](connect.md) with isn't a place of yours: whether its computer
   runs the project's agents is set where you share the project.
 
-A default place that is another computer takes the agents that name no place. What must run here, such as
-a scheduled task's agent or a group of agents, says so instead: name a place for it. That computer needs
+A default place that is another computer takes the agents that name no place. What is followed from here,
+such as an issue handed over, a todo, a scheduled task's agent or a group of agents, says so instead:
+name a place for it. A project's base is always refreshed on this computer. That computer needs
 the project already on it when you reach it over AgentBox Connect. A pool needs the project's origin to
 be on GitHub.
 

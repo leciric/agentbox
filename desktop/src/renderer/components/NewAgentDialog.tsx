@@ -214,18 +214,12 @@ export function NewAgentDialog({
         ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
-      // Made on another computer, picked here or the project's default
-      // (T.Job.machine): its job is that computer's, with nothing to follow
-      // here, and the agent shows in the project once it is there.
-      const elsewhere = started.machine ? `machine:${started.machine}` : form.placement.startsWith('machine:') ? form.placement : undefined;
-      if (elsewhere) {
-        toast(t('project.newAgent.madeElsewhere', { place: placeOptions.find((o) => o.value === elsewhere)?.name ?? elsewhere.replace(/^machine:(connect:)?/, '') }));
+      if (started.machine) {
+        // That computer's job, which can't be followed here.
+        const name = placeOptions.find((o) => o.value === 'machine:' + started.machine)?.name ?? t('placement.otherComputer');
+        toast.success(t('project.newAgent.onComputer', { name }), { description: t('project.newAgent.onComputerDetail') });
         onClose();
-        void queryClient.invalidateQueries({ queryKey: ['agents'] });
-        void queryClient.invalidateQueries({ queryKey: ['fleet', form.project] });
-      } else {
-        setJob(started);
-      }
+      } else setJob(started);
       // The next agent starts where this one did, in a project that names
       // no tool of its own (startingPick).
       const model = form.ai === 'none' || form.ai === 'codex' ? '' : form.model;

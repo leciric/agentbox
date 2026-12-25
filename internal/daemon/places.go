@@ -3,11 +3,9 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -247,9 +245,12 @@ func defaultMachine(p state.Project) string {
 }
 
 // goesToDefaultMachine reports whether req, which names no place, is for the
-// computer its project's new agents go to by default.
+// computer its project's new agents go to by default. An issue's agent isn't:
+// which agent has an issue is kept on the computer that made it, and handed
+// over there it would look free here. Nor is one that refreshes the project's
+// base, which is this computer's. checkCreate then asks for a place.
 func (s *Server) goesToDefaultMachine(ctx context.Context, req *api.CreateAgentRequest) bool {
-	if req.Placement != "" || req.Machine != "" || req.OriginID != "" || s.onServer() {
+	if req.Placement != "" || req.Machine != "" || req.OriginID != "" || req.Issue != 0 || req.CatchUp || s.onServer() {
 		return false
 	}
 	p, err := s.store.Project(ctx, req.Project)
@@ -560,23 +561,4 @@ func (s *Server) placeLoadHere(ctx context.Context) *api.PlaceLoad {
 		}
 	}
 	return load
-}
-
-// createOnDefaultMachine sends a create to the computer its project's new
-// agents go to by default, and says in the reply that it went there: whoever
-// asked named no computer.
-func (s *Server) createOnDefaultMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest) error {
-	rec := httptest.NewRecorder()
-	if err := s.createAgentOnMachine(rec, r, req); err != nil {
-		return err
-	}
-	var j api.Job
-	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &j) != nil {
-		copyRecorded(w, rec)
-		return nil
-	}
-	j.Machine = req.Machine
-	j.Notice = strings.TrimSpace(j.Notice + fmt.Sprintf(" It is made on %s, where this project's new agents go by default.",
-		s.placeCalled(r.Context(), state.PlaceMachinePrefix+req.Machine)))
-	return writeJSON(w, http.StatusAccepted, j)
 }

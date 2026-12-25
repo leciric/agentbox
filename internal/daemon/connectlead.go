@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -537,7 +538,9 @@ func (s *Server) deliverConnectEvent(id, name string, ev peerEvent) {
 // createAgentOnMachine is the app's create (POST /v1/agents) with a machine:
 // sent to it as the project's lead sends its create_agent there
 // (leadOnMachine), so the agent's notices come back to the project's chat.
-func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest) error {
+// byDefault says that nobody named it: the project's new agents go there
+// (goesToDefaultMachine), which the reply then says.
+func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byDefault bool) error {
 	machine := strings.TrimSpace(req.Machine)
 	if peer, ok := sharePeerFrom(r.Context()); ok && peer.ID != "" {
 		return shareRefused{"run agents on this AgentBox's other machines"}
@@ -546,6 +549,7 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 	if err != nil {
 		return err
 	}
+	to := req.Machine
 	req.Machine = ""
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -557,8 +561,20 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 		return err
 	}
 	out.Header.Set("Content-Type", "application/json")
-	s.leadRoutes(p.Name, req.LeadSession).ServeHTTP(w, out)
-	return nil
+	rec := httptest.NewRecorder()
+	s.leadRoutes(p.Name, req.LeadSession).ServeHTTP(rec, out)
+	var j api.Job
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &j) != nil {
+		copyRecorded(w, rec)
+		return nil
+	}
+	// The job is that computer's: whoever asked can't follow it here.
+	j.Machine = to
+	if byDefault {
+		j.Notice = strings.TrimSpace(j.Notice + fmt.Sprintf(" It is made on %s, where this project's new agents go by default.",
+			s.placeCalled(r.Context(), state.PlaceMachinePrefix+to)))
+	}
+	return writeJSON(w, http.StatusAccepted, j)
 }
 
 // projectMachines answers GET /v1/projects/{project}/machines: the

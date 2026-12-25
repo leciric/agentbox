@@ -250,9 +250,6 @@ func newCreateCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if req.Machine != "" {
-				j.Machine = req.Machine
-			}
 			return finishAgentJob(cmd, c, j, start)
 		},
 	}
