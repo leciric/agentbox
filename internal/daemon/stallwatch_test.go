@@ -343,6 +343,8 @@ func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
 	tool := &wedgedTool{stops: true, conns: map[string]*acp.Conn{}, first: map[string]string{
 		"silent": `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Let me look"}}`,
 		"secret": `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"request_credential","kind":"other","status":"in_progress"}`,
+		// Held open for a subagent that thinks.
+		"beside": `{"sessionUpdate":"subagent_spawned","subagentSessionId":"s2","name":"Explore","task":"look"}`,
 	}}
 	d.srv.chat.Launch, d.srv.chat.Prepare = tool.launch, nil
 	var mu sync.Mutex
@@ -372,7 +374,7 @@ func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"silent", "secret"} {
+	for _, name := range []string{"silent", "secret", "beside"} {
 		a := state.Agent{Project: "p", Name: name, Instance: "ab-p-" + name, AI: "claude", Status: state.AgentReady, Worktree: t.TempDir(), CreatedAt: time.Now()}
 		if err := d.srv.store.AddAgent(ctx, a); err != nil {
 			t.Fatal(err)
@@ -388,6 +390,9 @@ func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
 	}
 	progress := func(name string) chat.Progress { p, _ := d.srv.chat.Progress("p/" + name); return p }
 	first := progress("silent")
+	if a, err := d.srv.store.Agent(ctx, "p", "beside"); err != nil || progress("beside").Beside != "a subagent" {
+		t.Fatalf("%s: %+v, %v", a.Name, progress("beside"), err)
+	}
 
 	look(4 * time.Minute)
 	if progress("silent").Quiet != nil || len(told) != 0 {
@@ -400,26 +405,22 @@ func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
 	if progress("secret").Quiet != nil || len(told) != 1 || !strings.HasPrefix(told[0], "[waiting] secret has stood still for ") || !strings.Contains(told[0], "$API_KEY") {
 		t.Errorf("the one that waits for the user: quiet %v, told %q", progress("secret").Quiet, told)
 	}
+	if p := progress("beside"); p.Quiet != nil {
+		t.Errorf("the model is blamed for a subagent's silence, since %v", p.Quiet)
+	}
 	look(16 * time.Minute)
 	wait("the silent turn carried on", func() bool {
 		p := progress("silent")
 		return p.Turn != "" && p.Turn != first.Turn
 	})
-	wait("its prompt", func() bool { tool.mu.Lock(); defer tool.mu.Unlock(); return len(tool.prompts) == 3 })
-	if p := tool.prompts[2]; !strings.Contains(p, "went silent for 16 minutes with no command running") {
+	wait("its prompt", func() bool { tool.mu.Lock(); defer tool.mu.Unlock(); return len(tool.prompts) == 4 })
+	if p := tool.prompts[3]; !strings.Contains(p, "went silent for 16 minutes with no command running") {
 		t.Errorf("carried on with %s", p)
 	}
-	if p := progress("secret"); p.Stalled != nil || p.Quiet != nil || len(told) != 1 {
-		t.Errorf("after sixteen minutes the waiting one is stalled %v, quiet %v; told %q", p.Stalled, p.Quiet, told)
+	if p := progress("beside"); p.Turn == "" || p.Stalled == nil {
+		t.Errorf("the turn with a subagent should be left running and marked stalled: %+v", p)
 	}
-}
-
-func TestSlept(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	for d, want := range map[time.Duration]bool{time.Minute: false, 2 * time.Minute: false, 3 * time.Minute: true, 8 * time.Hour: true} {
-		if got := slept(now, now.Add(d)); got != want {
-			t.Errorf("slept over %v = %t", d, got)
-		}
+	if p := progress("secret"); p.Stalled != nil || p.Quiet != nil || len(told) != 2 || !strings.Contains(told[1], "it may be waiting for a subagent") {
+		t.Errorf("after sixteen minutes the waiting one is stalled %v, quiet %v; told %q", p.Stalled, p.Quiet, told)
 	}
 }

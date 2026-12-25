@@ -87,28 +87,19 @@ type stallTrack struct {
 func (s *Server) watchStalls(ctx context.Context) {
 	ticker := time.NewTicker(stallInterval)
 	defer ticker.Stop()
-	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			now := time.Now()
-			if slept(last, now) {
-				// Every turn's silence would count the sleep, and look
-				// stalled at once: they all start over.
-				s.logf("stall watch: nothing ran on this machine for %s, until now: it slept, or was stopped or starved", shortDuration(now.Sub(last)))
-				s.chat.Slept(last, now)
+			if long := s.chat.Looked(now); long > 0 {
+				s.logf("stall watch: nothing ran on this machine for %s, until now: it slept, or was stopped or starved", shortDuration(long))
 			}
 			s.checkStalls(ctx, now)
-			last = time.Now()
 		}
 	}
 }
-
-// slept reports whether so much more than stallInterval went by between two
-// looks that this machine can't have been running.
-func slept(last, now time.Time) bool { return now.Sub(last) >= 3*stallInterval }
 
 // stallFrom is when a turn last showed progress: what its adapter last sent,
 // or, while a tool call runs, when its machine was last seen working, if that
@@ -157,7 +148,7 @@ func (s *Server) checkStalls(ctx context.Context, now time.Time) {
 		s.tellWaits(ctx, a, p, asking[ref], now)
 		from := stallFrom(p, busyAt)
 		free := !p.Waiting && len(asking[ref]) == 0 && a.PausedAt.IsZero()
-		quiet := free && !p.ToolRunning && !p.Starting && now.Sub(from) >= quietAfter
+		quiet := free && !p.ToolRunning && !p.Starting && p.Beside == "" && now.Sub(from) >= quietAfter
 		if quiet {
 			silent++
 		}
@@ -336,6 +327,9 @@ func stallNotice(a state.Agent, p chat.Progress, from, now time.Time) string {
 		name = fmt.Sprintf("%s (%q)", a.Name, a.Title)
 	}
 	silent := "its AI tool has sent nothing"
+	if p.Beside != "" {
+		silent += " (it may be waiting for " + p.Beside + ")"
+	}
 	if p.Starting {
 		silent = "its AI tool hasn't finished starting"
 	}

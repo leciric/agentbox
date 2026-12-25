@@ -61,7 +61,7 @@ type lull struct {
 }
 
 // wait is something a turn waits for that the daemon told of (Manager.Waits,
-// Paused, Slept). A zero to is one still going on.
+// Paused) or saw (Looked). A zero to is one still going on.
 type wait struct {
 	span
 	part string
@@ -90,21 +90,36 @@ func (t *turn) generatedSpan(from, now time.Time, asked bool) {
 	t.model = append(t.model, s)
 }
 
-// stretches is t's time up to now, part by part, in the order it went by.
+// wall is at on the wall clock alone. The monotonic clock a time.Now carries,
+// and Sub and Before prefer, stands still while the machine is suspended: a
+// night asleep in the middle of a turn would be missing from it, though the
+// chat shows when it began and ended.
+func wall(at time.Time) time.Time { return at.Round(0) }
+
+// stretches is t's time up to now, part by part, in the order it went by, on
+// the wall clock. How long the model was silent is told on the monotonic one,
+// which leaves a sleep out.
 func (t *turn) stretches(now time.Time) []stretch {
-	from := t.timedFrom()
+	awake := now
+	from, now := wall(t.timedFrom()), wall(now)
 	type layer struct {
 		part  string
 		spans []span
 	}
 	var layers []layer
-	add := func(part string, spans ...span) { layers = append(layers, layer{part, spans}) }
+	add := func(part string, spans ...span) {
+		on := make([]span, len(spans))
+		for i, s := range spans {
+			on[i] = span{from: wall(s.from), to: wall(s.to), what: s.what}
+		}
+		layers = append(layers, layer{part, on})
+	}
 	waits := func(part string) (out []span) {
 		for _, w := range t.others {
 			if w.part != part {
 				continue
 			}
-			s := w.span
+			s := span{from: wall(w.from), to: wall(w.to), what: w.what}
 			if s.to.IsZero() {
 				s.to = now
 			}
@@ -119,17 +134,19 @@ func (t *turn) stretches(now time.Time) []stretch {
 		return out
 	}
 
+	if t.adopted {
+		add(api.PartAway, span{from: from, to: t.promptAt})
+	}
+	add(api.PartAsleep, waits(api.PartAsleep)...)
+	add(api.PartPaused, waits(api.PartPaused)...)
 	switch {
 	case t.adopted:
-		add(api.PartAway, span{from: from, to: t.promptAt})
 	case !t.promptAt.IsZero():
 		add(partStart, span{from: from, to: t.promptAt})
 	case !t.woken:
 		// Its prompt never went: it waited for the tool all along.
 		add(partStart, span{from: from, to: now})
 	}
-	add(api.PartAsleep, waits(api.PartAsleep)...)
-	add(api.PartPaused, waits(api.PartPaused)...)
 
 	model, lulls, ending := slices.Clone(t.model), slices.Clone(t.lulls), []span(nil)
 	switch {
@@ -137,7 +154,7 @@ func (t *turn) stretches(now time.Time) []stretch {
 	case t.askedAt.IsZero():
 		// The model said its last: what is left is the AI tool ending.
 		ending = append(ending, span{from: t.genFrom, to: now})
-	case now.Sub(t.genFrom) >= silentAfter:
+	case awake.Sub(t.genFrom) >= silentAfter:
 		lulls = append(lulls, lull{span{from: t.genFrom, to: now}, true})
 	default:
 		model = append(model, span{from: t.genFrom, to: now}) // a request it never answered
@@ -223,7 +240,7 @@ func (t *turn) stretches(now time.Time) []stretch {
 func (t *turn) toolsSince(from time.Time) (out []span) {
 	for _, s := range t.toolSpans {
 		if !s.from.Before(from) {
-			out = append(out, s)
+			out = append(out, span{from: wall(s.from), to: wall(s.to), what: s.what})
 		}
 	}
 	return out
@@ -310,9 +327,9 @@ func (c *conversation) clockPending(what string) {
 	}
 	switch waiting := len(c.pending) > 0; {
 	case waiting && t.permFrom.IsZero():
-		t.permFrom, t.permFor = time.Now(), what
+		t.permFrom, t.permFor = wall(time.Now()), what
 	case !waiting && !t.permFrom.IsZero():
-		s := span{from: t.permFrom, to: time.Now(), what: t.permFor}
+		s := span{from: t.permFrom, to: wall(time.Now()), what: t.permFor}
 		t.permFrom, t.permFor = time.Time{}, ""
 		t.perms = append(t.perms, s)
 		if long := s.to.Sub(s.from); long >= longWait {
@@ -409,9 +426,19 @@ func (m *Manager) Paused(a state.Agent, paused bool) {
 	}
 }
 
-// Slept tells every chat that nothing on this machine ran between from and
-// to: it was suspended, or stopped. A running turn's clock starts again.
-func (m *Manager) Slept(from, to time.Time) {
+// sleptAfter is how far apart two looks (Looked) must be for the machine not
+// to have been running between them: the stall watch looks every minute.
+const sleptAfter = 3 * time.Minute
+
+// Looked is the daemon's stall watch, looking at the running turns at now. It
+// returns how long nothing on this machine ran since it last did, 0 for not
+// at all: it was suspended, stopped or starved. Every running turn is then
+// told that it slept, and its silence starts again.
+func (m *Manager) Looked(now time.Time) time.Duration {
+	last := m.lookedAt.Swap(&now)
+	if last == nil || !slept(*last, now) {
+		return 0
+	}
 	m.mu.Lock()
 	convs := make([]*conversation, 0, len(m.convs))
 	for _, c := range m.convs {
@@ -421,14 +448,17 @@ func (m *Manager) Slept(from, to time.Time) {
 	for _, c := range convs {
 		c.mu.Lock()
 		if t := c.turn; t != nil {
-			t.others = append(t.others, &wait{span{from: from, to: to}, api.PartAsleep})
-			if t.progressAt.Before(to) {
-				t.progressAt = to
-			}
+			t.others = append(t.others, &wait{span{from: *last, to: now}, api.PartAsleep})
+			t.progressAt = now
 		}
 		c.mu.Unlock()
 	}
+	return wall(now).Sub(wall(*last))
 }
+
+// slept reports whether the machine can't have been running all the time from
+// last to now. By the wall clock: see wall.
+func slept(last, now time.Time) bool { return wall(now).Sub(wall(last)) >= sleptAfter }
 
 // timingParts is parts as the API gives them, the longest first.
 func timingParts(parts map[string]time.Duration, atLeast time.Duration) []api.TimingPart {

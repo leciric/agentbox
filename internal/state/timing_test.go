@@ -150,7 +150,7 @@ func TestTimingParts(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "state.db"))
 	now := time.Now()
 	turn := func(ago, wall, model time.Duration, status string, parts map[string]time.Duration) state.TimingRow {
-		return state.TimingRow{Kind: state.TimingTurn, Project: "acme", Agent: "agent-1", Turn: "t1", At: now.Add(-ago), Wall: wall, Model: model, Status: status, Parts: parts}
+		return state.TimingRow{Kind: state.TimingTurn, Project: "acme", Agent: "agent-1", Turn: "t1", At: now.Add(-ago), Wall: wall, Model: model, ModelCalls: 1, FirstToken: time.Second, Status: status, Parts: parts}
 	}
 	st.RecordTiming(
 		turn(5*time.Hour, 10*time.Minute, 4*time.Minute, "completed", nil),
@@ -168,6 +168,9 @@ func TestTimingParts(t *testing.T) {
 		t.Fatalf("sums = %+v, %v", sums, err)
 	}
 	s := sums[0]
+	if s.Answered > s.Turns || s.FirstToken != 3*time.Second {
+		t.Errorf("%d turns answered of %d, first tokens %v: what an earlier daemon saw counts twice", s.Answered, s.Turns, s.FirstToken)
+	}
 	if s.Turns != 3 || s.Parts["permission"] != 59*time.Minute || s.Parts["other"] != 7*time.Minute || s.Limits != 1 || s.Limited != time.Hour {
 		t.Errorf("sums = %+v", s)
 	}

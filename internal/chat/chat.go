@@ -266,6 +266,8 @@ type Manager struct {
 	// as it starts and ends (prompt, drainOutbox, and the hooks a finished or
 	// idle turn calls). Wait joins all of them, not only the adapter's own.
 	background sync.WaitGroup
+	// lookedAt is when the stall watch last looked at the running turns (Looked).
+	lookedAt atomic.Pointer[time.Time]
 	// compactStuck is compactStuckAfter for a test, 0 for the real one.
 	compactStuck time.Duration
 }

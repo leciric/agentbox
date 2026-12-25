@@ -89,8 +89,9 @@ time is part of the tools' time. Timings are kept for 30 days and go when their 
   chat. It does this only when no command, subagent or background work is running and nobody was
   asked anything. The agent is told that what it ran has returned, so it doesn't run it again. A
   turn that gets no answer is asked again twice, then left.
-- A turn with something still running is never stopped. If its machine does no work for 15 minutes
-  either, the project's chat is told, as before.
+- A turn with something still running is never stopped, nor one that began before AgentBox
+  restarted, whose background work can't be known. When nothing comes of one for 15 minutes, and a
+  command it runs does no work either, the project's chat is told, as before.
 - When an agent has waited 5 minutes for you, on a permission or a secret, the project's chat is told.
 
 The log also says what a start of over 10 seconds went on ("Claude Code took 48s: Downloading

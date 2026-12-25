@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
@@ -414,5 +415,74 @@ func TestTimingPartsJSON(t *testing.T) {
 	got, _ := json.Marshal(timingParts(map[string]time.Duration{api.PartOther: 9 * time.Minute, api.PartSilent: time.Minute, api.PartPermission: time.Hour, api.PartEnding: time.Second}, time.Minute))
 	if want := `[{"part":"permission","ms":3600000},{"part":"silent","ms":60000},{"part":"other","ms":540000}]`; string(got) != want {
 		t.Errorf("parts = %s", got)
+	}
+}
+
+// suspended is at as a clock reads it that far on, after the machine was
+// suspended for d: the wall clock moved, and the monotonic one a time.Now
+// carries didn't. Nothing in package time makes such a time.
+func suspended(at time.Time, d time.Duration) time.Time {
+	// time.Time's first word is the wall clock: 33 bits of seconds over 30 of
+	// nanoseconds, below the bit that says it has a monotonic reading.
+	*(*uint64)(unsafe.Pointer(&at)) += uint64(d/time.Second) << 30
+	return at
+}
+
+// A night the machine is suspended in is the turn's, as time asleep, though
+// the monotonic clock never saw it: whether the watch looks as it wakes, or
+// the turn ends before it does.
+func TestASuspendedMachineIsAsleep(t *testing.T) {
+	t.Parallel()
+	const night = 8 * time.Hour
+	for _, looks := range []bool{true, false} {
+		store := openStore(t)
+		m := &Manager{Store: store}
+		k := newClocked()
+		k.c.m, k.c.loaded = m, true
+		m.convs = map[string]*conversation{testAgent.Ref(): k.c}
+		before := k.at(1)
+		if m.Looked(before) != 0 {
+			t.Fatal("asleep at the first look")
+		}
+		woke := suspended(k.at(1.5), night)
+		if got := woke.Sub(before); got != 30*time.Second {
+			t.Fatalf("the monotonic clock saw %v: this test tests nothing", got)
+		}
+		if looks {
+			if got := m.Looked(woke); got != night+30*time.Second {
+				t.Errorf("asleep for %v", got)
+			}
+			if silent := woke.Sub(k.c.turn.progressAt); silent != 0 {
+				t.Errorf("silent for %v as it woke", silent)
+			}
+		}
+		k.c.turn.streamed(woke)
+		k.c.timeTurn(k.c.turn, "completed", woke)
+		row := timings(t, store, state.TimingTurn, 1)[0]
+		if row.Wall != night+90*time.Second || row.Parts[api.PartAsleep] != night+30*time.Second || row.Model != time.Minute {
+			t.Errorf("the watch looks %t: wall %v, asleep %v, model %v", looks, row.Wall, row.Parts[api.PartAsleep], row.Model)
+		}
+	}
+	if now := time.Now(); slept(now, now.Add(2*time.Minute)) || !slept(now, suspended(now, 3*time.Minute)) {
+		t.Error("slept takes a slow look for a sleep, or misses one")
+	}
+}
+
+// A turn an earlier daemon began is never stopped nor sent again: what it did
+// and left running then isn't known.
+func TestAnAdoptedTurnIsNeverCarriedOn(t *testing.T) {
+	t.Parallel()
+	m := &Manager{}
+	k := newClocked()
+	k.c.m = m
+	m.convs = map[string]*conversation{testAgent.Ref(): k.c}
+	k.c.adapter = &adapter{ready: true}
+	k.c.turn.adopted, k.c.turn.text, k.c.turn.askedAt = true, "deploy it", time.Time{}
+	quietly(m, time.Hour)
+	if done, why := m.CarryOnSilent(testAgent, "t1", 15*time.Minute); done || !strings.Contains(why, "before AgentBox restarted") || k.c.turn.cancelled {
+		t.Errorf("carried on %t, %q", done, why)
+	}
+	if p, _ := m.Progress(testAgent.Ref()); p.Beside == "" {
+		t.Error("its silence is put down to the model")
 	}
 }

@@ -16,7 +16,7 @@ import (
 // the turn says what it waits for (Progress.Doing), is marked quiet
 // (SetQuiet), and is stopped and gone on with (CarryOnSilent).
 //
-// Going on is safe only because nothing runs: no tool call, no subagent, no
+// Going on is safe only because nothing runs, and that is known: no tool call, no subagent, no
 // command in the background, nobody asked. A turn that has any of those is
 // never stopped, however long it is silent, since stopping one can kill work
 // that is live, and asking again can run a command twice. What did run has
@@ -61,6 +61,11 @@ func (m *Manager) CarryOnSilent(a state.Agent, turn string, quiet time.Duration)
 		return false, "it is being stopped"
 	case t.woken:
 		return false, "its session started it by itself" // watchWoken ends it
+	case t.adopted:
+		// What it did and left running before is the earlier daemon's to
+		// know: a subagent or a command it started then shows nowhere here,
+		// nor whether the model ever answered.
+		return false, "it began before AgentBox restarted, and what it left running isn't known"
 	case len(c.pending) > 0:
 		return false, "it waits for the user to answer a permission request"
 	case waiting:

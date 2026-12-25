@@ -30,6 +30,11 @@ type Progress struct {
 	// RunningTool names that call: the tool's own name, or its title, and
 	// the subagent it runs in, if it does.
 	RunningTool string
+	// Beside is what may be running beside the main loop, though no tool call
+	// of its is: a subagent, a command in the background, or, for a turn
+	// begun before AgentBox restarted, work this daemon can't see. "" for
+	// nothing: only then is a silence the model's.
+	Beside string
 	// Waiting says the turn is waiting on a person: a permission request.
 	// WaitingSince is since when, and WaitingFor the tool it asks about.
 	Waiting      bool
@@ -80,6 +85,15 @@ func (c *conversation) progress() (p Progress, ok bool) {
 	}
 	if it := c.callRunning(); it != nil && !p.ToolRunning {
 		p.ToolRunning, p.RunningTool = true, toolLabel(it.Tool)
+	}
+	switch ad := c.adapter; {
+	case t.adopted:
+		p.Beside = "work from before AgentBox restarted, if any"
+	case ad == nil:
+	case subagentsRunning(ad):
+		p.Beside = "a subagent"
+	case len(ad.background()) > 0:
+		p.Beside = "a command in the background"
 	}
 	if c.session.QuietSince != nil {
 		since := *c.session.QuietSince

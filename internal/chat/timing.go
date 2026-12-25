@@ -179,6 +179,10 @@ func (c *conversation) timeTurn(t *turn, ended string, now time.Time) map[string
 	if t.startedAt.IsZero() {
 		return nil
 	}
+	if last := c.m.lookedAt.Load(); last != nil && slept(*last, now) {
+		// It ended as the machine woke, before the watch could look.
+		t.others = append(t.others, &wait{span{from: *last, to: now}, api.PartAsleep})
+	}
 	row, stretches := turnTiming(t, now)
 	row.Project, row.Agent, row.AgentID, row.AI = c.agent.Project, c.agent.Name, c.agent.ID, c.agent.AI
 	row.Name, row.Status = optionValueOf(c.session.Options, "model"), ended
@@ -209,9 +213,12 @@ func (c *conversation) waitRow(turn string, s stretch, status string) state.Timi
 // turnTiming is t's timing row, as it ends at now, who ran it left out, and
 // the stretches its parts are made of.
 func turnTiming(t *turn, now time.Time) (state.TimingRow, []stretch) {
-	from := t.timedFrom()
+	from := wall(t.timedFrom())
+	if wall(now).Before(from) {
+		now = from // the clock was set back
+	}
 	row := state.TimingRow{
-		Kind: state.TimingTurn, Turn: t.id, At: from, Wall: now.Sub(from),
+		Kind: state.TimingTurn, Turn: t.id, At: from, Wall: wall(now).Sub(from),
 		FirstToken: t.firstToken, TTFT: t.ttft, ModelCalls: t.modelCalls, ToolCalls: len(t.toolSpans),
 		Parts: map[string]time.Duration{},
 	}

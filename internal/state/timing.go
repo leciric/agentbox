@@ -271,8 +271,8 @@ func (s *Store) TimingSums(ctx context.Context, f TimingFilter) ([]TimingSum, er
 	}
 	ms := func(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 	where, args := f.where(TimingTurn)
-	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, SUM(status != '`+TimingDetached+`'), SUM(model_calls > 0), SUM(ms), SUM(start_ms),
-		SUM(CASE WHEN parts = '' THEN MAX(ms - start_ms - model_ms - tool_ms, 0) ELSE 0 END), SUM(model_ms), SUM(first_token_ms), SUM(ttft_ms), SUM(model_calls), SUM(tool_ms), SUM(tool_calls), MAX(started_at + ms)
+	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, SUM(status != '`+TimingDetached+`'), SUM(model_calls > 0 AND status != '`+TimingDetached+`'), SUM(ms), SUM(start_ms),
+		SUM(CASE WHEN parts = '' THEN MAX(ms - start_ms - model_ms - tool_ms, 0) ELSE 0 END), SUM(model_ms), SUM(CASE WHEN status != '`+TimingDetached+`' THEN first_token_ms ELSE 0 END), SUM(ttft_ms), SUM(model_calls), SUM(tool_ms), SUM(tool_calls), MAX(started_at + ms)
 		FROM timing`+where+` GROUP BY project, agent`, args...)
 	if err != nil {
 		return nil, err
