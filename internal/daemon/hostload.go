@@ -64,7 +64,7 @@ func (h *hostLoad) withCeiling(m pressure.Mem, now time.Time) pressure.Mem {
 // can't spare that much (a fresh report's VMCeiling), but never less than
 // what the VM has now, so a ceiling that dips while the user's desktop takes
 // memory for a moment doesn't push memory.max under what the chats use. The
-// agents' ceiling is a share of what the VM has now (agent.MemoryNow)
+// agents' ceiling is worked out from what the VM has now (agent.VMMemory)
 // instead: this is more than the VM has whenever it sits under its cap, and
 // on 20 Nov 2026 it let the agents take all of a VM held at 13 of its 16 GiB.
 func (s *Server) reachableMemory(vmCap int64, now time.Time) int64 {

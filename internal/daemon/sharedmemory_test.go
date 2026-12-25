@@ -19,22 +19,23 @@ import (
 // cgroup, recording what the daemon writes and kills.
 type fakeShared struct {
 	mu sync.Mutex
-	// agentsTotals and leadsTotals are what each parent was written for,
-	// one a look.
-	agentsTotals, leadsTotals []int64
-	agents, leads             agent.MemoryCounts
-	chatKills                 int64
-	killed                    []string
-	removed                   []string
+	// agentsFor and leadsTotals are what each parent was written for, one a
+	// look.
+	agentsFor     []agent.VMMemory
+	leadsTotals   []int64
+	agents, leads agent.MemoryCounts
+	chatKills     int64
+	killed        []string
+	removed       []string
 }
 
 func (f *fakeShared) install(s *sharedCgroups) {
 	s.on = func() bool { return true }
 	s.agentsDir, s.leadsDir = "/fake/agentbox.agents", "/fake/agentbox.leads"
-	s.setAgents = func(total int64) error {
+	s.setAgents = func(m agent.VMMemory) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.agentsTotals = append(f.agentsTotals, total)
+		f.agentsFor = append(f.agentsFor, m)
 		return nil
 	}
 	s.setLeads = func(total int64) error {
@@ -72,8 +73,7 @@ func (f *fakeShared) install(s *sharedCgroups) {
 }
 
 // An agent killed while every agent together was at the agents' shared
-// limit is told that, not that the VM ran out; both parents get the VM's
-// size on every look.
+// limit is told that, not that the VM ran out.
 func TestSharedLimitKillTold(t *testing.T) {
 	t.Parallel()
 	f := &fakeShared{agents: agent.MemoryCounts{Limit: 12 << 30}}
@@ -82,7 +82,6 @@ func TestSharedLimitKillTold(t *testing.T) {
 	var mu sync.Mutex
 	counts := agent.MemoryCounts{Kills: 1, Limit: 8 << 30}
 	p.srv.vmMemory = func() int64 { return 16 << 30 }
-	p.srv.vmMemoryNow = func() int64 { return 16 << 30 }
 	p.srv.memoryEvents = func(string) (agent.MemoryCounts, bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -97,8 +96,8 @@ func TestSharedLimitKillTold(t *testing.T) {
 	}
 	p.srv.watchMemory(ctx)
 	f.mu.Lock()
-	if !slices.Equal(f.agentsTotals, []int64{16 << 30}) || !slices.Equal(f.leadsTotals, []int64{16 << 30}) {
-		t.Errorf("the parents were written for %v and %v, want the VM's 16 GiB each", f.agentsTotals, f.leadsTotals)
+	if !slices.Equal(f.leadsTotals, []int64{16 << 30}) {
+		t.Errorf("the leads' parent was written for %v, want the VM's 16 GiB", f.leadsTotals)
 	}
 	f.agents.OwnLimit = 1 // every agent together reached it
 	f.mu.Unlock()
@@ -116,63 +115,97 @@ func TestSharedLimitKillTold(t *testing.T) {
 }
 
 // The agents' parent is sized from what the VM has now, not from the cap it
-// may grow to, and follows it at the next look as the host plugs memory in
-// or takes it back; the leads' stays a share of what the VM can reach. On 20
-// Nov 2026 a VM at 13 of its 16 GiB had the agents at high 13 and max 14 GiB,
-// all of it, and the leads and the daemon stalled on the file cache.
+// may grow to, and from what the rest of it holds, and follows both at the
+// next look; the leads' stays a share of what the VM can reach. On 20 Nov
+// 2026 a VM at 13 of its 16 GiB had the agents at max 14 GiB, all of it, and
+// on 24 Dec a fixed 2 GiB was left to the 4 that the rest held.
 func TestAgentsLimitsFollowWhatTheVMHasNow(t *testing.T) {
 	t.Parallel()
-	const gib = int64(1) << 30
+	const gib, mib = int64(1) << 30, int64(1) << 20
 	f := &fakeShared{}
 	p := newPressureTest(t, func(s *Server) { f.install(s.shared) })
-	var mu sync.Mutex
-	has := 13 * gib
+	var has agent.VMMemory
 	p.srv.vmMemory = func() int64 { return 16 * gib }
-	p.srv.vmMemoryNow = func() int64 {
-		mu.Lock()
-		defer mu.Unlock()
-		return has
-	}
-	resize := func(n int64) {
-		mu.Lock()
-		has = n
-		mu.Unlock()
-	}
+	p.srv.vmMemoryNow = func() agent.VMMemory { return has }
 	ctx := context.Background()
-	look := func(what string, wantHigh, wantMax, wantLeads int64) {
+	look := func(what string, now agent.VMMemory, wantMax, wantLeads int64) {
 		t.Helper()
+		has = now
+		p.srv.setAgentsLimit()
 		p.srv.watchMemory(ctx)
 		f.mu.Lock()
-		total, leads := f.agentsTotals[len(f.agentsTotals)-1], f.leadsTotals[len(f.leadsTotals)-1]
+		m, leads := f.agentsFor[len(f.agentsFor)-1], f.leadsTotals[len(f.leadsTotals)-1]
 		f.mu.Unlock()
-		l := agent.AgentsLimits(total, 0)
-		if l.High != wantHigh || l.Max != wantMax {
-			t.Errorf("%s: the agents' parent was written for %s: high %s, max %s; want %s, %s", what,
-				agent.HumanBytes(total), agent.HumanBytes(l.High), agent.HumanBytes(l.Max), agent.HumanBytes(wantHigh), agent.HumanBytes(wantMax))
+		if l := agent.AgentsLimits(m, 0); l.Max != wantMax || l.High != 0 {
+			t.Errorf("%s: the agents' parent was written for %+v: high %d, max %d MiB; want none, %d", what, m, l.High/mib, l.Max/mib, wantMax/mib)
 		}
 		if leads != wantLeads {
 			t.Errorf("%s: the leads' parent was written for %s, want %s", what, agent.HumanBytes(leads), agent.HumanBytes(wantLeads))
 		}
 	}
-
-	// Under its cap, with no word from the host: 3 and 2 GiB of the 13 it
-	// has are left to the rest (it was 13 and 14 GiB, from the cap).
-	look("a 16 GiB cap, 13 GiB plugged", 10*gib, 11*gib, 16*gib)
-	// The host plugs more in: the limits follow at the next look.
-	resize(15 * gib)
-	look("grown to 15 GiB", 12*gib, 13*gib, 16*gib)
-	// The host takes some back.
-	resize(10 * gib)
-	look("shrunk to 10 GiB", 7*gib, 8*gib, 16*gib)
-	// The host can spare only 14 GiB: the leads' share follows that; the
-	// agents' still follows what the VM has.
+	vm := func(total, others int64) agent.VMMemory { return agent.VMMemory{Total: total, Others: others} }
+	look("a 16 GiB cap, 13 GiB plugged", vm(13*gib, 3*gib), 9*gib, 16*gib)
+	look("grown to 15 GiB", vm(15*gib, 3*gib), 11*gib, 16*gib)
+	look("the daemon grew by a GiB", vm(15*gib, 4*gib), 10*gib, 16*gib)
+	look("shrunk to 10 GiB", vm(10*gib, 4*gib), 5*gib, 16*gib)
+	// The host can spare only 14 GiB: the leads' share follows that.
 	p.srv.hostLoad.mu.Lock()
 	p.srv.hostLoad.last, p.srv.hostLoad.got = api.HostLoad{VMCeiling: 14 * gib}, time.Now()
 	p.srv.hostLoad.mu.Unlock()
-	look("held at 10 GiB by a host that can spare 14", 7*gib, 8*gib, 14*gib)
-	// A small VM keeps #787's floors: half and three quarters of it.
-	resize(4 * gib)
-	look("a 4 GiB VM", 2*gib, 3*gib, 14*gib)
+	look("held at 10 GiB by a host that can spare 14", vm(10*gib, 4*gib), 5*gib, 14*gib)
+}
+
+// The shared limit is written with the database held: a disk that kept it
+// for 15 s kept the limit where it was (24 Dec 2026).
+func TestAgentsLimitNeedsNoDatabase(t *testing.T) {
+	t.Parallel()
+	f := &fakeShared{}
+	p := newPressureTest(t, func(s *Server) { f.install(s.shared) })
+	p.srv.vmMemoryNow = func() agent.VMMemory { return agent.VMMemory{Total: 8 << 30} }
+	_ = p.srv.store.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.srv.runAgentsLimit(ctx)
+	waitFor(t, "the limit to be written", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.agentsFor) > 0
+	})
+}
+
+// Every agent together thrashing at the limit they share has the biggest
+// process of the one holding the most killed, and that agent told.
+func TestSharedThrashKillsInTheBiggestAgent(t *testing.T) {
+	t.Parallel()
+	f := &fakeShared{}
+	p := newPressureTest(t, func(s *Server) { f.install(s.shared) })
+	ctx := context.Background()
+	start := time.Now()
+	look := 0
+	p.srv.shared.thrash = func() (agent.ThrashSample, bool) {
+		look++
+		at := time.Duration(look) * 2 * time.Second
+		return agent.ThrashSample{At: start.Add(at), Stalled: at / 2, Spent: true, Limit: 6 << 30, Held: 6 << 30}, true
+	}
+	agents := []state.Agent{{Project: "hello-stack", Name: "small", Instance: "i-small"}, {Project: "hello-stack", Name: "big", Instance: "i-big"}}
+	p.srv.thrash = func(instance string) (agent.ThrashSample, bool) {
+		return agent.ThrashSample{Held: map[string]int64{"i-small": 1 << 30, "i-big": 5 << 30}[instance]}, true
+	}
+	var killed []string
+	p.srv.killLargest = func(instance string, least int64) (agent.ThrashKill, error) {
+		killed = append(killed, instance)
+		return agent.ThrashKill{Killed: &agent.OOMVictim{PID: 7, Name: "lune", RSS: 2 << 30}}, nil
+	}
+	for range 3 {
+		p.srv.watchSharedThrash(ctx, agents)
+	}
+	if len(killed) != 0 {
+		t.Fatalf("killed in %v before it had thrashed for %s", killed, thrashFor)
+	}
+	p.srv.watchSharedThrash(ctx, agents)
+	if !slices.Equal(killed, []string{"i-big"}) {
+		t.Errorf("killed in %v, want the agent holding the most", killed)
+	}
 }
 
 // A lead chat whose process memory killed has the rest of its cgroup killed

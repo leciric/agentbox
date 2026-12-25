@@ -661,8 +661,8 @@ type Server struct {
 	idle           *idleState
 	idleCgroups    idleCgroups
 	vmMemory       func() int64
-	vmMemoryNow    func() int64 // what the VM has now (agent.MemoryNow), which hotplug and a balloon move
-	vmCap          func() int64 // the VM's memory cap as its front end set it (configuredCap)
+	vmMemoryNow    func() agent.VMMemory // what the VM has now, which hotplug and a balloon move, and what of it isn't the agents' (agent.ReadVMMemory)
+	vmCap          func() int64          // the VM's memory cap as its front end set it (configuredCap)
 	setMemoryLimit func(instance string, limit int64) error
 	setIOWeight    func(instance string, weight int) error
 	vmSwap         func() int64 // the VM's swap in bytes, -1 unknown
@@ -689,6 +689,8 @@ type Server struct {
 	// oomScorer raises agents' processes' OOM score (vmprotect.go); nil in
 	// tests.
 	oomScorer *agent.OOMScorer
+	// diskCaps holds agents that keep writing to a steady rate (diskcap.go).
+	diskCaps *diskCaps
 	// wakes makes one start of each stopped machine for a message at a time
 	// (wake.go, wakeLock).
 	wakes keyedMutex
@@ -814,7 +816,7 @@ func New(cfg Config) (*Server, error) {
 		idle:             newIdleState(),
 		idleCgroups:      agentIdleCgroups{},
 		vmMemory:         agent.HostMemory,
-		vmMemoryNow:      agent.MemoryNow,
+		vmMemoryNow:      agent.ReadVMMemory,
 		vmCap:            configuredCap,
 		setMemoryLimit:   agent.SetMemoryLimit,
 		setIOWeight:      agent.SetIOWeight,
@@ -930,6 +932,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.incus = s.newIncusWatch()
 	s.disk = s.newDiskWatch()
+	s.diskCaps = s.newDiskCaps()
 	s.imageCache = s.newImageCache()
 	s.packageCache = s.newPackageCache()
 	s.nodeModules = s.newNodeModules()
@@ -1117,6 +1120,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		if s.guest == "" {
 			loops.Go(func() { s.runIdleReclaim(ctx) })
+			loops.Go(func() { s.runDiskCaps(ctx) })
 		}
 		loops.Go(func() { s.runTrim(ctx) })
 		loops.Go(func() {
