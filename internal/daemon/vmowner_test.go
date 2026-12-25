@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/hostos"
@@ -163,7 +164,7 @@ func TestTheVMsOwnDaemonMovesItsDataAndClearsLeftoverChats(t *testing.T) {
 		}
 	}
 	d.srv.setAgentsLimit()
-	d.srv.runDiskCaps(t.Context())
+	d.srv.stepDiskCaps(time.Now())
 	d.srv.watchShared(1 << 34)
 	if b, _ := os.ReadFile(filepath.Join(vm.chat, "cgroup.kill")); string(b) != "1" {
 		t.Errorf("the chat an earlier daemon left wasn't cleared: cgroup.kill = %q", b)
