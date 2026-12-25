@@ -105,3 +105,9 @@ test('a quiet lead is working, whatever its work is, and only its messages are a
   assert.equal(lastReply(thread([ended, said, mine])), at(5));
   assert.equal(lastReply(thread([ended, mine])), undefined);
 });
+
+test('a turn whose model does not answer says so, and since when', () => {
+  const got = liveActivity(thread([user()], { state: 'running', quietSince: at(30) }));
+  assert.deepEqual(got, { kind: 'quiet', since: at(30) });
+  assert.equal(activityStatus(got!).tone, 'warning');
+});

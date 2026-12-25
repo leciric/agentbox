@@ -4132,5 +4132,12 @@
       "[data-chat-setup]",
       "[data-chat-setup-row=\"effort\"]"
     ]
+  },
+  {
+    "id": "chat-waits-dark",
+    "description": "A finished turn that says what it waited for, and a running one the model has left without an answer — dark",
+    "query": "chat=waits&theme=dark",
+    "width": 760,
+    "height": 620
   }
 ]

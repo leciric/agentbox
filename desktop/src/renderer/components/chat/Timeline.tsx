@@ -180,7 +180,7 @@ const TimelineRow = memo(
         return (
           <div className="mb-3 border-b border-line-faint pb-2 pt-1">
             <button
-              className="flex items-center gap-1 rounded-md px-1 text-sm tabular-nums text-subtle transition-colors hover:text-tertiary"
+              className="flex items-center gap-1 rounded-md px-1 text-left text-sm tabular-nums text-subtle transition-colors hover:text-tertiary"
               aria-expanded={row.open}
               data-chat-fold
               onClick={() => onToggleTurn(row.turn, row.quiet)}
@@ -197,8 +197,13 @@ const TimelineRow = memo(
             <div className="flex h-6 items-baseline px-1 text-sm tabular-nums text-subtle">
               {t.rich('chat.timeline.working', { elapsed: <Elapsed since={row.since} /> })}
               {row.stalledSince && (
-                <span className="font-medium text-rose-300" data-chat-stalled>
+                <span className="whitespace-pre-wrap font-medium text-rose-300" data-chat-stalled>
                   {t.rich('chat.timeline.stalled', { elapsed: <Elapsed since={row.stalledSince} /> })}
+                </span>
+              )}
+              {row.quietSince && !row.stalledSince && (
+                <span className="whitespace-pre-wrap text-amber-200" data-chat-quiet>
+                  {t.rich('chat.timeline.quiet', { elapsed: <Elapsed since={row.quietSince} /> })}
                 </span>
               )}
               {row.work && (
@@ -326,7 +331,7 @@ function sameRow(a: Row, b: Row): boolean {
     case 'fold':
       return a.label === (b as typeof a).label && a.open === (b as typeof a).open && a.empty === (b as typeof a).empty && a.quiet === (b as typeof a).quiet;
     case 'working':
-      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince && a.work?.open === (b as typeof a).work?.open;
+      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince && a.quietSince === (b as typeof a).quietSince && a.work?.open === (b as typeof a).work?.open;
     case 'thinking':
       return a.quiet === (b as typeof a).quiet;
     case 'background': {

@@ -77,11 +77,15 @@ type ChatSession struct {
 	// as long as the daemon's stall watch allows: nothing from the AI tool,
 	// and no work on its machine while a tool call runs. It is when the turn
 	// last did show some, and it clears the moment the turn shows more.
-	StalledSince *time.Time    `json:"stalledSince,omitempty"`
-	Options      []ChatOption  `json:"options"`  // settings the AI tool offers, like its model
-	Commands     []ChatCommand `json:"commands"` // slash commands
-	ContextUsed  int64         `json:"contextUsed,omitempty"`
-	ContextSize  int64         `json:"contextSize,omitempty"` // tokens the context window holds
+	StalledSince *time.Time `json:"stalledSince,omitempty"`
+	// QuietSince is set while the running turn's AI tool has said nothing for
+	// a few minutes with nothing running that explains it, since the last it
+	// said. It comes before StalledSince: AgentBox may yet carry the turn on.
+	QuietSince  *time.Time    `json:"quietSince,omitempty"`
+	Options     []ChatOption  `json:"options"`  // settings the AI tool offers, like its model
+	Commands    []ChatCommand `json:"commands"` // slash commands
+	ContextUsed int64         `json:"contextUsed,omitempty"`
+	ContextSize int64         `json:"contextSize,omitempty"` // tokens the context window holds
 	// Limited says the last turn was cut short by the AI tool's usage limit:
 	// the one failure that waiting puts right. Cleared when a turn starts.
 	Limited bool `json:"limited,omitempty"`
@@ -625,6 +629,12 @@ type ChatTurnResult struct {
 	State      string    `json:"state"`                // completed, cancelled or failed
 	StopReason string    `json:"stopReason,omitempty"` // the AI tool's reason, like end_turn or max_tokens
 	EndedAt    time.Time `json:"endedAt"`
+	// StartedAt is when the turn began, for a message that waited behind
+	// another turn; unset, it began as the message was written.
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+	// Waits is what the turn waited a minute or more for in all, the longest
+	// first: the user, a silent model, a paused machine (Part…).
+	Waits []TimingPart `json:"waits,omitempty"`
 	// Background is what the session left running when the turn ended: its
 	// background tasks and monitors, by description. A turn that ends with
 	// any isn't the agent finishing; their end wakes the session again.

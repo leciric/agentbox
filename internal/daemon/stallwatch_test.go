@@ -44,6 +44,11 @@ type wedgedTool struct {
 	mu    sync.Mutex
 	first map[string]string // by agent: what it says as its turn starts
 	conns map[string]*acp.Conn
+	// stops has it end a turn it is told to cancel; prompts are what it was
+	// asked, and open the answer each agent's turn waits for.
+	stops   bool
+	prompts []string
+	open    map[string]func(any, error)
 }
 
 func (w *wedgedTool) launch(_ context.Context, a state.Agent, _ func(string)) (*chat.Process, error) {
@@ -82,9 +87,16 @@ type wedgedHandler struct {
 	agent string
 }
 
-func (h wedgedHandler) Notify(string, json.RawMessage) {}
+func (h wedgedHandler) Notify(method string, _ json.RawMessage) {
+	h.w.mu.Lock()
+	defer h.w.mu.Unlock()
+	if reply := h.w.open[h.agent]; method == acp.MethodSessionCancel && h.w.stops && reply != nil {
+		delete(h.w.open, h.agent)
+		reply(map[string]any{"stopReason": "cancelled"}, nil)
+	}
+}
 
-func (h wedgedHandler) Request(method string, _ json.RawMessage, reply func(any, error)) {
+func (h wedgedHandler) Request(method string, params json.RawMessage, reply func(any, error)) {
 	switch method {
 	case acp.MethodInitialize:
 		reply(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}, nil)
@@ -93,6 +105,11 @@ func (h wedgedHandler) Request(method string, _ json.RawMessage, reply func(any,
 	case acp.MethodSessionPrompt:
 		h.w.mu.Lock()
 		first := h.w.first[h.agent]
+		h.w.prompts = append(h.w.prompts, string(params))
+		if h.w.open == nil {
+			h.w.open = map[string]func(any, error){}
+		}
+		h.w.open[h.agent] = reply
 		h.w.mu.Unlock()
 		go h.w.say(h.agent, first) // and never a reply
 	default:
@@ -310,5 +327,99 @@ func TestStallNoticeNamesTheHungTool(t *testing.T) {
 	got := stallNotice(state.Agent{Name: "agent-134"}, p, now.Add(-15*time.Minute), now)
 	if !strings.Contains(got, `a tool call is running (mcp__playwright__browser_evaluate, in its subagent "Check the page")`) {
 		t.Errorf("notice = %q", got)
+	}
+}
+
+// A turn that goes silent with nothing running is said to be after
+// quietAfter, and after stallAfter stopped and carried on, with nobody woken;
+// one that waits for the user is left alone, and the project's chat told once.
+func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	if err := d.srv.store.AddProject(ctx, state.Project{Name: "p", Root: t.TempDir(), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	tool := &wedgedTool{stops: true, conns: map[string]*acp.Conn{}, first: map[string]string{
+		"silent": `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Let me look"}}`,
+		"secret": `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"request_credential","kind":"other","status":"in_progress"}`,
+	}}
+	d.srv.chat.Launch, d.srv.chat.Prepare = tool.launch, nil
+	var mu sync.Mutex
+	var told []string
+	var ahead time.Duration
+	d.srv.chat.Now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return time.Now().Add(ahead)
+	}
+	d.srv.stallTell = func(_ context.Context, _ state.Agent, note string) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, note)
+	}
+	look := func(after time.Duration) {
+		mu.Lock()
+		ahead = after
+		mu.Unlock()
+		d.srv.checkStalls(ctx, time.Now().Add(after))
+	}
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+	for _, name := range []string{"silent", "secret"} {
+		a := state.Agent{Project: "p", Name: name, Instance: "ab-p-" + name, AI: "claude", Status: state.AgentReady, Worktree: t.TempDir(), CreatedAt: time.Now()}
+		if err := d.srv.store.AddAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.srv.chat.Send(a, "go"); err != nil {
+			t.Fatal(err)
+		}
+		wait(name, func() bool { p, ok := d.srv.chat.Progress("p/" + name); return ok && p.LastProgress.After(p.StartedAt) })
+	}
+	if err := d.srv.store.AddQuestion(ctx, state.Question{ID: "q1", Project: "p", Agent: "secret", Kind: state.QuestionSecret, SecretName: "API_KEY",
+		Text: "to deploy", Status: state.QuestionEscalated, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	progress := func(name string) chat.Progress { p, _ := d.srv.chat.Progress("p/" + name); return p }
+	first := progress("silent")
+
+	look(4 * time.Minute)
+	if progress("silent").Quiet != nil || len(told) != 0 {
+		t.Fatalf("too soon: quiet since %v, told %q", progress("silent").Quiet, told)
+	}
+	look(6 * time.Minute)
+	if p := progress("silent"); p.Quiet == nil || p.Stalled != nil {
+		t.Errorf("after six minutes: quiet %v, stalled %v", p.Quiet, p.Stalled)
+	}
+	if progress("secret").Quiet != nil || len(told) != 1 || !strings.HasPrefix(told[0], "[waiting] secret has stood still for ") || !strings.Contains(told[0], "$API_KEY") {
+		t.Errorf("the one that waits for the user: quiet %v, told %q", progress("secret").Quiet, told)
+	}
+	look(16 * time.Minute)
+	wait("the silent turn carried on", func() bool {
+		p := progress("silent")
+		return p.Turn != "" && p.Turn != first.Turn
+	})
+	wait("its prompt", func() bool { tool.mu.Lock(); defer tool.mu.Unlock(); return len(tool.prompts) == 3 })
+	if p := tool.prompts[2]; !strings.Contains(p, "went silent for 16 minutes with no command running") {
+		t.Errorf("carried on with %s", p)
+	}
+	if p := progress("secret"); p.Stalled != nil || p.Quiet != nil || len(told) != 1 {
+		t.Errorf("after sixteen minutes the waiting one is stalled %v, quiet %v; told %q", p.Stalled, p.Quiet, told)
+	}
+}
+
+func TestSlept(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for d, want := range map[time.Duration]bool{time.Minute: false, 2 * time.Minute: false, 3 * time.Minute: true, 8 * time.Hour: true} {
+		if got := slept(now, now.Add(d)); got != want {
+			t.Errorf("slept over %v = %t", d, got)
+		}
 	}
 }

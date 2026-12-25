@@ -1396,6 +1396,27 @@ export function untrackedChat(): T.ChatThread {
   };
 }
 
+// waitsChat is a chat whose finished turn waited, most of it for a permission
+// nobody answered overnight, and whose running one the model has left without
+// an answer.
+export function waitsChat(ref: string): T.ChatThread {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const night = 9 * 3600_000;
+  return {
+    agent: ref,
+    seq: 6,
+    session: { state: 'running', tool: 'claude', options: [], commands: [], turnStartedAt: at(8 * 60_000), quietSince: at(6 * 60_000) },
+    items: [
+      { id: 'n1', turn: 'n1', kind: 'user', text: 'Restart the dev server and check the page.', createdAt: at(night), updatedAt: at(night),
+        result: { state: 'completed', stopReason: 'end_turn', endedAt: at(night - 28_999_000), waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'silent', ms: 312_000 }] } },
+      { id: 'n2', turn: 'n1', kind: 'tool', tool: { callId: 'n2', name: 'Bash', title: 'pgrep -f vite | xargs -r kill', kind: 'execute', status: 'completed', command: 'pgrep -f vite | xargs -r kill' }, createdAt: at(night - 4_000), updatedAt: at(night - 28_670_000) },
+      { id: 'n3', turn: 'n1', kind: 'assistant', text: 'The dev server is running again, and the page loads.', createdAt: at(night - 28_999_000), updatedAt: at(night - 28_999_000) },
+      { id: 'n4', turn: 'n4', kind: 'user', text: 'Now run the tests.', createdAt: at(8 * 60_000), updatedAt: at(8 * 60_000) },
+      { id: 'n5', turn: 'n4', kind: 'tool', tool: { callId: 'n5', name: 'Bash', title: 'npm test', kind: 'execute', status: 'completed', command: 'npm test' }, createdAt: at(7 * 60_000), updatedAt: at(6 * 60_000) },
+    ],
+  };
+}
+
 // leadOptions are what Claude Code's adapter offers a lead's chat, for the
 // composer's setup chip ("Claude Code · Opus") and the menus inside it.
 export function leadOptions(): T.ChatOption[] {

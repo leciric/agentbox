@@ -36,8 +36,21 @@ import (
 // stalled turn is marked on the chat's session (ChatSession.StalledSince),
 // which the app shows instead of "Working", and the project's chat is woken
 // with a line naming the agent. The mark comes off the moment the turn shows
-// progress again, and nothing is stopped or killed: a false alarm costs the
-// lead a look, where a wrong kill would cost the agent its work.
+// progress again, and nothing that runs is stopped or killed: a false alarm
+// costs the lead a look, where a wrong kill would cost the agent its work.
+//
+// A turn with nothing running at all, no tool call, subagent or command in
+// the background, has nothing to kill: it waits for a model that doesn't
+// answer. The chat says so after quietAfter (ChatSession.QuietSince), the log
+// says all that is known of it, and after stallAfter the turn is stopped and
+// carried on (chat.CarryOnSilent). Only when that can't be is it stalled.
+// A lead's silent turn is carried on the same way; its tool calls run on the
+// host, whose CPU says nothing, so they are left alone.
+//
+// And a turn that waits for the user is nobody's stall, but it is time lost
+// all the same when the user doesn't know: once it has waited waitTellAfter,
+// on a permission request or one for a credential, the project's chat is told
+// (tellWaits).
 
 const (
 	// stallAfter is how long a turn may go without progress. Claude Code's
@@ -46,6 +59,12 @@ const (
 	// silent for that long; the rest is room for the quiet a tool leaves
 	// running — an automatic compaction, the API's own retries.
 	stallAfter = 15 * time.Minute
+	// quietAfter is how long the model may say nothing, with nothing
+	// running, before the chat and the log say so.
+	quietAfter = 5 * time.Minute
+	// waitTellAfter is how long a request may wait for the user before the
+	// project's chat is told that the agent stands still.
+	waitTellAfter = 5 * time.Minute
 	// stallInterval is how often the watch looks, and so what each CPU
 	// reading is taken over.
 	stallInterval = time.Minute
@@ -58,24 +77,39 @@ const (
 // stallTrack is what the watch keeps about one agent's turn between looks.
 type stallTrack struct {
 	turn   string
-	cpu    time.Duration // the machine's CPU time at the last reading
-	cpuAt  time.Time     // when that was; zero when it couldn't be read
-	busyAt time.Time     // when the machine was last seen working, this turn
+	cpu    time.Duration   // the machine's CPU time at the last reading
+	cpuAt  time.Time       // when that was; zero when it couldn't be read
+	busyAt time.Time       // when the machine was last seen working, this turn
+	told   map[string]bool // what was said of the turn once, and need not be again
 }
 
 // watchStalls looks for stalled turns every stallInterval.
 func (s *Server) watchStalls(ctx context.Context) {
 	ticker := time.NewTicker(stallInterval)
 	defer ticker.Stop()
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case <-ticker.C:
+			now := time.Now()
+			if slept(last, now) {
+				// Every turn's silence would count the sleep, and look
+				// stalled at once: they all start over.
+				s.logf("stall watch: nothing ran on this machine for %s, until now: it slept, or was stopped or starved", shortDuration(now.Sub(last)))
+				s.chat.Slept(last, now)
+			}
+			last = now
 			s.checkStalls(ctx, now)
+			last = time.Now()
 		}
 	}
 }
+
+// slept reports whether so much more than stallInterval went by between two
+// looks that this machine can't have been running.
+func slept(last, now time.Time) bool { return now.Sub(last) >= 3*stallInterval }
 
 // stallFrom is when a turn last showed progress: what its adapter last sent,
 // or, while a tool call runs, when its machine was last seen working, if that
@@ -96,13 +130,11 @@ func (s *Server) checkStalls(ctx context.Context, now time.Time) {
 		s.logf("stall watch: %v", err)
 		return
 	}
-	asking := map[string]bool{} // refs with a question waiting
-	read := map[string]bool{}   // projects whose questions were read
+	asking := map[string][]state.Question{} // the questions waiting, by ref
+	silent := 0                             // turns the model has left without an answer
+	read := map[string]bool{}               // projects whose questions were read
 	turns := map[string]bool{}
 	for _, a := range agents {
-		if a.IsLead() {
-			continue // on the host, with nobody above it to tell
-		}
 		ref := a.Ref()
 		p, ok := s.chat.Progress(ref)
 		if !ok {
@@ -115,13 +147,45 @@ func (s *Server) checkStalls(ctx context.Context, now time.Time) {
 			if questions, err := s.store.Questions(ctx, a.Project, true); err == nil {
 				for _, q := range questions {
 					if q.Waiting() {
-						asking[a.Project+"/"+q.Agent] = true
+						asking[q.Ref()] = append(asking[q.Ref()], q)
 					}
 				}
 			}
 		}
+		if a.IsLead() && p.ToolRunning {
+			continue
+		}
+		s.tellWaits(ctx, a, p, asking[ref], now)
 		from := stallFrom(p, busyAt)
-		stalled := !p.Waiting && !asking[ref] && a.PausedAt.IsZero() && now.Sub(from) >= stallAfter
+		free := !p.Waiting && len(asking[ref]) == 0 && a.PausedAt.IsZero()
+		quiet := free && !p.ToolRunning && !p.Starting && now.Sub(from) >= quietAfter
+		if quiet {
+			silent++
+		}
+		switch {
+		case quiet && p.Quiet == nil:
+			if s.chat.SetQuiet(a, p.Turn, &from) {
+				s.logSilence(ref, p, from, now)
+			}
+		case !quiet && p.Quiet != nil:
+			s.chat.SetQuiet(a, p.Turn, nil)
+		}
+		stalled := free && now.Sub(from) >= stallAfter
+		if stalled && quiet {
+			carried, why := s.chat.CarryOnSilent(a, p.Turn, stallAfter)
+			if carried {
+				s.captureEvent(ctx, a.Project, a.Name, "agent_silent_turn_resumed", map[string]any{
+					"quiet_minutes": int(now.Sub(from) / time.Minute), "turn_minutes": int(now.Sub(p.StartedAt) / time.Minute),
+				}, "")
+				continue
+			}
+			if s.firstTold(ref, "left") {
+				s.logf("stall watch: %s's silent turn is left as it is: %s", ref, why)
+			}
+		}
+		if a.IsLead() {
+			continue // nobody above it to tell
+		}
 		switch {
 		case stalled && p.Stalled == nil:
 			if s.chat.SetStalled(a, p.Turn, &from) {
@@ -133,6 +197,10 @@ func (s *Server) checkStalls(ctx context.Context, now time.Time) {
 			}
 		}
 	}
+	if silent > 1 && silent != s.silentTurns {
+		s.logf("stall watch: %d of %d running turns are silent at once, which points at the network or the provider rather than any of them", silent, len(turns))
+	}
+	s.silentTurns = silent
 	s.mu.Lock()
 	for ref := range s.stalls {
 		if !turns[ref] {
@@ -140,6 +208,80 @@ func (s *Server) checkStalls(ctx context.Context, now time.Time) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// logSilence says in the log all that is known of a turn that just went
+// quiet, so that what it waited for can be told afterwards.
+func (s *Server) logSilence(ref string, p chat.Progress, from, now time.Time) {
+	doing, stderr := s.chat.Doing(ref)
+	line := fmt.Sprintf("stall watch: %s has said nothing for %s, %s into its turn, with no known reason: %s",
+		ref, shortDuration(now.Sub(from)), shortDuration(now.Sub(p.StartedAt)), doing)
+	if stderr != "" {
+		line += "; last on its AI tool's stderr: " + headWords(stderr, 200)
+	}
+	s.logf("%s", line)
+}
+
+// tellWaits tells the project's chat, once for each, that an agent has stood
+// still for waitTellAfter for want of the user's answer: to a permission
+// request, or to one for a credential. The user has a card for either, and a
+// push on their phone, but may be looking at neither, and the chat is where
+// somebody can say so, or plan around it. A question of the agent's own woke
+// the chat as it was asked.
+func (s *Server) tellWaits(ctx context.Context, a state.Agent, p chat.Progress, asked []state.Question, now time.Time) {
+	if a.IsLead() {
+		return
+	}
+	type waiting struct {
+		id, what string
+		since    time.Time
+	}
+	var waits []waiting
+	if p.Waiting && !p.WaitingSince.IsZero() {
+		waits = append(waits, waiting{"permission " + p.WaitingSince.String(), "a permission request (" + p.WaitingFor + ")", p.WaitingSince})
+	}
+	for _, q := range asked {
+		if q.Credential() && !s.leadManaged(ctx, q) {
+			waits = append(waits, waiting{q.ID, credentialWanted(q), q.CreatedAt})
+		}
+	}
+	for _, w := range waits {
+		if now.Sub(w.since) < waitTellAfter {
+			continue
+		}
+		if s.firstTold(a.Ref(), w.id) {
+			s.logf("stall watch: %s has waited %s for the user: %s", a.Ref(), shortDuration(now.Sub(w.since)), w.what)
+			s.stallTell(ctx, a, waitNotice(a, w.what, now.Sub(w.since)))
+		}
+	}
+}
+
+// firstTold reports whether what hasn't been told yet of ref's running turn,
+// and notes that it has been now.
+func (s *Server) firstTold(ref, what string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.stalls[ref]
+	if t == nil || t.told[what] {
+		return false
+	}
+	if t.told == nil {
+		t.told = map[string]bool{}
+	}
+	t.told[what] = true
+	return true
+}
+
+// waitNotice is what the project's chat is told about an agent that waits for
+// the user.
+func waitNotice(a state.Agent, what string, long time.Duration) string {
+	name := a.Name
+	if a.Title != "" {
+		name = fmt.Sprintf("%s (%q)", a.Name, a.Title)
+	}
+	return fmt.Sprintf("[waiting] %s has stood still for %s, waiting for the user to answer: %s. "+
+		"Only the user can answer it, on its card in this chat or the agent's; you can't. Tell the user in one line what waits, "+
+		"and don't count on this agent until they have.", name, shortDuration(long), what)
 }
 
 // machineBusyAt reads the machine's CPU time and says when, during this turn,
@@ -172,7 +314,7 @@ func (s *Server) machineBusyAt(ref, instance, turn string, now time.Time) time.T
 // is woken to look at it.
 func (s *Server) agentStalled(ctx context.Context, a state.Agent, p chat.Progress, from, now time.Time) {
 	quiet := now.Sub(from)
-	running := "no tool call running"
+	running, _ := s.chat.Doing(a.Ref())
 	if p.ToolRunning {
 		running = "running " + p.RunningTool
 	}
@@ -195,6 +337,9 @@ func stallNotice(a state.Agent, p chat.Progress, from, now time.Time) string {
 		name = fmt.Sprintf("%s (%q)", a.Name, a.Title)
 	}
 	silent := "its AI tool has sent nothing"
+	if p.Starting {
+		silent = "its AI tool hasn't finished starting"
+	}
 	if p.ToolRunning {
 		silent = "a tool call is running, but its AI tool has sent nothing and its machine has done no work"
 		if p.RunningTool != "" {

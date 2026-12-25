@@ -319,6 +319,10 @@ type Manager struct {
 	// the user's computer is under its hard floor.
 	Admit func(ctx context.Context, a state.Agent) error
 
+	// OnPause, when set, is told that an agent's machine was paused, or runs
+	// again: its chat stands still meanwhile (chat.Manager.Paused).
+	OnPause func(a state.Agent, paused bool)
+
 	// AgentSocket, when set, returns the host path of an agent's in-agent API
 	// socket; the agent reaches it at api.InAgentSocket.
 	AgentSocket func(instance string) string
@@ -2545,6 +2549,9 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 		if err := m.Store.SetPausedAt(ctx, a.Project, a.Name, time.Time{}); err != nil {
 			m.logf("clearing when %s was paused: %v", a.Ref(), err)
 		}
+		if m.OnPause != nil {
+			m.OnPause(a, false)
+		}
 	}
 	if inst, err = m.Runtime.WaitReady(ctx, a.Instance, readyTimeout); err != nil {
 		return inst, err
@@ -2647,6 +2654,9 @@ func (m *Manager) Pause(ctx context.Context, a state.Agent) error {
 	if err := m.Store.SetPausedAt(ctx, a.Project, a.Name, time.Now()); err != nil {
 		m.logf("recording when %s was paused: %v", a.Ref(), err)
 	}
+	if m.OnPause != nil {
+		m.OnPause(a, true)
+	}
 	return nil
 }
 
@@ -2656,6 +2666,9 @@ func (m *Manager) Resume(ctx context.Context, a state.Agent) error {
 	}
 	if err := m.Store.SetPausedAt(ctx, a.Project, a.Name, time.Time{}); err != nil {
 		m.logf("clearing when %s was paused: %v", a.Ref(), err)
+	}
+	if m.OnPause != nil {
+		m.OnPause(a, false)
 	}
 	return nil
 }

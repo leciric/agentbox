@@ -701,9 +701,11 @@ type Server struct {
 	// The stall watch (stallwatch.go): each running turn's CPU readings, by
 	// ref and under mu; how a machine's CPU time is read; and how the lead
 	// is told of a stall — tellLead acting, or a test's recorder.
-	stalls    map[string]*stallTrack
-	cpuTime   func(instance string) (time.Duration, bool)
-	stallTell func(ctx context.Context, a state.Agent, note string)
+	stalls map[string]*stallTrack
+	// silentTurns is how many turns the last look found silent, checkStalls' own.
+	silentTurns int
+	cpuTime     func(instance string) (time.Duration, bool)
+	stallTell   func(ctx context.Context, a state.Agent, note string)
 	// credentialTell tells a lead of an agent's credential request, waking
 	// it for a lead-managed secret: tellLead, or a test's recorder.
 	credentialTell func(ctx context.Context, a state.Agent, notice string, act bool)
@@ -1374,14 +1376,19 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		ImageCacheSocket:    s.imageCacheSocket,
 		PackageCacheDir:     s.packageCacheDir,
 		Admit:               s.admitBoot,
-		NodeModules:         s.nodeModules,
-		NodeModulesOn:       s.nodeModulesOn,
-		ShareRoom:           s.shareRoom,
-		ShareBusy:           s.shareBusy,
-		WorktreeTrashed:     s.worktreeTrashed,
-		PoolRemote:          s.poolRemote,
-		PoolOnly:            s.cfg.PoolOnly,
-		LeadSandbox:         s.cfg.LeadSandbox,
+		OnPause: func(a state.Agent, paused bool) {
+			if s.chat != nil {
+				s.chat.Paused(a, paused)
+			}
+		},
+		NodeModules:     s.nodeModules,
+		NodeModulesOn:   s.nodeModulesOn,
+		ShareRoom:       s.shareRoom,
+		ShareBusy:       s.shareBusy,
+		WorktreeTrashed: s.worktreeTrashed,
+		PoolRemote:      s.poolRemote,
+		PoolOnly:        s.cfg.PoolOnly,
+		LeadSandbox:     s.cfg.LeadSandbox,
 	}
 }
 

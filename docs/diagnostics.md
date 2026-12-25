@@ -51,7 +51,8 @@ agentbox timing --project acme --since 7d --top 20
 
 Every chat turn is timed as it ends, and so is every tool call in it and every heavy command (a
 test run or a build that goes through `agentbox heavy` or the shims for `go`, `npm`, `make`…).
-The report splits the turns' time into:
+A message that waited behind a running turn is timed from when its own turn began. The report
+splits the turns' time into parts, and every moment is in one part only, so they add up:
 
 - **Model**: waiting on the model, from each request (the prompt, or a tool's result) to the last
   token it streamed, with how long the first token took per turn and per request.
@@ -59,12 +60,41 @@ The report splits the turns' time into:
   once, and a subagent's calls are inside its Agent call.
 - **Starting**: from the message to the prompt reaching the AI tool, which is mostly the tool
   starting up.
-- **Other**: what's left: permissions, the adapter, and whatever nothing timed.
+- **Permission**, **Question**, **Secret request**: waiting for you to allow a command, for the
+  answer to a question of the agent's (`agentbox ask`), or for you to give a secret, an account or a
+  connector.
+- **Silent model**: the model was asked and nothing came for 5 minutes or more, because its request
+  hung or the AI tool kept sending it again.
+- **Subagents**, **Background**: the agent was done, and what it left running wasn't.
+- **Compaction**: compacting the conversation.
+- **Paused**, **Asleep**, **AgentBox closed**: the agent's machine was paused, this computer or
+  AgentBox's VM slept or was stopped, or a pool agent worked on with AgentBox closed.
+- **Ending**: from the model's last word to the AI tool ending the turn.
+- **Other**: nothing accounts for it. Turns from before AgentBox kept these parts have all of theirs here.
 
-Then it lists each agent, the slowest tools, the slowest single calls, and the slowest heavy
+**Usage limit** is the time chats waited for a limit to reset. That is between turns, so it is in
+none of the parts above. In the app, a finished turn that waited a minute or more says so beside
+how long it took ("Worked for 8h 3m · 7h 57m waiting for your permission").
+
+Then it lists each agent, the longest waits, the slowest tools, the slowest single calls, and the slowest heavy
 commands with the worker count each was given and how it exited (`?` from an older `agentbox`
 inside the agent, which doesn't say). Heavy commands run inside tool calls or a terminal, so their
 time is part of the tools' time. Timings are kept for 30 days and go when their project does.
+
+## When a turn goes silent
+
+- After 5 minutes with nothing from the AI tool and nothing running, the chat says there is no
+  answer from the model, and the daemon's log says what the turn was waiting for.
+- After 15 minutes AgentBox stops the turn and tells the agent to carry on, and says so in the
+  chat. It does this only when no command, subagent or background work is running and nobody was
+  asked anything. The agent is told that what it ran has returned, so it doesn't run it again. A
+  turn that gets no answer is asked again twice, then left.
+- A turn with something still running is never stopped. If its machine does no work for 15 minutes
+  either, the project's chat is told, as before.
+- When an agent has waited 5 minutes for you, on a permission or a secret, the project's chat is told.
+
+The log also says what a start of over 10 seconds went on ("Claude Code took 48s: Downloading
+Claude Code … 47s").
 
 ## What agents still have running: `agentbox ps` and `agentbox kill`
 

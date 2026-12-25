@@ -2571,6 +2571,10 @@ var migrations = []string{
 		at      INTEGER NOT NULL,
 		PRIMARY KEY (project, comment)
 	)`,
+	// What a turn's time went on beside the model, its tools and starting
+	// (TimingRow.Parts), as JSON of milliseconds by part; '' in a row from
+	// before it.
+	`ALTER TABLE timing ADD COLUMN parts TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
