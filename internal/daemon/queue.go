@@ -55,6 +55,8 @@ type queuedRequest struct {
 	ByLead  bool                   `json:"byLead,omitempty"`
 	// Placed is the request's PlaceNotice, which its own JSON leaves out.
 	Placed string `json:"placed,omitempty"`
+	// Continues is the request's, which nothing sent may set.
+	Continues *api.UntrustedPull `json:"continues,omitempty"`
 }
 
 // runQueue is the queue's state that lives only as long as the daemon.
@@ -314,6 +316,7 @@ func (s *Server) startQueuedAgent(ctx context.Context, q state.QueuedAgent, req 
 		return err
 	}
 	req.Request.PlaceNotice = req.Placed
+	req.Request.Continues = req.Continues
 	create := s.createJob(req.Request, req.ByLead, q.Name)
 	s.startingIn(q.Project, 1)
 	if _, err := s.jobs.start("create", q.Project, func(ctx context.Context, log io.Writer) (any, error) {
@@ -420,7 +423,7 @@ func (s *Server) allBlockedByFiles(queued []state.QueuedAgent) bool {
 // already done so, so every caller waits for a queued agent the way it waits
 // for any other: the job's result is the agent, in state "queued".
 func (s *Server) enqueueAgent(ctx context.Context, req api.CreateAgentRequest, byLead bool, why string) (api.Job, error) {
-	request, err := json.Marshal(queuedRequest{Request: req, ByLead: byLead, Placed: req.PlaceNotice})
+	request, err := json.Marshal(queuedRequest{Request: req, ByLead: byLead, Placed: req.PlaceNotice, Continues: req.Continues})
 	if err != nil {
 		return api.Job{}, err
 	}

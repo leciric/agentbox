@@ -518,6 +518,9 @@ type CreateOptions struct {
 	// machine is made, to return once the image is ready. Without it, a
 	// missing image fails the create at once.
 	AwaitImage func(ctx context.Context, a state.Agent) error
+	// Untrusted, when set, is the pull request from a fork this agent is for,
+	// which the user hasn't allowed (untrusted.go).
+	Untrusted *api.UntrustedPull
 	// Restore, when set, brings back the past agent Name rather than making
 	// a new one; StartAt is where its branch is (FindRestorePoint).
 	Restore *RestoreOptions
@@ -568,6 +571,11 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	p, repo, err := m.project(ctx, project)
 	if err != nil {
 		return state.Agent{}, err
+	}
+	if opts.Untrusted != nil {
+		if opts, err = m.distrust(opts); err != nil {
+			return state.Agent{}, err
+		}
 	}
 	var queued *state.Agent
 	if opts.Queued {
@@ -696,6 +704,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	return m.build(inCreate, plan{
 		base:          check,
 		restore:       opts.Restore,
+		untrusted:     opts.Untrusted,
 		startAt:       startAt,
 		pool:          onPool,
 		project:       p,
@@ -810,6 +819,7 @@ type plan struct {
 	startAt       string                                   // where the worktree starts, when not baseCommit (a restore)
 	base          *baseCheck                               // whether baseRef has moved on its remote, still being asked; nil when nobody asks
 	beforeCreate  func(context.Context, state.Agent) error // see CreateOptions.BeforeCreate
+	untrusted     *api.UntrustedPull                       // see CreateOptions.Untrusted
 }
 
 // LeftBehindError is a create that failed and couldn't take back the agent it
@@ -877,6 +887,14 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		Connectors:       pl.connectors,
 		HookVars:         pl.hookVars,
 		CreatedBySession: pl.leadSession,
+		Untrusted:        pl.untrusted,
+	}
+	if a.Untrusted != nil {
+		a.GitHubAccount, a.Connectors = "", []string{}
+		var err error
+		if a.OpenCodeAccounts, err = m.oneProvider(pl); err != nil {
+			return state.Agent{}, err
+		}
 	}
 	if pl.restore != nil {
 		a.ID = pl.restore.ID
@@ -1023,6 +1041,10 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		}
 		deleteAgentRefs(pl.repo, a.Name)
 	})
+	// Before anything of the machine is there to read them.
+	if err := hideLoaded(a); err != nil {
+		return fail("worktree", err)
+	}
 	tree := pl.tree
 	if pl.restore != nil {
 		tree = pl.restore.Tree
@@ -1460,7 +1482,7 @@ func (m *Manager) configureKnowing(ctx context.Context, a state.Agent, ip string
 	type file = homeFile
 	var files []file
 
-	gh, err := m.Creds.GitHubToken(a.GitHubAccount)
+	gh, err := m.agentGitHubToken(a)
 	if err != nil {
 		return err
 	}
@@ -1469,8 +1491,8 @@ func (m *Manager) configureKnowing(ctx context.Context, a state.Agent, ip string
 		return err
 	}
 	name, email := m.agentGitIdentity(ctx, a)
-	glHost, _ := m.gitLabFor(ctx, a.Project)
-	files = append(files, file{home + "/.gitconfig", withGitLab(gitConfig(name, email, gh != "", hooks), glHost), 0o644})
+	glHost, _ := m.agentGitLab(ctx, a)
+	files = append(files, file{home + "/.gitconfig", withGitLab(gitConfig(name, email, gh != "", hooks), glHost) + hiddenConfig(a), 0o644})
 
 	env, err := m.agentEnv(a)
 	if err != nil {
@@ -1881,6 +1903,9 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 // nothing else: the brief is what makes the machine usable, and it is worth
 // writing without it.
 func (m *Manager) briefKnowledge(ctx context.Context, a state.Agent, task string) string {
+	if a.Untrusted != nil {
+		return "" // what the project knows isn't a stranger's to read
+	}
 	if m.readingMemory != nil {
 		m.readingMemory()
 	}
@@ -1899,6 +1924,9 @@ func (m *Manager) briefKnowing(ctx context.Context, a state.Agent, ip string, en
 	delivered, err := m.Secrets.DeliveredForAgent(ctx, a.Project, a.Name)
 	if err != nil {
 		return "", err
+	}
+	if a.Untrusted != nil {
+		delivered, envFiles = nil, nil
 	}
 	p, err := m.Store.Project(ctx, a.Project)
 	if err != nil {
@@ -1933,14 +1961,15 @@ func (m *Manager) briefKnowing(ctx context.Context, a state.Agent, ip string, en
 		Android:         android.IsProject(a.Worktree),
 		IOS:             hostos.OS() == "darwin" && iossim.IsProject(a.Worktree),
 		IOSPorts:        p.IOSForwardPorts,
-		GitHub:          m.Creds.HasGitHubLogin(),
-		Forge:           m.forgeName(ctx, a.Project),
+		GitHub:          m.Creds.HasGitHubLogin() && a.Untrusted == nil,
+		Forge:           m.agentForge(ctx, a),
+		Untrusted:       m.briefUntrusted(ctx, a),
 		VM:              hostos.InVM(),
 		Host:            hostos.Name(),
 		Instructions:    instructions,
 		Notes:           projectNotes,
 		Nesting:         p.Nesting,
-		AgentPRs:        p.AgentPRs,
+		AgentPRs:        p.AgentPRs && a.Untrusted == nil,
 		NoRemote:        gitrepo.NoRemote(p.Root),
 		CreditAITool:    m.creditAITool(ctx),
 		FullSuite:       p.FullTestSuite && m.blockFullSuite(ctx),
@@ -2001,7 +2030,7 @@ func (m *Manager) agentEnv(a state.Agent) (string, error) {
 	env += m.cargoBuildDirEnv()
 	env += shimPathLine
 	// The GitHub token, when the agent has an account, so gh and the API work in it.
-	gh, err := m.Creds.GitHubToken(a.GitHubAccount)
+	gh, err := m.agentGitHubToken(a)
 	if err != nil {
 		return "", err
 	}
@@ -2009,7 +2038,7 @@ func (m *Manager) agentEnv(a state.Agent) (string, error) {
 		env += "export GH_TOKEN=" + shellQuote(gh) + "\nexport GITHUB_TOKEN=" + shellQuote(gh) + "\n"
 	}
 	// The GitLab host's token, when the project is on GitLab (forge.go).
-	env += gitLabEnv(m.gitLabFor(context.Background(), a.Project))
+	env += gitLabEnv(m.agentGitLab(context.Background(), a))
 	if a.AI == "claude" {
 		token, err := m.Creds.ClaudeToken(a.ClaudeAccount)
 		if err != nil {
@@ -2057,7 +2086,7 @@ func (m *Manager) writeAgentEnvIfRunning(ctx context.Context, a state.Agent) err
 // writeGitConfig writes an agent's ~/.gitconfig fresh, from its current
 // GitHub account and whether to credit the AI tool: see gitConfig.
 func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
-	gh, err := m.Creds.GitHubToken(a.GitHubAccount)
+	gh, err := m.agentGitHubToken(a)
 	if err != nil {
 		return err
 	}
@@ -2067,8 +2096,8 @@ func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
 	}
 	home := "/home/" + m.User.Name
 	name, email := m.agentGitIdentity(ctx, a)
-	glHost, _ := m.gitLabFor(ctx, a.Project)
-	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(withGitLab(gitConfig(name, email, gh != "", hooks), glHost)), m.User.UID, m.User.GID, 0o644)
+	glHost, _ := m.agentGitLab(ctx, a)
+	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(withGitLab(gitConfig(name, email, gh != "", hooks), glHost)+hiddenConfig(a)), m.User.UID, m.User.GID, 0o644)
 }
 
 // writeGitConfigIfRunning writes an agent's .gitconfig when its machine is
@@ -2243,6 +2272,9 @@ func (m *Manager) SetClaudeAccount(ctx context.Context, a state.Agent, account s
 // now, and a new shell or the AI tool picks the token up the next time it
 // starts.
 func (m *Manager) SetGitHubAccount(ctx context.Context, a state.Agent, account string) (state.Agent, error) {
+	if err := RefuseUntrusted(a, "a GitHub account"); err != nil {
+		return a, err
+	}
 	p, err := m.Store.Project(ctx, a.Project)
 	if err != nil {
 		return a, err
@@ -2304,7 +2336,7 @@ func (m *Manager) MoveAgentsGitHubAccount(ctx context.Context, project, from, to
 	}
 	var failed []string
 	for _, a := range agents {
-		if a.IsLead() || a.GitHubAccount != from {
+		if a.IsLead() || a.Untrusted != nil || a.GitHubAccount != from {
 			continue
 		}
 		if _, err := m.SetGitHubAccount(ctx, a, to); err != nil {

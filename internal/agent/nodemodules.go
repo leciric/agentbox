@@ -62,7 +62,7 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 // has them added with its other devices.
 func (m *Manager) planNodeModules(ctx context.Context, a state.Agent) map[string][2]string {
 	want := map[string][2]string{}
-	if m.NodeModules == nil || m.NodeModulesOn == nil || !m.NodeModulesOn(ctx, a.Worktree) {
+	if m.NodeModules == nil || m.NodeModulesOn == nil || a.Untrusted != nil || !m.NodeModulesOn(ctx, a.Worktree) {
 		return want
 	}
 	groups := nodemods.Plan(trackedFiles(a.Worktree), nodemods.ReadWorktreeFile(a.Worktree))

@@ -258,6 +258,52 @@ pub struct PRSteerUser {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PullFork {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub repo: String,
+    #[serde(rename = "ownerId", skip_serializing_if = "is_empty")]
+    pub owner_id: i64,
+    #[serde(rename = "authorId", skip_serializing_if = "is_empty")]
+    pub author_id: i64,
+    pub trust: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub moved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UntrustedPull {
+    pub number: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub repo: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForkAuthors {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
+    #[serde(deserialize_with = "nullable")]
+    pub users: Vec<PRSteerUser>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AllowForkPullRequest {
+    #[serde(rename = "headSha")]
+    pub head_sha: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UpdatePRSteeringRequest {
     pub on: bool,
 }
@@ -1127,6 +1173,8 @@ pub struct UpdateSettingsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Agent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     pub r#ref: String,
     pub project: String,
     pub name: String,
@@ -1369,6 +1417,8 @@ pub struct ContinueArchivedRequest {
 pub struct CreateAgentRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub task: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub pull: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub issue: i64,
     pub project: String,
@@ -4893,6 +4943,8 @@ pub struct PullRequest {
     pub head_branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub fork: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<PullFork>,
     #[serde(rename = "headSha", skip_serializing_if = "is_empty")]
     pub head_sha: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -5123,6 +5175,8 @@ pub struct PullRequestDetail {
     pub head_branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub fork: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<PullFork>,
     #[serde(rename = "headSha", skip_serializing_if = "is_empty")]
     pub head_sha: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -5299,6 +5353,8 @@ pub struct RetireAdvice {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FleetAgent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     pub r#ref: String,
     pub project: String,
     pub name: String,
@@ -5620,6 +5676,8 @@ pub struct AgentEvent {
     pub pr: Option<PullRequest>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub flagged: Vec<FlaggedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedPull>,
     #[serde(rename = "flaggedUnread", skip_serializing_if = "is_empty")]
     pub flagged_unread: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -10330,6 +10388,10 @@ pub const NOTIFY_MEDIA: &str = "media";
 pub const NOTIFY_FINISHED: &str = "finished";
 pub const NOTIFY_FAILED: &str = "failed";
 pub const EVENT_PULLS: &str = "pulls";
+pub const FORK_UNTRUSTED: &str = "untrusted";
+pub const FORK_ALLOWED: &str = "allowed";
+pub const FORK_AUTHOR: &str = "author";
+pub const FORK_OWN: &str = "own";
 pub const EVENT_REMOTE_AGENTS: &str = "remote-agents";
 pub const EVENT_THEME: &str = "theme";
 pub const EVENT_SETTINGS: &str = "settings";

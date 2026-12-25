@@ -27,6 +27,7 @@ import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
+import { ForkAuthors } from './ForkPull';
 import { PRSteering } from './PRSteering';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
@@ -324,6 +325,13 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.prSteeringKeywords'),
               modified: project.prSteering,
               render: () => <PRSteering project={project} />,
+            },
+            {
+              id: 'fork-authors',
+              description: t('pulls.fork.settingDescription'),
+              label: t('pulls.fork.settingLabel'),
+              keywords: t('pulls.fork.settingKeywords'),
+              render: () => <ForkAuthors project={project} />,
             },
             {
               id: 'pick-up-issues',

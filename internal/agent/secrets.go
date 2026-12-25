@@ -22,10 +22,11 @@ func (m *Manager) SecretsPath() string {
 }
 
 // secretValues is what one agent gets: its project's secrets and its own. A
-// lead has no machine, so it gets none — its adapter runs on the host, where
+// lead has no machine, and an untrusted agent runs a stranger's code, so
+// neither gets any — a lead's adapter runs on the host, where
 // these would land in the user's own environment.
 func (m *Manager) secretValues(ctx context.Context, a state.Agent) ([]secrets.Value, error) {
-	if a.IsLead() {
+	if a.IsLead() || a.Untrusted != nil {
 		return nil, nil
 	}
 	return m.Secrets.ForAgent(ctx, a.Project, a.Name)

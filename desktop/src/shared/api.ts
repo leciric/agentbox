@@ -154,6 +154,32 @@ export interface PRSteerUser {
   addedAt: string;
 }
 
+export interface PullFork {
+  repo?: string;
+  ownerId?: number;
+  authorId?: number;
+  trust: string;
+  moved?: boolean;
+}
+
+export interface UntrustedPull {
+  number: number;
+  url?: string;
+  title?: string;
+  repo?: string;
+  author?: string;
+  ref?: string;
+}
+
+export interface ForkAuthors {
+  problem?: string;
+  users: PRSteerUser[];
+}
+
+export interface AllowForkPullRequest {
+  headSha: string;
+}
+
 export interface UpdatePRSteeringRequest {
   on: boolean;
 }
@@ -595,6 +621,7 @@ export interface UpdateSettingsRequest {
 }
 
 export interface Agent {
+  untrusted?: UntrustedPull;
   ref: string;
   project: string;
   name: string;
@@ -739,6 +766,7 @@ export interface ContinueArchivedRequest {
 
 export interface CreateAgentRequest {
   task?: string;
+  pull?: number;
   issue?: number;
   project: string;
   machine?: string;
@@ -2914,6 +2942,7 @@ export interface PullRequest {
   baseBranch?: string;
   headBranch?: string;
   fork?: boolean;
+  from?: PullFork;
   headSha?: string;
   author?: string;
   authorAvatar?: string;
@@ -3046,6 +3075,7 @@ export interface PullRequestDetail {
   baseBranch?: string;
   headBranch?: string;
   fork?: boolean;
+  from?: PullFork;
   headSha?: string;
   author?: string;
   authorAvatar?: string;
@@ -3159,6 +3189,7 @@ export interface RetireAdvice {
 }
 
 export interface FleetAgent {
+  untrusted?: UntrustedPull;
   ref: string;
   project: string;
   name: string;
@@ -3347,6 +3378,7 @@ export interface AgentEvent {
   changes?: AgentChanges;
   pr?: PullRequest;
   flagged?: FlaggedFile[];
+  untrusted?: UntrustedPull;
   flaggedUnread?: boolean;
   outcome?: string;
   resumeAt?: string;
@@ -6232,6 +6264,10 @@ export const NotifyMedia = "media";
 export const NotifyFinished = "finished";
 export const NotifyFailed = "failed";
 export const EventPulls = "pulls";
+export const ForkUntrusted = "untrusted";
+export const ForkAllowed = "allowed";
+export const ForkAuthor = "author";
+export const ForkOwn = "own";
 export const EventRemoteAgents = "remote-agents";
 export const EventTheme = "theme";
 export const EventSettings = "settings";

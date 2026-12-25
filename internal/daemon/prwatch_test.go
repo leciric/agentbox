@@ -49,10 +49,35 @@ type fakeGraphQL struct {
 
 var restPull = regexp.MustCompile(`^/repos/acme/hello-stack/pulls/(\d+)(/merge)?$`)
 
+// restPR is a pull request as the REST API answers it.
+func (f *fakeGraphQL) restPR(n int, pr map[string]any) map[string]any {
+	repo := map[string]any{"full_name": "acme/hello-stack", "owner": map[string]any{"id": 1}}
+	headRepo, user := repo, pr["author"]
+	if fork, ok := pr["headRepository"].(map[string]any); ok {
+		headRepo = map[string]any{"full_name": fork["nameWithOwner"], "owner": map[string]any{"id": fork["owner"].(map[string]any)["databaseId"]}}
+		user = map[string]any{"login": pr["author"].(map[string]any)["login"], "id": pr["author"].(map[string]any)["databaseId"]}
+	}
+	return map[string]any{
+		"number": n, "title": pr["title"], "state": strings.ToLower(pr["state"].(string)), "draft": pr["isDraft"], "html_url": pr["url"],
+		"user": user,
+		"base": map[string]any{"ref": pr["baseRefName"], "repo": repo}, "head": map[string]any{"ref": pr["headRefName"], "sha": pr["headRefOid"], "repo": headRepo},
+	}
+}
+
 // serveREST is fakeGraphQL's REST half, for what restPull matches.
 func (f *fakeGraphQL) serveREST(w http.ResponseWriter, r *http.Request) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if sha, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/hello-stack/commits/"); ok && f.rest && strings.HasSuffix(sha, "/pulls") {
+		found := []any{}
+		for n, pr := range f.prs {
+			if pr["headRefOid"] == strings.TrimSuffix(sha, "/pulls") {
+				found = append(found, f.restPR(n, pr))
+			}
+		}
+		_ = json.NewEncoder(w).Encode(found)
+		return true
+	}
 	m := restPull.FindStringSubmatch(r.URL.Path)
 	if !f.rest || m == nil {
 		return false
@@ -64,10 +89,7 @@ func (f *fakeGraphQL) serveREST(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if m[2] == "" {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"number": n, "title": pr["title"], "state": strings.ToLower(pr["state"].(string)), "draft": pr["isDraft"], "html_url": pr["url"],
-			"base": map[string]any{"ref": pr["baseRefName"]}, "head": map[string]any{"ref": pr["headRefName"], "sha": pr["headRefOid"]},
-		})
+		_ = json.NewEncoder(w).Encode(f.restPR(n, pr))
 		return true
 	}
 	if f.refuse != "" {
