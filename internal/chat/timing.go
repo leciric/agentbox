@@ -189,7 +189,7 @@ func (c *conversation) timeTurn(t *turn, ended string, now time.Time) map[string
 	rows := []state.TimingRow{row}
 	for _, s := range stretches {
 		long := s.to.Sub(s.from)
-		if long < longWait {
+		if long < longWait || !waited(s.part) {
 			continue
 		}
 		rows = append(rows, c.waitRow(t.id, s, ""))

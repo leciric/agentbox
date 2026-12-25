@@ -37,6 +37,10 @@ const (
 	longWait = time.Minute
 )
 
+// waited says whether a part is a wait, rather than the turn at work: a build
+// that ran for an hour isn't among the longest waits.
+func waited(part string) bool { return part != partStart && part != partModel && part != partTools }
+
 // unexplained says whether a part is time nobody can account for, so that a
 // long stretch of it belongs in the log.
 func unexplained(part string) bool {
