@@ -486,3 +486,35 @@ func TestAnAdoptedTurnIsNeverCarriedOn(t *testing.T) {
 		t.Error("its silence is put down to the model")
 	}
 }
+
+// Only waits are listed as waits: a long build, a long answer and a slow start
+// are the turn's work, and would crowd out what it stood still for.
+func TestLongWorkIsNoWait(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	k := newClocked()
+	k.c.m = &Manager{Store: store}
+	tr := k.c.turn
+	tr.promptAt = k.at(2) // two minutes starting
+	tr.asked(k.at(2))
+	k.says(5) // three of the model
+	k.tool(5, "build", "Bash", "in_progress")
+	k.tool(65, "build", "Bash", "completed") // an hour's build
+	k.says(66)
+	k.tool(66, "c", "Bash", "pending")
+	tr.waits()
+	tr.perms = append(tr.perms, k.span(66, 70))
+	k.tool(70, "c", "Bash", "completed")
+	k.c.timeTurn(tr, "completed", k.at(90)) // and never answered again
+	row := timings(t, store, state.TimingTurn, 1)[0]
+	if row.Start != 2*time.Minute || row.Model != 4*time.Minute || row.Tools != time.Hour {
+		t.Fatalf("starting %v, model %v, tools %v: this test tests nothing", row.Start, row.Model, row.Tools)
+	}
+	got := map[string]time.Duration{}
+	for _, r := range timings(t, store, state.TimingWait, 2) {
+		got[r.Name] = r.Wall
+	}
+	if len(got) != 2 || got[api.PartPermission] != 4*time.Minute || got[api.PartSilent] != 20*time.Minute {
+		t.Errorf("waits = %v, want the permission's 4m and the silent model's 20m alone", got)
+	}
+}
