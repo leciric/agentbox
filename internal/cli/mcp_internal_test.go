@@ -572,7 +572,7 @@ func TestCreateAgentFollowsTheLeadsTool(t *testing.T) {
 }
 
 // create_agent and fan_out take a placement, pass it to the daemon, and say in
-// their schema what the project's default is and which pools are connected.
+// their schema what the project's default is and which places it may use.
 func TestLeadPlacementParam(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "lead.sock")
 	ln, err := net.Listen("unix", socket)
@@ -586,7 +586,7 @@ func TestLeadPlacementParam(t *testing.T) {
 		_ = json.NewEncoder(w).Encode([]api.Pool{{Name: "aks", Hub: "https://hub", Projects: []string{"pawly", "web"}}, {Name: "gke", Hub: "https://hub"}})
 	})
 	mux.HandleFunc("GET /v1/project", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(api.Project{Name: "pawly", Placement: "pool:aks"})
+		_ = json.NewEncoder(w).Encode(api.Project{Name: "pawly", AccountProfileName: "Work", Placement: "pool:aks", Places: api.ProjectPlaces{AllComputers: true, Allowed: []string{"pool:aks"}, Default: "pool:aks"}})
 	})
 	mux.HandleFunc("POST /v1/project/agents", func(w http.ResponseWriter, r *http.Request) {
 		var req api.CreateAgentRequest
@@ -611,7 +611,7 @@ func TestLeadPlacementParam(t *testing.T) {
 	}
 	for _, name := range []string{"create_agent", "fan_out"} {
 		raw, _ := json.Marshal(byName[name].Schema)
-		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks, pool:gke", "chose as its placement", "pawly may use pool:aks."} {
+		for _, want := range []string{`"placement"`, "the project's default place (pool:aks)", "It may use local, pool:aks; not pool:gke, which its profile Work doesn't allow"} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s's schema doesn't say %q", name, want)
 			}

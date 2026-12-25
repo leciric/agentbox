@@ -177,3 +177,83 @@ func TestProxyEndsWithTheVM(t *testing.T) {
 		t.Fatal("proxy outlived the VM's side")
 	}
 }
+
+// The VM's socat queues only a few connections and the rest are refused, as
+// when nothing listens. A burst of the app's requests waits for the queue
+// rather than failing.
+func TestDialVsockQueuedWaitsForAFullQueue(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "vsock.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var refused atomic.Int32
+	queue := make(chan struct{}, 5)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
+					return
+				}
+				select {
+				case queue <- struct{}{}:
+				default:
+					refused.Add(1)
+					return
+				}
+				time.Sleep(5 * time.Millisecond) // socat's fork
+				<-queue
+				_, _ = io.WriteString(c, "OK 1\n")
+			}()
+		}
+	}()
+	errs := make(chan error)
+	const burst = 40
+	for range burst {
+		go func() {
+			c, err := dialVsockQueued(context.Background(), socket, PortDaemon)
+			if err == nil {
+				_ = c.Close()
+			}
+			errs <- err
+		}()
+	}
+	for range burst {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if refused.Load() == 0 {
+		t.Error("nothing was refused: the burst didn't fill the queue")
+	}
+}
+
+func TestDialVsockQueuedGivesUp(t *testing.T) {
+	socket := fakeVsock(t, PortSSH)
+	started := time.Now()
+	if _, err := dialVsockQueued(context.Background(), socket, PortDaemon); !errors.Is(err, errVsockRefused) {
+		t.Errorf("a port nothing listens on: %v", err)
+	}
+	if took := time.Since(started); took > 2*vsockRetryFor {
+		t.Errorf("gave up after %s", took)
+	}
+	// Cloud Hypervisor's socket gone, the VM is off: nothing to wait for.
+	started = time.Now()
+	if _, err := dialVsockQueued(context.Background(), filepath.Join(t.TempDir(), "none"), PortDaemon); err == nil {
+		t.Error("dialled a VM that's off")
+	}
+	if took := time.Since(started); took > vsockRetryFor/2 {
+		t.Errorf("waited %s for a VM that's off", took)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := dialVsockQueued(ctx, socket, PortDaemon); err == nil {
+		t.Error("dialled with its context over")
+	}
+}

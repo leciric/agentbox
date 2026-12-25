@@ -213,6 +213,7 @@ export function chatSession(v: unknown): T.ChatSession {
     detail: optStr(o.detail),
     turnStartedAt: optStr(o.turnStartedAt),
     stalledSince: optStr(o.stalledSince),
+    quietSince: optStr(o.quietSince),
     background: strs(o.background),
     options: Array.isArray(o.options) ? (o.options as T.ChatOption[]) : [],
     commands: Array.isArray(o.commands) ? (o.commands as T.ChatCommand[]) : [],

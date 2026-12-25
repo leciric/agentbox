@@ -286,6 +286,7 @@ func (c *conversation) limited(t *turn, failure string) bool {
 		return false
 	}
 	c.session.Limited, c.session.LimitedUntil = true, nil
+	c.limitedAt = wall(now)
 	if !until.IsZero() {
 		at := until
 		c.session.LimitedUntil = &at
@@ -354,6 +355,11 @@ func (c *conversation) planResume(until time.Time) {
 // holds c.mu.
 func (c *conversation) endLimit() {
 	c.cancelResume()
+	if !c.limitedAt.IsZero() {
+		// Between two turns, so it is in neither's time.
+		c.m.recordTiming(c.waitRow(c.lastTurn(), stretch{span{from: c.limitedAt, to: wall(c.m.now()), what: "usage limit"}, api.PartLimit}, ""))
+		c.limitedAt = time.Time{}
+	}
 	if c.session.Limited || c.session.LimitedUntil != nil {
 		c.session.Limited, c.session.LimitedUntil = false, nil
 		c.markSession()
@@ -478,6 +484,7 @@ func (m *Manager) RearmLimit(a state.Agent) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	c.session.Limited, c.session.LimitedUntil = true, nil
+	c.limitedAt = failure.CreatedAt
 	if !until.IsZero() {
 		at := until
 		c.session.LimitedUntil = &at

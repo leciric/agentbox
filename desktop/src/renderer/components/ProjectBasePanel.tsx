@@ -261,6 +261,8 @@ function RefreshDialog({
         // saved from it. A new base has nothing to catch up: it starts from
         // the image itself.
         catchUp: base !== null,
+        // The base is this computer's, wherever the project's agents go.
+        placement: 'local',
         // Never clean. An agent made from the plain image would look like a
         // working machine and make a base that has lost everything the old one
         // had, because a save is a photograph and photographs don't merge.

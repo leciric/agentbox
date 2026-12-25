@@ -144,28 +144,16 @@ func (m *Manager) ensureBuildOutputs(ctx context.Context, a state.Agent) {
 		m.logf("%s keeps target/ in its worktree: %v", a.Ref(), err)
 		return
 	}
-	want := map[string][2]string{} // device: source, path
-	defer func() {
-		for name, d := range devices {
-			if !strings.HasPrefix(name, buildOutputDevice) {
-				continue
-			}
-			if w, ok := want[name]; ok && d["source"] == w[0] && d["path"] == w[1] {
-				delete(want, name)
-				continue
-			}
-			if err := m.devices().RemoveDevice(ctx, a.Instance, name); err != nil {
-				m.logf("removing %s from %s: %v", name, a.Ref(), err)
-			}
-		}
-		for name, w := range want {
-			if err := m.devices().AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
-				m.logf("%s keeps %s in its worktree: %v", a.Ref(), w[1], err)
-			}
-		}
-	}()
+	m.remount(ctx, a, devices, buildOutputDevice, m.planBuildOutputs(ctx, a))
+}
+
+// planBuildOutputs is the mounts ensureBuildOutputs gives a (device: source, path),
+// their directories made on the VM's disk. A machine that is still being made
+// has them added with its other devices.
+func (m *Manager) planBuildOutputs(ctx context.Context, a state.Agent) map[string][2]string {
+	want := map[string][2]string{}
 	if m.NodeModules == nil || m.NodeModulesOn == nil || !m.NodeModulesOn(ctx, a.Worktree) {
-		return
+		return want
 	}
 	var dirs []string
 	for _, dir := range cargoWorkspaces(trackedFilesNamed(a.Worktree, "Cargo.toml", "Cargo.lock")) {
@@ -176,19 +164,20 @@ func (m *Manager) ensureBuildOutputs(ctx context.Context, a state.Agent) {
 		dirs = append(dirs, dir)
 	}
 	if len(dirs) == 0 {
-		return
+		return want
 	}
 	for i, dir := range dirs {
 		src := m.buildOutputSource(a.Instance, dir)
 		if err := m.makeBuildOutputSource(src); err != nil {
 			m.logf("%s keeps target/ in its worktree: %v", a.Ref(), err)
-			return
+			return want
 		}
 		want[buildOutputDevice+strconv.Itoa(i)] = [2]string{src, filepath.Join(a.Worktree, dir, "target")}
 	}
 	if b, err := json.Marshal(dirs); err == nil {
 		_ = os.WriteFile(m.buildOutputsPath(a.Instance), b, 0o644)
 	}
+	return want
 }
 
 func (m *Manager) makeBuildOutputSource(src string) error {

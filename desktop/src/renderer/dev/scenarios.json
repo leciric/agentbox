@@ -2855,6 +2855,50 @@
     "height": 900
   },
   {
+    "id": "replay-dark",
+    "description": "an agent's run played back: the picture, what it said and did, its files and marks — dark",
+    "query": "app=project&replay=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-light",
+    "description": "the same — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-long",
+    "description": "a run of 7,000 moments, with no pictures — dark",
+    "query": "app=project&replay=1&long=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-small",
+    "description": "a replay in a small window — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 800,
+    "height": 600
+  },
+  {
     "id": "image-wait-dark",
     "description": "An agent asked for while the first base image downloads: its rail row and chat say it waits for the image, with the download's progress — dark",
     "query": "chat=imagewait&open=agent-100&theme=dark",
@@ -3444,21 +3488,21 @@
   },
   {
     "id": "settings-phone-long-addr-wide-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 1280,
     "height": 1700
   },
   {
     "id": "settings-phone-long-addr-800-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 800 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 800 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 800,
     "height": 1900
   },
   {
     "id": "settings-phone-long-addr-narrow-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 420 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 420 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 420,
     "height": 2300
@@ -3711,22 +3755,77 @@
     "height": 900
   },
   {
-    "id": "pool-settings-dark",
-    "description": "Settings → General → Pools: connect pools with a hub URL and a pool token, and three pools connected on two hubs, grouped by hub, each with its arch, Kata or runc, Spot, node size and load — dark",
-    "query": "settings=general&pool=1&theme=dark",
+    "id": "places-list-dark",
+    "description": "The list of places at the sidebar’s foot, open: computers and hubs with their state, load and profiles — dark",
+    "query": "app=project&pool=1&connect=linked&theme=dark",
     "width": 1280,
-    "height": 2000
+    "height": 800,
+    "click": "[data-computer-switcher]"
   },
   {
-    "id": "pool-settings-light",
-    "description": "Same as pool-settings-dark, light appearance, at a narrow width",
-    "query": "settings=general&pool=1&theme=light",
+    "id": "places-list-light",
+    "description": "Same as places-list-dark, light",
+    "query": "app=project&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-one-hub-dark",
+    "description": "This computer and hubs alone: the list shows all the same — dark",
+    "query": "app=project&pool=1&theme=dark",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-hub-dark",
+    "description": "Settings → Places with the first hub unfolded: its pools with traits, load, encryption and profiles, and the user’s agents there — dark",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=dark",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-light",
+    "description": "Same as places-hub-dark, light",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-narrow",
+    "description": "Same as places-hub-light, at a narrow width",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
     "width": 480,
-    "height": 3000
+    "height": 1500,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "profiles-dark",
+    "description": "Settings → Profiles: a profile’s AI accounts, places, default place and projects on one page — dark",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-light",
+    "description": "Same as profiles-dark, light",
+    "query": "settings=profiles&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-narrow",
+    "description": "Same as profiles-dark, at a narrow width",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 480,
+    "height": 1900
   },
   {
     "id": "pool-project-placement-dark",
-    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the three pools under their two hubs, each with what it is and how busy — dark",
+    "description": "A project's settings: Where agents run, its menu open on the places its profile allows, and the others under Not offered with the reason — dark",
     "query": "settings=project:agentbox&pool=1&theme=dark",
     "width": 1280,
     "height": 1100,
@@ -3774,6 +3873,20 @@
     "id": "pool-agent-list-dark",
     "description": "The project's page: its agents list with agent-110 in its pool's queue and agent-111 waiting for a machine in the cluster — dark",
     "query": "app=project&pool=1&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-unreachable-dark",
+    "description": "agent-112's pool can't be reached: the list and its panel say so, and it stays among the working — dark",
+    "query": "app=agent-112&pool=away&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "sidebar-agents-failing-dark",
+    "description": "The agents can't be listed: every project still shows, none under Idle, and the sidebar says what isn't known — dark",
+    "query": "app=project&agents=fail&theme=dark",
     "width": 1440,
     "height": 900
   },
@@ -3849,7 +3962,7 @@
   },
   {
     "id": "server-settings-phone-dark",
-    "description": "Settings → Computers on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "description": "Settings → Places on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
     "query": "app=settings&settings=computers&server=team&lan=server&theme=dark",
     "width": 1280,
     "height": 1000
@@ -3986,7 +4099,7 @@
   },
   {
     "id": "computer-switcher-long-dark",
-    "description": "The computer switcher open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
+    "description": "The list of places open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
     "query": "app=project&connect=linked&computers=long&theme=dark",
     "width": 1280,
     "height": 800,
@@ -4132,5 +4245,12 @@
       "[data-chat-setup]",
       "[data-chat-setup-row=\"effort\"]"
     ]
+  },
+  {
+    "id": "chat-waits-dark",
+    "description": "A finished turn that says what it waited for, and a running one the model has left without an answer — dark",
+    "query": "chat=waits&theme=dark",
+    "width": 760,
+    "height": 620
   }
 ]

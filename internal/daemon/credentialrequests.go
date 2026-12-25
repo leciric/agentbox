@@ -96,6 +96,7 @@ func (s *Server) askUser(ctx context.Context, a state.Agent, q state.Question) (
 	if err := s.store.AddQuestion(ctx, q); err != nil {
 		return state.Question{}, err
 	}
+	defer s.chat.Waits(a, api.PartCredential)()
 	s.captureEvent(ctx, a.Project, a.Name, "credential_requested", map[string]any{
 		"kind": q.Kind, "name": q.SecretName, "ports": q.Ports, "reason": q.Text,
 	}, "")

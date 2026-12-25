@@ -50,6 +50,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and .Values.server.enabled (ne (int .Values.hub.replicas) 1) -}}
 {{- fail (printf "server.enabled: an AgentBox server is one hub (its daemon owns the data volume), but hub.replicas is %v: set hub.replicas=1" .Values.hub.replicas) -}}
 {{- end -}}
+{{- if and .Values.server.enabled (include "agentbox-pool.encrypted" .) (not .Values.encryption.server.existingSecret) -}}
+{{- fail "encryption with server.enabled: the server's own AgentBox can't reach encrypted runners without a connect key. Make one (agentbox pool key connect server < runner.key), put it in a Secret and set encryption.server.existingSecret." -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "agentbox-pool.runnerImage" -}}
@@ -106,6 +109,15 @@ dsn
 {{- if and .Values.keda.enabled (not (include "agentbox-pool.runnerEnabled" .)) -}}
 {{- fail "keda.enabled is true but there is no runner secret, so no runner pods (ScaledJob) would be installed. Set runnerSecret.existingSecret (or runnerSecret.value), or set keda.enabled=false to run the hub with no runners. On `helm upgrade`, keep earlier values with --reset-then-reuse-values." -}}
 {{- end -}}
+{{- end -}}
+
+{{/* The pool's runner key (encryption in values.yaml): the Secret named, or the chart's own. */}}
+{{- define "agentbox-pool.encrypted" -}}
+{{- if or .Values.encryption.existingSecret .Values.encryption.value -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agentbox-pool.encryptionSecretName" -}}
+{{- default (printf "%s-runner-key" (include "agentbox-pool.fullname" .)) .Values.encryption.existingSecret -}}
 {{- end -}}
 
 {{/* The replicas' shared secret (cluster.go): the Secret named, or the chart's own. */}}
@@ -214,6 +226,7 @@ how many of this pool's runners fit on one of its nodes.
 {{- $d := $pool.descriptor -}}
 {{- $p := dict "name" $pool.name "maxRunners" (int $pool.maxReplicaCount) -}}
 {{- if $pool.default }}{{ $_ := set $p "default" true }}{{ end -}}
+{{- if include "agentbox-pool.encrypted" $ }}{{ $_ := set $p "encrypted" true }}{{ end -}}
 {{- range $k := list "description" "arch" "isolation" "spot" "nodeSize" -}}
 {{- if hasKey $d $k }}{{ $_ := set $p $k (index $d $k) }}{{ end -}}
 {{- end -}}

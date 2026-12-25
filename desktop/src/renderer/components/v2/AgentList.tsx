@@ -21,7 +21,8 @@ import { Archive, ArrowRightLeft, ChevronRight, ChevronsLeft, HardDrive, Laptop,
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
-import { avatarMood, chatLabel, isAsking, machineHold, onHold, rank, settled, statusTip } from '../../lib/agentStatus';
+import { avatarMood, chatLabel, isAsking, rank, settled, statusTip } from '../../lib/agentStatus';
+import { doingNow } from '../../lib/doingNow';
 import { groupRows, tileLabels, type PanelGroup } from '../../lib/agentCounts';
 import { chatKey, peekThread } from '../../lib/chat';
 import { choiceName } from '../../lib/modelChoices';
@@ -312,24 +313,6 @@ const heldOff = (agent: T.Agent) => !!agent.hold && agent.state !== 'running' &&
 // memShort is memory in a few characters: "1.4G", "820M".
 const memShort = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)}G` : `${Math.round(n / 1024 ** 2)}M`);
 
-// doingNow is the row's second line: the question it waits on you for, its
-// permission request, its tool call or what it's writing while its turn
-// runs, else what it last reported. tone colours what needs you.
-function doingNow(t: ReturnType<typeof useT>, agent: T.Agent, st: AgentSt, last: T.ChatItem | undefined, question: string | undefined, report: string | undefined): { text?: string; tone?: 'needs' | 'error' } {
-  if (question) return { text: question, tone: 'needs' };
-  if (agent.chat === 'waiting') return { text: t('v2.tag.approval'), tone: 'needs' };
-  if (agent.chat === 'running' && last) {
-    if (last.tool) return { text: last.tool.command ? t('panel.list.running', { command: last.tool.command }) : last.tool.title };
-    if (last.kind === 'assistant' && last.text) return { text: last.text.split('\n').find((l) => l.trim())?.trim() };
-  }
-  if (st === 'error') return { text: chatLabel(agent).text, tone: 'error' };
-  // On hold, for memory with its place in line or after sitting idle: what
-  // it is doing now, before what it last reported.
-  const hold = machineHold(agent) ?? onHold(agent);
-  if (hold) return { text: hold.text };
-  return { text: report };
-}
-
 // SlotPreview is the live desktop on a row's monitor shown large beside the
 // list after a short hover. While the pointer is on the monitor, it is the
 // only tip: the row's own (its title=) is on the rest of the row.
@@ -365,7 +348,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const session = thread.data?.session;
   const title = agent.title || displayName(agent);
   const number = /^agent-(\d+)$/.exec(displayName(agent))?.[1];
-  const now = doingNow(t, agent, st, thread.data?.items?.at(-1), question, report);
+  const now = doingNow(agent, st, thread.data?.items?.at(-1), question, report);
   // With nothing more to say, the row says its state.
   const reason = now.text || (st === 'review' ? t('panel.group.review') : chatLabel(agent).text);
   const load = usage && (usage.cpu !== undefined || usage.memory !== undefined) ? usage : undefined;
@@ -380,7 +363,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const why = riskText(t, risk, true);
   const tip = [title, why && t('review.risk.hint', { why }), owner && t('sessions.owner', { topic: owner.session.topic }), statusTip(agent), pr && `#${pr.number} ${pr.title}`, live && t('panel.list.desktopLive'), loadTip, model, context, changes && `+${changes.insertions} −${changes.deletions} · ${t('panel.list.files', { count: changes.files })}`, disk !== undefined && `${t('agent.rail.machineDisk')}: ${humanBytes(disk)}`].filter(Boolean).join('\n');
   // On hold, its machine stopped: its screen is off, whatever group it is in.
-  const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live, running: agent.state === 'running' });
+  const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live, running: agent.state === 'running', unreachable: agent.unreachable });
   const pace = typingPace((thread.data?.items ?? []).filter((it) => it.tool).map((it) => it.createdAt));
   const monitor = (
     <span className="block shrink-0 pt-0.5" data-list-slot data-list-screen={screen}>
@@ -432,7 +415,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
               </span>
             )}
           </span>
-          <span className={cn('flex min-w-0 items-center gap-1 text-caption leading-4', now.tone === 'needs' ? stTone('needs') : now.tone === 'error' ? stTone('error') : stTone(st))} data-list-now>
+          <span className={cn('flex min-w-0 items-center gap-1 text-caption leading-4', now.tone === 'needs' ? stTone('needs') : now.tone === 'error' ? stTone('error') : now.tone === 'away' ? 'text-amber-400' : stTone(st))} data-list-now>
             {st === 'needs' && awaitsApproval(agent) && <ShieldAlert className="size-3 shrink-0" />}
             <span className="min-w-0 truncate">{reason}</span>
           </span>
@@ -602,8 +585,8 @@ export function AgentStrip({ project, chat, onSelect, onUnfold }: { project: str
         </button>
       </Tip>
       {rows.map(({ agent, st }) => {
-        const label = `${agent.title || agent.name} · ${t(stName[st])}`;
-        const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live: live.has(agent.ref), running: agent.state === 'running' });
+        const label = `${agent.title || agent.name} · ${agent.unreachable ? chatLabel(agent).text : t(stName[st])}`;
+        const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live: live.has(agent.ref), running: agent.state === 'running', unreachable: agent.unreachable });
         return (
           <Tip key={agent.ref} label={label} side="left">
             <button

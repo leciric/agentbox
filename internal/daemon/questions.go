@@ -109,6 +109,7 @@ func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about 
 	if err := s.store.AddQuestion(ctx, q); err != nil {
 		return q, err
 	}
+	defer s.chat.Waits(a, api.PartQuestion)()
 	s.captureEvent(ctx, a.Project, a.Name, "question_asked", map[string]any{
 		"questionId": q.ID, "question": q.Text, "context": q.Context,
 	}, "")

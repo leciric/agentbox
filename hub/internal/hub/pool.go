@@ -215,6 +215,16 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if s.PoolRefuses != nil {
+		if why := s.PoolRefuses(hp.Name); why != "" {
+			return httpError{http.StatusConflict, "no agent can start here: " + why}
+		}
+	}
+	if hp.Encrypted && !req.Encrypted {
+		// Its runner would refuse the daemon, once a machine had started
+		// for it: said now, in words an older daemon shows as they are.
+		return httpError{http.StatusBadRequest, "this pool is encrypted end to end: update AgentBox, and connect the pool again with its connect key (abx_ck_…), from whoever runs the pool"}
+	}
 	p, created, err := s.Store.CreatePlacement(r.Context(), Placement{
 		ID: newID("plc_"), Pool: hp.Name, TokenID: tok.ID, IdempotencyKey: req.IdempotencyKey, Label: req.Label,
 		Repo: req.Repo, Branch: req.Branch, Ref: req.Ref, Commit: req.Commit, CreatedAt: time.Now(),
@@ -531,16 +541,36 @@ func (s *Server) pending(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.poolCredential(r, hubapi.PoolTokenRunner); err != nil {
 		return err
 	}
-	hp, err := s.hubPool(r.URL.Query().Get("pool"))
-	if err != nil {
-		return err
-	}
-	s.poolUpkeep(r.Context())
-	n, err := s.Store.CountQueued(r.Context(), hp.Name)
+	n, err := s.PoolPending(r.Context(), r.URL.Query().Get("pool"))
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, hubapi.PoolPending{Pending: n})
+}
+
+// PoolPending counts the agents queued in the pool named ("" is the default
+// one), which no runner has claimed: what to start runners by.
+func (s *Server) PoolPending(ctx context.Context, pool string) (int, error) {
+	hp, err := s.hubPool(pool)
+	if err != nil {
+		return 0, err
+	}
+	s.poolUpkeep(ctx)
+	return s.Store.CountQueued(ctx, hp.Name)
+}
+
+// FailQueued ends the agents queued in the pool named ("" is the default one)
+// with the reason, which their daemons show: no runner will ever come.
+func (s *Server) FailQueued(ctx context.Context, pool, why string) error {
+	hp, err := s.hubPool(pool)
+	if err != nil {
+		return err
+	}
+	n, err := s.Store.FailQueued(ctx, hp.Name, why, time.Now())
+	if n > 0 {
+		s.logf("ended %d queued placements of pool %s: %s", n, hp.Name, why)
+	}
+	return err
 }
 
 // runnerConnect accepts a runner's tunnel as connect accepts an

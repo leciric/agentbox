@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +202,14 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 	th = waitThread(t, m2, testAgent, "the turn's end", turnsEnded(1))
 	if u := find(th, "user", 0); u.Result.State != "completed" {
 		t.Fatalf("the turn ended %+v", u.Result)
+	}
+	// Each daemon times what it saw of it, and the time between is neither's
+	// "starting": 4,354 s of one such turn's 4,360 were.
+	turns := timings(t, store, state.TimingTurn, 2)
+	slices.SortFunc(turns, func(a, b state.TimingRow) int { return a.At.Compare(b.At) })
+	if a, b := turns[0], turns[1]; a.Status != state.TimingDetached || b.Status != "completed" || a.Turn != b.Turn || b.Start != 0 ||
+		b.Parts[api.PartAway] <= 0 || b.At.Sub(a.At.Add(a.Wall)).Abs() > 5*time.Millisecond {
+		t.Errorf("the turn across a restart is timed as %+v", turns)
 	}
 	text := ""
 	tools := 0

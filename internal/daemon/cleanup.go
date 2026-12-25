@@ -154,7 +154,7 @@ func (s *Server) removeFinishedIn(ctx context.Context, p state.Project, now time
 	var candidates []agent.Status
 	var agents []state.Agent
 	for _, st := range statuses {
-		if st.IsLead() || st.Status != state.AgentReady || st.Branch == "" {
+		if st.IsLead() || st.Status != state.AgentReady || st.Branch == "" || st.Unreachable {
 			continue
 		}
 		candidates = append(candidates, st)
