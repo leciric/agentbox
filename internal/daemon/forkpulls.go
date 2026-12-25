@@ -269,8 +269,23 @@ const forkLookup = 8 * time.Second
 // the one its branch starts from, or one its title or task names: whoever
 // writes the task (a project's chat that read the stranger's words, say)
 // doesn't have to have said so.
+//
+// It comes before the agent's place is chosen (placeNew), which it decides:
+// an untrusted agent runs on this computer. A request is looked at once.
 func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgentRequest) (api.CreateAgentRequest, error) {
+	if req.Fork.Done {
+		return req, nil
+	}
+	req.Fork.Done = true
+	startsFrom := req
+	if a, ok := s.agentStartedFrom(ctx, p, req); ok {
+		startsFrom.From = a.Branch
+		if req.Continues == nil {
+			req.Continues = a.Untrusted
+		}
+	}
 	if req.Continues != nil {
+		req.Fork.Stranger = strangersPull(*req.Continues)
 		req.ToolNotice = joinNotice(req.ToolNotice, fmt.Sprintf("It carries on work on pull request #%d, from a fork (%s) the user hadn't allowed, so it is untrusted as that agent was.", req.Continues.Number, req.Continues.From()))
 		return req, nil
 	}
@@ -287,13 +302,17 @@ func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgen
 	ctx, cancel := context.WithTimeout(github.WithCaller(ctx, "forks"), forkLookup)
 	defer cancel()
 	j := s.forkJudge(ctx, p, client.Kind())
-	named := pullsNamed(req.Title+"\n"+req.Task, repo)
+	said := req.Title + "\n" + req.Task
+	if req.Goal != nil {
+		said += "\n" + req.Goal.Objective // the task, when it has none
+	}
+	named := pullsNamed(said, repo)
 	slices.SortStableFunc(named, func(a, b int) int {
 		_, aFork := j.pulls[a]
 		_, bFork := j.pulls[b]
 		return cmp.Compare(btoi(bFork), btoi(aFork))
 	})
-	numbers := slices.Concat(s.pullsStartedFrom(ctx, p, client, repo, req, j), named[:min(len(named), maxPullMentions)])
+	numbers := slices.Concat(s.pullsStartedFrom(ctx, p, client, repo, startsFrom, j), named[:min(len(named), maxPullMentions)])
 	if req.Pull != 0 {
 		numbers = slices.Insert(numbers, 0, req.Pull)
 	}
@@ -317,6 +336,7 @@ func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgen
 		}
 		if trust, moved := j.trust(f.Number, f.HeadSHA, headOf(*f)); trust == api.ForkUntrusted {
 			req.Pull = f.Number
+			req.Fork.Stranger = strangersPull(api.UntrustedPull{Number: f.Number, Repo: f.Repo, Author: f.Author})
 			req.ToolNotice = joinNotice(req.ToolNotice, untrustedNotice(*f, moved))
 			return req, nil
 		} else if trusted == nil {
@@ -327,6 +347,24 @@ func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgen
 		req.Pull = trusted.Number // judged again when the agent is made
 	}
 	return req, nil
+}
+
+// strangersPull is the pull request an untrusted agent is for, in a sentence.
+func strangersPull(u api.UntrustedPull) string {
+	return fmt.Sprintf("pull request #%d, from a fork (%s) the user hasn't allowed", u.Number, u.From())
+}
+
+// placeUntrusted puts the agent req asks for on this computer, the only place
+// one for a stranger's pull request runs: a pool's machines clone with the
+// user's GitHub token, and another computer may have an AgentBox from before
+// forks were told apart, which would make it an agent like any other.
+func placeUntrusted(p state.Project, req *api.CreateAgentRequest, stranger string) error {
+	if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+		return fmt.Errorf("it is about %s, so an agent for it can only run on this computer, and %w. The user can also allow the pull request, in the Pull requests tab", stranger, err)
+	}
+	req.Placement, req.Machine = state.PlaceLocal, ""
+	req.PlaceNotice = "It runs on " + state.PlaceWords(state.PlaceLocal) + ", as every agent for a fork's pull request the user hasn't allowed does."
+	return nil
 }
 
 func btoi(b bool) int {
@@ -343,6 +381,15 @@ func untrustedNotice(f state.ForkPull, moved bool) string {
 	}
 	return fmt.Sprintf("It is about pull request #%d, from a fork (%s), which %s: the agent gets no secrets, env files, connectors, GitHub access or project memory, and can't commit. The user can allow the pull request in the Pull requests tab, for agents made after.",
 		f.Number, forkFrom(f), why)
+}
+
+// agentStartedFrom is the agent req names as where to start, if it names one.
+func (s *Server) agentStartedFrom(ctx context.Context, p state.Project, req api.CreateAgentRequest) (state.Agent, bool) {
+	if req.From == "" {
+		return state.Agent{}, false
+	}
+	a, err := s.store.Agent(ctx, p.Name, req.From)
+	return a, err == nil && !a.IsLead() && a.Branch != ""
 }
 
 func joinNotice(a, b string) string { return strings.TrimSpace(a + " " + b) }

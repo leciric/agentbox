@@ -361,7 +361,7 @@ func (s *Server) leadOnConnectMachine(w http.ResponseWriter, r *http.Request, pr
 		return fmt.Errorf("%s %s can't be sent to %s, a computer of this AgentBox Connect account: only listing, creating, telling, reading and retiring agents can", r.Method, route, p.Name)
 	}
 	if makesAgent(r.Method, route) {
-		if err := s.checkMachinePlace(r.Context(), project, connectOriginPrefix+p.ID, p.Name); err != nil {
+		if err := s.checkSentCreate(r, project, connectOriginPrefix+p.ID, p.Name); err != nil {
 			return err
 		}
 	}

@@ -1615,6 +1615,9 @@ type CreateAgentRequest struct {
 	// carries on was made for, when that was untrusted. Allowing the pull
 	// request since changes nothing about the work it left.
 	Continues *UntrustedPull `json:"-"`
+	// Fork is the daemon's own, never sent: what it found out about the pull
+	// request the agent is for, before it chose where the agent runs.
+	Fork ForkRead `json:"-"`
 	// Issue, when set, is the number of one of the project's GitHub issues
 	// the agent is made for: its task is the issue (title, body and comments)
 	// followed by Task, when there is one, its pull request is to say

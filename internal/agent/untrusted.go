@@ -42,7 +42,7 @@ import (
 // distrust is opts for an untrusted agent.
 func (m *Manager) distrust(opts CreateOptions) (CreateOptions, error) {
 	if m.PoolOnly != "" {
-		return opts, errors.New("this pull request is from a fork you haven't allowed, and an AgentBox server has nowhere to run it: a pool's machines clone with your GitHub token. Allow the pull request first, or use AgentBox on a computer")
+		return opts, fmt.Errorf("this pull request is from a fork you haven't allowed, and %w", ErrServerUntrusted)
 	}
 	if opts.AI == "copilot" {
 		return opts, errCopilotUntrusted
@@ -52,6 +52,9 @@ func (m *Manager) distrust(opts CreateOptions) (CreateOptions, error) {
 	opts.Connectors = []string{}
 	return opts, nil
 }
+
+// ErrServerUntrusted is why an AgentBox server makes no untrusted agent.
+var ErrServerUntrusted = errors.New("an AgentBox server has nowhere to run it: a pool's machines clone with your GitHub token. Allow the pull request first, or use AgentBox on a computer")
 
 // copilotProvider is GitHub Copilot as OpenCode calls it.
 const copilotProvider = "github-copilot"

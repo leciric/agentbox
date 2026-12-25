@@ -228,7 +228,7 @@ func TestEveryWayInDistrustsAFork(t *testing.T) {
 			t.Errorf("%s: the fork's .mcp.json is in its folder", name)
 		}
 	}
-	if a, j := create(lead, api.CreateAgentRequest{Title: "Review", Task: "Review #13"}); a.Untrusted != nil || j.Notice != "" {
+	if a, j := create(lead, api.CreateAgentRequest{Title: "Review", Task: "Review #13"}); a.Untrusted != nil || strings.Contains(j.Notice, "fork") {
 		t.Errorf("an agent for a branch of the repository's own is untrusted: %+v, %q", a.Untrusted, j.Notice)
 	}
 	if _, err := lead(ctx, api.CreateAgentRequest{AI: "none", Title: "Review", Task: "Review it", Pull: 99}); err == nil {

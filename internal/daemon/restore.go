@@ -35,6 +35,9 @@ func (s *Server) restoreArchived(w http.ResponseWriter, r *http.Request) error {
 	}
 	// What it is restored from is on this computer, wherever it ran.
 	req := api.CreateAgentRequest{Project: past.Project, RanOn: cmp.Or(past.Placement, state.PlaceLocal)}
+	if past.Untrusted != nil {
+		req.Fork = api.ForkRead{Done: true, Stranger: strangersPull(*past.Untrusted)}
+	}
 	if err := s.placeNew(r.Context(), &req, reachHere); err != nil {
 		return err
 	}

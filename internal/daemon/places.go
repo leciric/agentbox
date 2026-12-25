@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
 	"agentbox/internal/pool"
@@ -292,14 +296,23 @@ func namesOfHere(req api.CreateAgentRequest) string {
 // computer, on and with the project. Otherwise it is made on this computer,
 // when the project's places allow it, and is refused only when they don't. It
 // never goes to a pool nobody chose. PlaceNotice says where it went and why.
+//
+// One for a stranger's pull request (pullOf, asked first) is made on this
+// computer or refused, whatever is named.
 func (s *Server) placeNew(ctx context.Context, req *api.CreateAgentRequest, r reach) error {
 	p, err := s.store.Project(ctx, req.Project)
 	if err != nil {
 		return err
 	}
 	if s.onServer() {
+		if req.Fork.Stranger != "" {
+			return fmt.Errorf("it is about %s, and %w", req.Fork.Stranger, agent.ErrServerUntrusted)
+		}
 		req.Placement, err = s.serverCheckPlacement(cmp.Or(req.Placement, s.serverPlacement()))
 		return err
+	}
+	if req.Fork.Stranger != "" {
+		return placeUntrusted(p, req, req.Fork.Stranger)
 	}
 	if req.Placement != "" {
 		req.Placement, err = s.checkAgentPlacement(p, req.Placement)
@@ -411,14 +424,38 @@ func (s *Server) machineTakes(ctx context.Context, project, id string) error {
 	return nil
 }
 
-// checkMachinePlace refuses a create sent to another computer that project's
-// places don't allow. id is that computer's api.Machine.ID and name its name.
-func (s *Server) checkMachinePlace(ctx context.Context, project, id, name string) error {
-	p, err := s.store.Project(ctx, project)
+// checkSentCreate refuses a create, of an agent or a group, sent to another
+// computer that project's places don't allow, or that is for a stranger's pull
+// request, which goes to none (placeUntrusted). id is that computer's
+// api.Machine.ID and name its name. r's body is there to read again.
+func (s *Server) checkSentCreate(r *http.Request, project, id, name string) error {
+	p, err := s.store.Project(r.Context(), project)
 	if err != nil {
 		return err
 	}
-	return p.CheckPlace(state.PlaceMachinePrefix+id, "the computer "+name)
+	if err := p.CheckPlace(state.PlaceMachinePrefix+id, "the computer "+name); err != nil {
+		return err
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	// A group's request says what it is about in the same fields.
+	var req api.CreateAgentRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return fmt.Errorf("invalid request body: %w", err)
+	}
+	if _, ok := s.agentStartedFrom(r.Context(), p, req); ok {
+		req.From = "" // the other computer's agent of that name, not this one's
+	}
+	if req, err = s.pullOf(r.Context(), p, req); err != nil {
+		return err
+	}
+	if req.Fork.Stranger != "" {
+		return fmt.Errorf("it is about %s, so an agent for it can only run on this computer, not on %s: leave the computer out. The user can also allow the pull request, in the Pull requests tab", req.Fork.Stranger, name)
+	}
+	return nil
 }
 
 // makesAgent is a lead route that makes an agent, or a group of them.
