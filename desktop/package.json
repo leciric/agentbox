@@ -52,7 +52,7 @@
     "esbuild": "^0.28.2",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.92.0",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "oxlint": "^1.98.0",
     "pdfjs-dist": "^6.5.438",
     "playwright": "^1.66.0",
