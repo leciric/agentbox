@@ -307,7 +307,7 @@ esac`), Store: openInternalStore(t)}
 		}
 		return cmd.Args[len(cmd.Args)-1]
 	}
-	if s := script("claude"); !strings.Contains(s, "&& CLAUDE_CODE_ENTRYPOINT=agentbox "+claudeExecutableEnv(image.Pin("claude"))+" exec ") {
+	if s := script("claude"); !strings.Contains(s, "&& CLAUDE_CODE_ENTRYPOINT=agentbox CLAUDE_CODE_ARTIFACT=0 "+claudeExecutableEnv(image.Pin("claude"))+" exec ") {
 		t.Errorf("the Claude chat doesn't set the entrypoint:\n%s", s)
 	}
 	for _, ai := range []string{"codex", "opencode"} {
