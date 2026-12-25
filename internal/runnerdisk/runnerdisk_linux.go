@@ -297,19 +297,33 @@ next:
 }
 
 func mountPoints(mountinfo string) ([]string, error) {
+	mounts, err := readMounts(mountinfo)
+	out := make([]string, len(mounts))
+	for i, m := range mounts {
+		out[i] = m.point
+	}
+	return out, err
+}
+
+// mount is a line of /proc/self/mountinfo: what of its filesystem (root) is
+// mounted where (point).
+type mount struct{ root, point string }
+
+func readMounts(mountinfo string) ([]mount, error) {
 	f, err := os.Open(mountinfo)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	var out []string
-	for s := bufio.NewScanner(f); s.Scan(); {
-		if fields := strings.Fields(s.Text()); len(fields) > 4 {
-			out = append(out, unescape.Replace(fields[4]))
+	var out []mount
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		if fields := strings.Fields(lines.Text()); len(fields) > 4 {
+			out = append(out, mount{unescape.Replace(fields[3]), unescape.Replace(fields[4])})
 		}
 	}
-	return out, nil
+	return out, lines.Err()
 }
 
 // noSwap makes sure the container's memory is never written to a swap on
@@ -339,21 +353,49 @@ func swapOnDisk(swaps string) bool {
 	return false
 }
 
-// Check finds out whether an agent's files can be encrypted under dir, by
-// doing it: it answers how, or a CannotEncryptError.
-func Check(dir string, log io.Writer) (method string, err error) {
-	if err := noSwap(); err != nil {
-		return "", err
+// Check finds out whether an agent's files can be kept, and encrypted, under
+// dir, a directory mounted from the machine's disk, by doing it. It answers how
+// they are encrypted, and which filesystem dir is on, by which a later check
+// tells that it is still the same. With name, it makes that runner's own
+// directory there, which its container then can't be started without: a disk
+// unmounted since the check takes the directory with it.
+func Check(dir, name string, encrypt bool, log io.Writer) (method, disk string, err error) {
+	mounts, err := readMounts("/proc/self/mountinfo")
+	if err != nil {
+		return "", "", err
+	}
+	for _, m := range mounts {
+		if m.point == dir && m.root == "/" {
+			return "", "", errors.New("the runners' data directory is where a disk is mounted: give a directory in it, which isn't there while the disk isn't mounted")
+		}
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return "", "", err
+	}
+	disk = fmt.Sprintf("%x-%08x%08x", st.Type, uint32(st.Fsid.Val[0]), uint32(st.Fsid.Val[1]))
+	method, err = tryDisk(dir, encrypt, log)
+	if err == nil && name != "" {
+		err = os.Mkdir(filepath.Join(dir, name), 0o700)
+	}
+	return method, disk, err
+}
+
+func tryDisk(dir string, encrypt bool, log io.Writer) (method string, err error) {
+	if encrypt {
+		if err := noSwap(); err != nil {
+			return "", err
+		}
 	}
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return "", fmt.Errorf("the check must run in a privileged container: %w", err)
 	}
 	try, err := os.MkdirTemp(dir, ".check-")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("writing in the runners' data directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(try) }()
-	files, method, err := Config{Dir: try, Encrypt: true, MaxBytes: 256 << 20, Log: log}.prepare()
+	files, method, err := Config{Dir: try, Encrypt: encrypt, MaxBytes: 256 << 20, Log: log}.prepare()
 	if err != nil {
 		return "", err
 	}

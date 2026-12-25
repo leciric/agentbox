@@ -249,10 +249,16 @@ that position: encryption then protects only from what is between it and you.
 
 One Linux machine can be the whole pool: with `--runners`, the hub starts the runners itself with that
 machine's Docker, one container for each queued agent, and deletes a runner's files once it is gone.
-Install Docker Engine, then the hub as a systemd service:
+Install Docker Engine, take the hub out of its public image, and install it as a systemd service. Any
+[release](https://github.com/leciric/agentbox/releases) from 0.21.0 on has `install`; until that one is out,
+use the newest nightly, like `0.21.0-nightly.…`:
 
 ```bash
-sudo npx agentbox-hub install -- --url https://hub.example.com \
+version=0.21.0
+id=$(docker create ghcr.io/leciric/agentbox-hub:$version)
+docker cp "$id":/agentbox-hub . && docker rm "$id"
+
+sudo ./agentbox-hub install -- --url https://hub.example.com \
   --runners 3 --runner-memory 4g --runner-data /data/agentbox
 ```
 
@@ -262,7 +268,7 @@ Everything after `--` is the hub's own flags:
 |---|---|
 | `--runners` | the most agents at once; without it the hub starts none |
 | `--runner-memory` | each agent's memory, with no swap (`4g` when left out) |
-| `--runner-data` | the directory for agents' files, on a disk with room for them |
+| `--runner-data` | the directory for agents' files: a directory of their own in a disk with room for them, not where the disk is mounted |
 | `--runner-disk-encryption` | `required` (the default) or `off`: see [Encrypted disks](#encrypted-disks) |
 | `--runner-key-file` | a full path to the pool's runner key, to [encrypt it end to end](#encrypt-a-pool-end-to-end) as well |
 | `--runner-hub-url` | where the containers reach the hub, when that isn't `--url` |
@@ -278,14 +284,19 @@ sudo -u agentbox-hub agentbox-hub --db sqlite:/var/lib/agentbox-hub/hub.db pool 
 
 - **The first start takes a few minutes**: the hub gets the runner image of its own version and makes an
   image for this machine from it, with the AI tools installed. Agents then start in seconds and share it.
-- **Small system disks**: agents' files go in `--runner-data`, but Docker keeps images, about 8 GB, in its own
-  directory. Move that to the bigger disk too, with `"data-root"` in `/etc/docker/daemon.json` (and
-  containerd's `root` in `/etc/containerd/config.toml` when Docker uses containerd's image store).
-- **To update**, install again from the newer hub with the same flags. Agents at work go on, new ones get
-  the new runner image, and the old one is removed once nothing uses it and the hub starts again.
+- **Small system disks**: agents' files go in `--runner-data`, but Docker keeps images, about 9 GB, in its own
+  directory, and as much again while an update is prepared. Move that to the bigger disk too, with
+  `"data-root"` in `/etc/docker/daemon.json` (and containerd's `root` in `/etc/containerd/config.toml` when
+  Docker uses containerd's image store).
+- **If the data disk goes away**, no agent starts on the wrong one: before each runner the hub looks at whether
+  the directory is still there, on the same disk, and can still be encrypted. If not, the agents that wait
+  and new ones fail with the reason, until it is right again.
+- **To update**, take the newer hub out of its image and install it again with the same flags.
+  Agents at work go on, new ones get the new runner image, and the old one is removed once nothing uses it
+  and the hub starts again.
 - **To stop having runners**, install again without `--runners`: agents at work go on until they end, and
   their files stay for you to delete. `sudo agentbox-hub uninstall` removes the service instead: its
-  runners push their work and stop, their files are deleted, and the hub's data stays.
+  runners push their work and stop, their files and disk image are deleted, and the hub's data stays.
 
 **Whoever can place an agent here is trusted with the machine.** Runners are privileged containers, since
 agents have Docker, and an agent that sets out to can reach the machine and the other agents on it. The
@@ -301,7 +312,7 @@ Agents have no swap and leave no core dumps. After a crash or a power cut the fi
 to you: what an agent hadn't pushed is lost, as it is when a machine goes.
 
 The hub tries it out when it starts. **A machine that can't encrypt starts no runner**, and an agent placed on
-it fails at once with the reason; nothing goes on unencrypted unless you say `off`. It uses the first of:
+it fails with the reason; nothing goes on unencrypted unless you say `off`. It uses the first of:
 
 1. **fscrypt**, the filesystem's own encryption, on ext4 or f2fs. It needs no kernel modules. On ext4 it has
    to be turned on once. Do it with the disk unmounted: on a mounted one, a crash can undo it.
@@ -310,17 +321,29 @@ it fails at once with the reason; nothing goes on unencrypted unless you say `of
    sudo umount /data && sudo tune2fs -O encrypt /dev/sdb && sudo mount /data
    ```
 
+   A disk that can't be unmounted, such as one a cloud provider mounts with your home folder on it, can hold
+   a **disk image** instead: an ext4 of its own, in a file, with encryption on. Give `install` its size:
+
+   ```bash
+   sudo ./agentbox-hub install --disk-image 12g -- --url https://hub.example.com \
+     --runners 3 --runner-memory 4g --runner-data /data/agentbox
+   ```
+
+   It takes that space at once, for all the agents together, and is mounted before the hub at every boot, also
+   when `/data` itself is mounted late. It needs loop devices in the kernel. Its size can't be changed:
+   uninstall the hub, which deletes it, and install again.
+
    Docker also needs a kernel that can use it under overlayfs. Linux 6.1 and 6.12 can; the hub checks yours.
 2. **dm-crypt**, on a file in the same directory, for other filesystems. It needs the kernel to have dm-crypt
    and loop devices, as most distributions' do.
 
 On Kubernetes, `runner.diskEncryption.enabled` in the Helm chart does the same in each runner pod, and makes
-the pods privileged. A pod that can't encrypt ends before it takes an agent, with the reason in its log, and
-the agent goes on waiting for a machine.
+the pods privileged. There the hub doesn't know: a pod that can't encrypt ends before it takes an agent, with the
+reason only in its log, and **the agent keeps waiting** for a machine.
 
-Writing is a few percent slower with fscrypt and about a third slower with dm-crypt. Reading many small
-files that aren't in memory yet is where it shows: about 1.5 times slower with fscrypt and 4 times with
-dm-crypt, in a virtual machine without hardware help. `scripts/bench/runner-disk/run.sh` measures yours.
+With fscrypt, writing a big file took 1.04 times as long and many small files 1.13 times; with dm-crypt, 1.2 and
+1.4 times. Reading many small files that aren't in memory yet is where it shows: 1.5 times with fscrypt and
+4.3 times with dm-crypt. That was in an emulated machine, without hardware help. `scripts/bench/runner-disk/run.sh` measures yours.
 
 It doesn't protect:
 

@@ -27,6 +27,9 @@ func TestMountPoints(t *testing.T) {
 	if err := os.WriteFile(f, []byte("36 35 98:0 / / rw - ext4 /dev/sda rw\n37 36 98:1 /a /my\\040disk rw,noatime master:1 - ext4 /dev/sdb rw\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if got, err := readMounts(f); err != nil || !slices.Equal(got, []mount{{"/", "/"}, {"/a", "/my disk"}}) {
+		t.Fatalf("got %q, %v", got, err)
+	}
 	if got, err := mountPoints(f); err != nil || !slices.Equal(got, []string{"/", "/my disk"}) {
 		t.Fatalf("got %q, %v", got, err)
 	}

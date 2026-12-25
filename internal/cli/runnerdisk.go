@@ -21,20 +21,32 @@ func newRunnerDiskCmd() *cobra.Command {
 		Short:  "Set up, check and remove the disk of a pool's runner, in its container",
 		Hidden: true,
 	}
-	var encryption, limit string
+	var encryption, limit, name string
+	required := func() (bool, error) {
+		switch encryption {
+		case "required":
+			return true, nil
+		case runnerdisk.Off:
+			return false, nil
+		}
+		return false, fmt.Errorf("--encryption is %q: required or off", encryption)
+	}
+	runnerName := func(n string) error {
+		if n != filepath.Base(n) || n == "." || n == ".." {
+			return fmt.Errorf("%q isn't a runner's name", n)
+		}
+		return nil
+	}
 	enter := &cobra.Command{
 		Use:   "enter <dir> -- <command>...",
 		Short: "Keep all this container writes in <dir>, encrypted with a new key, and run a command",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := runnerdisk.Config{Dir: filepath.Clean(args[0]), Log: cmd.ErrOrStderr()}
-			switch encryption {
-			case "required":
-				c.Encrypt = true
-			case runnerdisk.Off:
-			default:
-				return fmt.Errorf("--encryption is %q: required or off", encryption)
+			encrypt, err := required()
+			if err != nil {
+				return err
 			}
+			c := runnerdisk.Config{Dir: filepath.Clean(args[0]), Encrypt: encrypt, Log: cmd.ErrOrStderr()}
 			if limit != "" {
 				n, err := strconv.ParseInt(limit, 10, 64)
 				if err != nil || n <= 0 {
@@ -49,16 +61,27 @@ func newRunnerDiskCmd() *cobra.Command {
 	enter.Flags().StringVar(&limit, "max-bytes", "", "the most the encrypted disk takes, when it is a file (dm-crypt)")
 	check := &cobra.Command{
 		Use:   "check <dir>",
-		Short: "Say how agents' files under <dir> can be encrypted, or fail",
+		Short: "Say how agents' files in <dir> can be encrypted and what disk it is on, or fail",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			method, err := runnerdisk.Check(args[0], cmd.ErrOrStderr())
+			encrypt, err := required()
+			if err != nil {
+				return err
+			}
+			if name != "" {
+				if err := runnerName(name); err != nil {
+					return err
+				}
+			}
+			method, disk, err := runnerdisk.Check(filepath.Clean(args[0]), name, encrypt, cmd.ErrOrStderr())
 			if err == nil {
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), method)
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), method, disk)
 			}
 			return err
 		},
 	}
+	check.Flags().StringVar(&encryption, "encryption", "required", "required: fail when they can't be encrypted; off: only look at the disk")
+	check.Flags().StringVar(&name, "make", "", "then make this runner's directory in it")
 	list := &cobra.Command{
 		Use:   "list <root>",
 		Short: "List the runners' directories under <root>",
@@ -78,8 +101,8 @@ func newRunnerDiskCmd() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			var errs []error
 			for _, n := range args[1:] {
-				if n != filepath.Base(n) || n == "." || n == ".." {
-					return fmt.Errorf("%q isn't a runner's name", n)
+				if err := runnerName(n); err != nil {
+					return err
 				}
 				errs = append(errs, runnerdisk.Remove(filepath.Join(filepath.Clean(args[0]), n)))
 			}

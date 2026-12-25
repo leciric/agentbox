@@ -22,6 +22,7 @@ type fakeDocker struct {
 	dirs       map[string]bool   // the data directory's
 	calls      []string
 	cantEnc    string // why runner-disk check fails
+	disk       string // what the data directory is on; "" when it isn't there
 	failRun    error
 }
 
@@ -61,7 +62,9 @@ func (f *fakeDocker) do(_ context.Context, stdin string, args ...string) (string
 		delete(f.containers, last)
 	case args[0] == "run" && args[1] == "-d":
 		name := args[slices.Index(args, "--name")+1]
-		f.dirs[name] = true
+		if !f.dirs[name] {
+			return "", fmt.Errorf("%s has no directory to start with", name)
+		}
 		if f.failRun != nil {
 			f.containers[name] = "created"
 			return "", f.failRun
@@ -69,12 +72,18 @@ func (f *fakeDocker) do(_ context.Context, stdin string, args ...string) (string
 		f.containers[name] = "running"
 	case slices.Contains(args, "runner-disk"):
 		sub := args[slices.Index(args, "runner-disk")+1:]
+		if f.disk == "" {
+			return "", &commandError{"run", errors.New("exit status 125"), "invalid mount config for type \"bind\": bind source path does not exist: /data/ab"}
+		}
 		switch sub[0] {
 		case "check":
-			if f.cantEnc != "" {
+			if f.cantEnc != "" && slices.Contains(sub, "required") {
 				return "", errors.New(f.cantEnc)
 			}
-			return "fscrypt\n", nil
+			if name := sub[slices.Index(sub, "--make")+1]; name != "" {
+				f.dirs[name] = true
+			}
+			return "fscrypt " + f.disk + "\n", nil
 		case "list":
 			var out []string
 			for d := range f.dirs {
@@ -109,18 +118,18 @@ type fixture struct {
 	log     *bytes.Buffer
 	pending int
 	claimed map[string]bool
-	failed  string
+	failed  []string
 }
 
 func newFixture(t *testing.T, limit int) *fixture {
 	t.Helper()
-	f := &fixture{docker: &fakeDocker{images: map[string]string{}, containers: map[string]string{}, dirs: map[string]bool{}}, log: &bytes.Buffer{}, claimed: map[string]bool{}}
+	f := &fixture{docker: &fakeDocker{images: map[string]string{}, containers: map[string]string{}, dirs: map[string]bool{}, disk: "vdb"}, log: &bytes.Buffer{}, claimed: map[string]bool{}}
 	r, err := New(Config{
 		Max: limit, Memory: "2g", Data: "/data/ab", Encryption: EncryptionRequired, Image: "reg/runner:1.2.3", HubURL: "http://hub",
 		Secret: "abx_q_topsecret", SecretDir: t.TempDir(), Log: f.log, Docker: f.docker.do,
 		Pending:    func(context.Context) (int, error) { return f.pending, nil },
 		Claimed:    func(_ context.Context, names []string) (map[string]bool, error) { return f.claimed, nil },
-		FailQueued: func(_ context.Context, why string) error { f.failed = why; return nil },
+		FailQueued: func(_ context.Context, why string) error { f.failed = append(f.failed, why); f.pending = 0; return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +234,7 @@ func TestRefusesToRunUnencrypted(t *testing.T) {
 	if f.Refused() != f.docker.cantEnc || len(f.docker.names()) != 0 {
 		t.Fatalf("refused %q, with %v running", f.Refused(), f.docker.names())
 	}
-	if f.failed != f.docker.cantEnc {
+	if len(f.failed) == 0 || f.failed[0] != f.docker.cantEnc {
 		t.Errorf("what was queued ended with %q", f.failed)
 	}
 	f.cfg.Encryption = EncryptionOff
@@ -234,6 +243,75 @@ func TestRefusesToRunUnencrypted(t *testing.T) {
 	}
 	if !strings.Contains(f.log.String(), "NOT encrypted") {
 		t.Errorf("it doesn't say that files aren't encrypted:\n%s", f.log)
+	}
+}
+
+// The disk is looked at again before each runner: gone, another one, or one
+// that can't encrypt any more, it starts none and tells the queued agents, and
+// goes on once the disk is right.
+func TestChecksTheDiskBeforeEachRunner(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		breaks func(*fakeDocker)
+		why    string
+	}{
+		"unmounted":     {func(d *fakeDocker) { d.disk = "" }, "isn't there"},
+		"another disk":  {func(d *fakeDocker) { d.disk = "vda" }, "isn't on the disk it was on"},
+		"can't encrypt": {func(d *fakeDocker) { d.cantEnc = "this machine can't encrypt" }, "can't encrypt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, 3)
+			ctx := context.Background()
+			if err := f.prepare(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.pending = 1
+			f.look(t)
+			f.claimed[f.docker.names()[0]] = true
+
+			c.breaks(f.docker)
+			f.pending = 1
+			if err := f.tick(ctx); err == nil || !strings.Contains(err.Error(), c.why) {
+				t.Fatalf("err = %v, want %q", err, c.why)
+			}
+			if n := len(f.docker.names()); n != 1 || len(f.docker.dirs) != 1 {
+				t.Fatalf("%d runners, %v; want the one from before alone", n, f.docker.dirs)
+			}
+			if len(f.failed) != 1 || !strings.Contains(f.failed[0], c.why) || !strings.Contains(f.Refused(), c.why) {
+				t.Fatalf("queued agents were told %q, new ones %q", f.failed, f.Refused())
+			}
+
+			f.docker.disk, f.docker.cantEnc = "vdb", ""
+			f.after = time.Time{}
+			f.look(t)
+			if f.Refused() != "" {
+				t.Fatalf("still refuses: %s", f.Refused())
+			}
+			f.pending = 1
+			f.look(t)
+			if n := len(f.docker.names()); n != 2 {
+				t.Fatalf("%d runners once the disk is back, want 2", n)
+			}
+		})
+	}
+}
+
+// A disk that is mounted a little after the hub starts costs no queued agent.
+func TestWaitsForALateDisk(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	f.docker.disk = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Run(ctx) }()
+	for end := time.Now().Add(5 * time.Second); f.Refused() == "" && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if !strings.Contains(f.Refused(), "isn't there") || len(f.failed) != 0 {
+		t.Fatalf("refused %q, ended the queue with %q", f.Refused(), f.failed)
 	}
 }
 
@@ -276,7 +354,7 @@ func TestRunArgs(t *testing.T) {
 	f.pending = 1
 	f.look(t)
 	all := strings.Join(f.docker.calls, "\n")
-	for _, want := range []string{"--memory 2g --memory-swap 2g", "--ulimit core=0", "AGENTBOX_RUNNER_DISK_ENCRYPTION=required", ":/agentbox/disk"} {
+	for _, want := range []string{"--memory 2g --memory-swap 2g", "--ulimit core=0", "AGENTBOX_RUNNER_DISK_ENCRYPTION=required", ",dst=/agentbox/disk"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in %s", want, all)
 		}

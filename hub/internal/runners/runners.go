@@ -53,6 +53,11 @@ const (
 	secretDir = "/run/agentbox/start"
 	// stopTimeout is how long a runner told to stop has to push its work.
 	stopTimeout = 120
+	// recheckEvery is how often a disk that failed its check is looked at
+	// again, and mountGrace how long one may take to be mounted after the hub
+	// started before queued agents are told.
+	recheckEvery = 15 * time.Second
+	mountGrace   = time.Minute
 )
 
 // Config is how the hub runs runners on its machine.
@@ -78,8 +83,8 @@ type Config struct {
 	Pending func(ctx context.Context) (int, error)
 	// Claimed answers which of the runners named have ever claimed one.
 	Claimed func(ctx context.Context, names []string) (map[string]bool, error)
-	// FailQueued ends the agents queued in the pool with a reason, when the
-	// machine can't encrypt their files: they would wait for ever.
+	// FailQueued ends the agents queued in the pool with a reason, when their
+	// files can't be kept on the machine's disk as they should.
 	FailQueued func(ctx context.Context, why string) error
 
 	Every  time.Duration // 2 seconds when zero
@@ -90,6 +95,7 @@ type Config struct {
 type Runners struct {
 	cfg   Config
 	image string // the prepared one
+	disk  string // the filesystem Data was on at the first check
 
 	mu      sync.Mutex
 	refused string // why no runner can start here; "" when they can
@@ -141,16 +147,30 @@ func (r *Runners) Refused() string {
 	return r.refused
 }
 
-func (r *Runners) refuse(why string) {
+// refuse has agents that ask for a runner told err, and with queued ends those
+// that wait for one with it: they would wait for ever.
+func (r *Runners) refuse(ctx context.Context, err error, queued bool) {
+	r.mu.Lock()
+	r.refused = err.Error()
+	r.mu.Unlock()
+	if queued {
+		if err := r.cfg.FailQueued(ctx, err.Error()); err != nil {
+			r.logf("ending what is queued: %v", err)
+		}
+	}
+}
+
+func (r *Runners) accept() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.refused = why
+	r.refused = ""
 }
 
 // Run starts and cleans up after runners until ctx ends. Those running go on.
 func (r *Runners) Run(ctx context.Context) {
 	defer r.reaps.Wait()
-	for wait := 5 * time.Second; ; wait = min(2*wait, 5*time.Minute) {
+	started := time.Now()
+	for wait := 5 * time.Second; ; wait = min(2*wait, time.Minute) {
 		err := r.prepare(ctx)
 		if ctx.Err() != nil {
 			return
@@ -158,21 +178,16 @@ func (r *Runners) Run(ctx context.Context) {
 		if err == nil {
 			break
 		}
-		r.refuse(err.Error())
-		var cant cannotEncryptError
-		if errors.As(err, &cant) {
-			// Not for the other reasons, which pass: Docker still starting,
-			// a disk not mounted yet.
-			if err := r.cfg.FailQueued(ctx, err.Error()); err != nil {
-				r.logf("ending what is queued: %v", err)
-			}
-		}
 		r.logf("starting none on this machine: %v (trying again in %s)", err, wait)
+		// A disk may be mounted a little after the hub starts, and an agent
+		// queued since before waits that long.
+		var bad diskError
+		r.refuse(ctx, err, errors.As(err, &bad) && (!bad.missing || time.Since(started) > mountGrace))
 		if !sleep(ctx, wait) {
 			return
 		}
 	}
-	r.refuse("")
+	r.accept()
 	r.logf("ready: up to %d at once, %s of memory each, in %s", r.cfg.Max, r.cfg.Memory, r.cfg.Data)
 	last := ""
 	for {
@@ -210,30 +225,60 @@ func (r *Runners) prepare(ctx context.Context) error {
 	if err := r.prepareImage(ctx); err != nil {
 		return err
 	}
-	if _, err := r.disk(ctx, "list", mounted); err != nil {
-		if strings.Contains(err.Error(), "bind source path does not exist") {
-			return fmt.Errorf("the runners' data directory, %s, isn't there: mount its disk, or make it", r.cfg.Data)
-		}
+	how, err := r.checkDisk(ctx, "")
+	if err != nil {
 		return err
 	}
 	if r.cfg.Encryption == EncryptionRequired {
-		how, err := r.disk(ctx, "check", mounted)
-		if err != nil {
-			var exit *exec.ExitError
-			if errors.As(err, &exit) { // docker itself failed
-				return err
-			}
-			return cannotEncryptError{err}
-		}
-		r.logf("agents' files are encrypted on disk with %s, each agent's with a key of its own", strings.TrimSpace(how))
+		r.logf("agents' files are encrypted on disk with %s, each agent's with a key of its own", how)
 	} else {
 		r.logf("agents' files are NOT encrypted on disk: encryption is off")
 	}
 	return r.sweep(ctx)
 }
 
-// cannotEncryptError is what runner-disk check says of a machine that can't.
-type cannotEncryptError struct{ error }
+// diskError is why the data directory can't hold agents' files as it should:
+// it isn't there (missing), it is on another disk, or can't be encrypted.
+type diskError struct {
+	error
+	missing bool
+}
+
+// checkDisk makes sure that the data directory is there, on the disk it was
+// on, and that files on it can be encrypted if they are to be, answering how.
+// It is for each runner, name, whose directory it makes then: a disk can be
+// unmounted while the hub runs. It fails with a diskError, or because Docker
+// did.
+func (r *Runners) checkDisk(ctx context.Context, name string) (how string, err error) {
+	out, err := r.runnerDisk(ctx, "check", "--encryption", r.cfg.Encryption, "--make", name, mounted)
+	if err != nil {
+		var ce *commandError
+		if !errors.As(err, &ce) {
+			if strings.Contains(err.Error(), "tune2fs") {
+				err = fmt.Errorf("%w. If the disk can't be unmounted, install the hub again with --disk-image", err)
+			}
+			return "", diskError{error: err}
+		}
+		if strings.Contains(ce.said, "bind source path does not exist") {
+			return "", diskError{fmt.Errorf("the runners' data directory, %s, isn't there: mount its disk, or make it", r.cfg.Data), true}
+		}
+		return "", err
+	}
+	how, disk, ok := strings.Cut(strings.TrimSpace(out), " ")
+	if !ok {
+		return "", fmt.Errorf("the disk check answered %q", out)
+	}
+	if r.disk == "" {
+		r.disk = disk
+	}
+	if disk != r.disk {
+		if name != "" {
+			_, _ = r.runnerDisk(ctx, "remove", mounted, name)
+		}
+		return "", diskError{error: fmt.Errorf("the runners' data directory, %s, isn't on the disk it was on when the hub started: mount that again, or restart the hub if the disk was changed", r.cfg.Data)}
+	}
+	return how, nil
+}
 
 // prepareImage makes this machine's own image of the runner image, once: with
 // the AI tools installed, which the published one may not carry and would
@@ -340,7 +385,7 @@ func (r *Runners) sweep(ctx context.Context) error {
 		}
 		has[c.Names] = true
 	}
-	out, err := r.disk(ctx, "list", mounted)
+	out, err := r.runnerDisk(ctx, "list", mounted)
 	if err != nil {
 		return err
 	}
@@ -356,7 +401,7 @@ func (r *Runners) sweep(ctx context.Context) error {
 	}
 	r.logf("deleting the files of %d runners that are gone", len(left))
 	r.reaps.Go(func() {
-		if _, err := r.disk(context.WithoutCancel(ctx), append([]string{"remove", mounted}, left...)...); err != nil {
+		if _, err := r.runnerDisk(context.WithoutCancel(ctx), append([]string{"remove", mounted}, left...)...); err != nil {
 			r.logf("deleting the files of runners that are gone: %v", err)
 		}
 	})
@@ -386,6 +431,18 @@ func (r *Runners) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if r.Refused() != "" { // since a check before a runner failed
+		if time.Now().Before(r.after) {
+			return nil
+		}
+		r.after = time.Now().Add(recheckEvery)
+		if _, err := r.checkDisk(ctx, ""); err != nil {
+			return err
+		}
+		r.after = time.Time{}
+		r.accept()
+		r.logf("agents can start on this machine again")
+	}
 	starting := 0
 	for _, name := range live {
 		if !r.claimed[name] {
@@ -397,6 +454,12 @@ func (r *Runners) tick(ctx context.Context) error {
 			return nil
 		}
 		if err := r.start(ctx); err != nil {
+			var bad diskError
+			if errors.As(err, &bad) {
+				r.refuse(ctx, err, true)
+				r.after = time.Now().Add(recheckEvery)
+				return fmt.Errorf("starting none on this machine: %w", err)
+			}
 			if ctx.Err() == nil {
 				r.backOff()
 			}
@@ -449,10 +512,14 @@ func (r *Runners) start(ctx context.Context) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte(r.cfg.Secret), 0o600); err != nil {
-		return err
+	err := os.WriteFile(filepath.Join(dir, "secret"), []byte(r.cfg.Secret), 0o600)
+	if err == nil {
+		err = r.identity(ctx, dir)
 	}
-	if err := r.identity(ctx, dir); err != nil {
+	if err == nil {
+		_, err = r.checkDisk(ctx, name) // last: the disk is still there now
+	}
+	if err != nil {
 		_ = os.RemoveAll(dir)
 		return err
 	}
@@ -462,7 +529,7 @@ func (r *Runners) start(ctx context.Context) error {
 		defer cancel()
 		_, _ = r.docker(c, "", "rm", "-f", "-v", name)
 		_ = os.RemoveAll(dir)
-		_, _ = r.disk(c, "remove", mounted, name)
+		_, _ = r.runnerDisk(c, "remove", mounted, name)
 		return err
 	}
 	r.logf("started %s", name)
@@ -504,7 +571,9 @@ func (r *Runners) runArgs(name, secrets string) []string {
 		"--tmpfs", "/run/agentbox/secrets:mode=0700",
 		"--tmpfs", "/dev/shm:mode=1777,exec",
 		"-v", secrets + ":" + secretDir,
-		"-v", filepath.Join(r.cfg.Data, name) + ":/agentbox/disk",
+		// Not -v, which makes a directory that isn't there: checkDisk made
+		// this one, on the right disk.
+		"--mount", "type=bind,src=" + filepath.Join(r.cfg.Data, name) + ",dst=/agentbox/disk",
 	}
 	for _, e := range [][2]string{
 		{"AGENTBOX_POOL_HUB", r.cfg.HubURL},
@@ -557,7 +626,7 @@ func (r *Runners) reap(ctx context.Context, c container) {
 			return
 		}
 		_ = os.RemoveAll(filepath.Join(r.cfg.SecretDir, c.Names))
-		if _, err := r.disk(ctx, "remove", mounted, c.Names); err != nil {
+		if _, err := r.runnerDisk(ctx, "remove", mounted, c.Names); err != nil {
 			r.logf("deleting the files of %s: %v", c.Names, err)
 			return
 		}
@@ -565,15 +634,14 @@ func (r *Runners) reap(ctx context.Context, c container) {
 	})
 }
 
-// disk runs `agentbox runner-disk` on the data directory, in a container.
-func (r *Runners) disk(ctx context.Context, args ...string) (string, error) {
+// runnerDisk runs `agentbox runner-disk` on the data directory, in a container.
+func (r *Runners) runnerDisk(ctx context.Context, args ...string) (string, error) {
 	limit := cmp.Or(r.cfg.Memory, "1g")
 	out, err := r.docker(ctx, "", append([]string{
 		"run", "--rm", "--privileged", "--network", "none", "--log-driver", "none",
 		// As the runners have it: the check looks at whether it could swap.
 		"--memory", limit, "--memory-swap", limit,
-		// Not -v, which makes a directory that isn't there: with its disk
-		// not mounted, agents' files would go on the system disk.
+		// Not -v, as for the runners.
 		"--mount", "type=bind,src=" + r.cfg.Data + ",dst=" + mounted, "--entrypoint", "agentbox", r.image, "runner-disk",
 	}, args...)...)
 	// What it says itself is for people, not that it ran in Docker (whose own
@@ -611,7 +679,7 @@ func StopAll(ctx context.Context, data string, log io.Writer) error {
 					return
 				}
 				one := &Runners{cfg: r.cfg, image: image}
-				if _, err := one.disk(ctx, "remove", mounted, c.Names); err != nil {
+				if _, err := one.runnerDisk(ctx, "remove", mounted, c.Names); err != nil {
 					r.logf("deleting the files of %s: %v", c.Names, err)
 				}
 			}
