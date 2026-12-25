@@ -457,6 +457,8 @@ type Server struct {
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
 	peerPost func(peerID string, ev peerEvent) error
+	// watched is the use of every agent as watch last measured it (watch.go).
+	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
@@ -465,8 +467,8 @@ type Server struct {
 	// quotaFailed is, by project, the quota planner's last start that failed
 	// (quota.go).
 	quotaFailed sync.Map
-	// quotaCreating has the projects whose planner's last start is still
-	// making its agent, and quotaClock is a test's clock (quotaNow).
+	// quotaCreating is, by project, the todo of the planner's last start while
+	// it is still making its agent, and quotaClock is a test's clock (quotaNow).
 	quotaCreating sync.Map
 	quotaClock    func() time.Time
 	// quietRuns are the runs that may end without a word (schedules.go) this
@@ -2002,7 +2004,7 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
-	case errors.Is(err, errUserOnly):
+	case errors.Is(err, errUserOnly), errors.Is(err, state.ErrTodoMarked):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden

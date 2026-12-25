@@ -1311,6 +1311,8 @@ func toAPIAgent(st agent.Status) api.Agent {
 		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
 		PoolRunner: toAPIPoolRunner(st.PoolRunner),
 
+		Unreachable: st.Unreachable,
+
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
 		CodexAccount:     a.CodexAccount,
@@ -2168,7 +2170,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) error {
 		}
 		interval = d
 	}
-	host, agents, err := s.manager(nil).Usage(r.Context(), interval)
+	host, agents, err := s.usageOver(r.Context(), interval)
 	if err != nil {
 		return err
 	}
@@ -2303,11 +2305,11 @@ func (s *Server) cpuUsage(w http.ResponseWriter, r *http.Request) error {
 		}
 		interval = d
 	}
-	usage, err := s.manager(nil).CPUUsage(r.Context(), interval)
+	host, agents, err := s.usageOver(r.Context(), interval)
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, toAPICPUUsage(usage))
+	return writeJSON(w, http.StatusOK, toAPICPUUsage(agent.CPUUsageOf(host, agents)))
 }
 
 // chooseImageComponents works out which optional components this build

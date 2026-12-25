@@ -627,6 +627,7 @@ export interface Agent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -1473,6 +1474,7 @@ export interface AgentChange {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   reclaimed?: string;
   hold?: string;
   queuePosition?: number;
@@ -3054,6 +3056,7 @@ export interface FleetAgent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;

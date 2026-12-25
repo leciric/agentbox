@@ -81,7 +81,13 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 	// It is the user's start, not the lead's: the lead isn't waiting for it,
 	// and a create that failed would wake it for a turn.
 	create := api.CreateAgentRequest{AI: "claude", ClaudeAccount: plan.Account}
+	// Before the claim takes the mark off, so there is no moment a todo that
+	// may get it back looks unmarked (TodoPatch.MarkPending).
+	s.quotaCreating.Store(project, next.ID)
 	t, job, err := s.handTodo(ctx, *next, create, false, true, now)
+	if err != nil {
+		s.quotaCreating.Delete(project)
+	}
 	if errors.Is(err, state.ErrExists) {
 		return nil // somebody started or changed it meanwhile
 	}
@@ -98,7 +104,6 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 	if !retry {
 		s.sayInChat(ctx, project, notice)
 	}
-	s.quotaCreating.Store(project, true)
 	go func() {
 		defer s.quotaCreating.Delete(project)
 		ctx := s.background()

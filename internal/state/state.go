@@ -2595,6 +2595,11 @@ var migrations = []string{
 		resets_at INTEGER NOT NULL,
 		PRIMARY KEY (account, name, at)
 	)`,
+	// A chat is read by its agent in the order of position: without this,
+	// SQLite sorted the whole chat in a temp B-tree, even for its last item
+	// (the primary key orders by id). chat_items_shown leaves held items out,
+	// so only a query that does too can use it.
+	`CREATE INDEX chat_items_by_position ON chat_items (project, agent, position)`,
 	// An agent's own events (AgentEventsOf), which the review and work lists
 	// read for each agent they show: by project alone, each of those reads
 	// went through all of its project's.

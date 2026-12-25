@@ -661,6 +661,9 @@ func (s *Server) stopReviewed(ctx context.Context, a state.Agent, unsafe string)
 		if st.Name != a.Name {
 			continue
 		}
+		if st.Unreachable {
+			return false, nil // it may be running, and can't be stopped now
+		}
 		if st.State != "running" {
 			return true, nil
 		}
