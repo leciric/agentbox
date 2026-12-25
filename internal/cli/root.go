@@ -408,6 +408,7 @@ func NewRootCmd() *cobra.Command {
 		newRemoteCmd(a),
 		newPoolCmd(a),
 		newRunnerCmd(),
+		newRunnerDiskCmd(),
 		newPhoneCmd(a),
 		newConnectCmd(a),
 		newLoginCmd(a),

@@ -133,6 +133,19 @@ runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-docker.
 grep -A1 -- '- name: AGENTBOX_DOCKER_SIZE_LIMIT$' <<<"$runner" | grep -q 'value: "40Gi"' \
   || fail "the runner pods lack AGENTBOX_DOCKER_SIZE_LIMIT from runner.docker.sizeLimit"
 
+# runner.diskEncryption.enabled: privileged, required, and one volume for all the pod
+# writes: a workspace or Docker volume beside it would be in the clear.
+runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-disk-encryption.yaml" -s templates/runner.yaml)
+has '^ +privileged: true$' 'privileged with runner.diskEncryption.enabled'
+has '^ +mountPath: /agentbox/disk$' 'the encrypted disk'"'"'s mount'
+grep -A1 -- '- name: AGENTBOX_RUNNER_DISK_ENCRYPTION$' <<<"$runner" | grep -q 'value: required' \
+  || fail "the runner pods don't require encryption with runner.diskEncryption.enabled"
+if grep -qE 'mountPath: (/workspace|/var/lib/docker)$|name: (workspace|docker)$' <<<"$runner"; then
+  fail "the encrypted runner pods still have a volume in the clear"
+fi
+runner=$(render --set runnerSecret.existingSecret=x --set runner.diskEncryption.enabled=true -s templates/runner.yaml)
+has '^ +privileged: true$' 'privileged with runner.diskEncryption.enabled and no Docker'
+
 # The runner image's entrypoint.sh: where Docker's storage goes (Kata's
 # virtio-fs gets a loop-mounted ext4 image, runc nothing new).
 packaging/runner/entrypoint_test.sh >/dev/null || { packaging/runner/entrypoint_test.sh | grep -vE '^ok' >&2; fail "packaging/runner/entrypoint_test.sh failed"; }
