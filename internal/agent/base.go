@@ -83,6 +83,9 @@ func (m *Manager) baseAt(ctx context.Context, name string) (base Base, ok bool, 
 // running: the base is built from a snapshot of it, then stripped of what
 // belongs to that agent alone.
 func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
+	if a.Untrusted != nil {
+		return Base{}, fmt.Errorf("%s ran the code of a pull request from a fork (%s): its machine can't be the base every agent starts from", a.Ref(), a.Untrusted.From())
+	}
 	name := ProjectBaseInstance(a.Project)
 	next := name + "-next"
 	snapshot := "base-" + time.Now().UTC().Format("20060102-150405")

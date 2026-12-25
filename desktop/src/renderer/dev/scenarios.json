@@ -35,6 +35,14 @@
     "height": 900
   },
   {
+    "id": "untrusted-agent-light",
+    "description": "agent-99 made for a pull request from a fork that wasn't allowed: its badge among the header's, its tooltip showing — light",
+    "query": "app=agent-99&untrusted=1&theme=light",
+    "width": 1280,
+    "height": 900,
+    "hover": "[data-agent-untrusted]"
+  },
+  {
     "id": "editor-agent-header-dark",
     "description": "agent-99 open: Open in VS Code beside its ⋯, its tooltip showing (the dev bridge finds VS Code and Zed) — dark",
     "query": "app=agent-99&theme=dark",

@@ -64,7 +64,8 @@ var ErrRateLimited = forge.ErrRateLimited
 
 const watchFragment = `fragment pr on PullRequest {
   number title url state isDraft createdAt updatedAt headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision
-  author { login }
+  author { login ... on User { databaseId } }
+  headRepository { nameWithOwner owner { ... on User { databaseId } ... on Organization { databaseId } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } }
   commits(last: 1) { nodes { commit { ...commit } } }
 }
@@ -137,7 +138,16 @@ type gqlPR struct {
 	IsCrossRepo    bool      `json:"isCrossRepository"`
 	Mergeable      string    `json:"mergeable"`
 	ReviewDecision string    `json:"reviewDecision"`
-	Author         *gqlLogin `json:"author"`
+	Author         *struct {
+		gqlLogin
+		ID int64 `json:"databaseId"`
+	} `json:"author"`
+	HeadRepository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+		Owner         struct {
+			ID int64 `json:"databaseId"`
+		} `json:"owner"`
+	} `json:"headRepository"` // null once its fork is deleted
 	ReviewRequests struct {
 		Nodes []struct {
 			RequestedReviewer *struct {
@@ -268,7 +278,18 @@ func (pr gqlPR) watched() WatchedPR {
 		Number: pr.Number, Title: pr.Title, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft,
 		HeadSHA: pr.HeadRefOid, HeadBranch: pr.HeadRefName, BaseBranch: pr.BaseRefName, Fork: pr.IsCrossRepo, UpdatedAt: pr.UpdatedAt,
 		Mergeable: strings.ToLower(pr.Mergeable), Review: strings.ToLower(pr.ReviewDecision),
-		Author: pr.Author.login(), CreatedAt: pr.CreatedAt, Comments: pr.comments(),
+		CreatedAt: pr.CreatedAt, Comments: pr.comments(),
+	}
+	if a := pr.Author; a != nil {
+		out.Author = a.Login
+	}
+	if out.Fork {
+		if pr.Author != nil {
+			out.Head.AuthorID = pr.Author.ID
+		}
+		if r := pr.HeadRepository; r != nil {
+			out.Head.Repo, out.Head.OwnerID = r.NameWithOwner, r.Owner.ID
+		}
 	}
 	for _, n := range pr.ReviewRequests.Nodes {
 		if r := n.RequestedReviewer; r != nil && r.Type == "User" && r.Login != "" {

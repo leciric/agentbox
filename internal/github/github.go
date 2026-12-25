@@ -57,6 +57,7 @@ type (
 	PullFile          = forge.PullFile
 	PRState           = forge.PRState
 	WatchedPR         = forge.WatchedPR
+	ForkHead          = forge.ForkHead
 	WatchedComment    = forge.WatchedComment
 	FailingCheck      = forge.FailingCheck
 	Watch             = forge.Watch
@@ -95,6 +96,7 @@ type rawPR struct {
 	MergedAt  *string   `json:"merged_at"`
 	Labels    []Label   `json:"labels"`
 	User      *struct {
+		ID        int64  `json:"id"`
 		Login     string `json:"login"`
 		AvatarURL string `json:"avatar_url"`
 	} `json:"user"`
@@ -111,6 +113,9 @@ type rawPR struct {
 
 type rawRepo struct {
 	FullName string `json:"full_name"`
+	Owner    *struct {
+		ID int64 `json:"id"`
+	} `json:"owner"`
 }
 
 // fork reports whether the head branch is in another repository than the base.
@@ -127,6 +132,17 @@ func (pr rawPR) pullRequest() PullRequest {
 	}
 	if pr.User != nil {
 		out.Author, out.AuthorAvatar = pr.User.Login, pr.User.AvatarURL
+	}
+	if out.Fork {
+		if pr.User != nil {
+			out.Head.AuthorID = pr.User.ID
+		}
+		if r := pr.Head.Repo; r != nil {
+			out.Head.Repo = r.FullName
+			if r.Owner != nil {
+				out.Head.OwnerID = r.Owner.ID
+			}
+		}
 	}
 	if pr.MergedAt != nil && *pr.MergedAt != "" {
 		out.State = "merged"

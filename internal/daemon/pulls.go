@@ -932,6 +932,13 @@ func (s *Server) projectPullRequests(w http.ResponseWriter, r *http.Request) err
 	// Each one waiting to be merged when green says so, as the review's
 	// items do (markItem).
 	marks := s.mergeMarks(ctx, project)
+	if client, _, err := s.forgeFor(p); err == nil {
+		forks := make([]*api.PullRequest, len(out.PullRequests))
+		for i := range out.PullRequests {
+			forks[i] = &out.PullRequests[i]
+		}
+		s.markForks(ctx, p, client.Kind(), forks...)
+	}
 	for i := range out.PullRequests {
 		pr := &out.PullRequests[i]
 		s.prWatch.overlay(project, pr)
@@ -969,7 +976,7 @@ func toAPIPullRequests(prs []github.PullRequest) []api.PullRequest {
 		out[i] = api.PullRequest{
 			Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, URL: pr.URL,
 			Draft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions, Comments: pr.Comments,
-			UpdatedAt: pr.UpdatedAt, BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, Fork: pr.Fork, HeadSHA: pr.HeadSHA,
+			UpdatedAt: pr.UpdatedAt, BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, Fork: pr.Fork, From: pullFork(pr.Fork, pr.Head), HeadSHA: pr.HeadSHA,
 			Author: pr.Author, AuthorAvatar: pr.AuthorAvatar, Labels: toAPILabels(pr.Labels),
 		}
 	}

@@ -137,7 +137,8 @@ func (m *Manager) EnsurePackageCache(ctx context.Context, a state.Agent) {
 
 func (m *Manager) applyPackageCache(ctx context.Context, a state.Agent) error {
 	source := ""
-	if m.PackageCacheDir != nil {
+	// What a stranger's install left there, every other agent would run.
+	if m.PackageCacheDir != nil && a.Untrusted == nil {
 		source = m.PackageCacheDir(ctx)
 	}
 	devices, err := m.devices().Devices(ctx, a.Instance)

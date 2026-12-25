@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
@@ -57,6 +58,9 @@ func (s *Server) requestCredential(instance string) func(http.ResponseWriter, *h
 func (s *Server) requestCredentialFor(ctx context.Context, a state.Agent, req api.CredentialRequest) (state.Question, error) {
 	if a.IsLead() {
 		return state.Question{}, errNotAnAgent
+	}
+	if err := agent.RefuseUntrusted(a, "a credential"); err != nil {
+		return state.Question{}, err
 	}
 	q := state.Question{
 		ID: newID(), Project: a.Project, Agent: a.Name, Kind: strings.TrimSpace(req.Kind),
