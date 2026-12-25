@@ -690,6 +690,9 @@ type Server struct {
 	// that job's ID: one marked creating that isn't was left incomplete
 	// (agenttasks.go).
 	making map[string]string
+	// onceMade, under mu, is what waits for the job making an agent to end,
+	// by the agent's ref (onceItsMade).
+	onceMade map[string][]func()
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -1396,10 +1399,16 @@ func (s *Server) finishAgent(rest func(context.Context, *agent.Manager)) {
 
 // tellBaseMoved tells an agent at work on its first task that its base branch
 // had moved when it began (agent.Manager.BaseMoved).
+//
+// The remote may answer before the create's job has sent the task, which has
+// to be the agent's first message, so the note waits for that job's end. It
+// doesn't hold the caller: a catch-up, before the task, waits for it.
 func (s *Server) tellBaseMoved(_ context.Context, a state.Agent, note string) {
-	if _, err := s.chat.Send(a, note); err != nil {
-		s.logf("telling %s that its base branch moved: %v", a.Ref(), err)
-	}
+	s.onceItsMade(a.Ref(), func() {
+		if _, err := s.chat.Send(a, note); err != nil {
+			s.logf("telling %s that its base branch moved: %v", a.Ref(), err)
+		}
+	})
 }
 
 // secrets is the store of keys and tokens the user hands to agents, sealed
