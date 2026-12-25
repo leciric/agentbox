@@ -39,7 +39,11 @@ func (s *Server) claudeLimited(a state.Agent, reading acp.RateLimit) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := s.store.SetClaudeLimit(ctx, account, raw, time.Now()); err != nil {
+	now := time.Now()
+	if err := s.store.SetClaudeLimit(ctx, account, raw, now); err != nil {
+		s.logf("recording %s's usage limits: %v", account, err)
+	}
+	if err := s.store.AddLimitPoints(ctx, account, limitPoints(reading, now)); err != nil {
 		s.logf("recording %s's usage limits: %v", account, err)
 	}
 }
@@ -227,6 +231,7 @@ func (s *Server) claudeLimits(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		if limit, ok := toClaudeLimit(reading, def); ok {
+			s.forecast(r.Context(), &limit, time.Now())
 			out = append(out, limit)
 		}
 	}

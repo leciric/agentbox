@@ -165,15 +165,22 @@ export function LimitBars({ reading, clock }: { reading: T.ClaudeLimit; clock?: 
           <div key={w.name} className="min-w-0" data-limit={w.name}>
             <div className="flex items-baseline justify-between gap-2 text-[12px]">
               <span className="text-muted">{w.label}</span>
-              <span className="tabular-nums text-secondary">{now === null ? t('vm.tokens.resetSince') : `${Math.round(now * 100)}%`}</span>
+              <span className="tabular-nums text-secondary">{now === null ? t('vm.tokens.resetSince') : w.old ? t('vm.tokens.oldFigure', { percent: Math.round(now * 100) }) : `${Math.round(now * 100)}%`}</span>
             </div>
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-strong" aria-hidden>
               <div
-                className={cn('h-full rounded-full', tone === 'high' ? 'bg-rose-400' : tone === 'warn' ? 'bg-amber-400' : 'bg-brand-400')}
+                className={cn('h-full rounded-full', w.old && 'opacity-40', tone === 'high' ? 'bg-rose-400' : tone === 'warn' ? 'bg-amber-400' : 'bg-brand-400')}
                 style={{ width: `${now === null ? 0 : Math.max(Math.min(now, 1) * 100, 2)}%` }}
               />
             </div>
-            <div className="mt-1 text-caption text-faint">{now === null ? t('vm.tokens.resetNoChat', { ago: timeAgo(w.resetsAt) }) : t('vm.tokens.resetsIn', { time: timeUntil(w.resetsAt, clock) })}</div>
+            <div className="mt-1 text-caption text-faint">
+              {now === null ? t('vm.tokens.resetNoChat', { ago: timeAgo(w.resetsAt) }) : t('vm.tokens.resetsAt', { time: timeUntil(w.resetsAt, clock), when: formatDateTime(w.resetsAt) })}
+            </div>
+            {now !== null && !reading.tool && (
+              <div className="text-caption text-faint" data-limit-left={w.leftAtReset ?? 'unknown'}>
+                {w.leftAtReset === undefined ? t('vm.tokens.leftUnknown') : t('vm.tokens.leftAtReset', { percent: Math.round(w.leftAtReset * 100) })}
+              </div>
+            )}
           </div>
         );
       })}
