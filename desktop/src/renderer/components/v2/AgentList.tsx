@@ -46,6 +46,7 @@ import { RemoveRemoteDialog } from '../RemoveRemoteDialog';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
 import { PrChip } from '../PrChip';
+import { StuckBadge } from '../StuckBadge';
 import { LiveDesktop } from '../pip/LiveDesktop';
 import { useInUse } from '../pip/inUse';
 import { Tip } from '../ui/tooltip';
@@ -430,6 +431,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
           })}
           <span className="mt-1 flex min-w-0 items-center gap-1.5 overflow-x-clip whitespace-nowrap text-micro leading-4 text-faint empty:hidden" data-list-meta>
             {agent.computer && <OnComputerBadge computer={agent.computer} />}
+            {agent.stuck && (
+              <span className="relative z-10 flex">
+                <StuckBadge stuck={agent.stuck} />
+              </span>
+            )}
             {pr && (
               <span className="relative z-10 flex">
                 <PrChip pr={pr} dataAttr="data-list-pr" />

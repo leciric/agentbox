@@ -24,7 +24,7 @@ import { useT } from '../../lib/i18n.tsx';
 import { bootState } from '../../connection/boot.ts';
 import { NoticeLine, useNotice } from '../../ui/ConnectionNotice.tsx';
 import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
-import { AgentMonitor, LeadAvatar, PrChip, ProjectIcon } from '../../ui/icons.tsx';
+import { AgentMonitor, LeadAvatar, PrChip, ProjectIcon, StuckChip } from '../../ui/icons.tsx';
 import { Note, StatusLine, useTopInset } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { monitorScreen, moodSt } from '../../shared/monitor.ts';
@@ -376,7 +376,14 @@ function ProjectSection({
             title={a.title || a.name}
             subtitle={a.title ? a.name : undefined}
             status={status ?? { text: t('mobile.error.row'), tone: 'error', live: false }}
-            extra={prOf(pulls, a.name) && <PrChip pr={prOf(pulls, a.name)!} />}
+            extra={
+              (a.stuck || prOf(pulls, a.name)) && (
+                <>
+                  {a.stuck && <StuckChip stuck={a.stuck} />}
+                  {prOf(pulls, a.name) && <PrChip pr={prOf(pulls, a.name)!} />}
+                </>
+              )
+            }
             onPress={() => router.push(chatPath(a.ref))}
           />
         </ErrorBoundary>
