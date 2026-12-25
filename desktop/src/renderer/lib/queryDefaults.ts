@@ -1,4 +1,5 @@
 import type { DefaultOptions } from '@tanstack/react-query';
+import { retryRead } from './retry.ts';
 
 // The app's QueryClient defaults (main.tsx). The desktop app reaches its daemon
 // over a local socket, so losing the network must not pause its queries and
@@ -9,7 +10,7 @@ import type { DefaultOptions } from '@tanstack/react-query';
 export function queryDefaults(web: boolean): DefaultOptions {
   const networkMode = web ? 'online' : 'always';
   return {
-    queries: { networkMode, refetchOnReconnect: true, retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 },
+    queries: { networkMode, refetchOnReconnect: true, retry: retryRead, refetchOnWindowFocus: false, staleTime: 5_000 },
     mutations: { networkMode },
   };
 }

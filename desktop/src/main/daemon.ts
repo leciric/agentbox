@@ -2,11 +2,13 @@
 // through the CLI when it isn't running.
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import type http from 'node:http';
 import { agentboxBin, daemonVersion } from './cli';
 import { currentTarget, isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
-import { staleSocketRetry } from './staleSocket';
+import { agent, laneFor } from './pool';
+import { resendAfter } from './staleSocket';
 import { DaemonTimeoutError, idleTimeout, timedOut } from './requesttimeout';
 import { progressStep, startFailure } from './startfailure';
 import { t } from '../shared/i18n/index.ts';
@@ -32,7 +34,23 @@ export interface ApiResponse {
 
 // request sends an API request to an environment: this machine's daemon, or
 // one on a hub; the current one (the window in front's) when none is given.
-export function request(method: string, path: string, body?: unknown, target: Target = currentTarget(), retried = false): Promise<ApiResponse> {
+// A read of this machine's daemon takes its turn (pool.ts).
+export async function request(method: string, path: string, body?: unknown, target: Target = currentTarget()): Promise<ApiResponse> {
+  const lane = throughLocalDaemon(target) ? laneFor(method, path) : undefined;
+  if (!lane) return send(method, path, body, target);
+  const leave = await lane.enter();
+  try {
+    return await send(method, path, body, target, agent);
+  } finally {
+    // Once the connection is back with the agent, for the next to use.
+    setImmediate(leave);
+  }
+}
+
+// answeredAt is when a daemon last answered anything.
+let answeredAt = 0;
+
+function send(method: string, path: string, body: unknown, target: Target, agent?: http.Agent, tries = 1): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const { module, options } = requestOptions(path, target);
   const headers: Record<string, string | number> = {
@@ -40,7 +58,7 @@ export function request(method: string, path: string, body?: unknown, target: Ta
     ...(payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }),
   };
   return new Promise((resolve, reject) => {
-    const req = module.request({ ...options, method, headers }, (res) => {
+    const req = module.request({ ...options, method, headers, agent }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('error', reject);
@@ -55,6 +73,7 @@ export function request(method: string, path: string, body?: unknown, target: Ta
           }
           return reject(new NotListeningError(reason));
         }
+        answeredAt = Date.now();
         resolve({
           status: res.statusCode ?? 0,
           body: Buffer.concat(chunks).toString('utf8'),
@@ -66,9 +85,9 @@ export function request(method: string, path: string, body?: unknown, target: Ta
     const idle = idleTimeout(method);
     req.setTimeout(idle, () => req.destroy(new DaemonTimeoutError(method, path, idle)));
     req.on('error', (err) => {
-      // A pooled socket the far end closed while idle: once more, on a new one.
-      if (!retried && staleSocketRetry(method, err, req.reusedSocket)) resolve(request(method, path, body, target, true));
-      else reject(err);
+      const wait = resendAfter(method, err, req.reusedSocket, tries, Date.now() - answeredAt < 5_000);
+      if (wait === undefined) reject(err);
+      else setTimeout(() => resolve(send(method, path, body, target, agent, tries + 1)), wait);
     });
     req.end(payload);
   });
@@ -97,7 +116,8 @@ async function probe(): Promise<Probe> {
   return found;
 }
 
-async function answers(): Promise<boolean> {
+// daemonAnswers is whether this machine's daemon answers now.
+export async function daemonAnswers(): Promise<boolean> {
   return (await probe()) === 'up';
 }
 
@@ -260,7 +280,7 @@ async function checkStale(): Promise<void> {
 // answers false when the daemon is busy with jobs, which are left alone.
 export async function restartDaemon(): Promise<boolean> {
   if (!isLocal()) return false;
-  if (!(await answers())) {
+  if (!(await daemonAnswers())) {
     await ensureDaemon();
     return true;
   }
@@ -272,15 +292,15 @@ export async function restartDaemon(): Promise<boolean> {
 // and vm init won't switch while this one does. A daemon running jobs is left
 // alone, and the switch waits.
 export async function stopHostDaemon(onOutput: (text: string) => void): Promise<void> {
-  if (!(await answers())) return;
+  if (!(await daemonAnswers())) return;
   const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   if (jobs.some((job) => job.status === 'running')) {
     throw new Error(t('web.main.daemonRunningJobs'));
   }
   onOutput("$ agentbox daemon stop    # this machine's own daemon, for the VM's\n");
   await request('POST', '/v1/shutdown', undefined, local);
-  for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-  if (await answers()) throw new Error(t('web.main.daemonDidntStop'));
+  for (let i = 0; i < 300 && (await daemonAnswers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  if (await daemonAnswers()) throw new Error(t('web.main.daemonDidntStop'));
 }
 
 async function runningJobs(): Promise<number> {
@@ -293,7 +313,7 @@ async function runningJobs(): Promise<number> {
 async function restart(force = false): Promise<boolean> {
   if (!force && (await runningJobs()) > 0) return false;
   await request('POST', '/v1/shutdown', undefined, local);
-  for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 300 && (await daemonAnswers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   await ensureDaemon();
   return true;
 }
