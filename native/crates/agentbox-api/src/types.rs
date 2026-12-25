@@ -9857,6 +9857,48 @@ pub struct DiagnosticsStalls {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DiagnosticsCreates {
+    pub since: String,
+    #[serde(deserialize_with = "nullable")]
+    pub creates: Vec<AgentCreate>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentCreate {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
+    pub start: String,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: f64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub steps: Vec<CreateStep>,
+    #[serde(rename = "untracedMs")]
+    pub untraced_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateStep {
+    pub name: String,
+    #[serde(rename = "startMs")]
+    pub start_ms: f64,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: f64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub after: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub calls: Vec<CreateStep>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VMResourceSample {
     pub at: String,
     pub cpu: f64,

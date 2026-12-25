@@ -134,6 +134,7 @@ func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error
 	if err != nil {
 		return fmt.Errorf("%s has no snapshot %q", a.Ref(), name)
 	}
+	m.Finished(ctx, a)
 	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err

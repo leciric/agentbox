@@ -218,57 +218,68 @@ func (c Client) DeleteSnapshot(ctx context.Context, name, snapshot string) error
 	})
 }
 
-// SetConfig sets configuration keys on an instance, each pair "key=value":
-// `incus config set name key=value...`.
-func (c Client) SetConfig(ctx context.Context, name string, pairs ...string) error {
-	args := append([]string{"config", "set", name}, pairs...)
-	return c.do(ctx, args, func(s incusclient.InstanceServer) error {
-		values := make(map[string]string, len(pairs))
-		for _, pair := range pairs {
-			key, value, ok := strings.Cut(pair, "=")
-			if !ok {
-				return fmt.Errorf("Invalid key=value configuration: %s", pair)
+// An Edit is one change to an instance's own configuration or devices, for
+// Client.Edit to make with others in one call.
+type Edit struct {
+	args  func(name string) []string
+	apply func(*api.InstancePut) error
+}
+
+// Command is the arguments of the incus command that makes e to the instance
+// name.
+func (e Edit) Command(name string) []string { return e.args(name) }
+
+// SetConfigEdit sets configuration keys, each pair "key=value".
+func SetConfigEdit(pairs ...string) Edit {
+	return Edit{
+		args: func(name string) []string { return append([]string{"config", "set", name}, pairs...) },
+		apply: func(put *api.InstancePut) error {
+			values := make(map[string]string, len(pairs))
+			for _, pair := range pairs {
+				key, value, ok := strings.Cut(pair, "=")
+				if !ok {
+					return fmt.Errorf("Invalid key=value configuration: %s", pair)
+				}
+				values[key] = value
 			}
-			values[key] = value
-		}
-		return c.updateInstance(ctx, s, name, func(put *api.InstancePut) error {
 			if put.Config == nil {
 				put.Config = map[string]string{}
 			}
 			maps.Copy(put.Config, values)
 			return nil
-		})
-	})
+		},
+	}
 }
 
-// UnsetConfig removes a configuration key from an instance:
-// `incus config unset name key`.
-func (c Client) UnsetConfig(ctx context.Context, name, key string) error {
-	return c.do(ctx, []string{"config", "unset", name, key}, func(s incusclient.InstanceServer) error {
-		return c.updateInstance(ctx, s, name, func(put *api.InstancePut) error {
+// UnsetConfigEdit removes a configuration key.
+func UnsetConfigEdit(key string) Edit {
+	return Edit{
+		args: func(name string) []string { return []string{"config", "unset", name, key} },
+		apply: func(put *api.InstancePut) error {
 			if _, ok := put.Config[key]; !ok {
 				return fmt.Errorf("Can't unset key '%s', it's not currently set", key)
 			}
 			delete(put.Config, key)
 			return nil
-		})
-	})
+		},
+	}
 }
 
-// AddDevice adds a device to an instance, its options each "key=value":
-// `incus config device add name device type key=value...`.
-func (c Client) AddDevice(ctx context.Context, name, device, kind string, options ...string) error {
-	args := append([]string{"config", "device", "add", name, device, kind}, options...)
-	return c.do(ctx, args, func(s incusclient.InstanceServer) error {
-		dev := map[string]string{"type": kind}
-		for _, option := range options {
-			key, value, ok := strings.Cut(option, "=")
-			if !ok {
-				return fmt.Errorf("No value found in %q", option)
+// AddDeviceEdit adds a device, its options each "key=value".
+func AddDeviceEdit(device, kind string, options ...string) Edit {
+	return Edit{
+		args: func(name string) []string {
+			return append([]string{"config", "device", "add", name, device, kind}, options...)
+		},
+		apply: func(put *api.InstancePut) error {
+			dev := map[string]string{"type": kind}
+			for _, option := range options {
+				key, value, ok := strings.Cut(option, "=")
+				if !ok {
+					return fmt.Errorf("No value found in %q", option)
+				}
+				dev[key] = value
 			}
-			dev[key] = value
-		}
-		return c.updateInstance(ctx, s, name, func(put *api.InstancePut) error {
 			if _, ok := put.Devices[device]; ok {
 				return errors.New("The device already exists")
 			}
@@ -277,22 +288,84 @@ func (c Client) AddDevice(ctx context.Context, name, device, kind string, option
 			}
 			put.Devices[device] = dev
 			return nil
-		})
-	})
+		},
+	}
 }
 
-// RemoveDevice removes a device from an instance:
-// `incus config device remove name device`.
-func (c Client) RemoveDevice(ctx context.Context, name, device string) error {
-	return c.do(ctx, []string{"config", "device", "remove", name, device}, func(s incusclient.InstanceServer) error {
-		return c.updateInstance(ctx, s, name, func(put *api.InstancePut) error {
+// RemoveDeviceEdit removes a device.
+func RemoveDeviceEdit(device string) Edit {
+	return Edit{
+		args: func(name string) []string { return []string{"config", "device", "remove", name, device} },
+		apply: func(put *api.InstancePut) error {
 			if _, ok := put.Devices[device]; !ok {
 				return fmt.Errorf("Device “%s” doesn't exist", device)
 			}
 			delete(put.Devices, device)
 			return nil
+		},
+	}
+}
+
+// Edit makes edits to an instance, in their order, in one call: all of them or
+// none. A change to a running instance's proxy devices takes a second for each
+// one added, however many are in the call: Incus starts its process, looks at
+// once whether it says it started, and sleeps a second before it looks again
+// (internal/server/device/proxy.go). Commands run in the instance and files
+// written to it don't wait for that, but its next Edit does.
+func (c Client) Edit(ctx context.Context, name string, edits ...Edit) error {
+	switch {
+	case len(edits) == 0:
+		return nil
+	case c.cli():
+		// No one command makes several.
+		for _, e := range edits {
+			if err := c.do(ctx, e.args(name), nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	args := edits[0].args(name)
+	if len(edits) > 1 {
+		args = []string{"config", "edit", name}
+	}
+	return c.do(ctx, args, func(s incusclient.InstanceServer) error {
+		return c.updateInstance(ctx, s, name, func(put *api.InstancePut) error {
+			for _, e := range edits {
+				if err := e.apply(put); err != nil {
+					if len(edits) > 1 {
+						return fmt.Errorf("%s: %w", strings.Join(e.args(name), " "), err)
+					}
+					return err
+				}
+			}
+			return nil
 		})
 	})
+}
+
+// SetConfig sets configuration keys on an instance, each pair "key=value":
+// `incus config set name key=value...`.
+func (c Client) SetConfig(ctx context.Context, name string, pairs ...string) error {
+	return c.Edit(ctx, name, SetConfigEdit(pairs...))
+}
+
+// UnsetConfig removes a configuration key from an instance:
+// `incus config unset name key`.
+func (c Client) UnsetConfig(ctx context.Context, name, key string) error {
+	return c.Edit(ctx, name, UnsetConfigEdit(key))
+}
+
+// AddDevice adds a device to an instance, its options each "key=value":
+// `incus config device add name device type key=value...`.
+func (c Client) AddDevice(ctx context.Context, name, device, kind string, options ...string) error {
+	return c.Edit(ctx, name, AddDeviceEdit(device, kind, options...))
+}
+
+// RemoveDevice removes a device from an instance:
+// `incus config device remove name device`.
+func (c Client) RemoveDevice(ctx context.Context, name, device string) error {
+	return c.Edit(ctx, name, RemoveDeviceEdit(device))
 }
 
 // updateInstance changes an instance's own configuration and devices, guarded
