@@ -68,6 +68,20 @@ func (c *issuesCache) get(key string, now time.Time) ([]github.Issue, time.Time,
 	return e.issues, e.at, true
 }
 
+// peek is an issue of the list last read, when that was since after.
+func (c *issuesCache) peek(key string, number int, after time.Time) (github.Issue, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[key]; e.at.After(after) {
+		for _, is := range e.issues {
+			if is.Number == number {
+				return is, true
+			}
+		}
+	}
+	return github.Issue{}, false
+}
+
 func (c *issuesCache) put(key string, issues []github.Issue, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

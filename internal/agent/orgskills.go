@@ -40,12 +40,13 @@ type orgSkillCache struct {
 }
 
 type orgSkillEntry struct {
-	mu       sync.Mutex // held while fetching, so one fetch runs at a time
-	skills   []skills.OrgSkill
-	digest   string
-	at       time.Time
-	ok       bool
-	fetching bool
+	mu      sync.Mutex
+	skills  []skills.OrgSkill
+	digest  string
+	at      time.Time
+	ok      bool
+	fetched chan struct{} // closed as the fetch under way ends; nil when none is
+	late    bool          // somebody didn't wait for the first fetch, and has none of it
 }
 
 // FetchOrgSkills, when set, replaces the call to Anthropic: tests set it.
@@ -76,19 +77,26 @@ func (m *Manager) OrgSkills(ctx context.Context, account string) []skills.OrgSki
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.at.IsZero() {
-		age := time.Since(e.at)
-		if (e.ok && age < orgSkillsFresh) || (!e.ok && age < orgSkillsRetry) {
-			return e.skills
-		}
-		if !e.fetching {
-			e.fetching = true
-			go m.refreshOrgSkills(e, token)
-		}
+	first, age := e.at.IsZero(), time.Since(e.at)
+	if !first && (e.ok && age < orgSkillsFresh || !e.ok && age < orgSkillsRetry) {
 		return e.skills
 	}
-	list, err := FetchOrgSkills(ctx, token)
-	e.store(list, err)
+	if e.fetched == nil {
+		e.fetched = make(chan struct{})
+		go m.refreshOrgSkills(e, token)
+	}
+	if first {
+		// One that ctx doesn't wait for is installed as it comes
+		// (refreshOrgSkills).
+		fetched := e.fetched
+		e.mu.Unlock()
+		select {
+		case <-fetched:
+		case <-ctx.Done():
+		}
+		e.mu.Lock()
+		e.late = e.late || e.at.IsZero()
+	}
 	return e.skills
 }
 
@@ -107,13 +115,20 @@ func (e *orgSkillEntry) store(list []skills.OrgSkill, err error) bool {
 	return changed
 }
 
-// refreshOrgSkills fetches a stale entry again and, when the organization's
-// skills changed, installs them again wherever they go.
+// orgSkillsTimeout bounds a fetch nobody waits for.
+const orgSkillsTimeout = time.Minute
+
+// refreshOrgSkills fetches an entry and, when the organization's skills
+// changed from what was installed, installs them again wherever they go.
 func (m *Manager) refreshOrgSkills(e *orgSkillEntry, token string) {
-	list, err := FetchOrgSkills(context.Background(), token)
+	ctx, cancel := context.WithTimeout(context.Background(), orgSkillsTimeout)
+	defer cancel()
+	list, err := FetchOrgSkills(ctx, token)
 	e.mu.Lock()
-	e.fetching = false
-	changed := e.store(list, err)
+	first := e.at.IsZero()
+	changed := e.store(list, err) && (!first || e.late)
+	close(e.fetched)
+	e.fetched = nil
 	e.mu.Unlock()
 	if changed {
 		_ = m.RewriteSkills(context.Background(), "")
@@ -133,8 +148,9 @@ func orgDigest(list []skills.OrgSkill) string {
 }
 
 // orgSkillsWait bounds how long installing skills waits for a first fetch:
-// starting an agent mustn't hang on Anthropic.
-const orgSkillsWait = 15 * time.Second
+// starting an agent, or opening a project's chat, mustn't hang on Anthropic.
+// Offline that fetch takes a whole DNS timeout, about ten seconds.
+const orgSkillsWait = 3 * time.Second
 
 // AgentOrgSkills is the org skills an agent or lead gets: its Claude
 // account's, when it runs Claude Code.

@@ -92,7 +92,7 @@ func TestLookProp(t *testing.T) {
 		t.Error("lookProp() has no what, which titles a recording's step")
 	}
 	delete(got, "what")
-	want := map[string]any{"screenshot": boolean("answer with a screenshot of the result; true by default")}
+	want := map[string]any{"screenshot": boolean("false while chaining steps whose results you don't need to see; true by default")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lookProp() = %#v, want %#v", got, want)
 	}

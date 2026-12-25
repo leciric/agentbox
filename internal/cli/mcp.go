@@ -83,6 +83,54 @@ func choiceOf(description string, values ...string) map[string]any {
 	return map[string]any{"type": "string", "description": description, "enum": values}
 }
 
+// placementParam is create_agent's and fan_out's placement, naming the
+// places the project's agents may go to, its default first, and the pools
+// connected that they may not.
+func placementParam(ctx context.Context, c *api.Client) map[string]any {
+	read, cancel := context.WithTimeout(ctx, startupRead)
+	defer cancel()
+	d := "\"local\" (this computer) or \"pool:<name>\""
+	p, err := c.ProjectSelf(read)
+	if err != nil {
+		return str(d + "; left out, the project's default place")
+	}
+	d += "; left out, the project's default place"
+	if p.Places.Default != "" {
+		d += " (" + p.Places.Default + ")"
+	}
+	var may, not []string
+	if p.Places.Allows(api.PlaceLocal) {
+		may = append(may, api.PlaceLocal)
+	}
+	if found, err := c.ProjectPools(read); err == nil {
+		for _, pl := range found {
+			id := api.PlacePoolPrefix + pl.Name
+			if p.Places.Allows(id) {
+				may = append(may, id)
+			} else {
+				not = append(not, id)
+			}
+		}
+	}
+	if len(may) > 0 {
+		d += ". It may use " + strings.Join(may, ", ")
+	} else {
+		d += ". It may use no place here, only another computer (create_agent's machine)"
+	}
+	if len(not) > 0 {
+		d += "; not " + strings.Join(not, ", ") + ", which " + placesOwner(p) + " doesn't allow (profiles set_places, if the user wants it)"
+	}
+	return str(d + ".")
+}
+
+// placesOwner is what says where a project's agents may run.
+func placesOwner(p api.Project) string {
+	if p.Places.OwnAllowed {
+		return "the project's own list of places"
+	}
+	return "its profile " + p.AccountProfileName
+}
+
 // chatSettingParams describe the Claude Code settings a lead may choose for an
 // agent it creates. Only a model listed in its description is worth passing —
 // the rest of the world's model names are not Claude Code's — so the list has
@@ -100,46 +148,6 @@ func choiceOf(description string, values ...string) map[string]any {
 // tool's own description agrees with the parameter's rather than telling it in
 // one sentence that agents start on a model already chosen and in the next
 // that choosing is its job.
-// placementParam is create_agent's and fan_out's placement, naming the
-// project's default and the pools connected now.
-func placementParam(ctx context.Context, c *api.Client) map[string]any {
-	def, self, pools := "", "", []string(nil)
-	read, cancel := context.WithTimeout(ctx, startupRead)
-	defer cancel()
-	if p, err := c.ProjectSelf(read); err == nil {
-		def, self = p.Placement, p.Name
-	}
-	var usable []string
-	if found, err := c.ProjectPools(read); err == nil {
-		for _, p := range found {
-			pools = append(pools, "pool:"+p.Name)
-			if self != "" && slices.Contains(p.Projects, self) {
-				usable = append(usable, "pool:"+p.Name)
-			}
-		}
-	}
-	d := "\"local\" or \"pool:<name>\"; left out, this project's default placement"
-	if def != "" {
-		d += " (" + def + ")"
-	}
-	d += ". "
-	if len(pools) == 0 {
-		d += "No pools connected."
-	} else {
-		d += "Connected: " + strings.Join(pools, ", ") + ". An agent may go only to a pool its project chose as its placement, " +
-			"which the user sets in the project's settings"
-		switch {
-		case self == "":
-		case len(usable) == 0:
-			d += ": " + self + " chose none, so its agents run locally"
-		default:
-			d += ": " + self + " may use " + strings.Join(usable, ", ")
-		}
-		d += "."
-	}
-	return str(d)
-}
-
 func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]any, leadPicksModel bool, ready readyTools) {
 	var models, efforts, openCodeModels []string
 	var openCode, cursorReady, geminiReady, copilotReady, codexReady bool
@@ -610,6 +618,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 	goals := goalParams()
 	agent := str("its name, like agent-03; agent-03@vps on the machine vps")
 	machine := str("another machine (list_resources machines)")
+	onto := str("another computer the project may use (list_resources machines) instead of a placement here")
 	// Each account left out is the project's default for the tool; one the
 	// project doesn't allow is refused (Settings → AI accounts).
 	accounts := map[string]any{
@@ -634,7 +643,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		{
 			Name: "list_agents",
 			Description: "This project's agents: what each is for and doing, its changes, media and pull request, and whether it " +
-				"finished and still holds a machine. Queued ones show their place. With archived, past agents instead, which read_agent still reads.",
+				"finished but holds a machine. With archived, past ones, for read_agent. " +
+				"Over about 80% context, prefer a new agent for new work.",
 			Schema: object(nil, merge(map[string]any{"machine": machine}, archivedParams)),
 			Run: func(args json.RawMessage) (string, error) {
 				var in archivedArgs
@@ -679,7 +689,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"connectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "which connectors (list_resources connectors) it gets, like [\"notion\"]; [] for none, all when left out. Each costs it context every turn"},
 				"hook_vars": hookVarsDoc,
-				"machine":   machine,
+				"machine":   onto,
 			}, accounts), settings), goals)),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
@@ -1128,6 +1138,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		hooksTool(ctx, c, decodeArgs),
 		todosTool(ctx, c),
 		appearanceTool(ctx, c),
+		profilesTool(ctx, c),
 	)
 }
 
@@ -1220,7 +1231,7 @@ func describeFleet(fleet api.Fleet) string {
 		if f.Title != "" {
 			fmt.Fprintf(&b, " — %s", f.Title)
 		}
-		fmt.Fprintf(&b, "\n  branch: %s, machine: %s", dash(f.Branch), f.State)
+		fmt.Fprintf(&b, "\n  branch: %s, machine: %s", dash(f.Branch), machineState(f.Agent))
 		if doing := agentDoing(f.Agent); doing != "" {
 			fmt.Fprintf(&b, ", %s", doing)
 		}
@@ -1232,6 +1243,15 @@ func describeFleet(fleet api.Fleet) string {
 		}
 		if f.Idle {
 			b.WriteString(" (finished, still holding its machine)")
+		}
+		if c := f.Context; c != nil {
+			fmt.Fprintf(&b, "\n  context: %d%% full", c.Percent)
+			if c.At != nil {
+				fmt.Fprintf(&b, ", as of %s", ago(*c.At))
+			}
+		}
+		if s := f.Stuck; s != nil {
+			fmt.Fprintf(&b, "\n  stuck: idle in the middle of a %s since %s", s.Git, ago(s.Since))
 		}
 		if f.SessionTopic != "" {
 			fmt.Fprintf(&b, "\n  session: %s", f.SessionTopic)

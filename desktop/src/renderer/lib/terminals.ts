@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { useSyncExternalStore } from 'react';
 import { agentPath } from './api';
+import { TerminalLinks } from './terminalLinks';
 import { onMode } from './theme';
 
 export interface TerminalStatus {
@@ -56,6 +57,7 @@ window.agentbox?.stream.onExited((id, reason) => byId.get(id)?.exited(reason));
 export class AgentTerminal {
   readonly term: Terminal;
   readonly element = document.createElement('div');
+  readonly links: TerminalLinks;
   status: TerminalStatus = { state: 'idle' };
   private readonly fit = new FitAddon();
   private readonly listeners = new Set<() => void>();
@@ -73,6 +75,7 @@ export class AgentTerminal {
       theme: terminalTheme(),
     });
     this.term.loadAddon(this.fit);
+    this.links = new TerminalLinks(this.term, this.element);
     this.term.onData((data) => this.send(encoder.encode(data)));
     // Some mouse reports are binary: one byte per character.
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
@@ -113,6 +116,7 @@ export class AgentTerminal {
   }
 
   detach(): void {
+    this.links.clear();
     this.element.remove();
   }
 

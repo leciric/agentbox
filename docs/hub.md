@@ -111,7 +111,8 @@ on the machine itself, and the hub only relays.
 
 A hub can hand out machines from a Kubernetes cluster: an agent placed on its **pool** runs in a
 runner pod of its own instead of on the user's machine. The hub keeps the queue and passes everything
-through; it never calls Kubernetes itself. [KEDA](https://keda.sh) starts a pod for each queued agent,
+through; it never calls Kubernetes itself. (No cluster? It can run agents
+[on its own machine](#without-kubernetes-on-the-hubs-own-machine).) [KEDA](https://keda.sh) starts a pod for each queued agent,
 and the pod claims it from the hub.
 
 Two kinds of secret make it work, which the hub's owner makes on the hub's page (signed in, under
@@ -133,11 +134,10 @@ Each is shown once.
   give the ScaledJob `scalingStrategy: accurate`. To change the secret, make another, put it in the
   Secret, then revoke the old one: pods that claimed an agent already keep it.
 - **A pool token** (`abx_k_…`) is one user's. Their AgentBox connects to the pool with it:
-  `agentbox pool connect team https://hub.example.com --token-stdin`, then chooses it as a project's
-  placement: in the project's settings, under "Where agents run", or with
-  `agentbox project placement <project> pool:team`. That is what lets the project's agents onto the
-  pool; a pool serves no other project. A project that chose it can also put a single agent there
-  with `agentbox create --placement pool:team`. A token sees and ends only the agents it placed.
+  `agentbox pool connect team https://hub.example.com --token-stdin`, then allows it in an account
+  profile, `agentbox profile places <profile> --allow pool:team`: no agent goes there before. The
+  profile's projects can then put one agent there with `agentbox create --placement pool:team`, or
+  all their new ones (see [Where agents run](places.md)). A token sees and ends only the agents it placed.
   Revoking it ends them all: their runners push their work in progress and exit.
 
 The hub's owner sees the pool in the hub's console. **Overview** counts what runs, starts and waits,
@@ -162,6 +162,200 @@ for another pod, and fails after three.
 
 The hub keeps runners' connections in memory, as it does environments': run one hub process, not
 several behind a load balancer.
+
+### Encrypt a pool end to end
+
+Without a key, what goes between your computer and an agent on a pool is encrypted only as far as the
+hub, or as far as whatever ends TLS in front of it (a cloud provider's proxy, an Ingress). They can
+read it: the GitHub token, the AI tools' logins, your secrets, the terminal, the files. With a key it is
+encrypted from your computer to the agent's machine, and they pass on what they can't read or change.
+
+It takes two keys, made on the computer of whoever sets up the pool's machines, never on the hub:
+
+```bash
+agentbox pool key new > runner.key                  # the runner key (abx_rk_…), once for a pool
+agentbox pool key connect ana-laptop < runner.key   # a connect key (abx_ck_…), one per computer
+```
+
+- **The runner key** goes to the pool's machines. With the Helm chart, put it in a Secret and name it:
+
+  ```bash
+  kubectl -n agentbox-pool create secret generic agentbox-runner-key --from-file=key=runner.key
+  helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox-pool --reset-then-reuse-values \
+    --set encryption.existingSecret=agentbox-runner-key
+  ```
+
+  The key stays in an init container, which makes each pod an identity of its own from it: the agent,
+  which has root in its pod, never sees the key. It can read its own pod's identity, though: one that
+  leaked to whoever runs the hub would let the hub pose as any of the pool's machines until it expires,
+  an hour after the pod must have ended, or after 90 days outside the chart (`--good-for` changes it).
+  [On the hub's own machine](#without-kubernetes-on-the-hubs-own-machine), `--runner-key-file` does all this.
+  With runners you start yourself, give `agentbox runner` the same
+  kind of identity in the file `AGENTBOX_RUNNER_KEY_FILE` names, made with `agentbox runner identity
+  --out <file>` somewhere the agents can't reach, and mark the pool `"encrypted": true` in the hub's
+  `AGENTBOX_HUB_POOLS`.
+- **A connect key** goes to one computer, with its pool token. Send it as you would a password, and not
+  through the hub:
+
+  ```bash
+  agentbox pool connect team https://hub.example.com --token-stdin --key-file connect.key
+  ```
+
+Your computer then takes only machines with an identity made from that runner key, and a machine
+serves only the first computer that proves it has a connect key, the one that started its agent. A hub
+that puts itself in between has neither, and is refused before anything is sent. `agentbox pool list`
+says whether each pool is encrypted, and what is wrong when it can't be.
+
+**It never falls back.** A pool connected with a key is reached encrypted or not at all, and one that was
+can't be connected again without its key until you disconnect it. Machines with a key refuse everything
+else. So give out connect keys before you turn the chart's `encryption` on, stop a pool's agents before
+you connect it with a key, and update AgentBox on the computers and the runner image first: an
+AgentBox without a key is told that it needs one. The hub's version doesn't matter, except that an older
+one can't say so before a machine starts.
+
+To change a leaked runner key, make a new one, replace the Secret, stop the agents, and connect each
+computer again with a new connect key. There is no way yet to take back one computer's connect key alone:
+revoke its pool token, which the hub checks.
+
+#### What the hub still sees
+
+Someone with the hub, its database or a proxy in front of it still sees:
+
+- the **repository** and **branch** of each agent, the project's and the agent's name, the commit it
+  started from and the temporary ref that holds it;
+- **whose** it is: the pool token and its label, and the computer's and the machine's IP addresses;
+- **when**: when each agent was asked for, started, was last reached and ended, why its machine went
+  and whether it had pushed its work, and the size and timing of what goes through, which show when
+  somebody is working;
+- the **machine**: its pod's and node's names, its processor architecture and its AgentBox version;
+- the **load**: how much processor and memory its node and its pod use, each minute;
+- of each **Claude Code session** kept for the agent's next machine: its ID, its size and when it was
+  saved. Sessions are encrypted on the machine with a key that only your computer and that agent's
+  machines have, whether or not the pool has a key; on a pool without one, that key goes through the
+  hub like everything else. Sessions an older hub kept in the clear are deleted when it is upgraded, but
+  not from backups of its database.
+
+It can also still refuse, delay or end agents, start machines for nothing, delete a session, or give an
+agent back an older version of its own.
+
+**Whoever controls the machine itself can still read everything on it**, its memory included: whoever
+administers the cluster or the node, the cloud provider under it, and an agent on the same node
+where Docker is on without Kata, since its pod is privileged. A hub that runs on the same machine as
+its runners, or an [AgentBox server](#agentbox-server), whose AgentBox is the hub's own process, is in
+that position: encryption then protects only from what is between it and you.
+
+### Without Kubernetes: on the hub's own machine
+
+One Linux machine can be the whole pool: with `--runners`, the hub starts the runners itself with that
+machine's Docker, one container for each queued agent, and deletes a runner's files once it is gone.
+Install Docker Engine, take the hub out of its public image, and install it as a systemd service. Any
+[release](https://github.com/leciric/agentbox/releases) from 0.21.0 on has `install`; until that one is out,
+use the newest nightly, like `0.21.0-nightly.…`:
+
+```bash
+version=0.21.0
+id=$(docker create ghcr.io/leciric/agentbox-hub:$version)
+docker cp "$id":/agentbox-hub . && docker rm "$id"
+
+sudo ./agentbox-hub install -- --url https://hub.example.com \
+  --runners 3 --runner-memory 4g --runner-data /data/agentbox
+```
+
+Everything after `--` is the hub's own flags:
+
+| Flag | |
+|---|---|
+| `--runners` | the most agents at once; without it the hub starts none |
+| `--runner-memory` | each agent's memory, with no swap (`4g` when left out) |
+| `--runner-data` | the directory for agents' files: a directory of their own in a disk with room for them, not where the disk is mounted |
+| `--runner-disk-encryption` | `required` (the default) or `off`: see [Encrypted disks](#encrypted-disks) |
+| `--runner-key-file` | a full path to the pool's runner key, to [encrypt it end to end](#encrypt-a-pool-end-to-end) as well |
+| `--runner-hub-url` | where the containers reach the hub, when that isn't `--url` |
+
+`install` puts the hub in `/usr/local/bin`, with its data in `/var/lib/agentbox-hub` and settings that are
+secrets in `/etc/agentbox-hub.env`. `journalctl -fu agentbox-hub` shows its log, with a new hub's setup
+link, and says when the runners are ready or why they can't be. On a machine without systemd, run
+`agentbox-hub` with the same flags. For commands about its pool, use the service's user and database:
+
+```bash
+sudo -u agentbox-hub agentbox-hub --db sqlite:/var/lib/agentbox-hub/hub.db pool token ana-laptop
+```
+
+- **The first start takes a few minutes**: the hub gets the runner image of its own version and makes an
+  image for this machine from it, with the AI tools installed. Agents then start in seconds and share it.
+- **Small system disks**: agents' files go in `--runner-data`, but Docker keeps images, about 9 GB, in its own
+  directory, and as much again while an update is prepared. Move that to the bigger disk too, with
+  `"data-root"` in `/etc/docker/daemon.json` (and containerd's `root` in `/etc/containerd/config.toml` when
+  Docker uses containerd's image store).
+- **If the data disk goes away**, no agent starts on the wrong one: before each runner the hub looks at whether
+  the directory is still there, on the same disk, and can still be encrypted. If not, the agents that wait
+  and new ones fail with the reason, until it is right again. In the hub's first minute they wait instead, for
+  a disk that is mounted late.
+- **To update**, take the newer hub out of its image and install it again with the same flags.
+  Agents at work go on, new ones get the new runner image, and the old one is removed once nothing uses it
+  and the hub starts again.
+- **To stop having runners**, install again without `--runners`: agents at work go on until they end, and
+  their files stay for you to delete. `sudo agentbox-hub uninstall` removes the service instead: its
+  runners push their work and stop, their files and disk image are deleted, and the hub's data stays.
+
+**Whoever can place an agent here is trusted with the machine.** Runners are privileged containers, since
+agents have Docker, and an agent that sets out to can reach the machine and the other agents on it. The
+hub's own user can use Docker, which is as good as root. Give the machine no other work.
+
+### Encrypted disks
+
+With `--runner-disk-encryption required`, everything an agent's machine writes to disk is encrypted with a
+key made for that agent alone: the workspace, home, `/tmp`, Docker's images and volumes, and whatever it
+changes in the rest of the system. The key is only ever in the kernel's memory and is forgotten when the
+agent ends, so a copy of the disk, a snapshot or a disk that is thrown away says nothing of what agents did.
+Agents have no swap and leave no core dumps. After a crash or a power cut the files are unreadable, also
+to you: what an agent hadn't pushed is lost, as it is when a machine goes.
+
+The hub tries it out when it starts. **A machine that can't encrypt starts no runner**, and an agent placed on
+it fails with the reason; nothing goes on unencrypted unless you say `off`. It uses the first of:
+
+1. **fscrypt**, the filesystem's own encryption, on ext4 or f2fs. It needs no kernel modules. On ext4 it has
+   to be turned on once. Do it with the disk unmounted: on a mounted one, a crash can undo it.
+
+   ```bash
+   sudo umount /data && sudo tune2fs -O encrypt /dev/sdb && sudo mount /data
+   ```
+
+   A disk that can't be unmounted, such as one a cloud provider mounts with your home folder on it, can hold
+   a **disk image** instead: an ext4 of its own, in a file, with encryption on. Give `install` its size:
+
+   ```bash
+   sudo ./agentbox-hub install --disk-image 12g -- --url https://hub.example.com \
+     --runners 3 --runner-memory 4g --runner-data /data/agentbox
+   ```
+
+   It takes that space at once, for all the agents together, and is mounted before the hub at every boot, also
+   when `/data` itself is mounted late. It needs loop devices in the kernel. Its size can't be changed:
+   uninstall the hub, which deletes it, and install again.
+
+   Docker also needs a kernel that can use it under overlayfs. Linux 6.1 and 6.12 can; the hub checks yours.
+2. **dm-crypt**, on a file in the same directory, for other filesystems. It needs the kernel to have dm-crypt
+   and loop devices, as most distributions' do.
+
+On Kubernetes, `runner.diskEncryption.enabled` in the Helm chart does the same in each runner pod, and makes
+the pods privileged. There the hub doesn't know: a pod that can't encrypt ends before it takes an agent, with the
+reason only in its log, and **the agent keeps waiting** for a machine.
+
+With fscrypt, writing a big file took 1.04 times as long and many small files 1.13 times; with dm-crypt, 1.2 and
+1.4 times. Reading many small files that aren't in memory yet is where it shows: 1.5 times with fscrypt and
+4.3 times with dm-crypt. That was in an emulated machine, without hardware help. `scripts/bench/runner-disk/run.sh` measures yours.
+
+It doesn't protect:
+
+- **a running machine's memory**, which has the keys and what agents are working on. Whoever runs the
+  machine, such as root on it or its cloud provider, can read it;
+- **memory that a provider saves to disk** when it pauses, hibernates, snapshots or moves the machine: that
+  copy has the keys too, and opens a copy of the disk made at the same time. Turn off automatic pausing and
+  memory snapshots, or stop the hub's runners first;
+- **what isn't an agent's file**: the hub's database, the runner key, and the runners' logs in Docker, which
+  name repositories and branches;
+- on Kubernetes, **the key of a pod that was killed** rather than stopped, with fscrypt: it stays in the
+  node's memory until the node restarts, though the pod's files are deleted.
 
 ### AgentBox server
 
@@ -209,10 +403,10 @@ few wrong pairing codes from one phone lock every phone out of pairing with the 
 minutes. The same goes for the hub's limits on failed sign-ins. Never list a range that clients
 connect from directly: they could then claim any address.
 
-### Continue on another machine
+### Continue in another place
 
 An agent moves between your machine and a pool, and carries on there from where it was: right-click it
-and choose **More → Continue on another machine…**, run `agentbox move <project/agent> --to pool:team`
+and choose **More → Continue in another place…**, run `agentbox move <project/agent> --to pool:team`
 (or `--to local`), or ask the project's chat, which has `move_agent` for it. A turn it was in the
 middle of continues on the new machine.
 
@@ -313,7 +507,7 @@ General, `-` (the key's own) by default. `--tailscale-tag` uses another tag than
 ### On your devices
 
 Install Tailscale on the phone (or the other computer) and sign in to the same tailnet. Pair as
-usual: **Settings → Computers** on the environment shows the tailnet address in its QR code.
+usual: **Settings → Places** on the environment shows the tailnet address in its QR code.
 
 A hub moved from Cloudflare to Tailscale replaces each environment's tunnel the next time it asks,
 and removes the old tunnel from Cloudflare if you leave it its zone and token. Moved back, it makes

@@ -122,7 +122,7 @@ func (s *Store) SetProjectOpenCodeAccounts(ctx context.Context, name string, acc
 // notAllowed refuses account as a project's default for key: the project
 // may not use it.
 func notAllowed(p Project, key, account string) error {
-	return fmt.Errorf("%s may only use the %s accounts %s, not %q: allow it under Settings → AI accounts first",
+	return fmt.Errorf("%s may only use the %s accounts %s, not %q: allow it under Settings → Profiles first",
 		p.Name, key, strings.Join(p.Allowed[key], ", "), account)
 }
 

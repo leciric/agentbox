@@ -98,6 +98,10 @@ of its todos as that nears:
 2. Turn on **Use the week's quota before it resets** at the top of that tab, or with
    `agentbox quota <project> on`. It is off until you do, and only you can turn it on.
 
+A marked todo starts with the text it has then. A paired AgentBox can't mark one, change its text,
+reopen it or change the plan; [a phone](phone.md) changes its text or reopens it only if it may
+create agents.
+
 Marked todos then start by themselves, in the list's order and within the project's agent limit.
 You choose:
 

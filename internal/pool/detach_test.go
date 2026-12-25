@@ -29,7 +29,7 @@ func detachedRunner(t *testing.T, idle time.Duration) (*pool.Client, string, <-c
 	hub := newTestHub(t) // a real hub with $AGENTBOX_TEST_POOL_HUB
 	repo, _ := origin(t)
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.Token}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.Token, Key: testKeys.connect}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := pool.ClientFor(pools, "team")
@@ -56,6 +56,7 @@ func detachedRunner(t *testing.T, idle time.Duration) (*pool.Client, string, <-c
 		defer close(finished)
 		dir := t.TempDir()
 		done <- runner.Run(rctx, runner.Config{
+			Key: testKeys.runner,
 			Hub: hub.URL, Secret: hub.Secret, Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
 			ClaimFor: 10 * time.Second, PushEvery: time.Hour, IdleAfter: idle, Log: logWriter{t},
 		})
@@ -94,6 +95,10 @@ func readLine(t *testing.T, r *bufio.Reader) string {
 // from the offset the first read to gets the rest of its output, once and in
 // order, then live; its input reaches it, and it ends with its own code.
 func TestDetachedCommandOutlivesItsDaemon(t *testing.T) {
+	bothWays(t, testDetachedCommandOutlivesItsDaemon)
+}
+
+func testDetachedCommandOutlivesItsDaemon(t *testing.T) {
 	c, id, _ := detachedRunner(t, time.Hour)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -187,6 +192,10 @@ exit 3`
 // past the offset, but never answered — comes again first to the daemon
 // that reattaches, whose answer reaches it.
 func TestReattachGetsUnansweredRequests(t *testing.T) {
+	bothWays(t, testReattachGetsUnansweredRequests)
+}
+
+func testReattachGetsUnansweredRequests(t *testing.T) {
 	c, id, _ := detachedRunner(t, time.Hour)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -232,7 +241,9 @@ func TestReattachGetsUnansweredRequests(t *testing.T) {
 // A runner whose detached chat is in the middle of a turn isn't idle, though
 // nobody is attached and nothing moves; once the turn has ended it is, and
 // it exits.
-func TestRunningTurnKeepsTheRunner(t *testing.T) {
+func TestRunningTurnKeepsTheRunner(t *testing.T) { bothWays(t, testRunningTurnKeepsTheRunner) }
+
+func testRunningTurnKeepsTheRunner(t *testing.T) {
 	const idle = 400 * time.Millisecond
 	c, id, done := detachedRunner(t, idle)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -280,7 +291,9 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 // A stream that dies under a running daemon — its mux gone for good, not
 // just resumed — is attached to again where it got to: the chat reading it
 // sees neither a gap nor a line twice, and its input still goes through.
-func TestDetachedReattachesByItself(t *testing.T) {
+func TestDetachedReattachesByItself(t *testing.T) { bothWays(t, testDetachedReattachesByItself) }
+
+func testDetachedReattachesByItself(t *testing.T) {
 	c, id, _ := detachedRunner(t, time.Hour)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -33,6 +33,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"agentbox/hubapi"
+	"agentbox/internal/poolkey"
 	"agentbox/internal/runnerapi"
 )
 
@@ -50,6 +51,12 @@ type Config struct {
 	// hubapi.PoolRunnerPoolEnv by default, and "" is the hub's default pool.
 	Pool    string
 	Version string
+	// Key is the runner's identity in its pool, or the pool's runner key
+	// (poolkey.ParseIdentity): with one, it serves only a daemon that
+	// proves itself with a connect key of the same pool, encrypted, end to
+	// end (secure.go), and nothing in the clear. "" serves in the clear, as
+	// every runner did before keys: the hub can then read all of it.
+	Key string
 	// Workspace is where the repository is cloned (runnerapi.Workspace),
 	// SecretsDir the tmpfs credentials go to (runnerapi.SecretsDir), and
 	// AgentSocket where the agent's socket is served (runnerapi.AgentSocket).
@@ -133,10 +140,13 @@ func (c *Config) defaults() {
 type runner struct {
 	cfg   Config
 	claim hubapi.PoolClaim
+	// identity is what cfg.Key says; nil serves in the clear.
+	identity *poolkey.Identity
 
 	lastActive atomic.Int64 // unix nanoseconds
 
 	mu       sync.Mutex
+	owner    []byte           // the public key of the one daemon it serves (secure.go)
 	setup    *runnerapi.Setup // once set up
 	head     string           // what was checked out
 	restored bool
@@ -167,11 +177,22 @@ func Run(ctx context.Context, cfg Config) error {
 	if !strings.HasPrefix(cfg.Secret, hubapi.RunnerSecretPrefix) {
 		return errors.New("the runner needs its pool's runner secret (abx_q_…)")
 	}
+	// Before it claims anything: a runner that was meant to be encrypted and
+	// has a key it can't read must not take a placement, let alone serve it
+	// in the clear.
+	var identity *poolkey.Identity
+	if cfg.Key != "" {
+		var err error
+		if identity, err = poolkey.ParseIdentity(cfg.Key); err != nil {
+			return fmt.Errorf("the runner's key: %w", err)
+		}
+		cfg.Key = "" // in identity from here on
+	}
 	claim, err := claimPlacement(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}, sessions: newSessions(), usage: newUsageSampler(cfg.Workspace)}
+	r := &runner{cfg: cfg, claim: claim, identity: identity, released: make(chan struct{}), listens: map[string]func(){}, sessions: newSessions(), usage: newUsageSampler(cfg.Workspace)}
 	r.touch()
 	uctx, stopUsage := context.WithCancel(context.Background())
 	defer stopUsage()
@@ -183,6 +204,11 @@ func Run(ctx context.Context, cfg Config) error {
 	go r.usage.run(uctx)
 	go r.reportLoad(uctx)
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
+	if identity != nil {
+		r.logf("serving its daemon encrypted, end to end (pool key %s)", identity.Fingerprint())
+	} else {
+		r.logf("warning: no pool key ($%s): the hub can read what its daemon sends it", runnerapi.SecureKeyEnv)
+	}
 	if cfg.ReadyFile != "" {
 		if err := os.WriteFile(cfg.ReadyFile, []byte(claim.Placement.ID+"\n"), 0o644); err != nil {
 			r.logf("warning: writing the ready file %s: %v", cfg.ReadyFile, err)
@@ -498,7 +524,7 @@ func (r *runner) connect(ctx context.Context) error {
 	// ctx ending closes it, whether it is still the tunnel or one left to
 	// finish its streams after the hub asked for a new one.
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
-	err = hubapi.ServeTunnel(session, r.handler())
+	err = hubapi.ServeTunnel(session, r.tunnelHandler())
 	if errors.Is(err, hubapi.ErrTunnelRedial) {
 		return err
 	}

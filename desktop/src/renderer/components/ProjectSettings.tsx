@@ -157,7 +157,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               description: t('placement.description'),
               label: t('placement.label'),
               keywords: t('settings.entry.pools.keywords'),
-              modified: !!project.placement,
+              modified: !!(project.places?.ownDefault || project.places?.ownAllowed),
               render: () => <ProjectPlacement project={project} />,
             },
             {

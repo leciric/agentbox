@@ -23,7 +23,9 @@ import "time"
 //     PoolConnected, then reaches the runner through the hub at
 //     PoolRunnerAPI(id), with its pool token. Credentials and secrets go to
 //     the runner that way, straight into its memory: the hub passes them
-//     through and keeps none.
+//     through and keeps none. In a pool whose runners have a runner key
+//     (PoolDescriptor.Encrypted) all of it is inside TLS between the daemon
+//     and the runner, and the hub can't read it either.
 //  5. The daemon ends the placement with DELETE PathPoolPlacements/<id>: a
 //     queued one leaves the queue, and a claimed one is released, which closes
 //     the runner's tunnel and answers its next dial 410 Gone. The runner then
@@ -133,6 +135,12 @@ type PoolDescriptor struct {
 	// MaxRunners is the most runner pods it runs at once (its ScaledJob's
 	// maxReplicaCount); 0 when not known.
 	MaxRunners int `json:"maxRunners,omitempty"`
+	// Encrypted says its runners have the pool's runner key, and take only
+	// daemons that speak to them encrypted, end to end, past the hub
+	// (PoolPlacementRequest.Encrypted). It is the hub's word, for telling a
+	// user what a pool needs before an agent waits for a machine: a daemon
+	// and a runner each hold to their own key, whatever a hub says.
+	Encrypted bool `json:"encrypted,omitempty"`
 }
 
 // PoolInfo is one of a hub's pools (PathPoolPools): its name, what it is,
@@ -158,10 +166,19 @@ type PoolInfo struct {
 // The hub keeps an agent's PoolSessionsKept latest sessions. A hub without
 // it answers 404 to both, and the agent starts a new session.
 //
+// A session is encrypted by its runner, with a key the hub never has
+// (internal/poolkey), and starts with PoolSessionSealed: the hub keeps no
+// other, and answers 404 to one in the clear, as a runner older than sealing
+// sends, which it takes for a hub that keeps none.
+//
 // The id is the session's, a file name (claudesession.ValidID).
 func PoolRunnerSession(id string) string {
 	return PathPoolRunnerSessions + "/" + id
 }
+
+// PoolSessionSealed starts every session a hub keeps: what follows is
+// encrypted.
+const PoolSessionSealed = "agentbox-sealed-session-1\n"
 
 // PoolSessionMax is the largest session, packed, a hub keeps.
 const PoolSessionMax = 64 << 20
@@ -241,6 +258,12 @@ type PoolPlacementRequest struct {
 	// the hub's default pool (PoolInfo.Default). A hub that doesn't serve it answers 400. A hub older
 	// than named pools ignores it and queues the placement in its one pool.
 	Pool string `json:"pool,omitempty"`
+	// Encrypted says the daemon has the pool's connect key, and will reach
+	// the runner only encrypted, end to end. A pool that is
+	// (PoolDescriptor.Encrypted) refuses a placement without it, as an
+	// older daemon or one with no key sends: 400, rather than a machine
+	// that refuses the daemon later.
+	Encrypted bool `json:"encrypted,omitempty"`
 }
 
 // What a placement can be: queued until a runner claims it, claimed until the
