@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"agentbox/internal/gitsafe"
 	"agentbox/internal/trace"
@@ -619,22 +620,7 @@ func NumstatWorktree(worktree, base string) ([]FileStat, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []FileStat
-	for _, rec := range strings.Split(out, "\x00") {
-		fields := strings.SplitN(rec, "\t", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		f := FileStat{Path: fields[2]}
-		if fields[0] == "-" {
-			f.Binary = true
-		} else {
-			f.Added, _ = strconv.Atoi(fields[0])
-			f.Removed, _ = strconv.Atoi(fields[1])
-		}
-		files = append(files, f)
-	}
-	return files, nil
+	return parseNumstat(out), nil
 }
 
 // DiffCommits diffs base against commit in the repository at dir, as a
@@ -866,22 +852,7 @@ func NumstatRevs(dir, base, rev string) ([]FileStat, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []FileStat
-	for _, rec := range strings.Split(out, "\x00") {
-		fields := strings.SplitN(rec, "\t", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		f := FileStat{Path: fields[2]}
-		if fields[0] == "-" {
-			f.Binary = true
-		} else {
-			f.Added, _ = strconv.Atoi(fields[0])
-			f.Removed, _ = strconv.Atoi(fields[1])
-		}
-		files = append(files, f)
-	}
-	return files, nil
+	return parseNumstat(out), nil
 }
 
 // Commit is a commit by its hash and the first line of its message.
@@ -906,6 +877,79 @@ func LogSince(dir, base, rev string, limit int) ([]Commit, error) {
 		}
 	}
 	return commits, nil
+}
+
+// LogEntry is a commit with when it was written and what it changed.
+type LogEntry struct {
+	Commit
+	At    time.Time
+	Files []FileStat
+}
+
+// LogFiles is the commits rev has that base doesn't, oldest first and at most
+// the latest limit, each with its files, in the repository or worktree at dir.
+// Only rev's own line: not merges, nor what they brought in. At is when a
+// commit was first written, which rebasing keeps.
+func LogFiles(dir, base, rev string, limit int) ([]LogEntry, error) {
+	if base == "" || strings.HasPrefix(base, "-") || strings.HasPrefix(rev, "-") {
+		return nil, fmt.Errorf("bad revision %q..%q", base, rev)
+	}
+	entries, err := logFiles(dir, fmt.Sprintf("--max-count=%d", limit), "--first-parent", "--no-merges", base+".."+rev)
+	slices.Reverse(entries)
+	return entries, err
+}
+
+// CommitsFiles is what each of commits changed from its parent, in their
+// order: one git for them all. One that is gone is an error.
+func CommitsFiles(dir string, commits []string) ([]LogEntry, error) {
+	if len(commits) == 0 {
+		return nil, nil
+	}
+	for _, c := range commits {
+		if !isHex(c) {
+			return nil, fmt.Errorf("bad commit %q", c)
+		}
+	}
+	return logFiles(dir, append([]string{"--no-walk=unsorted"}, commits...)...)
+}
+
+func logFiles(dir string, args ...string) ([]LogEntry, error) {
+	args = append([]string{"log", "-z", "--numstat", "--no-renames", "--no-show-signature", "--format=%x01%H%x1f%at%x1f%s"}, append(args, "--")...)
+	out, err := output(dir, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []LogEntry
+	for _, rec := range strings.Split(out, "\x01")[1:] {
+		head, stats, _ := strings.Cut(rec, "\x00")
+		fields := strings.SplitN(strings.TrimSuffix(head, "\n"), "\x1f", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		at, _ := strconv.ParseInt(fields[1], 10, 64)
+		entries = append(entries, LogEntry{Commit: Commit{SHA: fields[0], Subject: fields[2]}, At: time.Unix(at, 0), Files: parseNumstat(stats)})
+	}
+	return entries, nil
+}
+
+// parseNumstat reads git's --numstat -z.
+func parseNumstat(out string) []FileStat {
+	var files []FileStat
+	for _, rec := range strings.Split(out, "\x00") {
+		fields := strings.SplitN(strings.TrimPrefix(rec, "\n"), "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		f := FileStat{Path: fields[2]}
+		if fields[0] == "-" {
+			f.Binary = true
+		} else {
+			f.Added, _ = strconv.Atoi(fields[0])
+			f.Removed, _ = strconv.Atoi(fields[1])
+		}
+		files = append(files, f)
+	}
+	return files
 }
 
 // HasCommit says whether the repository at dir has commit.

@@ -281,3 +281,28 @@ func TestAroundAnItemPagesBothWays(t *testing.T) {
 		}
 	}
 }
+
+// Items is the whole conversation, sharing what is big and nothing that a
+// running turn changes in place.
+func TestItemsAreTheWholeConversationToRead(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	all := longConversation(3)
+	storeConversation(t, store, testAgent, all)
+	m := &Manager{Store: store}
+	items, err := m.Items(testAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids(items), ids(all)) {
+		t.Fatalf("Items() = %v, want %v", ids(items), ids(all))
+	}
+	items[1].Tool.Status, items[2].Subagent.State, items[5].Text = "changed", "changed", "changed"
+	again, err := m.Items(testAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again[1].Tool.Status != "completed" || again[2].Subagent.State != "done" || again[5].Text != "done" {
+		t.Error("changing what Items returned changed the conversation")
+	}
+}

@@ -1635,6 +1635,8 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/restore",
 		"POST /v1/agents/{project}/{agent}/rollback",
 		"GET /v1/agents/{project}/{agent}/timeline",
+		"GET /v1/agents/{project}/{agent}/replay",
+		"GET /v1/agents/{project}/{agent}/replay/moments",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
 		"GET /v1/agents/{project}/{agent}/snapshots",
