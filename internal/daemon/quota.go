@@ -126,8 +126,8 @@ func (s *Server) quotaRefused(ctx context.Context, t state.Todo, why string, now
 		return
 	}
 	s.logf("quota planner: starting todo %s of %s: %s", t.ID, t.Project, why)
-	s.sayInChat(ctx, t.Project, fmt.Sprintf("The todo “%s” couldn't be started with quota to spare: %s\nIt keeps its mark, and AgentBox tries again every %d minutes until the weekly reset.",
-		titleFrom(t.Text), why, int(quotaRetry.Minutes())))
+	s.sayInChat(ctx, t.Project, fmt.Sprintf("The todo “%s” couldn't be started with quota to spare: %s. It keeps its mark, and AgentBox tries again every %d minutes until the weekly reset.",
+		titleFrom(t.Text), strings.TrimRight(why, ". \n"), int(quotaRetry.Minutes())))
 }
 
 // quotaHeld is the failure project's planner is held back by at now, if any.
