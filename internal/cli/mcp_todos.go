@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/mcp"
@@ -43,6 +44,26 @@ func todosTool(ctx context.Context, c *api.Client) mcp.Tool {
 			return describeTodo(t), nil
 		}
 	}
+	spare := func(on bool) func(json.RawMessage) (string, error) {
+		return func(raw json.RawMessage) (string, error) {
+			in, err := read(raw)
+			if err != nil {
+				return "", err
+			}
+			t, err := c.LeadUpdateTodo(ctx, in.ID, api.TodoRequest{Spare: &on})
+			if err != nil {
+				return "", err
+			}
+			if !on {
+				return describeTodo(t), nil
+			}
+			plan, err := c.LeadQuotaPlan(ctx)
+			if err != nil {
+				return "", err
+			}
+			return describeTodo(t) + "\n" + describeQuota(plan, time.Now()), nil
+		}
+	}
 	optional := func(s string) *string {
 		if s = strings.TrimSpace(s); s == "" {
 			return nil
@@ -52,15 +73,15 @@ func todosTool(ctx context.Context, c *api.Client) mcp.Tool {
 	return actionTool("todos",
 		"The user's todo list for this project (the app's Todos tab), in their order. Add when the user asks you to note "+
 			"something; check off what is done; start hands one to a new agent as its task. Not for your own plans.",
-		"list: in order, with ids. add: text. edit: id, text. check, uncheck, delete: id. move: id, position (1 is the top). "+
+		"list: in order, with ids. add: text. edit: id, text. check, uncheck, delete: id. spare, unspare: id, to run it on spare quota. move: id, position. "+
 			"start: id, and optionally ai, model, effort as create_agent",
 		map[string]any{
 			"id":       str("the todo's id"),
 			"text":     str("what is to be done, in the user's words"),
 			"position": map[string]any{"type": "integer", "description": "move: 1 for the top"},
-			"ai":       str("start: as create_agent"),
-			"model":    str("start: as create_agent"),
-			"effort":   str("start: as create_agent"),
+			"ai":       str("start"),
+			"model":    str("start"),
+			"effort":   str("start"),
 		},
 		action{"list", func(json.RawMessage) (string, error) {
 			list, err := c.LeadTodos(ctx)
@@ -93,6 +114,8 @@ func todosTool(ctx context.Context, c *api.Client) mcp.Tool {
 		}},
 		action{"check", check(true)},
 		action{"uncheck", check(false)},
+		action{"spare", spare(true)},
+		action{"unspare", spare(false)},
 		action{"move", func(raw json.RawMessage) (string, error) {
 			in, err := read(raw)
 			if err != nil {
@@ -164,7 +187,10 @@ func describeTodos(list []api.Todo) string {
 }
 
 // describeTodo is one todo in a line, for the lead.
-func describeTodo(t api.Todo) string {
+func describeTodo(t api.Todo) string { return todoLine(t, "you") }
+
+// todoLine is one todo in a line; lead is what to call the project's chat.
+func todoLine(t api.Todo, lead string) string {
 	mark := " "
 	if t.Done {
 		mark = "x"
@@ -180,8 +206,14 @@ func describeTodo(t api.Todo) string {
 	case t.Job != "":
 		line += ", its agent being made (job " + t.Job + ")"
 	}
+	switch {
+	case t.Spare:
+		line += ", runs with quota to spare"
+	case t.SpareAt != nil:
+		line += ", started with quota to spare on " + t.SpareAt.Local().Format("Jan 2 15:04")
+	}
 	if t.CreatedBy == "lead" {
-		line += ", added by you"
+		line += ", added by " + lead
 	}
 	return line + ")"
 }
