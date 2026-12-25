@@ -404,7 +404,7 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	if err := gitrepo.ApplyTree(worktree, wip); err != nil {
 		return back("worktree", err)
 	}
-	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), nil, "", home, &undo); err != nil {
+	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), "", home, &undo); err != nil {
 		return back(step, err)
 	}
 	res.SessionCarried = home != ""

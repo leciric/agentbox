@@ -455,7 +455,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 	if m.NodeModules != nil {
 		undo = append(undo, func() { m.NodeModules.Remove(a.Instance) })
 	}
-	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), files, "", home, &undo); err != nil {
+	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), "", home, &undo); err != nil {
 		return fail(step, err)
 	}
 	if ar.Added != nil {

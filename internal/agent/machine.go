@@ -40,11 +40,10 @@ import (
 
 // machinePlan is what a machine is made from and for, beside its agent.
 type machinePlan struct {
-	repo     gitrepo.Repo
-	source   string // the instance snapshot to copy
-	envFiles []string
-	task     string
-	home     string // see makeMachine
+	repo   gitrepo.Repo
+	source string // the instance snapshot to copy
+	task   string
+	home   string // see makeMachine
 	// tree, when set, settles what is in the worktree. It runs once the
 	// machine is up, before anything reads the worktree's files.
 	tree func(context.Context) error
@@ -66,8 +65,8 @@ func (e *stepError) Unwrap() error { return e.err }
 // the AI tool first starts (Recreate's, for what the old machine's chat
 // sessions were). What undoes the instance is appended to undo; on failure it
 // returns the step that failed, as build names them.
-func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.Repo, source string, envFiles []string, task, home string, undo *[]func()) (string, error) {
-	return m.makeMachineFrom(ctx, a, machinePlan{repo: repo, source: source, envFiles: envFiles, task: task, home: home}, undo)
+func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.Repo, source, task, home string, undo *[]func()) (string, error) {
+	return m.makeMachineFrom(ctx, a, machinePlan{repo: repo, source: source, task: task, home: home}, undo)
 }
 
 // makeMachineFrom is makeMachine from a machinePlan. Once it returns, nothing
@@ -188,7 +187,7 @@ func (m *Manager) makeMachineFrom(ctx context.Context, a state.Agent, pl machine
 			}
 		}
 		m.logf("Configuring git, AI tool logins and the agent brief")
-		if err := m.configureKnowing(steps.Next("git, logins and brief"), a, inst.IPv4(), m.filesThere(a, pl.envFiles), func() string {
+		if err := m.configureKnowing(steps.Next("git, logins and brief"), a, inst.IPv4(), m.agentFilesFor(ctx, a), func() string {
 			<-read
 			return knowledge
 		}); err != nil {
