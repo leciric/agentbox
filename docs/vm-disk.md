@@ -39,6 +39,7 @@ memory pressure: the VM had just restarted.
 | What | Why | Where |
 | --- | --- | --- |
 | Up to 4 queues, a thread each | One thread served everything, and any wait of its stopped all of it. | `poolQueues`, `internal/hostvm/chv/supervisor_procs.go` |
+| 24 GiB at full speed for each agent, then 32 MiB a second | An SSD kept busy writing makes everyone's saves wait, AgentBox's too. Turn it off in Settings → Storage and machine. | `DiskBudget`, `internal/agent/diskcap.go` |
 | BFQ with `slice_idle` 0 | BFQ waits up to 8 ms for a task's next request, with one or two requests at a disk that takes many. Its weights between agents and leads still apply, less strictly. | `UseBFQ`, `internal/agent/ioweight.go` |
 | btrfs read-ahead of 128 KiB | btrfs sets 4 MiB: short of memory, each missed 4 KiB page of a program read up to 4 MiB and pushed out others. A file keeps the read-ahead it was opened with, so a change reaches only programs started after it. | `LimitReadAhead`, `internal/agent/readahead.go` |
 

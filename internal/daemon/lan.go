@@ -1078,6 +1078,9 @@ type lanFields struct {
 
 var lanBodies = []lanFields{
 	{"a new agent", regexp.MustCompile(`^POST /v1/agents$`), []string{"project", "task", "title", "model"}},
+	// Not spare: a marked todo starts an agent by itself, which is more than
+	// the todos scope gives.
+	{"a todo", regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PATCH /v1/projects/[^/]+/todos/[^/]+)$`), []string{"text", "done"}},
 	{"starting a todo", regexp.MustCompile(`^POST /v1/projects/[^/]+/todos/[^/]+/start$`), []string{"task", "model"}},
 	{"continuing a past agent", regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), []string{"message"}},
 	// Not precheck: it is a shell command the daemon runs in the project's
@@ -1441,6 +1444,10 @@ var lanRefused = []struct {
 		"POST /v1/projects/{project}/pr-steering/users",
 		"DELETE /v1/projects/{project}/pr-steering/users/{user}",
 	}},
+	{"When marked todos start by themselves on spare quota, which the user says on the computer", []string{
+		"GET /v1/projects/{project}/quota-plan",
+		"PATCH /v1/projects/{project}/quota-plan",
+	}},
 	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
 		"GET /v1/projects/{project}/machines",
 	}},
@@ -1635,6 +1642,8 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/restore",
 		"POST /v1/agents/{project}/{agent}/rollback",
 		"GET /v1/agents/{project}/{agent}/timeline",
+		"GET /v1/agents/{project}/{agent}/replay",
+		"GET /v1/agents/{project}/{agent}/replay/moments",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
 		"GET /v1/agents/{project}/{agent}/snapshots",
