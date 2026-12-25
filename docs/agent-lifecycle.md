@@ -63,12 +63,14 @@ certs/*.pem
 - Only files git ignores are copied: a tracked file is in the worktree already, and an untracked one
   that isn't ignored is yours. Nothing outside the repository is copied, through a link or otherwise.
 - `node_modules`, build output (`dist/`, `build/`, `target/`, …), files over 10 MB, and anything past
-  1,000 files or 100 MB in all are skipped. The log of the create says what was skipped. Without a
+  1,000 files or 100 MB in all are skipped, as is a file that can't be read (a root-owned `0600` key,
+  say). The log of the create says what was skipped. Without a
   `.worktreeinclude`, the `.env` files are copied as they always were, whatever their size or wherever
   a link of yours leads.
 - A folder git ignores as a whole is searched only when a line reaches into it: by naming it
   (`certs/`, `vendor/**/key.pem`), or with `**/` followed by a folder in its path
-  (`**/.claude/*.md`). So `**/.envrc` never walks `node_modules`.
+  (`**/.claude/*.md`). So `**/.envrc` never walks `node_modules`. What is found by searching such a
+  folder must match a line itself: `vendor/**/*.pem` doesn't also copy `vendor/x/.env`.
 - As in `.gitignore`, a `!` line can't leave out a file whose whole folder an earlier line matched:
   write `certs/*` rather than `certs/` before `!certs/old.pem`.
 - With a `.worktreeinclude`, and on a pool or another computer, a file the branch already has is
@@ -83,6 +85,9 @@ These are often secrets, so they stay on your computer. Turn on **Send these fil
 computer** (`agentbox project files <project> --send`) to give them to agents on a
 [hub's pool](hub.md) and to agents you move to another computer. An agent you create on another
 computer gets that computer's own files.
+
+On a hub, a `0600` file is a link out of the worktree, so a Docker bind mount of the worktree can't
+follow it.
 
 `agentbox create --no-env` gives an agent none of them, wherever it goes later.
 

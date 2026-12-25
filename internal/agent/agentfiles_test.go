@@ -14,7 +14,7 @@ import (
 
 func TestCreateGivesTheIgnoredFilesTheRepositoryAsksFor(t *testing.T) {
 	f := setup(t, fakeIncus(t, `case "$1" in
-  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}}]' ;;
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}}]' ;;
   query)
     case "$2" in
       */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
@@ -84,6 +84,21 @@ exit 0`))
 	create(true)
 	if out := log.String(); !strings.Contains(out, "New since the last agent: certs/added.pem (") {
 		t.Errorf("log:\n%s", out)
+	}
+
+	// A key only root may read, say, is left out rather than failing the create.
+	write(filepath.Join(root, "certs/root.pem"), "key\n")
+	if err := os.Chmod(filepath.Join(root, "certs/root.pem"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 { // root reads it anyway
+		wt = create(true)
+		if _, err := os.Lstat(filepath.Join(wt, "certs/root.pem")); !os.IsNotExist(err) {
+			t.Errorf("an unreadable file was copied: %v", err)
+		}
+		if out := log.String(); !strings.Contains(out, "Skipped certs/root.pem: not a file that can be read") {
+			t.Errorf("log:\n%s", out)
+		}
 	}
 
 	wt = create(false)

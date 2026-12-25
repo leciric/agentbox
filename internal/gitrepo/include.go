@@ -120,7 +120,7 @@ func (r Repo) Included() (Included, error) {
 	defer matcher.close()
 
 	in := Included{HasFile: true}
-	candidates, err := r.ignored(matcher, lines, &in)
+	candidates, searched, err := r.ignored(matcher, lines, &in)
 	if err != nil {
 		return Included{}, err
 	}
@@ -131,16 +131,13 @@ func (r Repo) Included() (Included, error) {
 
 	var selected []IncludedFile
 	for _, p := range candidates {
-		env := isEnvFile(p)
-		switch verdicts[p] {
-		case leftOut:
+		// A .env file needs no line, except in a folder that was searched
+		// for the lines' sake: none there was ever copied without one.
+		listed := searched[p] || !isEnvFile(p)
+		if v := verdicts[p]; v == leftOut || (v == unmatched && listed) {
 			continue
-		case unmatched:
-			if !env {
-				continue
-			}
 		}
-		selected = append(selected, IncludedFile{Path: p, Listed: !env})
+		selected = append(selected, IncludedFile{Path: p, Listed: listed})
 	}
 	// The .env files first, so a broad pattern can't use up their room.
 	slices.SortFunc(selected, func(a, b IncludedFile) int {
@@ -164,7 +161,11 @@ func (r Repo) Included() (Included, error) {
 			skip(SkipNodeModules)
 			continue
 		}
-		_, info, reason := resolveInside(root, f.Path)
+		real, info, reason := resolveInside(root, f.Path)
+		if reason == "" && !readable(real) {
+			// A key only root may read, say: it mustn't fail the create.
+			reason = SkipUnreadable
+		}
 		if reason != "" {
 			skip(reason)
 			continue
@@ -218,11 +219,13 @@ func (r Repo) includeLines() (lines []string, problem string, err error) {
 
 // ignored lists the untracked files git ignores that could be asked for:
 // those git names one by one, and those in folders it ignores as a whole that
-// lines reach into. What a line reaches and is never copied goes on in.Skipped.
-func (r Repo) ignored(m *matcher, lines []string, in *Included) ([]string, error) {
+// lines reach into, which are also in searched. What a line reaches and is
+// never copied goes on in.Skipped.
+func (r Repo) ignored(m *matcher, lines []string, in *Included) (all []string, searched map[string]bool, err error) {
+	searched = map[string]bool{}
 	out, err := output(r.Root, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files, dirs []string
 	holds := map[string]bool{} // folders git names something in
@@ -244,7 +247,7 @@ func (r Repo) ignored(m *matcher, lines []string, in *Included) ([]string, error
 	dirs = slices.DeleteFunc(dirs, func(d string) bool { return holds[d] })
 	matched, err := m.match(dirs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	walked := 0
 	for _, d := range dirs {
@@ -281,6 +284,7 @@ func (r Repo) ignored(m *matcher, lines []string, in *Included) ([]string, error
 			}
 			if !e.IsDir() {
 				files = append(files, rel)
+				searched[rel] = true
 				return nil
 			}
 			switch {
@@ -296,7 +300,7 @@ func (r Repo) ignored(m *matcher, lines []string, in *Included) ([]string, error
 			return fs.SkipDir
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if stopped {
 			in.Skipped = append(in.Skipped, SkippedFile{Path: d, Reason: SkipSearch})
@@ -304,7 +308,16 @@ func (r Repo) ignored(m *matcher, lines []string, in *Included) ([]string, error
 		}
 	}
 	slices.Sort(files)
-	return slices.Compact(files), nil
+	return slices.Compact(files), searched, nil
+}
+
+func readable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func exists(path string) bool {

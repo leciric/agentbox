@@ -44,7 +44,7 @@ func includeRepo(t *testing.T, include string) gitrepo.Repo {
 	for _, name := range []string{
 		".env", ".env.example", "apps/api/.env", "apps/api/.env.local", "apps/api/.envrc",
 		"certs/dev.pem", "certs/old.pem", "config/only/.envrc", "debug.log",
-		".direnv/allow", ".direnv/node_modules/x", "vendor/lib/key.pem", "vendor/lib/dist/key.pem",
+		".direnv/allow", ".direnv/node_modules/x", "vendor/lib/key.pem", "vendor/lib/dist/key.pem", "vendor/x/.env",
 		"node_modules/pkg/.envrc", "node_modules/pkg/.env", "dist/.envrc", "dist/site.pem", "untracked-notes.txt",
 	} {
 		write(name, "x")
@@ -107,6 +107,12 @@ func TestIncluded(t *testing.T) {
 			name:    "reached by a path, without its build output",
 			include: "vendor/**/*.pem\n",
 			files:   []string{".env", "apps/api/.env", "apps/api/.env.local", "vendor/lib/key.pem"},
+			skipped: []string{"vendor/lib/dist/ build-output"},
+		},
+		{
+			name:    "a .env in a folder reached only when a pattern matches it",
+			include: "vendor/**/.env\n",
+			files:   []string{".env", "apps/api/.env", "apps/api/.env.local", "vendor/x/.env"},
 			skipped: []string{"vendor/lib/dist/ build-output"},
 		},
 		{
