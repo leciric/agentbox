@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -83,8 +84,13 @@ func (w *rpcWatch) output(p []byte) {
 			return
 		}
 		if h.Method == "" {
-			if w.prompts[h.id()] {
-				delete(w.prompts, h.id()) // it answered the client: a turn ended
+			id := h.id()
+			// Some adapters answer 5 with "5".
+			if n := strings.Trim(id, `"`); id == `"`+n+`"` && w.prompts[n] {
+				id = n
+			}
+			if w.prompts[id] {
+				delete(w.prompts, id) // it answered the client: a turn ended
 				if w.ended != nil {
 					w.ended()
 				}

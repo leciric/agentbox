@@ -177,7 +177,7 @@ func (r *Relay) oneSession(ctx context.Context, fn func(call func(method string,
 				}
 			case m.Method != "":
 				// A notification: progress, a log line. Nothing to do.
-			case string(m.ID) != id:
+			case string(m.ID) != id && string(m.ID) != `"`+id+`"`: // some servers answer 5 with "5"
 				// Not this call's.
 			case m.Error != nil:
 				return nil, errors.New(m.Error.Message)

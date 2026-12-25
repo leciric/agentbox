@@ -808,8 +808,8 @@ func (p *process) take(b []byte) {
 	p.mu.Unlock()
 	switch {
 	case m.Method == "":
-		n, err := strconv.ParseInt(string(m.ID), 10, 64)
-		if err != nil {
+		n, ok := sentID(m.ID)
+		if !ok {
 			return
 		}
 		p.mu.Lock()
@@ -831,6 +831,15 @@ func (p *process) take(b []byte) {
 	default:
 		p.takeNotification(m)
 	}
+}
+
+// sentID reads the id of a response to a request the process was sent: the
+// number, or that number as text, since some servers answer 5 with "5". Any
+// other text ("05", " 5") is no request's.
+func sentID(raw json.RawMessage) (int64, bool) {
+	n, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+	sent := strconv.FormatInt(n, 10)
+	return n, err == nil && (string(raw) == sent || string(raw) == `"`+sent+`"`)
 }
 
 // takeRequest is the server asking something of its client. Nothing in it
