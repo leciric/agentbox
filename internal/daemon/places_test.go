@@ -95,6 +95,13 @@ func TestProfilePlaces(t *testing.T) {
 	if _, err := set(api.UpdateProfilePlaces{Default: ptrTo("gke")}); err == nil {
 		t.Error("a default that isn't allowed was saved")
 	}
+	// Refused in one part, a change makes none of it.
+	if _, err := d.client.UpdateAccountProfile(ctx, 1, api.UpdateAccountProfileRequest{Name: ptrTo("Work"), Places: &api.UpdateProfilePlaces{Default: ptrTo("gke")}}); err == nil {
+		t.Error("a rename with a refused default was saved")
+	}
+	if a, err := d.srv.store.AccountProfile(ctx, 1); err != nil || a.Name != "Default" {
+		t.Errorf("a refused change renamed the profile to %q, %v", a.Name, err)
+	}
 	a, err := set(api.UpdateProfilePlaces{Allowed: &[]string{"gke"}})
 	if err != nil || !a.Places.AllComputers || !slices.Equal(a.Places.Allowed, []string{"pool:gke"}) || a.Places.Default != "local" {
 		t.Fatalf("allowing gke = %+v, %v", a.Places, err)

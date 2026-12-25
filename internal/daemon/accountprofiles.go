@@ -94,37 +94,39 @@ func (s *Server) addAccountProfile(ctx context.Context, req api.CreateAccountPro
 	return a, err
 }
 
-// changeAccountProfile applies a request to a profile, for the user or a chat.
+// changeAccountProfile applies a request to a profile, for the user or a chat:
+// all of it, or none when any part is refused.
 func (s *Server) changeAccountProfile(ctx context.Context, id int64, req api.UpdateAccountProfileRequest) error {
-	// Checked before anything is saved, so a mistyped account changes nothing.
-	change, err := s.accountsChange(req.ClaudeAccount, map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount,
+	accounts, err := s.accountsChange(req.ClaudeAccount, map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount,
 		credentials.ToolGemini: req.GeminiAccount, credentials.ToolCopilot: req.CopilotAccount}, req.OpenCodeAccounts, req.AllowedAccounts)
 	if err != nil {
 		return err
 	}
-	defer s.profilesChanged()
-	if req.Name != nil {
-		if err := s.store.RenameAccountProfile(ctx, id, *req.Name); err != nil {
-			return err
-		}
-	}
+	change := state.ProfileChange{Name: req.Name}
 	if req.Places != nil {
-		if err := s.updateProfilePlaces(ctx, id, *req.Places); err != nil {
+		places, err := s.profilePlacesChange(ctx, id, *req.Places)
+		if err != nil {
 			return err
 		}
+		change.Places = &places
 	}
-	if len(change.Defaults) == 0 && change.OpenCode == nil && len(change.Allowed) == 0 {
-		return nil
+	changesAccounts := len(accounts.Defaults) > 0 || accounts.OpenCode != nil || len(accounts.Allowed) > 0
+	if changesAccounts {
+		change.Accounts = &accounts
 	}
-	if err := s.store.SetAccountProfileAccounts(ctx, id, change); err != nil {
+	if err := s.store.ChangeAccountProfile(ctx, id, change); err != nil {
 		return err
+	}
+	s.profilesChanged()
+	if !changesAccounts {
+		return nil
 	}
 	projects, err := s.store.ProjectsOfAccountProfile(ctx, id)
 	if err != nil {
 		return err
 	}
-	_, claudeDefault := change.Defaults["claude"]
-	_, claudeList := change.Allowed["claude"]
+	_, claudeDefault := accounts.Defaults["claude"]
+	_, claudeList := accounts.Allowed["claude"]
 	s.projectAccountsChanged(projects, claudeDefault || claudeList)
 	return nil
 }

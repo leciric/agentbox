@@ -178,20 +178,17 @@ func (s *Server) placesFixed() error {
 	return s.notOnServer(api.ServerFeaturePlacement, "Choosing where agents run", "")
 }
 
-// updateProfilePlaces applies UpdateAccountProfileRequest.Places.
-func (s *Server) updateProfilePlaces(ctx context.Context, id int64, req api.UpdateProfilePlaces) error {
+// profilePlacesChange checks UpdateAccountProfileRequest.Places, and is what it
+// changes.
+func (s *Server) profilePlacesChange(ctx context.Context, id int64, req api.UpdateProfilePlaces) (state.PlacesChange, error) {
 	if err := s.placesFixed(); err != nil {
-		return err
+		return state.PlacesChange{}, err
 	}
 	a, err := s.store.AccountProfile(ctx, id)
 	if err != nil {
-		return err
+		return state.PlacesChange{}, err
 	}
-	change, err := s.placesChange(ctx, a.Places, req.AllComputers, req.Allowed, req.Default)
-	if err != nil {
-		return err
-	}
-	return s.store.SetAccountProfilePlaces(ctx, id, change)
+	return s.placesChange(ctx, a.Places, req.AllComputers, req.Allowed, req.Default)
 }
 
 // updateProjectPlaces applies UpdateProjectRequest.Places.
