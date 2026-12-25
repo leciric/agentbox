@@ -1056,6 +1056,13 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		if err := pl.awaitImage(steps.Next("waiting for the base image"), a); err != nil {
 			return fail("base image", err)
 		}
+		// Downloading or building one takes minutes, in which the base branch
+		// may have moved since the remote was asked.
+		if pl.base != nil && time.Since(pl.base.asked) > askAgainAfter {
+			again := m.checkBase(ctx, pl.project, pl.repo, pl.baseRef, pl.task != "")
+			undo = append(undo, again.end)
+			pl.base = again
+		}
 	}
 	steps.End(nil)
 	var late *baseCheck

@@ -23,6 +23,10 @@ import (
 // does (finishLater).
 const baseRecent = 10 * time.Minute
 
+// askAgainAfter is how old a remote's answer may be when a create that had to
+// wait for something else gets to go on. A variable for tests.
+var askAgainAfter = time.Minute
+
 // syncBase brings the project's base branch up to date with its remote
 // (gitrepo.Repo.SyncBase), and says in the log what it did. It is best effort:
 // an agent is still made from what the repository has when the remote can't be

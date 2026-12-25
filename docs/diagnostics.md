@@ -41,6 +41,24 @@ stalls in the window are listed below the table.
 Long-lived requests, like the app's event stream or a terminal, count for as long as they stay
 open, so they can top the table without being slow.
 
+## How an agent was made: `agentbox trace creates`
+
+```bash
+agentbox trace creates                         # the last 24 hours, the 5 newest
+agentbox trace creates --since 7d --limit 50
+```
+
+For each agent made in the window, newest first, it lists the steps of making it, from the request to
+the agent's first turn: when each started, how long it took, and a bar that shows which ran side by
+side. Under a step are the calls it waited on longest. Steps marked `+` ran once the agent had begun
+(its machine's first snapshot, Docker's setup, the browser), so nobody waited for them. `not traced`
+is the time no step covers. The app shows the same under **Settings → Diagnostics → Making agents**.
+
+A new agent starts from what the project's base branch is on its remote, which AgentBox asks while
+it makes the machine. When it brought the branch up to date less than 10 minutes ago and the remote
+is slow to answer, an agent that has a task begins without waiting; if the branch turns out to have
+moved, the agent is told so in its chat, with the commit to bring in.
+
 ## Where agents' time goes: `agentbox timing`
 
 ```bash

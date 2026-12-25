@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/state"
 	"agentbox/internal/testutil"
 )
 
@@ -81,6 +83,34 @@ func TestCreateSyncsAStaleMain(t *testing.T) {
 	// Its first snapshot is of the tree it began with.
 	if at := testutil.Git(t, f.repo.Root, "rev-parse", "refs/agentbox/snapshots/"+a.Name+"/initial^"); at != newTip {
 		t.Errorf("the first snapshot is on %s, want %s", at, newTip)
+	}
+}
+
+// A create that waited for the base image asks the remote again: main may have
+// moved in the minutes that took.
+func TestCreateAsksAgainAfterWaitingForTheImage(t *testing.T) {
+	defer agent.SetAskAgainAfter(0)()
+	inc, _ := loggingIncus(t, `[ "$1 $2" = "query /1.0/instances/agentbox-base/snapshots" ] && { echo '[]'; exit; }
+`+createScript)
+	f := setup(t, inc)
+	withRemote(t, f)
+	var newTip string
+	a, err := f.m.Create(context.Background(), "hello-stack", agent.CreateOptions{AI: "none", AwaitImage: func(ctx context.Context, _ state.Agent) error {
+		for f.repo.SyncedAt().IsZero() { // the first answer is in
+			time.Sleep(time.Millisecond)
+		}
+		other := filepath.Join(t.TempDir(), "meanwhile")
+		testutil.Git(t, f.repo.Root, "clone", "--quiet", testutil.Git(t, f.repo.Root, "config", "remote.origin.url"), other)
+		testutil.Git(t, other, "commit", "--quiet", "--allow-empty", "-m", "merged meanwhile")
+		testutil.Git(t, other, "push", "--quiet", "origin", "main")
+		newTip = testutil.Git(t, other, "rev-parse", "HEAD")
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := testutil.Git(t, a.Worktree, "rev-parse", "HEAD"); at != newTip || a.BaseCommit != newTip {
+		t.Errorf("the agent started at %s with base %s, want what was merged meanwhile, %s", at, a.BaseCommit, newTip)
 	}
 }
 
