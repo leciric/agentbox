@@ -273,6 +273,24 @@ func TestDiagnosticsAPI(t *testing.T) {
 	}
 }
 
+// GET /v1/diagnostics/creates answers each create's steps from the span file.
+func TestDiagnosticsCreates(t *testing.T) {
+	dir := t.TempDir()
+	d := startTestDaemon(t, t.TempDir(), "exit 0\n", testConfig{setup: func(s *Server) { s.cfg.TraceDir = dir }})
+	ctx, job := trace.Start(context.Background(), "job create", "target", "p")
+	if err := trace.Step(ctx, "worktree", "p/agent-01", func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	job.End(nil)
+	waitFor(t, "the create's spans to be written", func() bool {
+		out, err := d.client.DiagnosticsCreates(context.Background(), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(out.Creates) == 1 && out.Creates[0].Agent == "p/agent-01" && len(out.Creates[0].Steps) == 1
+	})
+}
+
 func TestDiagnosticsWindow(t *testing.T) {
 	for _, c := range []struct {
 		query string

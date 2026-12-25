@@ -187,6 +187,9 @@ func (p Placed) SetConfig(ctx context.Context, name string, pairs ...string) err
 func (p Placed) UnsetConfig(ctx context.Context, name, key string) error {
 	return p.devices(name).UnsetConfig(ctx, name, key)
 }
+func (p Placed) Edit(ctx context.Context, name string, edits ...incus.Edit) error {
+	return p.devices(name).Edit(ctx, name, edits...)
+}
 
 // snapshots is name's runtime's Snapshots.
 func (p Placed) snapshots(name string) Snapshots {

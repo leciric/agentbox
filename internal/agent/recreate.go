@@ -56,6 +56,9 @@ func (m *Manager) Recreate(ctx context.Context, a state.Agent, opts RecreateOpti
 	if !repo.HasWorktree(a.Worktree) {
 		return fmt.Errorf("%s's worktree %s isn't there, so there's nothing to make its machine for", a.Ref(), a.Worktree)
 	}
+	// The new machine takes the old one's name, which what is left of making
+	// that one would go on to work on.
+	dropUnfinished(ctx, a.Instance)
 	switch _, err := m.Runtime.Instance(ctx, a.Instance); {
 	case err == nil && a.Status == state.AgentReady:
 		return fmt.Errorf("%s: %w (%s)", a.Ref(), ErrHasMachine, a.Instance)

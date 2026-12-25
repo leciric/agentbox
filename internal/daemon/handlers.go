@@ -31,6 +31,7 @@ import (
 	"agentbox/internal/pool"
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
+	"agentbox/internal/trace"
 )
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) error {
@@ -1790,6 +1791,9 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			s.setupStepFailed(context.WithoutCancel(ctx), setupReport{step: setupFirstAgent, took: time.Since(began)}, err)
 			return nil, err
 		}
+		steps := trace.NewSteps(ctx, a.Ref())
+		defer func() { steps.End(nil) }()
+		steps.Next("handing it its task")
 		if req.OriginID != "" {
 			// Before its task is sent, so that its first notice already
 			// goes back to the lead that asked for it.
@@ -1820,7 +1824,9 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		// prompt carries this text (package chat, tasks.go).
 		send := first
 		if req.CatchUp {
-			what, err := s.manager(log).CatchUp(ctx, a)
+			s.manager(log).Finished(ctx, a) // its first snapshot is from before
+			what, err := s.manager(log).CatchUp(steps.Next("catching up with the base image"), a)
+			steps.Next("handing it its task")
 			if err != nil {
 				_, _ = fmt.Fprintf(log, "the agent was made, but it couldn't be caught up with the base image: %v\n", err)
 			}
