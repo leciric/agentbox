@@ -1,7 +1,7 @@
 // The lists the tray shows, as last read and as events moved them since. Apart
 // from tray.ts, which imports electron and can't be loaded in a test.
 import type * as T from '../shared/api';
-import { applyToTray, movesTray, trayParts, type TrayData, type TrayPart } from './traymodel.ts';
+import { applyToTray, movesTray, readings, trayParts, type TrayData, type TrayPart } from './traymodel.ts';
 
 const pageSize = '50';
 
@@ -32,7 +32,7 @@ export class TrayLists {
   onEvent(event: unknown): boolean {
     this.during?.push(event);
     const { data } = this;
-    const known = (ref: string) => !this.during && !!data?.agents.some((a) => a.ref === ref);
+    const known = (ref: string) => !this.during && !!data?.agents?.some((a) => a.ref === ref);
     const parts = movesTray(event, known);
     this.stale(parts);
     const next = data && applyToTray(data, event);
@@ -50,31 +50,38 @@ export class TrayLists {
   }
 
   // read is the lists as they are now, asking only for those that moved. One
-  // read at a time.
-  async read(): Promise<TrayData> {
+  // read at a time. undefined when nothing could be read.
+  async read(): Promise<TrayData | undefined> {
     const computer = this.source.computer();
     const had = this.dataOf === computer ? this.data : undefined;
     const moved = new Set(had ? this.moved : trayParts);
     this.moved.clear();
     this.during = [];
     const unseen = new URLSearchParams({ limit: pageSize, unseen: '1' });
-    const part = <V>(name: TrayPart, held: V | undefined, path: string): Promise<V> | V => (held === undefined || moved.has(name) ? this.source.get<V>(path) : held);
+    const part = async <V>(name: TrayPart, held: V | undefined, path: string): Promise<V> => {
+      if (held !== undefined && !moved.has(name)) return held;
+      try {
+        return await this.source.get<V>(path);
+      } catch (err) {
+        // Shown as it last was (readings), and asked for again the next time.
+        this.moved.add(name);
+        console.error('tray:', err instanceof Error ? err.message : err);
+        throw err;
+      }
+    };
     try {
-      const [agents, projects, questions, review] = await Promise.all([
+      const [agents, projects, questions, review] = await Promise.allSettled([
         part<T.Agent[]>('agents', had?.agents, '/v1/agents'),
         part<T.Project[]>('projects', had?.projects, '/v1/projects'),
         part<T.NotificationPage>('questions', had?.questions, `/v1/notifications?${unseen}`),
         this.source.reviewing() ? part<T.ReviewPage>('review', had?.review, `/v1/review?limit=${pageSize}`) : undefined,
       ]);
+      const got = readings({ agents, projects, questions, review }, had);
       // Applied again, in the order they came: an answer already newer than one
       // is set right by the event that made it so, which follows.
-      const read = this.during.reduce<TrayData>((data, event) => applyToTray(data, event) ?? data, { agents, projects, questions, review });
-      this.data = read;
+      this.data = got && this.during.reduce<TrayData>((data, event) => applyToTray(data, event) ?? data, got);
       this.dataOf = computer;
-      return read;
-    } catch (err) {
-      this.data = undefined;
-      throw err;
+      return this.data;
     } finally {
       this.during = undefined;
     }

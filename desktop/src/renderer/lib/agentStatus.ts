@@ -27,6 +27,8 @@ export function chatLabel(agent: T.Agent): { text: string; tone: StatusTone } {
   // Waiting in the project's queue (agents running at once): its place in line.
   if (agent.state === 'queued') return { text: t('agent.status.queued', { n: agent.queuePosition ?? 1 }), tone: 'muted' };
   if (agent.state === 'initializing') return { text: t('agent.status.initializing'), tone: 'live' };
+  // Its pool's hub can't be reached: what follows is only what it last was.
+  if (agent.unreachable) return { text: t('agent.status.unreachable'), tone: 'warning' };
   // Its machine on its way up: a pool's pod its runner is connecting.
   if (agent.state === 'starting') return { text: t('agent.status.starting'), tone: 'live' };
   if (agent.chat === 'waiting') return { text: t('agent.status.needsYou'), tone: 'urgent' };
@@ -79,12 +81,13 @@ function limitedText(agent: Pick<T.Agent, 'outcomeUntil'>): string {
 
 // statusTip is what chatLabel's words leave out, for a tooltip: what holds
 // its commands for memory, the question it asked, the error it stopped on.
-export function statusTip(agent: Pick<T.Agent, 'state' | 'waiting' | 'chat' | 'memory' | 'outcome' | 'outcomeNote' | 'reclaimed' | 'hold'>): string | undefined {
+export function statusTip(agent: Pick<T.Agent, 'state' | 'unreachable' | 'waiting' | 'chat' | 'memory' | 'outcome' | 'outcomeNote' | 'reclaimed' | 'hold'>): string | undefined {
   if (agent.state === 'queued' && agent.waiting) return agent.waiting;
   const machine = machineHold(agent);
   if (machine) return machine.tip;
   const hold = onHold(agent);
   if (hold) return hold.tip;
+  if (agent.unreachable) return t('agent.status.unreachableTip');
   const held = memoryHold(agent);
   if (held) return held.tip;
   if (agent.chat !== 'running' && agent.reclaimed === 'frozen') return t('agent.status.reclaimedFrozenTip');

@@ -1,13 +1,12 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { QueryClient } from '@tanstack/react-query';
+import { test, type TestContext } from 'node:test';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { api, type ChatPage } from './api.ts';
 import {
   agentPermissionState,
   applyChatEvent,
-  resetChatEvents,
   asleep,
   takesMessages,
   changedFiles,
@@ -30,6 +29,7 @@ import {
   retryChatReady,
   loadErrorMessage,
   fetchThread,
+  resetChatEvents,
   forgetThread,
   lineCounts,
   liveLabel,
@@ -985,4 +985,117 @@ test('your last message is your own, on the owner and on a peer', () => {
   assert.equal(lastOwnMessage(peer)?.id, 'ana');
   assert.equal(lastOwnMessage([...peer].reverse())?.id, 'ana');
   assert.equal(lastOwnMessage(peer.filter((it) => it.id !== 'ana')), undefined);
+});
+
+// streaming is a chat whose answer grows by a word an event, read over a slow
+// link: a read answers what the chat was when it was asked, readMs later.
+function streaming(t: TestContext, ref: string, readMs = 600) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queryClient = new QueryClient();
+  let seq = 1;
+  let text = '';
+  let reads = 0;
+  const answer = () => item({ id: 'a1', kind: 'assistant', text, streaming: true });
+  t.mock.method(api, 'chat', (agent: string) => {
+    reads++;
+    const now = { agent, seq, session: {} as T.ChatSession, items: [answer()] } as T.ChatThread;
+    return new Promise((resolve) => setTimeout(() => resolve(now), readMs));
+  });
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  return {
+    queryClient,
+    reads: () => reads,
+    full: () => text,
+    shown: () => queryClient.getQueryData<T.ChatThread>(chatKey(ref))?.items[0]?.text,
+    // word is said by the AI tool; heard says the stream carries it here.
+    word: (heard = true) => {
+      const said = ` w${seq}`;
+      text += said;
+      seq++;
+      if (heard) applyChatEvent(queryClient, { agent: ref, seq, append: { id: 'a1', text: said } } as T.ChatEvent);
+    },
+    // What connectEvents does when the stream opens again.
+    reconnect: () => {
+      resetChatEvents();
+      void queryClient.invalidateQueries();
+    },
+    open: () => t.after(new QueryObserver(queryClient, { queryKey: chatKey(ref), queryFn: () => fetchThread(queryClient, ref), retry: false }).subscribe(() => {})),
+    pass: async (ms: number) => {
+      for (let at = 0; at < ms; at += 50) {
+        t.mock.timers.tick(50);
+        await flush();
+      }
+    },
+  };
+}
+
+test('a chat that streams while it is read again after a reconnect catches up, and keeps moving', async (t) => {
+  const c = streaming(t, 'p/agent-stream');
+  c.open();
+  await c.pass(700);
+  for (let i = 0; i < 5; i++) c.word(false);
+  c.reconnect();
+  // More was missed: every event from here on finds the held thread behind.
+  for (let i = 0; i < 60; i++) {
+    c.word();
+    await c.pass(100);
+    if (i >= 7) assert.equal(c.shown(), c.full(), `frozen ${i * 100} ms after the reconnect`);
+  }
+  assert.ok(c.reads() <= 3, `${c.reads()} reads`);
+});
+
+test('a missed event in a chat that streams is one read, not one for each event', async (t) => {
+  const c = streaming(t, 'p/agent-gap');
+  c.open();
+  await c.pass(700);
+  c.word(false);
+  for (let i = 0; i < 20; i++) {
+    c.word();
+    await c.pass(100);
+  }
+  assert.equal(c.shown(), c.full());
+  assert.equal(c.reads(), 2);
+});
+
+test('a chat first read before the stream opened again is read once more, even with no event left to come', async (t) => {
+  const c = streaming(t, 'p/agent-first');
+  c.open();
+  await c.pass(100);
+  // The rest of the answer, and its end, fall while the stream is away.
+  c.word(false);
+  c.reconnect();
+  await c.pass(550);
+  assert.equal(c.shown(), '', 'what was read shows meanwhile');
+  await c.pass(700);
+  assert.equal(c.shown(), c.full());
+  await c.pass(5_000);
+  assert.equal(c.reads(), 2);
+});
+
+test('a read that answers behind is followed by another, and by no more when that one is no further', async (t) => {
+  const c = streaming(t, 'p/agent-behind');
+  c.open();
+  await c.pass(700);
+  c.word(false);
+  c.word();
+  await c.pass(100);
+  // A hole after the read that is under way, and then nothing more.
+  c.word(false);
+  c.word();
+  await c.pass(1_300);
+  assert.equal(c.shown(), c.full());
+  assert.equal(c.reads(), 3);
+
+  // One that never gets there, as a daemon that answers an old page would.
+  let stuck = 0;
+  t.mock.method(api, 'chat', async (agent: string) => {
+    stuck++;
+    return { agent, seq: 1, session: {} as T.ChatSession, items: [] };
+  });
+  c.word(false);
+  c.word();
+  await c.pass(5_000);
+  assert.equal(stuck, 2);
 });

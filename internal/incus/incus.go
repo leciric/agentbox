@@ -164,6 +164,10 @@ type Instance struct {
 	Devices map[string]map[string]string `json:"devices"`
 	// LastUsedAt is when the instance was last started.
 	LastUsedAt time.Time `json:"last_used_at"`
+	// Unreachable is never Incus's: it marks a pool's machine whose hub
+	// can't be reached, or doesn't say, so Status is what it last was
+	// ("Unknown" when nothing said). It says nothing of whether it runs.
+	Unreachable bool `json:"-"`
 }
 
 type InstanceState struct {

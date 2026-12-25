@@ -2571,6 +2571,35 @@ var migrations = []string{
 		at      INTEGER NOT NULL,
 		PRIMARY KEY (project, comment)
 	)`,
+	// The quota planner (daemon's quota.go). spare is a todo the user marked
+	// "run when there's quota to spare": any start uses the mark up, and
+	// spare_at is when the planner was the one that started it. quota_plans is
+	// what the user chose for a project; one without a row is off, on the
+	// defaults. limit_history is a Claude account's figures as they changed,
+	// one row per window and change, for how fast it is being used.
+	`ALTER TABLE todos ADD COLUMN spare INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE todos ADD COLUMN spare_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE quota_plans (
+		project      TEXT PRIMARY KEY,
+		enabled      INTEGER NOT NULL DEFAULT 0,
+		before_hours INTEGER NOT NULL,
+		stop_percent INTEGER NOT NULL,
+		quiet_from   TEXT NOT NULL DEFAULT '',
+		quiet_to     TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE limit_history (
+		account   TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		at        INTEGER NOT NULL,
+		used      REAL NOT NULL,
+		resets_at INTEGER NOT NULL,
+		PRIMARY KEY (account, name, at)
+	)`,
+	// A chat is read by its agent in the order of position: without this,
+	// SQLite sorted the whole chat in a temp B-tree, even for its last item
+	// (the primary key orders by id). chat_items_shown leaves held items out,
+	// so only a query that does too can use it.
+	`CREATE INDEX chat_items_by_position ON chat_items (project, agent, position)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3600,6 +3629,7 @@ var projectOwned = []string{
 	"pr_steer_users",
 	"pr_steers",
 	"todos",
+	"quota_plans",
 	"agent_goals",
 	"agent_tasks",
 	// Which paired AgentBox made which agent (sharepeers.go).
@@ -3837,6 +3867,12 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 		return done, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE claude_limits SET account = ? WHERE account = ?`, name, old); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM limit_history WHERE account = ?`, name); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE limit_history SET account = ? WHERE account = ?`, name, old); err != nil {
 		return done, err
 	}
 	if move != nil {

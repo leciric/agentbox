@@ -88,7 +88,7 @@ func printFleet(cmd *cobra.Command, fleet api.Fleet) {
 	}
 	for _, f := range fleet.Agents {
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			f.Name, dash(f.Title), f.State, doingOrIdle(f), changes(f.Changes), mediaCount(f.Media), pullRequest(f.PR))
+			f.Name, dash(f.Title), machineState(f.Agent), doingOrIdle(f), changes(f.Changes), mediaCount(f.Media), pullRequest(f.PR))
 	}
 	_ = w.Flush()
 	if fleet.Idle > 0 {
@@ -292,4 +292,13 @@ func titleSuffix(title string) string {
 		return ""
 	}
 	return " (" + title + ")"
+}
+
+// machineState is a's State, and that it is only the last known when its
+// pool's hub can't be reached.
+func machineState(a api.Agent) string {
+	if a.Unreachable {
+		return a.State + " (last known: its pool can't be reached)"
+	}
+	return a.State
 }

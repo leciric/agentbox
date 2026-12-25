@@ -78,13 +78,29 @@ test('an agent event during a read has the agents read again, and one after it n
   assert.deepEqual(from.asked, ['/v1/agents']);
 });
 
-test('a read that failed is made whole the next time', async () => {
+test('a read that failed keeps the rest, and only it is asked for again', async () => {
+  const from = source(() => [agent('agent-1', 'running')]);
+  let fail = ['/v1/agents'];
+  const get = <V>(path: string): Promise<V> => (fail.includes(path.split('?')[0]) ? Promise.reject(new Error('HTTP 503')) : from.get<V>(path));
+  const lists = new TrayLists({ ...from, get });
+  const first = trayStatus(await lists.read());
+  assert.deepEqual([first.connected, first.agentsKnown], [true, false]);
+  fail = [];
+  from.asked.length = 0;
+  assert.equal(trayStatus(await lists.read()).working, 1);
+  assert.deepEqual(from.asked, ['/v1/agents']);
+  // Read before: as they last were.
+  fail = ['/v1/agents'];
+  lists.stale(['agents', 'review']);
+  assert.equal(trayStatus(await lists.read()).working, 1);
+});
+
+test('nothing read is out of reach, and everything is asked for again', async () => {
   const from = source(() => []);
   let fail = true;
-  const lists = new TrayLists({ ...from, get: (path) => (fail && path === '/v1/agents' ? Promise.reject(new Error('HTTP 503')) : from.get(path)) });
-  await assert.rejects(lists.read(), /503/);
+  const lists = new TrayLists({ ...from, get: (path) => (fail ? Promise.reject(new Error('HTTP 503')) : from.get(path)) });
+  assert.equal(await lists.read(), undefined);
   fail = false;
-  from.asked.length = 0;
   await lists.read();
   assert.equal(from.asked.length, 4);
 });

@@ -148,7 +148,7 @@ func (s *Server) publishAgentChanges(statuses []agent.Status) {
 	defer s.mu.Unlock()
 	seen := map[string]bool{}
 	for _, st := range statuses {
-		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner)}
+		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner), Unreachable: st.Unreachable}
 		info := api.Agent{Ref: change.Ref, State: change.State}
 		s.queueInfo(&info)
 		change.QueuePosition, change.Waiting, change.Overlaps = info.QueuePosition, info.Waiting, info.Overlaps

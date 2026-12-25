@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../shared/api';
-import { applyToTray, macTitle, movesTray, offline, oneLine, perProject, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
+import { applyToTray, macTitle, movesTray, offline, oneLine, perProject, readings, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
 
 const agent = (project: string, name: string, over: Partial<T.Agent> = {}): T.Agent => ({ ref: `${project}/${name}`, project, name, title: '', state: 'running', ...over }) as T.Agent;
 const project = (name: string, displayName = ''): T.Project => ({ name, displayName }) as T.Project;
@@ -18,6 +18,27 @@ test('an unreachable AgentBox is offline, and says so', () => {
   assert.equal(trayStatus(undefined), offline);
   assert.equal(summary(offline), 'Not connected to AgentBox');
   assert.equal(trayMenu(offline, { vm: 'none', keepRunning: false })[0].label, 'Not connected to AgentBox');
+});
+
+test('one read failing leaves the rest of the tray up to date', () => {
+  const ok = <V>(value: V) => ({ status: 'fulfilled' as const, value });
+  const failed = { status: 'rejected' as const, reason: new Error('HTTP 400') };
+  const questions = { items: [question('web', 'agent-3', 'Which one?')], total: 1 };
+  const projects = [project('web', 'Web app')];
+
+  // The agents never read: what waits still shows, and nothing says none works.
+  const first = readings({ agents: failed, projects: ok(projects), questions: ok(questions), review: ok(undefined) }, undefined);
+  assert.equal(trayStatus(first).waiting, 1);
+  assert.equal(summary(trayStatus(first)), 'Can’t read the agents right now · 1 waits for you');
+  // Read before: as they last were, with the news of the others.
+  const last = data({ agents: [agent('web', 'agent-1', { chat: 'running' })], projects });
+  const next = trayStatus(readings({ agents: failed, projects: ok(projects), questions: ok(questions), review: failed }, last));
+  assert.equal(next.working, 1);
+  assert.equal(next.waiting, 1);
+  // The questions failing doesn't hold the agents back.
+  assert.equal(trayStatus(readings({ agents: ok([]), projects: ok(projects), questions: failed, review: ok(undefined) }, last)).working, 0);
+  // Nothing got through: AgentBox is out of reach.
+  assert.equal(readings({ agents: failed, projects: failed, questions: failed, review: ok(undefined) }, last), undefined);
 });
 
 test('nothing going on is idle', () => {
@@ -146,7 +167,7 @@ test('what moved reads the tray again, and GitHub read with nothing new does not
 
 test('an event that says how a known agent moved is applied, and nothing read', () => {
   const held = data({ agents: [agent('web', 'agent-1'), agent('web', 'agent-2')] });
-  const known = (ref: string) => held.agents.some((a) => a.ref === ref);
+  const known = (ref: string) => !!held.agents?.some((a) => a.ref === ref);
   const stopped = { type: 'agent', data: { ref: 'web/agent-1', state: 'stopped' } };
   assert.deepEqual(movesTray(stopped, known), []);
   assert.equal(trayStatus(applyToTray(held, stopped)).running, 1);

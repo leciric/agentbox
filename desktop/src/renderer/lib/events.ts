@@ -230,6 +230,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // A todo was added, changed, moved, deleted or handed to an agent.
         const change = event.data as T.TodoChange;
         void queryClient.invalidateQueries({ queryKey: ['todos', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['quotaPlan', change.project] });
         break;
       }
       case T.EventQuestion: {
@@ -399,7 +400,7 @@ export function connectEvents(queryClient: QueryClient): void {
         if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
           queryClient.setQueryData<T.Agent[]>(
             ['agents'],
-            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
+            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, unreachable: change.unreachable, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
           );
         } else {
           void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -477,7 +478,7 @@ export function connectEvents(queryClient: QueryClient): void {
     connection = state;
     notify();
     if (reconnected) {
-      // A restarted daemon numbers chat events from the start again.
+      // What was sent while the stream was away is only in what is read from now on.
       resetChatEvents();
       void queryClient.invalidateQueries();
       loadHere();

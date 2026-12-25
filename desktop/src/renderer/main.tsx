@@ -13,11 +13,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toasts } from './components/Toasts';
 import { TooltipProvider } from './components/ui/tooltip';
 import { api } from './lib/api';
-import { retryRead } from './lib/retry.ts';
 import { recordMainLag, startAppTiming } from './lib/appTiming';
 import { userTimezone } from '../shared/schedules';
 import { connectEvents } from './lib/events';
 import { applyLanguage, restoreLanguage, useLanguage } from './lib/i18n';
+import { queryDefaults } from './lib/queryDefaults';
 import { slowDecorations } from './lib/decorations';
 import { restoreMode } from './lib/theme';
 
@@ -35,9 +35,8 @@ addEventListener('blur', () => markBlurred(true));
 markBlurred(!document.hasFocus());
 slowDecorations();
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: retryRead, refetchOnWindowFocus: false, staleTime: 5_000 } },
-});
+// Only the browser's bridge says it is the web one (web/bridge.ts).
+const queryClient = new QueryClient({ defaultOptions: queryDefaults('web' in window.agentbox) });
 connectEvents(queryClient);
 // The app's own spans, for Settings → Diagnostics (lib/appTiming.ts).
 startAppTiming(api.sendClientSpans);

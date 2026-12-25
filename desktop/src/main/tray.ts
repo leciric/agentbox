@@ -182,12 +182,7 @@ export class AppTray {
       this.lists.forget();
       return undefined;
     }
-    try {
-      return await this.lists.read();
-    } catch (err) {
-      console.error('tray:', err instanceof Error ? err.message : err);
-      return undefined;
-    }
+    return this.lists.read();
   }
 
   private icon(tone: TrayTone, waiting: number, working: number): NativeImage {

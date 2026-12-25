@@ -17,6 +17,8 @@ import { useReviewing } from './reviewAlert.ts';
 export type AgentCounts = {
   // Until the agents are in, every count would be 0.
   loaded: boolean;
+  // The last read of the agents failed, and none did before it.
+  failed: boolean;
   rows: Row[];
   st: (ref: string) => AgentSt | undefined;
   // Each project's lead's chat state.
@@ -30,6 +32,7 @@ export type AgentCounts = {
 export function useAgentCounts(): AgentCounts {
   const reviewing = useReviewing();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  const agentsFailed = agents.errorUpdateCount + agents.failureCount > 0;
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const head = useReviewHead(reviewing);
   const names = (projects.data ?? []).map((p) => p.name);
@@ -60,6 +63,7 @@ export function useAgentCounts(): AgentCounts {
     const by = tallyByProject(rows, leads);
     return {
       loaded: !!agents.data,
+      failed: !agents.data && agentsFailed,
       rows,
       st: (ref: string) => byRef.get(ref),
       leads,
@@ -68,5 +72,5 @@ export function useAgentCounts(): AgentCounts {
       all: tally(rows, leads),
       of: (project: string) => by.get(project) ?? emptyTally(),
     };
-  }, [agents.data, reviewKey, askKey, leadKey, prKey]);
+  }, [agents.data, agentsFailed, reviewKey, askKey, leadKey, prKey]);
 }

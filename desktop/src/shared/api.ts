@@ -627,6 +627,7 @@ export interface Agent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -1473,6 +1474,7 @@ export interface AgentChange {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   reclaimed?: string;
   hold?: string;
   queuePosition?: number;
@@ -3054,6 +3056,7 @@ export interface FleetAgent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -4732,6 +4735,8 @@ export interface Todo {
   position: number;
   job?: string;
   agent?: string;
+  spare?: boolean;
+  spareAt?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -4741,6 +4746,7 @@ export interface Todo {
 export interface TodoRequest {
   text?: string;
   done?: boolean;
+  spare?: boolean;
 }
 
 export interface TodoOrder {
@@ -4765,6 +4771,47 @@ export interface TodoCounts {
 
 export interface TodoChange {
   project: string;
+}
+
+export interface QuotaPlan {
+  project: string;
+  settings: QuotaPlanSettings;
+  account?: string;
+  limit?: ClaudeLimit;
+  why: string;
+  until?: string;
+  window?: string;
+  detail?: string;
+  beginsAt?: string;
+  resetsAt?: string;
+  running: number;
+  maxRunning: number;
+  todos: QuotaTodo[];
+}
+
+export interface QuotaPlanSettings {
+  on: boolean;
+  beforeHours: number;
+  stopPercent: number;
+  quietFrom?: string;
+  quietTo?: string;
+}
+
+export interface QuotaTodo {
+  id: string;
+  text: string;
+  position: number;
+  at?: string;
+  waitsForAgent?: boolean;
+  behind?: string;
+}
+
+export interface QuotaPlanRequest {
+  on?: boolean;
+  beforeHours?: number;
+  stopPercent?: number;
+  quietFrom?: string;
+  quietTo?: string;
 }
 
 export interface ChatAgentPermission {
@@ -5444,6 +5491,8 @@ export interface ClaudeLimitWindow {
   label: string;
   utilization: number;
   resetsAt: string;
+  old?: boolean;
+  leftAtReset?: number;
 }
 
 export interface Recap {
