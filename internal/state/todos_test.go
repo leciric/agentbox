@@ -79,7 +79,7 @@ func TestTodosAreCheckedOffAndHandedToAnAgent(t *testing.T) {
 	if _, err := s.AddTodo(ctx, Todo{ID: "b", Project: "p", Text: "then this", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ClaimTodo(ctx, "p", "a", "", "", "claim:1", now); !ok || err != nil {
+	if ok, err := s.ClaimTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:1", false, now); !ok || err != nil {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	if err := s.SetTodoJob(ctx, "p", "a", "claim:1", "job1"); err != nil {
@@ -122,7 +122,7 @@ func TestPatchingATodoKeepsWhoItWentTo(t *testing.T) {
 	if _, err := s.AddTodo(ctx, Todo{ID: "a", Project: "p", Text: "ship it", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ClaimTodo(ctx, "p", "a", "", "", "claim:1", now); !ok || err != nil {
+	if ok, err := s.ClaimTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:1", false, now); !ok || err != nil {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	if err := s.SetTodoJob(ctx, "p", "a", "claim:1", "job1"); err != nil {
@@ -151,22 +151,22 @@ func TestOnlyOneClaimOnATodoLands(t *testing.T) {
 	if _, err := s.AddTodo(ctx, Todo{ID: "a", Project: "p", Text: "x", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.ClaimTodo(ctx, "p", "a", "", "", "claim:1", now)
-	second, err2 := s.ClaimTodo(ctx, "p", "a", "", "", "claim:2", now)
+	first, err := s.ClaimTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:1", false, now)
+	second, err2 := s.ClaimTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:2", false, now)
 	if err != nil || err2 != nil || !first || second {
 		t.Fatalf("claims: %v %v (%v %v)", first, second, err, err2)
 	}
 	// The second's release finds nothing of its own to give back.
-	if err := s.ReleaseTodo(ctx, "p", "a", "claim:2", "", ""); err != nil {
+	if err := s.ReleaseTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:2"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.TodoByID(ctx, "p", "a"); got.Job != "claim:1" {
 		t.Fatalf("job = %q, want the first claim's", got.Job)
 	}
-	if err := s.ReleaseTodo(ctx, "p", "a", "claim:1", "", ""); err != nil {
+	if err := s.ReleaseTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:1"); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := s.ClaimTodo(ctx, "p", "a", "", "", "claim:3", now); !ok {
+	if ok, _ := s.ClaimTodo(ctx, Todo{Project: "p", ID: "a"}, "claim:3", false, now); !ok {
 		t.Fatal("a released todo couldn't be claimed again")
 	}
 }

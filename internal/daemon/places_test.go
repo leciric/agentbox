@@ -538,6 +538,21 @@ func TestWhereEachCreateGoes(t *testing.T) {
 			out, err := d.client.StartTodo(ctx, "hello-stack", todo.ID, api.TodoStartRequest{AI: "claude"})
 			return out.Job, err
 		}},
+		{"a todo the quota planner starts", reachPools, "", func() (api.Job, error) {
+			todo, err := d.client.AddTodo(ctx, "hello-stack", next("Todo"))
+			if err != nil {
+				return api.Job{}, err
+			}
+			if _, err := d.client.UpdateTodo(ctx, "hello-stack", todo.ID, api.TodoRequest{Spare: new(true)}); err != nil {
+				return api.Job{}, err
+			}
+			marked, err := d.srv.store.TodoByID(ctx, "hello-stack", todo.ID)
+			if err != nil {
+				return api.Job{}, err
+			}
+			_, job, err := d.srv.handTodo(ctx, marked, api.CreateAgentRequest{AI: "claude"}, false, true, time.Now())
+			return job, err
+		}},
 		{"a schedule", reachPools, "", func() (api.Job, error) {
 			var run state.ScheduleRun
 			if err := d.srv.scheduleToAgent(ctx, state.Schedule{Project: "hello-stack", Title: next("Schedule"), Task: "do it"}, &run); err != nil {

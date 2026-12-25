@@ -260,6 +260,10 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     project('project-secrets', KeyRound, { kind: 'project', project: '', tab: 'secrets' }),
     project('project-connectors', Plug, { kind: 'project', project: '', tab: 'connectors' }),
     project('project-skills', Wand2, { kind: 'project', project: '', tab: 'skills' }),
+    project('todos', ListTodo, (name) => {
+      select({ kind: 'project', project: name, tab: 'chat' });
+      openPanelOn(leadOf(name), 'todos');
+    }),
     project('schedule', CalendarClock, (name) => {
       select({ kind: 'project', project: name, tab: 'chat' });
       requestReveal({ selector: '[data-schedule-new]', click: true });

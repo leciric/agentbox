@@ -229,6 +229,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // A todo was added, changed, moved, deleted or handed to an agent.
         const change = event.data as T.TodoChange;
         void queryClient.invalidateQueries({ queryKey: ['todos', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['quotaPlan', change.project] });
         break;
       }
       case T.EventQuestion: {
