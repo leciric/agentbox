@@ -558,6 +558,42 @@ func TestForkNeedsSnapshot(t *testing.T) {
 	}
 }
 
+// A project whose places leave this computer out gets no agent here: not by
+// default, asked for, nor forked from one that already is here.
+func TestPlacesLeaveThisComputerOut(t *testing.T) {
+	f := setup(t, fakeIncus(t, `exit 0`))
+	ctx := context.Background()
+	profile, err := f.st.DefaultAccountProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := func(places ...string) {
+		t.Helper()
+		no := false
+		if err := f.st.SetAccountProfilePlaces(ctx, profile.ID, state.PlacesChange{AllComputers: &no, Allowed: &places, Default: &places[0]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	only("machine:connect:mB", "pool:team")
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "local"}); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Errorf("creating here = %v", err)
+	}
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none"}); err == nil || !strings.Contains(err.Error(), "another computer by default") {
+		t.Errorf("creating with another computer as the default = %v", err)
+	}
+	src := state.Agent{Project: "hello-stack", Name: "agent-01", Instance: "ab-hello-stack-agent-01", AI: "none", Status: state.AgentReady}
+	if _, err := f.m.Fork(ctx, src, agent.ForkOptions{}); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Errorf("forking here = %v", err)
+	}
+	src.Placement = "pool:team"
+	if _, err := f.m.CheckMove(ctx, src, "local"); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Errorf("moving here = %v", err)
+	}
+	if err := f.m.CheckArrive(ctx, "hello-stack", "claude"); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Errorf("arriving here = %v", err)
+	}
+}
+
 func TestClaudeAccountResolution(t *testing.T) {
 	f := setup(t, fakeIncus(t, `exit 0`))
 	ctx := context.Background()

@@ -37,22 +37,31 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	defer unlock()
-	devices, err := m.devices().Devices(ctx, a.Instance)
-	if err != nil {
-		return err
-	}
-	if _, ok := devices[agentAPIDevice]; ok {
-		// An agent it can't ask (stopped, say) is left as it is.
-		if hidden, err := m.socketHidden(ctx, a); err == nil && hidden {
-			if err := m.replugSocket(ctx, a); err != nil {
-				return err
-			}
-		}
-	} else if err := m.addAgentAPIDevice(ctx, a); err != nil {
+	if err := m.plugAgentAPI(ctx, a); err != nil {
 		return err
 	}
 	if m.Binary != "" {
 		return m.pushBinary(ctx, a.Instance)
+	}
+	return nil
+}
+
+// plugAgentAPI is EnsureAgentAPI's device alone, without lockMachine: a
+// machine that is still being made has nobody else setting it up.
+func (m *Manager) plugAgentAPI(ctx context.Context, a state.Agent) error {
+	if m.AgentSocket == nil {
+		return nil
+	}
+	devices, err := m.devices().Devices(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	if _, ok := devices[agentAPIDevice]; !ok {
+		return m.addAgentAPIDevice(ctx, a)
+	}
+	// An agent it can't ask (stopped, say) is left as it is.
+	if hidden, err := m.socketHidden(ctx, a); err == nil && hidden {
+		return m.replugSocket(ctx, a)
 	}
 	return nil
 }

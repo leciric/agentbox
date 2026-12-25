@@ -433,6 +433,41 @@ func (m *Manager) Page(a state.Agent, before string, limit int) (api.ChatThread,
 	return c.page(pageOf(c.items, before, limit)), nil
 }
 
+// Items is an agent's whole conversation to read and not to change: the items
+// share their texts, diffs and lists with the conversation, where a page's
+// are copies of their own. A long run's are thousands with tens of megabytes
+// between them, and copying those costs more than reading them out of the
+// store did. What a turn still running changes in place is copied.
+func (m *Manager) Items(a state.Agent) ([]api.ChatItem, error) {
+	c, err := m.conversation(a)
+	if err != nil {
+		return nil, err
+	}
+	defer c.mu.Unlock()
+	c.flush(false)
+	items := make([]api.ChatItem, 0, len(c.items))
+	for _, held := range c.items {
+		if held.Held {
+			continue
+		}
+		it := *held
+		if it.Tool != nil {
+			tool := *it.Tool
+			it.Tool = &tool
+		}
+		if it.Permission != nil {
+			permission := *it.Permission
+			it.Permission = &permission
+		}
+		if it.Subagent != nil {
+			subagent := *it.Subagent
+			it.Subagent = &subagent
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
 // Reread returns the end of an agent's conversation from the item called from,
 // and at least limit messages: what the app reads again when it may have
 // missed events, so that nothing it already shows goes from it. A from the

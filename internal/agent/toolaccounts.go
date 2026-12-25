@@ -218,7 +218,7 @@ func notAllowed(p state.Project, key, account string) error {
 	if provider != "" {
 		what += " (" + provider + ")"
 	}
-	return fmt.Errorf("%s may only use the %s accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts",
+	return fmt.Errorf("%s may only use the %s accounts %s, not %q: use one of those, or allow it for the project under Settings → Profiles",
 		p.Name, what, strings.Join(p.Allowed[key], ", "), account)
 }
 

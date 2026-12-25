@@ -569,8 +569,9 @@ type ChatPermission struct {
 	// Approval is set when AgentBox asks rather than the AI tool: what it
 	// is about ("skill", "project" for a lead's first message to another
 	// project's, "home" for a lead asking the Home chat, "agent" for
-	// destroying an agent's uncommitted work, or "secret" for where a secret
-	// goes), with Detail saying what would change and Diffs showing it.
+	// destroying an agent's uncommitted work, "secret" for where a secret
+	// goes, or "profile" for an account profile), with Detail saying what
+	// would change and Diffs showing it.
 	Approval string     `json:"approval,omitempty"`
 	Detail   string     `json:"detail,omitempty"`
 	Diffs    []ChatDiff `json:"diffs,omitempty"`

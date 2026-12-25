@@ -799,6 +799,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -857,6 +858,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -2299,6 +2301,7 @@ let defaultsSettings = {
   continueAfterRestart: true,
   compactIdleChats: true,
   fewerWorkersForMemory: true,
+  slowHeavyWriters: true,
   creditAITool: false,
   forgeGitLab: false,
   builtWithBadge: false,
@@ -2464,6 +2467,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'continueAfterRestart',
     'compactIdleChats',
     'fewerWorkersForMemory',
+    'slowHeavyWriters',
     'creditAITool',
     'builtWithBadge',
     'claudeCompactWindow',
@@ -2707,7 +2711,7 @@ export function seedSettings(queryClient: QueryClient): void {
   // Work, which may use only the work Codex account, and chooses its own
   // Claude Code account.
   const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
-    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, places: { allComputers: true, allowed: [], default: 'local' }, projects: [], ...p,
   });
   devState.accountProfiles = [
     profile(1, 'Default', {}),
@@ -3470,6 +3474,7 @@ export function installDevBridge(): void {
         if (method === 'PATCH') {
           if (typeof req.name === 'string') prof.name = req.name;
           for (const k of ['claudeAccount', 'codexAccount', 'cursorAccount', 'geminiAccount', 'copilotAccount'] as const) if (typeof req[k] === 'string') prof[k] = req[k] as string;
+          if (req.places) prof.places = { ...prof.places, ...(req.places as T.UpdateProfilePlaces) };
           prof.allowedAccounts = { ...prof.allowedAccounts };
           for (const [key, l] of Object.entries((req.allowedAccounts as Record<string, string[]>) ?? {})) {
             if (l.length > 0) prof.allowedAccounts[key] = l;
@@ -3485,6 +3490,14 @@ export function installDevBridge(): void {
       if (patched && req?.githubAccount !== undefined) {
         const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
         project.githubAccount = req.githubAccount;
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      if (patched && req?.places) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        const change = req.places;
+        const from = devState.accountProfiles?.find((p) => p.id === project.accountProfile)?.places ?? project.places;
+        const own = { ownAllowed: change.ownAllowed ?? (change.allowed || change.allComputers !== undefined ? true : project.places.ownAllowed), ownDefault: change.ownDefault ?? (change.default ? true : project.places.ownDefault) };
+        project.places = { ...project.places, ...change, ...(own.ownAllowed ? {} : { allComputers: from.allComputers, allowed: from.allowed }), ...(own.ownDefault ? {} : { default: from.default }), ...own };
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
       // And the tool its agents run and what they start on with it, which a

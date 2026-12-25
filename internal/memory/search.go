@@ -171,19 +171,23 @@ type scope struct {
 
 // where is the scope as conditions on the table (or alias) given, each
 // starting with AND, and their arguments. Times are stored in milliseconds.
+//
+// The + before each column keeps it from an index: SQLite would rather walk
+// events_by_project and ask the full-text index about each row than ask it
+// once and look up what it found, which took seconds in a large project.
 func (sc scope) where(table string) (string, []any) {
 	var where string
 	var args []any
 	switch {
 	case sc.project == "":
 	case table == "m":
-		where, args = " AND m.project IN (?, ?)", []any{sc.project, Global}
+		where, args = " AND +m.project IN (?, ?)", []any{sc.project, Global}
 	default:
-		where, args = " AND "+table+".project = ?", []any{sc.project}
+		where, args = " AND +"+table+".project = ?", []any{sc.project}
 	}
 	if !sc.since.IsZero() {
 		column := map[string]string{"m": "m.updated_at", "events": "events.at", "agent_reports": "agent_reports.created_at"}[table]
-		where += " AND " + column + " >= ?"
+		where += " AND +" + column + " >= ?"
 		args = append(args, sc.since.UnixMilli())
 	}
 	return where, args

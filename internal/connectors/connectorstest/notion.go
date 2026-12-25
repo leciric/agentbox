@@ -34,6 +34,9 @@ type Server struct {
 	RefuseRegistration bool
 	// TokenTTL is the access tokens' expires_in; zero leaves it out.
 	TokenTTL time.Duration
+	// TextIDs answers each request with its id as text ("5" for 5), as some
+	// servers do.
+	TextIDs bool
 
 	mu        sync.Mutex
 	clients   map[string]client
@@ -313,7 +316,11 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	s.Methods = append(s.Methods, msg.Method)
 	known := s.sessions[session]
 	s.mu.Unlock()
-	result := func(v any) map[string]any { return map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": v} }
+	replyID := msg.ID
+	if s.TextIDs && len(msg.ID) > 0 {
+		replyID, _ = json.Marshal(string(msg.ID))
+	}
+	result := func(v any) map[string]any { return map[string]any{"jsonrpc": "2.0", "id": replyID, "result": v} }
 	if msg.Method == "initialize" {
 		id := random()
 		s.mu.Lock()

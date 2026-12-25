@@ -378,7 +378,7 @@ func (a activity) Read(p []byte) (int, error) {
 // WebSocket serves a path at a time: a new one takes it over, as a daemon
 // coming back after a restart does.
 func (r *runner) serveListen(w http.ResponseWriter, req *http.Request) {
-	path := filepath.Clean(req.URL.Query().Get("path"))
+	path := req.URL.Query().Get("path")
 	if !filepath.IsAbs(path) {
 		fail(w, http.StatusBadRequest, "path must be absolute")
 		return
@@ -387,6 +387,13 @@ func (r *runner) serveListen(w http.ResponseWriter, req *http.Request) {
 	if conn == nil || err != nil {
 		return // or a connection taken over by the stream it resumed
 	}
+	r.serveListenOn(conn, config, path)
+}
+
+// serveListenOn listens on the unix socket path, and carries every connection
+// to it over conn, until it ends.
+func (r *runner) serveListenOn(conn net.Conn, config *yamux.Config, path string) {
+	path = filepath.Clean(path)
 	session, err := yamux.Client(conn, config)
 	if err != nil {
 		_ = conn.Close()

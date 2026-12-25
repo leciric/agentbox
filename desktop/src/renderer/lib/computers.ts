@@ -63,7 +63,7 @@ export interface ComputerSources {
   // computer of its own to manage.
   web: boolean;
   target?: { kind: 'local' | 'hub' | 'connect'; hub?: string; environmentId?: string; environmentName?: string; machineId?: string };
-  // thisName is what this computer is called (Settings → Computers → This
+  // thisName is what this computer is called (Settings → Places → This
   // computer), when known.
   thisName?: string;
   // connect is the Connect status of the daemon the window talks to: this

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agentrt"
@@ -40,6 +41,7 @@ import (
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
+	"agentbox/internal/trace"
 )
 
 const (
@@ -394,6 +396,19 @@ type Manager struct {
 	// it in its own goroutine. Tests replace it to run inline, so they don't
 	// race the assertions that follow against the goroutine.
 	RecheckAgentAPI func(func())
+
+	// readingMemory, when set, is called as an agent's brief starts to search
+	// the project's memory, for tests: with a big memory that is slow.
+	readingMemory func()
+
+	// Later, when set, runs what is left of making an agent once Create has
+	// returned it (finishLater), beside its first turn, with a context that
+	// outlives the create and a Manager whose log does. Unset, Create does
+	// it before it returns.
+	Later func(rest func(context.Context, *Manager))
+	// BaseMoved, when set, tells an agent that began before its base branch's
+	// remote had answered (baseRecent) that the branch had moved, in note.
+	BaseMoved func(ctx context.Context, a state.Agent, note string)
 }
 
 func InstanceName(project, agent string) string { return "ab-" + project + "-" + agent }
@@ -446,7 +461,7 @@ type CreateOptions struct {
 	// rather than From's tip: continuing a past agent starts at its branch,
 	// while From stays the branch its work goes back to.
 	StartAt string
-	// Placement is where the machine runs: local, pool:<name>, or empty for the project's.
+	// Placement is where the machine runs: local, pool:<name>, or empty for the project's default.
 	Placement string
 	// ClaudeAccount picks a stored Claude Code account for this agent;
 	// empty means the project's account, then the machine's default.
@@ -523,13 +538,16 @@ type RestoreOptions struct {
 }
 
 // Create builds an agent from the project's saved base, or from the base image.
-func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions) (state.Agent, error) {
+func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions) (_ state.Agent, err error) {
 	if _, ok := Tools[opts.AI]; !ok {
 		return state.Agent{}, fmt.Errorf("unknown AI tool %q: use claude, codex, opencode, cursor, gemini, copilot or none", opts.AI)
 	}
 	if opts.FinishNotice != "" && opts.FinishNotice != state.FinishNoticesChat && opts.FinishNotice != state.FinishNoticesOff {
 		return state.Agent{}, fmt.Errorf("unknown finish notice %q: use chat or off, or leave it out to follow the project", opts.FinishNotice)
 	}
+	steps := trace.NewSteps(ctx, "")
+	defer func() { steps.End(nil) }()
+	ctx, inCreate := steps.Next("checks"), ctx
 	// Before a machine is copied: a choice that could never apply says so now.
 	if err := m.ChatChoices(ctx, opts.AI, opts.Model, opts.Effort); err != nil {
 		return state.Agent{}, err
@@ -580,7 +598,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			return state.Agent{}, err
 		}
 	}
-	onPool, err := m.placementFor(ctx, p, repo, opts.Placement)
+	onPool, err := m.placementFor(p, repo, opts.Placement)
 	if err != nil {
 		return state.Agent{}, err
 	}
@@ -627,20 +645,48 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	if from == "" {
 		from = repo.CurrentBranch()
 	}
-	if !p.BaseSyncOff {
-		m.syncBase(ctx, p, repo)
+	// Whether from has moved on its remote is asked while everything else
+	// goes on, and settled before anything reads the agent's files
+	// (basesync.go). One that starts at a commit doesn't depend on it.
+	var check *baseCheck
+	if !p.BaseSyncOff && opts.StartAt == "" {
+		check = m.checkBase(inCreate, p, repo, from, opts.Task != "" && onPool == "")
+		// A create that ends any other way than by starting its agent has
+		// nothing left running.
+		defer func() {
+			if err != nil {
+				check.end()
+			}
+		}()
 	}
-	commit, err := repo.ResolveCommit(from)
+	resolve := func() (commit string, err error) {
+		if commit, err = repo.ResolveCommit(from); err == nil && opts.StartAt != "" {
+			commit, err = repo.ResolveCommit(opts.StartAt)
+		}
+		return commit, err
+	}
+	if check != nil && onPool != "" {
+		// A pool's runner clones the branch as it is when its machine is
+		// asked for.
+		if _, err := check.wait(ctx); err != nil {
+			return state.Agent{}, err
+		}
+		m.logSync(check.synced, check.err)
+	}
+	commit, err := resolve()
+	if err != nil && !p.BaseSyncOff {
+		// Not fetched yet, perhaps.
+		m.syncBase(ctx, p, repo)
+		commit, err = resolve()
+	}
 	if err != nil {
 		return state.Agent{}, err
 	}
-	if opts.StartAt != "" {
-		if commit, err = repo.ResolveCommit(opts.StartAt); err != nil {
-			return state.Agent{}, err
+	if opts.StartAt == "" {
+		if newer, ok := newerBase(repo, from); ok {
+			m.logf("%s is behind its remote: starting from the remote's %s, and leaving %s where it is", from, newer[:12], from)
+			commit = newer
 		}
-	} else if newer, ok := newerBase(repo, from); ok {
-		m.logf("%s is behind its remote: starting from the remote's %s, and leaving %s where it is", from, newer[:12], from)
-		commit = newer
 	}
 	baseCommit, startAt := commit, ""
 	if r := opts.Restore; r != nil {
@@ -650,7 +696,9 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			baseCommit = c
 		}
 	}
-	return m.build(ctx, plan{
+	steps.End(nil)
+	return m.build(inCreate, plan{
+		base:          check,
 		restore:       opts.Restore,
 		startAt:       startAt,
 		pool:          onPool,
@@ -764,6 +812,7 @@ type plan struct {
 	awaitImage    func(context.Context, state.Agent) error // see CreateOptions.AwaitImage; nil when the image is ready
 	restore       *RestoreOptions                          // see CreateOptions.Restore
 	startAt       string                                   // where the worktree starts, when not baseCommit (a restore)
+	base          *baseCheck                               // whether baseRef has moved on its remote, still being asked; nil when nobody asks
 	beforeCreate  func(context.Context, state.Agent) error // see CreateOptions.BeforeCreate
 }
 
@@ -785,6 +834,9 @@ func (e *LeftBehindError) Unwrap() error { return e.Err }
 // build creates an agent step by step. If a step fails, or ctx is cancelled,
 // the finished steps are undone.
 func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
+	steps := trace.NewSteps(ctx, "")
+	defer func() { steps.End(nil) }()
+	steps.Next("name and branch")
 	name := pl.name
 	if name == "" {
 		var err error
@@ -840,7 +892,9 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	} else if _, err := os.Stat(a.Worktree); err == nil {
 		return state.Agent{}, fmt.Errorf("%s already exists: remove it or choose another --name", a.Worktree)
 	}
+	steps = steps.For(a.Ref())
 	if pl.beforeCreate != nil {
+		ctx := steps.Next("before_create hooks")
 		if err := pl.beforeCreate(ctx, a); err != nil {
 			return state.Agent{}, fmt.Errorf("creating %s: %w", a.Ref(), err)
 		}
@@ -853,6 +907,8 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	// one leftover that makes trying again create a second agent.
 	var leftBehind error
 	fail := func(step string, err error) (state.Agent, error) {
+		steps.End(err)
+		defer trace.NewSteps(ctx, a.Ref()).Time("undoing it")()
 		m.logf("%s failed; rolling back", step)
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
@@ -864,6 +920,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		return state.Agent{}, err
 	}
 
+	steps.Next("its record")
 	if pl.queued != nil {
 		// Out of the queue, and failing from here on removes it the way a
 		// failed create removes a new agent.
@@ -939,6 +996,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	}
 
 	if pl.pool != "" {
+		steps.Next("placing it on the pool")
 		placed, step, err := m.buildOnPool(ctx, pl, a, &undo)
 		if err != nil {
 			return fail(step, err)
@@ -946,6 +1004,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		return placed, nil
 	}
 
+	steps.Next("worktree")
 	m.shareRoom(ctx, "creating "+a.Ref()+"'s worktree")
 	m.logf("Creating worktree %s on branch %s (from %s)", a.Worktree, a.Branch, a.BaseRef)
 	start := cmp.Or(pl.startAt, a.BaseCommit)
@@ -998,173 +1057,45 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	// Everything but the machine is there: the agent is listed, its branch
 	// and worktree exist, while it waits for the base image to be ready.
 	if pl.awaitImage != nil {
-		if err := pl.awaitImage(ctx, a); err != nil {
+		if err := pl.awaitImage(steps.Next("waiting for the base image"), a); err != nil {
 			return fail("base image", err)
 		}
+		// Downloading or building one takes minutes, in which the base branch
+		// may have moved since the remote was asked.
+		if pl.base != nil && time.Since(pl.base.asked) > askAgainAfter {
+			again := m.checkBase(ctx, pl.project, pl.repo, pl.baseRef, pl.task != "")
+			undo = append(undo, again.end)
+			pl.base = again
+		}
 	}
-	if step, err := m.makeMachine(ctx, a, pl.repo, pl.source, envFiles, pl.task, "", &undo); err != nil {
+	steps.End(nil)
+	var late *baseCheck
+	made := a // what makeMachineFrom has, while tree moves a's base commit
+	if step, err := m.makeMachineFrom(ctx, made, machinePlan{
+		repo: pl.repo, source: pl.source, envFiles: envFiles, task: pl.task,
+		tree: func(ctx context.Context) error {
+			if pl.base != nil {
+				isLate, err := m.moveToBase(ctx, &a, pl.base)
+				if err != nil {
+					return err
+				}
+				if isLate {
+					late = pl.base
+				}
+			}
+			return m.recordFirstTree(a, pl.repo)
+		},
+	}, &undo); err != nil {
 		return fail(step, err)
 	}
-	m.logf("Taking the %q snapshot", initialSnapshot)
-	if _, err := m.takeSnapshot(ctx, a, initialSnapshot, false); err != nil {
-		return fail("snapshot", err)
-	}
+	steps.Next("ready")
 	if err := m.Store.SetAgentStatus(ctx, a.Project, a.Name, state.AgentReady); err != nil {
 		return fail("state", err)
 	}
 	a.Status = state.AgentReady
-	m.EnsureImageCache(ctx, a)
-	m.EnsureDockerOnDemand(ctx, a)
-	m.EnsureBrowser(ctx, a)
-	m.EnsureNesting(ctx, a, pl.project)
+	steps.End(nil)
+	m.finishLater(ctx, a, pl.project, late)
 	return a, nil
-}
-
-// makeMachine makes a's machine from the instance snapshot source, for a's
-// worktree, which exists already: the Incus instance, its mounts,
-// the in-agent API, its configuration and the tmux session. home, when set,
-// is a directory whose contents are copied into the agent user's home before
-// the AI tool first starts (Recreate's, for what the old machine's chat
-// sessions were). What undoes the instance is appended to undo; on failure it
-// returns the step that failed, as build names them.
-func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.Repo, source string, envFiles []string, task, home string, undo *[]func()) (string, error) {
-	cleanup := context.WithoutCancel(ctx)
-	// Instance commands run to completion even after Ctrl-C, and cancellation is
-	// checked between them, so the rollback never races an unfinished Incus operation.
-	run := func(step incusStep) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return step(cleanup, m.forSteps())
-	}
-
-	m.logf("Creating instance %s from %s", a.Instance, source)
-	// The base image can't be swapped for a new one while it is copied, and
-	// a copy started during a swap waits for the new one.
-	release := func() {}
-	switch base := ProjectBaseInstance(a.Project); source {
-	case image.SnapshotRef():
-		release = image.UseBase()
-	case base + "/" + projectBaseSnapshot:
-		// A base an earlier release saved can still mount the agent it was
-		// saved from, which Incus refuses to copy once that agent is gone.
-		if err := m.cleanBase(cleanup, base); err != nil {
-			return "copying the base", err
-		}
-		release = useProjectBase()
-	}
-	err := run(func(ctx context.Context, c stepRuntime) error { return c.Copy(ctx, source, a.Instance) })
-	release()
-	if err != nil {
-		return "copying the base", err
-	}
-	*undo = append(*undo, func() { _ = m.Runtime.Delete(cleanup, a.Instance) })
-
-	copied, err := m.devices().Details(cleanup, a.Instance)
-	if err != nil {
-		return "copying the base", err
-	}
-	var steps []incusStep
-	// A copy of another agent brings that agent's devices along: its worktree,
-	// its .git mounts (its own folder under .git/worktrees among them), its
-	// sockets, node_modules and target/. This agent gets its own of each below
-	// or as it starts.
-	for _, device := range agentDevices(copied.Devices) {
-		steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
-	}
-	steps = append(steps,
-		setConfig(a.Instance, "raw.idmap="+image.IDMap(m.User)),
-		// Every `incus exec` into the machine, and so nothing in it, reports
-		// to anyone (doNotTrackEnv says why).
-		setConfig(a.Instance, doNotTrackConfig),
-		// Same paths as on the host, so the worktree's .git pointer resolves inside the agent.
-		func(ctx context.Context, c stepRuntime) error {
-			return c.AddDevice(ctx, a.Instance, "worktree", "disk", "source="+a.Worktree, "path="+a.Worktree)
-		},
-	)
-	// .git read-only, with what git writes mounted again on top (gitguard.go).
-	gitDevices, err := gitDirDevices(repo, a.Worktree)
-	if err != nil {
-		return "devices", err
-	}
-	for _, d := range gitDevices {
-		steps = append(steps, func(ctx context.Context, c stepRuntime) error {
-			return c.AddDevice(ctx, a.Instance, d.name, "disk", d.options...)
-		})
-	}
-	// A copy of a machine made by an earlier release, or of a base saved from
-	// one, carries the limits that release set on it.
-	steps = append(steps, oldLimitSteps(a.Instance, copied.Config, copied.Devices)...)
-	// The VM's GPU, when "GPU for agents" is on (gpu.go); a copy of another
-	// agent may carry it when it's off.
-	gpu, err := m.wantGPU(ctx)
-	if err != nil {
-		return "devices", err
-	}
-	steps = append(steps, m.gpuSteps(a.Instance, gpu, copied.Devices)...)
-	steps = append(steps,
-		func(ctx context.Context, _ stepRuntime) error { return m.admit(ctx, a) },
-		func(ctx context.Context, c stepRuntime) error {
-			ClearStaleCgroups(a.Instance)
-			return c.Start(ctx, a.Instance)
-		},
-	)
-	for i, step := range steps {
-		if err := run(step); err != nil {
-			if i == len(steps)-1 {
-				return "starting the machine", err
-			}
-			return "devices", err
-		}
-	}
-	inst, err := m.Runtime.WaitReady(ctx, a.Instance, readyTimeout)
-	if err != nil {
-		return "waiting for the machine", err
-	}
-	// A mount can be hidden by one the agent's OS makes at boot, so check, as the
-	// agent's user, that git works in the worktree.
-	var gitOut bytes.Buffer
-	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "git -C "+shellQuote(a.Worktree)+" rev-parse --git-dir", nil, &gitOut, &gitOut); err != nil {
-		return "worktree mount", fmt.Errorf("the worktree isn't usable inside the agent: %w: %s", err, strings.TrimSpace(gitOut.String()))
-	}
-	// Tools that find a monorepo's root through git write next to the main
-	// checkout's .git: Turborepo keeps its cache there. Inside the agent that
-	// directory only holds the .git mount, and root made it. Give it to the
-	// agent's user, so those writes land in the agent's own filesystem; the
-	// project's checkout on the host isn't mounted, and stays untouched.
-	if _, err := m.Runtime.Exec(ctx, a.Instance, "chown", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID), filepath.Dir(repo.GitDir)); err != nil {
-		return "worktree mount", err
-	}
-	if err := m.EnsureAgentAPI(ctx, a); err != nil {
-		return "in-agent API", err
-	}
-	// Before anything inside writes to /t: the base image mounts it uncapped.
-	m.CapTmp(ctx, a)
-
-	if home != "" {
-		m.logf("Copying what the old machine's chats need into the new one")
-		if err := m.pushHome(ctx, a, home); err != nil {
-			return "home", err
-		}
-	}
-	// Before the brief, which names them, and the session, so the AI tool
-	// finds node_modules already there when its lockfile was installed before.
-	m.ensureNodeModules(ctx, a)
-	m.ensureBuildOutputs(ctx, a)
-	m.logf("Configuring git, AI tool logins and the agent brief")
-	if err := m.configure(ctx, a, inst.IPv4(), envFiles, task); err != nil {
-		return "configure", err
-	}
-	if values, err := m.secretValues(ctx, a); err == nil {
-		m.wireSecretProxy(ctx, a, values)
-	}
-	// Before the session, so the AI tool's first install finds the caches.
-	m.EnsurePackageCache(ctx, a)
-	m.logf("Starting the tmux session")
-	if err := m.ensureSession(ctx, a); err != nil {
-		return "session", err
-	}
-	return "", nil
 }
 
 // CreateError is a create that failed at one of its steps: "worktree",
@@ -1375,7 +1306,7 @@ func (m *Manager) ClaudeAccountFor(p state.Project, account string) (string, err
 		return "", err
 	}
 	if len(p.ClaudeAccounts) > 0 && !slices.Contains(p.ClaudeAccounts, name) {
-		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
+		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q: use one of those, or allow it for the project under Settings → Profiles", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
 	}
 	return name, nil
 }
@@ -1523,6 +1454,12 @@ set-environment -g DO_NOT_TRACK 1
 // Logins are AgentBox's own (see package credentials), and every file is
 // written inside the agent; nothing from the host's home is mounted.
 func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFiles []string, task string) error {
+	return m.configureKnowing(ctx, a, ip, envFiles, func() string { return m.briefKnowledge(ctx, a, task) })
+}
+
+// configureKnowing is configure with what the project knows about the agent's
+// task (briefKnowledge), which knowledge returns once it has been read.
+func (m *Manager) configureKnowing(ctx context.Context, a state.Agent, ip string, envFiles []string, knowledge func() string) error {
 	home := "/home/" + m.User.Name
 	type file = homeFile
 	var files []file
@@ -1559,7 +1496,7 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 	}
 	files = append(files, tools...)
 
-	text, err := m.brief(ctx, a, ip, envFiles, task)
+	text, err := m.briefKnowing(ctx, a, ip, envFiles, knowledge())
 	if err != nil {
 		return err
 	}
@@ -1940,6 +1877,29 @@ func (s mcpServer) codex() string {
 // an empty one is recovered from the agent_created event. It only decides what
 // the memory section is about.
 func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles []string, task string) (string, error) {
+	return m.briefKnowing(ctx, a, ip, envFiles, m.briefKnowledge(ctx, a, task))
+}
+
+// briefKnowledge is what the project knows about this agent's task, for its
+// brief. A memory that can't be read costs the brief its last section and
+// nothing else: the brief is what makes the machine usable, and it is worth
+// writing without it.
+func (m *Manager) briefKnowledge(ctx context.Context, a state.Agent, task string) string {
+	if m.readingMemory != nil {
+		m.readingMemory()
+	}
+	knowledge, err := m.projectKnowledge(ctx, a, task)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.logf("couldn't build %s's memory section: %v", a.Ref(), err)
+		}
+		return ""
+	}
+	return knowledge
+}
+
+// briefKnowing is brief with what briefKnowledge read.
+func (m *Manager) briefKnowing(ctx context.Context, a state.Agent, ip string, envFiles []string, knowledge string) (string, error) {
 	delivered, err := m.Secrets.DeliveredForAgent(ctx, a.Project, a.Name)
 	if err != nil {
 		return "", err
@@ -1955,14 +1915,6 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 	instructions, _, err := m.Store.GlobalInstructions(ctx)
 	if err != nil {
 		return "", err
-	}
-	// What the project knows about this agent's task. A memory that can't be
-	// read costs the brief its last section and nothing else: the brief is
-	// what makes the machine usable, and it is worth writing without it.
-	knowledge, err := m.projectKnowledge(ctx, a, task)
-	if err != nil {
-		m.logf("couldn't build %s's memory section: %v", a.Ref(), err)
-		knowledge = ""
 	}
 	compactWindow, err := m.agentCompactWindow(ctx, a)
 	if err != nil {
@@ -2460,8 +2412,11 @@ func ShellCommand(incusPath, instance, user, worktree string) []string {
 
 // shellAttach is the shell command that attaches to an agent's tmux session,
 // or starts it, in its worktree.
+//
+// -T hyperlinks has tmux pass on the links a program marks itself (OSC 8),
+// which it otherwise drops for a terminal it only knows as xterm-256color.
 func shellAttach(worktree string) string {
-	return fmt.Sprintf("tmux new-session -A -s %s -c %s", session, shellQuote(worktree))
+	return fmt.Sprintf("tmux -T hyperlinks new-session -A -s %s -c %s", session, shellQuote(worktree))
 }
 
 // ExecCommand is the shell command Exec runs inside the agent.
@@ -2497,7 +2452,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 		// Started on purpose: a machine lost later may be replaced again
 		// as many times as ReplaceLost allows.
 		m.Pools.ResetReplaced(a.Instance)
-		if err := m.startOnPool(ctx, a); err != nil {
+		if err := m.startOnPool(ctx, a, false); err != nil {
 			return incus.Instance{}, err
 		}
 		return m.Runtime.Instance(ctx, a.Instance)
@@ -2625,6 +2580,7 @@ func (m *Manager) admit(ctx context.Context, a state.Agent) error {
 }
 
 func (m *Manager) Stop(ctx context.Context, a state.Agent) error {
+	m.Finished(ctx, a)
 	defer m.holdNodeModules(a)()
 	// Read while it runs, for its Node.js ABI.
 	installs := m.nodeModulesInstalls(ctx, a, true)
@@ -2648,6 +2604,7 @@ func (m *Manager) Stop(ctx context.Context, a state.Agent) error {
 // CPU. PausedAt is set to now, so "auto-stop idle agents" counts it as idle
 // from this moment rather than from whatever it was last doing before.
 func (m *Manager) Pause(ctx context.Context, a state.Agent) error {
+	m.Finished(ctx, a)
 	if err := m.Runtime.Pause(ctx, a.Instance); err != nil {
 		return err
 	}
@@ -2754,6 +2711,7 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 		}
 		return err
 	}
+	dropUnfinished(ctx, a.Instance)
 	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	// Read before the worktree is emptied: which lockfiles its node_modules
 	// were installed from, kept once the machine is gone.
@@ -2930,6 +2888,11 @@ type Status struct {
 	// PoolRunner is the runner pod a pool agent's machine has, once one took
 	// its placement; nil otherwise.
 	PoolRunner *pool.Runner
+	// Unreachable is a pool agent whose hub can't be reached now: State is
+	// what its machine last was, "unknown" when nothing said since the
+	// daemon started. It isn't stopped or gone, so nothing may stop, replace
+	// or remove it, or start it somewhere else, over State.
+	Unreachable bool
 }
 
 func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
@@ -2979,10 +2942,15 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 		default:
 			if inst, ok := byName[a.Instance]; ok {
 				s.State, s.IP, s.StartedAt = displayState(inst.Status), inst.IPv4(), inst.LastUsedAt
+				s.Unreachable = inst.Unreachable
+			} else if _, onPool := PoolOf(a); onPool && a.PoolPlacement != "" {
+				// It holds a placement, and its pool's machines couldn't be
+				// listed (agentrt.Placed).
+				s.State, s.Unreachable = "unknown", true
 			}
 		}
 		if a.Status == state.AgentQueued {
-			s.State = state.AgentQueued // no machine yet, and none looked for
+			s.State, s.Unreachable = state.AgentQueued, false // no machine yet, and none looked for
 		}
 		if m.Pools != nil && a.Placement != "" {
 			if q, ok := m.Pools.Queued(a.Instance); ok {
@@ -3015,7 +2983,7 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 				// unfinished, so read it as any other.
 				s.State = "missing"
 				if inst, ok := byName[a.Instance]; ok {
-					s.State, s.IP = displayState(inst.Status), inst.IPv4()
+					s.State, s.IP, s.Unreachable = displayState(inst.Status), inst.IPv4(), inst.Unreachable
 				}
 			}
 		}
@@ -3108,8 +3076,14 @@ func (m *Manager) Since(a state.Agent, base string, limit int, withDiff bool) (d
 	return diff, files, commits, (gitrepo.Repo{Root: dir}).IsAncestor(base, rev), nil
 }
 
+// logging keeps one line of a log from another's: an agent is made by steps
+// that run side by side, and not every Log takes two writes at once.
+var logging sync.Mutex
+
 func (m *Manager) logf(format string, args ...any) {
 	if m.Log != nil {
+		logging.Lock()
+		defer logging.Unlock()
 		_, _ = fmt.Fprintf(m.Log, "==> "+format+"\n", args...)
 	}
 }

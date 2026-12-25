@@ -177,6 +177,9 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 			out.Notices = append(out.Notices, "Agent "+groupLabel(i+1)+": "+one.ToolNotice)
 		}
 	}
+	if where := reqs[0].PlaceNotice; where != "" {
+		out.Notices = append(out.Notices, "Each agent: "+where)
+	}
 	for i, one := range reqs {
 		position := i + 1
 		j, err := s.launchJob("create", one.Project, s.groupCreateJob(g.ID, position, one, byLead))

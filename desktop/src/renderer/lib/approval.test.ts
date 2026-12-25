@@ -20,4 +20,5 @@ test('a secret card says it turns on Managed by the lead when that is all it doe
   assert.equal(approvalHeading(card({ before: stripe, delivery: { ...stripe, env: true }, leadManaged: true, leadManagedBefore: true })), goes);
   assert.equal(approvalHeading(card({ to: 'Marketing site', delivery: stripe })), goes);
   assert.equal(approvalHeading({ ...card({}), approval: 'skill', secret: undefined }), 'chat.permission.approval');
+  assert.equal(approvalHeading({ ...card({}), approval: 'profile', secret: undefined }), 'chat.permission.profileApproval');
 });

@@ -133,6 +133,13 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
+	// The agent, the user and its own create may start it at once: the second
+	// finds the devices the first added.
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return err

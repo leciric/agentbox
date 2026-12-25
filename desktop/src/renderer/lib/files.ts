@@ -249,6 +249,10 @@ export function onShowFiles(listener: (ref: string) => void): () => void {
   return () => showListeners.delete(listener);
 }
 
+// canShowFiles is whether anything on the page would show an opened file:
+// the cockpit has no panel.
+export const canShowFiles = () => showListeners.size > 0;
+
 // openFile shows a file in ref's viewer, opening the panel.
 export function openFile(ref: string, path: string, line?: number): void {
   opened.set(ref, { path, line, nonce: ++nonce });

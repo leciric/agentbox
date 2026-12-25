@@ -120,6 +120,8 @@
 //                           50ms batches (dev/stream.tsx), on "Stream a reply"
 //   ?chat=audio             a message sent with audio files, played in place by a
 //                           card (&wide=1 at 720px instead of a 340px panel)
+//   ?app=project&replay=1   an agent's run played back over it (dev/replay.ts);
+//                           &long=1 for one of 7,000 moments
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
 //   ?chat=continued         an agent's chat that sat idle past its prompt cache
@@ -198,7 +200,7 @@
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
 //   ?computers=long         like many, plus computers with a long name and host on Connect and the hub
-//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?computers=many         Settings → Places and the switcher with a hub, its computers and its server
 //   ?mounted=1              another Connect computer's agents and lead sessions,
 //                           mounted in the project: agent-07@k3d9x2m1pq (online),
 //                           agent-08@h5c1v7l9ds (its computer off), and their sessions
@@ -412,7 +414,7 @@
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
 //   ?pool=1                 three pools on two hubs connected (Settings →
-//                           General → Pools), each with its arch, Kata or
+//                           Places), each with its arch, Kata or
 //                           runc, Spot, node size and load; the
 //                           project's agents placed on one, and three agents
 //                           on it: agent-110 in its queue, agent-111 waiting
@@ -494,6 +496,8 @@ import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
+import type { EncryptedPool } from '../components/PoolEncryption';
+import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
 import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
@@ -518,6 +522,7 @@ import { mockMedia, NotificationsPreview, seedNotifications } from './notificati
 import { seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
 import { PipFinish, seedPip } from './pip';
 import { seedPick } from './pick';
+import { seedReplay } from './replay';
 import { seedTimelines } from './timeline';
 import { seedIssues } from './issues';
 import { setUiOffice } from '../lib/uiOffice';
@@ -579,7 +584,7 @@ const newAgent = params.get('newagent') === '1';
 const whatsNew = params.get('whatsnew') === '1';
 const moveAgent = params.get('move') === '1';
 const addProject = params.get('addproject'); // 'existing' | 'new' | 'clone': the Add a project dialog on that tab
-const pool = params.get('pool') === '1';
+const pool = params.get('pool') === '1' || params.get('pool') === 'away'; // 'away': its hub can't be reached
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
@@ -878,18 +883,27 @@ if (chat === 'imagewait') {
   const auth = api.auth;
   api.auth = async () => ({ ...(await auth()), claudeAccounts: [signedIn] });
 }
-// ?pool=1: two pools connected (Settings → General → Pools), the project's
+// ?pool=1: two pools connected (Settings → Places), the project's
 // agents placed on one of them, and three agents on it: agent-110 third in
 // the pool's queue, agent-111 queued long enough that the pool waits for a
 // machine in the cluster, agent-112 running in its pod. The other projects
 // have no origin on GitHub, so their pools are greyed with the reason.
 // Two hubs: hub.acme.dev serving two of its pools (its default, on Arm with
 // runc, and Kata on x86 Spot nodes), and another hub's GPU pool.
-const poolFixtures: T.Pool[] = [
+// &encryption=1: each says a state of its encryption, as T.Pool.encryption.
+const poolFixtures: EncryptedPool[] = [
   { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', spot: false, nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
   { name: 'aks-kata', hub: 'https://hub.acme.dev', hubPool: 'kata', projects: [], info: { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 } },
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', spot: false, nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
 ];
+if (params.get('encryption')) {
+  const states = [
+    { state: 'encrypted', fingerprint: 'c1f4-90ab-77de' },
+    { state: 'needs-key', reason: 'Its machines take only encrypted connections, and it was connected with no key.' },
+    { state: 'failing', reason: 'The machine agentbox-runner-7x2kq has another key than the one this pool was connected with.', fingerprint: '5b02-e1c9-440f' },
+  ];
+  poolFixtures.forEach((p, i) => (p.encryption = states[i % states.length]));
+}
 // What POST /v1/pools/discover answers for any hub: three pools, two of
 // them connected above.
 const hubPoolOffers: T.PoolInfo[] = [
@@ -917,8 +931,9 @@ if (pool) {
     { ...onTeam, ref: `${PROJECT}/agent-111`, name: 'agent-111', instance: 'ab-agentbox-agent-111', title: 'Index the audit log by tenant', branch: 'agentbox/audit-index', state: 'initializing', poolQueue: { position: 1, waiting: true }, createJob: 'job-create-111' },
     { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17', poolRunner: { pod: 'agentbox-runner-7x2kq', node: 'aks-agents-38212945-vmss000004' } },
   );
+  if (params.get('pool') === 'away') Object.assign(fixtures.agents.find((a) => a.name === 'agent-112')!, { chat: 'running', unreachable: true });
   for (const p of fixtures.projects) {
-    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
+    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox', accountProfileName: 'Work', places: { allComputers: true, allowed: ['pool:team', 'pool:aks-kata'], default: 'pool:team', ownAllowed: false, ownDefault: false } });
   }
   const more = Number(params.get('poolprojects') ?? 0);
   const base = fixtures.projects.find((p) => p.name === PROJECT)!;
@@ -970,7 +985,7 @@ if (pool) {
     if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
     // The projects as seeded above, the pool's project on GitHub: the
     // daemon's answer, which the move dialog reads afresh.
-    if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
+    if (method === 'GET' && path === '/v1/projects' && !settingsPage && !appView) return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
     // Continue on another machine: the move is a job that ends a few
     // seconds later, with the agent where it was asked to go.
     const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
@@ -1231,6 +1246,9 @@ if (tabsScenario === 'idle') queryClient.setQueryData(['pages', PROJECT], { conn
 // The fixture agents' timelines (dev/timeline.ts), for the right panel's
 // Timeline tab, the review's and Today.
 if (appView) seedTimelines();
+// &replay=1: agent-12's run played back (dev/replay.ts); &long=1, a run of
+// 7,000 moments.
+if (params.get('replay')) seedReplay(params.get('long') === '1');
 if (appView === 'issues') seedIssues(queryClient);
 // &office=1: the Office in the sidebar (lib/uiOffice.ts); ?app=office opens it.
 setUiOffice(params.get('office') === '1' || appView === 'office');
@@ -1379,6 +1397,10 @@ if (imageUpdate) seedImageUpdate(queryClient);
 // The whole app can open Settings from its sidebar, which needs Setup's
 // checks: the bare { ready: true } the lists answer with has none.
 if (settingsPage || appView) seedSettings(queryClient);
+if (pool) {
+  seedPlaces(queryClient);
+  answerPlaces(queryClient, poolFixtures, params.get('connect') === 'linked');
+}
 if (params.get('signedout') === '1') seedSignedOut(queryClient);
 // &leadtool=gemini: the project's chat's leads on Gemini CLI, as the daemon
 // has them once it is picked (T.ChatSession.tool), with its own models.
@@ -1431,6 +1453,11 @@ if (params.get('restarthold') === '1') seedRestartHold(queryClient);
 // ?settle=demo: the Onboarding copy session, its work all in, settles into
 // History a few seconds in, with its Undo toast.
 if (appView) settleDemo(queryClient);
+// After the demo's own answers, which are the agents'.
+if (params.get('agents') === 'fail') {
+  failingAgentsBridge();
+  queryClient.removeQueries({ queryKey: ['agents'] });
+}
 if (chvSize) seedLinuxVM(queryClient, chvSize);
 const macVZ = params.get('mac'); // 'brew' | 'driver' | 'manual' | 'nodriver' | 'ready' | null
 if (macVZ) seedMacVZ(queryClient, macVZ);
@@ -2159,6 +2186,7 @@ function settingsBridge(): void {
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pr-steering$/.test(path)) return answer({ on: false, prefix: '@agentbox', watching: false, users: [], own: [] } satisfies T.PRSteering);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
     // A project's other machines (GET /v1/projects/{project}/machines), for
     // the "Runs on" picker: a Connect computer with the project, one without
@@ -2269,6 +2297,16 @@ function switchAgentTool(ref: string): void {
     if (key && (key[0] === 'chat' || key[0] === 'agents')) return Promise.resolve();
     return invalidate(filters);
   }) as typeof invalidate;
+}
+
+// failingAgentsBridge is a daemon that can't list the agents (?agents=fail):
+// the projects are there, and what they are up to isn't known.
+function failingAgentsBridge(): void {
+  type Bridge = { request: (method: string, path: string, body?: unknown) => Promise<unknown> };
+  const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) =>
+    method === 'GET' && (path === '/v1/agents' || path.endsWith('/fleet')) ? { status: 400, body: JSON.stringify({ error: 'the agents can’t be listed' }), contentType: 'application/json' } : inner(method, path, body);
 }
 
 // slowListsBridge answers the lists the sidebar and Home read from
