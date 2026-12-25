@@ -1736,6 +1736,9 @@ var lanRefused = []struct {
 		"DELETE /v1/skills/{name}",
 		"PUT /v1/projects/{project}/skills/{name}",
 	}},
+	{"What every project is asked for in one request: a phone asks for each on its own", []string{
+		"GET /v1/overview",
+	}},
 	{"The work list and the projects' activity", []string{
 		"GET /v1/graph",
 		"GET /v1/project-activity",

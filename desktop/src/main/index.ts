@@ -18,6 +18,7 @@ import {
   notListening,
   onStaleDaemon,
   request,
+  requestLines,
   restartDaemon,
   restartIfStale,
   restartStaleDaemon,
@@ -160,15 +161,16 @@ app.on('second-instance', () => showWindow());
 // forward to its daemon closes each connection then): the renderer shows it
 // from the event stream's connection state, and a rejection here would be
 // logged by Electron for every call.
-async function apiRequest(target: Target, method: string, path: string, body?: unknown): Promise<ApiResponse> {
+const apiRequest = (target: Target, method: string, path: string, body?: unknown) => reach(target, () => request(method, path, body, target));
+async function reach(target: Target, ask: () => Promise<ApiResponse>): Promise<ApiResponse> {
   try {
-    return await request(method, path, body, target);
+    return await ask();
   } catch (err) {
     if (!throughLocalDaemon(target) || !notListening(err)) return unreachable(err);
   }
   try {
     await ensureDaemon();
-    return await request(method, path, body, target);
+    return await ask();
   } catch (err) {
     return unreachable(err);
   }
@@ -178,6 +180,18 @@ ipcMain.handle('api:request', (event, method: string, path: string, body?: unkno
   if (!w) return apiRequest(currentTarget(), method, path, body);
   // Windows on one computer share its reads (windows.ts).
   return linkOf(w).read(method, path, () => apiRequest(w.target, method, path, body));
+});
+// api:lines is api:request for an overview, whose lines are sent on as they
+// come, and then how it ended: on one channel, so that comes last.
+ipcMain.on('api:lines', (event, id: number, path: string) => {
+  const w = sender(event);
+  const target = targetOf(event);
+  const tell = (lines: string[], end?: ApiResponse) => {
+    if (!event.sender.isDestroyed()) event.sender.send('api:lines', id, lines, end);
+  };
+  const ask = (onLines: (lines: string[]) => void) => reach(target, () => requestLines(path, target, onLines));
+  if (!path.startsWith('/v1/overview?')) return tell([], { status: 400, body: JSON.stringify({ error: `not an overview: ${path}` }), contentType: 'application/json' });
+  void (w ? linkOf(w).lines(path, tell, ask) : ask(tell)).then((end) => tell([], end));
 });
 // What the tray asks: of the computer of the window in front.
 const callDaemon = (method: string, path: string, body?: unknown) => apiRequest(currentTarget(), method, path, body);

@@ -269,6 +269,18 @@ pub struct AddPRSteerUserRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct OverviewItem {
+    pub project: String,
+    pub part: String,
+    pub status: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub body: serde_json::Value,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub late: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProjectActivity {
     pub project: String,
     #[serde(rename = "lastActivity", skip_serializing_if = "Option::is_none")]
@@ -10064,6 +10076,11 @@ pub const AGENT_MODEL_AUTO: &str = "auto";
 pub const DEFAULT_FINISH_CHECK: &str = "scripts/check.sh";
 pub const CONSOLIDATION_MODEL_CHEAP: &str = "cheap";
 pub const CONSOLIDATION_MODEL_CHAT: &str = "";
+pub const OVERVIEW_LEAD: &str = "lead";
+pub const OVERVIEW_SESSIONS: &str = "sessions";
+pub const OVERVIEW_QUESTIONS: &str = "questions";
+pub const OVERVIEW_ICON: &str = "icon";
+pub const OVERVIEW_FLEET: &str = "fleet";
 pub const EVENT_GROUP: &str = "group";
 pub const EVENT_CHAT: &str = "chat";
 pub const EVENT_CHAT_CACHE: &str = "chat.cache";

@@ -4,6 +4,7 @@ import * as T from '../../shared/api.ts';
 import { recordRequest, clientSpansPath } from './appTiming.ts';
 import { recapQuery } from './recap.ts';
 import type * as D from './diagnostics.ts';
+import { Overview } from './overview.ts';
 import { errorMessage } from './utils.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { ensureVMRunning } from './vm.ts';
@@ -29,46 +30,62 @@ export class ApiError extends Error {
   }
 }
 
-async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
-  let res: ApiResponse;
-  // Each round trip is a span of the app's own (appTiming.ts).
+// timed sends a request with send, as a span of the app's own (appTiming.ts)
+// that counts toward the top bar's busy mark (daemonBusy.ts), but for the
+// timing's own posts.
+async function timed(method: string, path: string, send: () => Promise<ApiResponse>): Promise<ApiResponse> {
   const started = performance.now();
-  // And counts toward the top bar's busy mark (daemonBusy.ts), but for the
-  // timing's own posts.
   const done = path.startsWith(clientSpansPath) ? () => {} : beginRequest();
   try {
-    res = await window.agentbox.request(method, path, body);
+    const res = await send();
+    done(res.status === 504 && res.body.includes('"daemon_timeout"'));
+    recordRequest(method, path, started, res.status);
+    return res;
   } catch (err) {
     done();
     recordRequest(method, path, started, 0, errorMessage(err));
     throw new ApiError(errorMessage(err), 0);
   }
-  done(res.status === 504 && res.body.includes('"daemon_timeout"'));
-  recordRequest(method, path, started, res.status);
-  if (res.status >= 400) {
-    let message = res.body.trim();
-    let code: string | undefined;
-    let skipped: T.SkippedPath[] | undefined;
-    let feature: string | undefined;
-    let json = false;
-    try {
-      ({ error: message, code, skipped, feature } = JSON.parse(res.body) as T.Error);
-      json = true;
-    } catch {
-      // not JSON
-    }
-    if (!json && (res.status === 404 || res.status === 405)) {
-      const outdated = await outdatedDaemon();
-      if (outdated) throw new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
-    }
-    // An AgentBox server's refusal, said in the app's language when the
-    // feature is one it knows, else in the daemon's English.
-    if (code === T.ErrorNotOnServer) message = notOnServerSentence(feature, message);
-    throw new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped, feature);
+}
+
+// failure is the error an answer of 400 or more is.
+async function failure(res: ApiResponse): Promise<ApiError> {
+  let message = res.body.trim();
+  let code: string | undefined;
+  let skipped: T.SkippedPath[] | undefined;
+  let feature: string | undefined;
+  let json = false;
+  try {
+    ({ error: message, code, skipped, feature } = JSON.parse(res.body) as T.Error);
+    json = true;
+  } catch {
+    // not JSON
   }
+  if (!json && (res.status === 404 || res.status === 405)) {
+    const outdated = await outdatedDaemon();
+    if (outdated) return new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
+  }
+  // An AgentBox server's refusal, said in the app's language when the
+  // feature is one it knows, else in the daemon's English.
+  if (code === T.ErrorNotOnServer) message = notOnServerSentence(feature, message);
+  return new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped, feature);
+}
+
+async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
+  const res = await timed(method, path, () => window.agentbox.request(method, path, body));
+  if (res.status >= 400) throw await failure(res);
   if (res.status === 204 || res.body === '') return undefined as R;
   return (res.contentType.includes('application/json') ? JSON.parse(res.body) : res.body) as R;
 }
+
+// What every project is asked for at once goes as one request (overview.ts).
+export const overview = new Overview({
+  lines: () => {
+    const { overview: ask } = window.agentbox;
+    return ask && ((path, onLines) => timed('GET', path, () => ask(path, onLines)));
+  },
+  failure,
+});
 
 // outdatedDaemon is the daemon's version and the app's when they differ. A
 // request the daemon has no route for is answered by Go's own plain-text
@@ -365,7 +382,7 @@ export const api = {
   // in its chats: v2's sidebar sorts and settles projects by them.
   projectActivity: () => call<T.ProjectActivity[]>('GET', '/v1/project-activity'),
   // A project's icon: the user's choice, else the one found in its repository.
-  projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
+  projectIcon: (name: string) => overview.read(T.OverviewIcon, name, () => call<T.ProjectIcon>('GET', `${project(name)}/icon`)),
   projectIconCandidates: (name: string) => call<T.ProjectIconCandidate[]>('GET', `${project(name)}/icon/candidates`),
   setProjectIcon: (name: string, req: T.SetProjectIconRequest) => call<T.ProjectIcon>('PUT', `${project(name)}/icon`, req),
   resetProjectIcon: (name: string) => call<T.ProjectIcon>('DELETE', `${project(name)}/icon`),
@@ -697,7 +714,7 @@ export const api = {
   pageThumb: (name: string, id: string, key: string): Promise<string | null> =>
     window.agentbox.pageThumb(pagePath(name, id), key),
 
-  fleet: (project: string) => call<T.Fleet>('GET', `/v1/projects/${encodeURIComponent(project)}/fleet`),
+  fleet: (name: string) => overview.read(T.OverviewFleet, name, () => call<T.Fleet>('GET', `${project(name)}/fleet`)),
   // The project's other machines (hub, AgentBox Connect, paired), each asked whether it has the project.
   projectMachines: (project: string) => call<T.Machine[]>('GET', `/v1/projects/${encodeURIComponent(project)}/machines`),
   // When each of the project's agents last used its desktop (components/pip).
@@ -735,7 +752,7 @@ export const api = {
   addReviewNote: (ref: string, req: T.AddReviewNoteRequest) => call<T.ReviewNote>('POST', `${agent(ref)}/review-notes`, req),
   editReviewNote: (ref: string, id: number, req: T.EditReviewNoteRequest) => call<T.ReviewNote>('PATCH', `${agent(ref)}/review-notes/${id}`, req),
   deleteReviewNote: (ref: string, id: number) => call<void>('DELETE', `${agent(ref)}/review-notes/${id}`),
-  questions: (name: string) => call<T.Question[]>('GET', `${project(name)}/questions?all=1`),
+  questions: (name: string) => overview.read(T.OverviewQuestions, name, () => call<T.Question[]>('GET', `${project(name)}/questions?all=1`)),
   // Closes a question waiting on you without an answer: it was settled in the chat.
   dismissQuestion: (name: string, id: string) => call<T.Question>('POST', `${project(name)}/questions/${encodeURIComponent(id)}/dismiss`),
   // An agent's credential request: the value goes to the daemon, which puts it
@@ -796,10 +813,13 @@ export const api = {
     call<T.RenamedGitHubAccount>('POST', `/v1/auth/github/${encodeURIComponent(account)}/rename`, { name } satisfies T.RenameGitHubAccountRequest),
 
   // session undefined is the session most recently active.
-  projectChat: (name: string, session?: string) => call<T.ProjectChat>('GET', session ? `${project(name)}/sessions/${encodeURIComponent(session)}/lead` : `${project(name)}/lead`),
+  projectChat: (name: string, session?: string) =>
+    session
+      ? call<T.ProjectChat>('GET', `${project(name)}/sessions/${encodeURIComponent(session)}/lead`)
+      : overview.read(T.OverviewLead, name, () => call<T.ProjectChat>('GET', `${project(name)}/lead`)),
   // An untitled session's topic is the daemon's placeholder, in English: it
   // reads in the app's language until its first turn names it.
-  leadSessions: (name: string) => call<T.LeadSession[]>('GET', `${project(name)}/sessions`).then((list) => list.map(untitledTopic)),
+  leadSessions: (name: string) => overview.read(T.OverviewSessions, name, () => call<T.LeadSession[]>('GET', `${project(name)}/sessions`)).then((list) => list.map(untitledTopic)),
   // With no topic the session is untitled, and named after its first turn;
   // from is the session whose tool, model, mode and effort it starts on.
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) =>

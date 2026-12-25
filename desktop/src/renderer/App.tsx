@@ -62,7 +62,7 @@ import { StartingNotice } from "./components/StartingNotice";
 import { RestartHoldNotice } from "./components/RestartHoldNotice";
 import { StaleDaemonNotice, useStaleDaemon } from "./components/StaleDaemonNotice";
 import { UncopiedMigrationNotice } from "./components/UncopiedMigrationNotice";
-import { api, isProjectChat } from "./lib/api";
+import { api, isProjectChat, overview } from "./lib/api";
 import { t as tNow, useT } from "./lib/i18n";
 import { useReadyAlerts } from "./lib/useReadyAlerts";
 import { useSessionAlerts } from "./lib/useSessionAlerts";
@@ -305,6 +305,7 @@ export function App({ initial }: { initial?: View } = {}) {
         setView({ kind: "home" });
         queryClient.clear();
         resetChatEvents();
+        overview.forget();
       }),
     [queryClient],
   );
