@@ -52,6 +52,7 @@ import {
   listStrip,
   machineOf,
   needsMachine,
+  onShowProjectView,
   openPanelOn,
   panelBack,
   panelClose,
@@ -192,9 +193,11 @@ export function RightPanelHost({ view, onSelect, onNewAgent }: { view: View; onS
     const off = onShowFiles((ref) => {
       if (chat) openPanelOn(chat, 'files', ref);
     });
+    const offView = chat ? onShowProjectView((view) => openPanelOn(chat, view)) : undefined;
     return () => {
       removeEventListener('keydown', onKey);
       off();
+      offView?.();
     };
   }, [chat]);
 

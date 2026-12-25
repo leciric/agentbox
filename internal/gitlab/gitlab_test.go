@@ -223,6 +223,26 @@ func TestIssues(t *testing.T) {
 	}
 }
 
+// GitLab numbers merge requests and issues apart: a link says which it means.
+func TestLookupTellsAMergeRequestFromAnIssue(t *testing.T) {
+	s, c := fake(t)
+	s.Add(&gitlabtest.MR{Title: "Red", Source: "red", Pipeline: &gitlabtest.Pipeline{ID: 10, Status: "failed"}})
+	if _, err := c.CreateIssue(context.Background(), repo, forge.NewIssue{Title: "Slow"}); err != nil {
+		t.Fatal(err)
+	}
+	mr, err := c.Lookup(context.Background(), repo, 1, true)
+	if err != nil || !mr.IsPull || mr.Title != "Red" || mr.State != "open" || mr.Checks != "failing" {
+		t.Errorf("merge request = %+v, %v", mr, err)
+	}
+	is, err := c.Lookup(context.Background(), repo, 1, false)
+	if err != nil || is.IsPull || is.Title != "Slow" || is.State != "open" {
+		t.Errorf("issue = %+v, %v", is, err)
+	}
+	if _, err := c.Lookup(context.Background(), repo, 99, true); !errors.Is(err, forge.ErrNoAccess) {
+		t.Errorf("an unknown merge request: %v", err)
+	}
+}
+
 func TestWatch(t *testing.T) {
 	s, c := fake(t)
 	s.Add(&gitlabtest.MR{Title: "Conflicted", Source: "a", MergeStatus: "conflict", HasConflicts: true})

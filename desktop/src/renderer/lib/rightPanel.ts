@@ -407,6 +407,19 @@ export function openPanelOn(chat: string, view: PanelView, target?: string): voi
   else setPanelOpen(chat, true);
 }
 
+// showProjectView opens a view of the project's own (its issues, say) in the
+// panel on the page, for something that isn't told whose chat it is beside: a
+// link in a terminal. False with no panel to open it in.
+const viewListeners = new Set<(view: WideView) => void>();
+export function onShowProjectView(listener: (view: WideView) => void): () => void {
+  viewListeners.add(listener);
+  return () => viewListeners.delete(listener);
+}
+export function showProjectView(view: WideView): boolean {
+  for (const l of viewListeners) l(view);
+  return viewListeners.size > 0;
+}
+
 // fitsBeside is whether the panel would sit beside the chat now, kept by
 // RightPanelHost: opening an agent's chat opens its panel only then, rather
 // than as a drawer over the chat you came to read.

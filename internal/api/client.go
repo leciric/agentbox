@@ -1999,6 +1999,13 @@ func (c *Client) PullRequestDetail(ctx context.Context, project string, number i
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/pulls/"+strconv.Itoa(number), nil, &out)
 }
 
+// ForgeLink is the pull request or issue ref names: its address, or "#123"
+// (or a GitLab merge request's "!123") in the project's own repository.
+func (c *Client) ForgeLink(ctx context.Context, project, ref string) (ForgeLink, error) {
+	var out ForgeLink
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/forge-link?ref="+url.QueryEscape(ref), nil, &out)
+}
+
 // PullRequestFiles lists the files one of a project repository's pull
 // requests changes.
 func (c *Client) PullRequestFiles(ctx context.Context, project string, number int) (PullRequestFiles, error) {

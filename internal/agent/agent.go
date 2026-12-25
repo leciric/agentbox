@@ -2408,8 +2408,11 @@ func ShellCommand(incusPath, instance, user, worktree string) []string {
 
 // shellAttach is the shell command that attaches to an agent's tmux session,
 // or starts it, in its worktree.
+//
+// -T hyperlinks has tmux pass on the links a program marks itself (OSC 8),
+// which it otherwise drops for a terminal it only knows as xterm-256color.
 func shellAttach(worktree string) string {
-	return fmt.Sprintf("tmux new-session -A -s %s -c %s", session, shellQuote(worktree))
+	return fmt.Sprintf("tmux -T hyperlinks new-session -A -s %s -c %s", session, shellQuote(worktree))
 }
 
 // ExecCommand is the shell command Exec runs inside the agent.
