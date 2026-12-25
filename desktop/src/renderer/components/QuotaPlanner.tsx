@@ -119,5 +119,5 @@ function TimeField({ label, value, onSave }: { label: string; value: string; onS
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const done = () => (text ? text !== value && onSave(text) : setText(value));
-  return <Input type="time" aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === 'Enter' && done()} className="h-8 w-28" />;
+  return <Input type="time" aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === 'Enter' && done()} className="h-8 w-36" />;
 }
