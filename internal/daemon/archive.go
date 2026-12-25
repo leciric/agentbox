@@ -169,7 +169,7 @@ func (s *Server) continueArchived(w http.ResponseWriter, r *http.Request) error 
 	}
 	create := api.CreateAgentRequest{
 		Project: a.Project, Title: a.Title, AI: cmp.Or(req.AI, a.AI), Interface: state.InterfaceChat,
-		Branch: strings.TrimPrefix(a.Branch, p.BranchPrefix),
+		Branch: strings.TrimPrefix(a.Branch, p.BranchPrefix), Continues: a.Untrusted,
 	}
 	start := ""
 	if repo, err := gitrepo.Open(p.Root); err == nil {

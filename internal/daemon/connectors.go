@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 	"agentbox/internal/hostcmd"
@@ -215,6 +216,11 @@ func (s *Server) agentConnectorScope(r *http.Request) (string, string, error) {
 	}
 	if a.IsLead() {
 		return "", "", fmt.Errorf("%s is the project's chat, which runs on this machine rather than in an agent: give the connector to the project instead", a.Ref())
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodDelete {
+		if err := agent.RefuseUntrusted(a, "a connector"); err != nil {
+			return "", "", err
+		}
 	}
 	return a.Project, a.Name, nil
 }

@@ -657,6 +657,7 @@ func (s *Server) recordFinish(ctx context.Context, a state.Agent, ev api.AgentEv
 	s.pullsMoved(a.Project)
 	files, err := flaggedFilesOf(a, pr)
 	ev.Flagged, ev.FlaggedUnread = files, err != nil
+	ev.Untrusted = a.Untrusted
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone

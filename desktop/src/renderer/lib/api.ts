@@ -355,6 +355,14 @@ export const api = {
   // finished job's result is the Project.
   cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
+  // Whose pull requests from forks the project always allows, and allowing one
+  // at the commit the user looked at.
+  forkAuthors: (name: string) => call<T.ForkAuthors>('GET', `${project(name)}/fork-authors`),
+  addForkAuthor: (name: string, login: string) => call<T.ForkAuthors>('POST', `${project(name)}/fork-authors`, { login } satisfies T.AddPRSteerUserRequest),
+  removeForkAuthor: (name: string, id: number) => call<T.ForkAuthors>('DELETE', `${project(name)}/fork-authors/${id}`),
+  allowForkPull: (name: string, number: number, headSha: string) =>
+    call<T.PullFork>('PUT', `${project(name)}/pulls/${number}/fork-allowed`, { headSha } satisfies T.AllowForkPullRequest),
+  disallowForkPull: (name: string, number: number) => call<T.PullFork>('DELETE', `${project(name)}/pulls/${number}/fork-allowed`),
   // Who may steer the project's agents from comments on their pull requests.
   prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
   setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),

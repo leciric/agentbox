@@ -64,9 +64,16 @@ func (f *fakeGraphQL) serveREST(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if m[2] == "" {
+		repo := map[string]any{"full_name": "acme/hello-stack", "owner": map[string]any{"id": 1}}
+		headRepo, user := repo, pr["author"]
+		if fork, ok := pr["headRepository"].(map[string]any); ok {
+			headRepo = map[string]any{"full_name": fork["nameWithOwner"], "owner": map[string]any{"id": fork["owner"].(map[string]any)["databaseId"]}}
+			user = map[string]any{"login": pr["author"].(map[string]any)["login"], "id": pr["author"].(map[string]any)["databaseId"]}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": n, "title": pr["title"], "state": strings.ToLower(pr["state"].(string)), "draft": pr["isDraft"], "html_url": pr["url"],
-			"base": map[string]any{"ref": pr["baseRefName"]}, "head": map[string]any{"ref": pr["headRefName"], "sha": pr["headRefOid"]},
+			"user": user,
+			"base": map[string]any{"ref": pr["baseRefName"], "repo": repo}, "head": map[string]any{"ref": pr["headRefName"], "sha": pr["headRefOid"], "repo": headRepo},
 		})
 		return true
 	}

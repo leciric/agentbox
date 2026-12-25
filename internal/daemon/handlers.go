@@ -1305,6 +1305,7 @@ func toAPIAgent(st agent.Status) api.Agent {
 		GitHubAccount:    a.GitHubAccount,
 		Interface:        a.Interface,
 		Hold:             a.Hold,
+		Untrusted:        a.Untrusted,
 
 		State:     st.State,
 		IP:        st.IP,
@@ -1497,6 +1498,9 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 	if req.From != "" {
 		if a, err := s.store.Agent(ctx, p.Name, req.From); err == nil && !a.IsLead() && a.Branch != "" {
 			req.From = a.Branch
+			if req.Continues == nil {
+				req.Continues = a.Untrusted
+			}
 		}
 	}
 	// Where the machine runs: the project's, unless the request says.
@@ -1556,6 +1560,10 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 	if req.Goal != nil && strings.TrimSpace(req.Task) == "" && req.Issue == 0 {
 		// The goal is what it is to do.
 		req.Task = req.Goal.Objective
+	}
+	// Whether it is about a stranger's pull request (forkpulls.go).
+	if req, err = s.pullOf(ctx, p, req); err != nil {
+		return fail(err)
 	}
 	// Queue and Size are accepted and do nothing (CreateAgentRequest): an
 	// agent queues when its project runs as many as it may (queue.go),
@@ -1649,18 +1657,22 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		req.Name = queued
 	}
 	task := strings.TrimSpace(req.Task)
-	// The project's check before finishing (finishcheck.go) is a check on
-	// every new agent's goal, as the project has it when the agent is made.
-	req.Goal = withFinishCheck(req.Goal, s.projectFinishCheck(s.background(), req.Project))
-	// An agent made with no task isn't sent one: the goal it has only for
-	// the check is kept (startGoal) for when it is given work, and told it
-	// when it is first sent back.
-	first := ""
-	if task != "" {
-		first = firstMessage(task, req.Goal)
-	}
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		began := time.Now()
+		untrusted, err := s.distrustFor(ctx, req, log)
+		// The project's check before finishing (finishcheck.go) is a check on
+		// every new agent's goal, as the project has it when the agent is made.
+		// AgentBox runs it, so not in a stranger's code.
+		if untrusted == nil {
+			req.Goal = withFinishCheck(req.Goal, s.projectFinishCheck(s.background(), req.Project))
+		}
+		// An agent made with no task isn't sent one: the goal it has only for
+		// the check is kept (startGoal) for when it is given work, and told it
+		// when it is first sent back.
+		first := ""
+		if task != "" {
+			first = firstMessage(task, req.Goal)
+		}
 		// A peer's slot held for it is given back as the job ends: the agent
 		// it made counts by its machine from then.
 		defer s.releaseShareSlot(req.ShareHold)
@@ -1679,7 +1691,14 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			ran = &tailWriter{max: catchUpTail}
 			log = io.MultiWriter(log, ran)
 		}
-		a, err := s.manager(log).Create(ctx, req.Project, agent.CreateOptions{
+		var a state.Agent
+		create := func(opts agent.CreateOptions) {
+			if err == nil {
+				a, err = s.manager(log).Create(ctx, req.Project, opts)
+			}
+		}
+		create(agent.CreateOptions{
+			Untrusted:     untrusted,
 			Name:          req.Name,
 			Branch:        req.Branch,
 			Title:         req.Title,

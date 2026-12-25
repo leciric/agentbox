@@ -299,8 +299,9 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 		baseRef:    baseRef,
 		baseCommit: head,
 		tree:       tree,
-		copyEnv:    true,
+		copyEnv:    src.Untrusted == nil,
 		connectors: src.Connectors, // a copy is given what its source was
+		untrusted:  src.Untrusted,
 	})
 }
 

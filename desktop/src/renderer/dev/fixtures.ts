@@ -1205,7 +1205,7 @@ export function pullRequests(): T.ProjectPullRequests {
       },
       // A fork's pull request whose head branch is called main, and two onto
       // main that must not be shown standing on it.
-      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true },
+      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true, headSha: '4be1c0ffee', from: { repo: 'SDRCasagrande/agentbox', ownerId: 4412093, authorId: 4412093, trust: T.ForkUntrusted } },
       stacked(489, 'feat: remind on a snooze', 'agentbox/snooze', 'main', 'agent-31', 40, 5),
       stacked(458, 'fix: the time zone of a reminder', 'agentbox/reminder-tz', 'main', 'agent-32', 12, 3),
       {

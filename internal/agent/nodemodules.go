@@ -74,7 +74,7 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 			}
 		}
 	}()
-	if m.NodeModules == nil || m.NodeModulesOn == nil || !m.NodeModulesOn(ctx, a.Worktree) {
+	if m.NodeModules == nil || m.NodeModulesOn == nil || a.Untrusted != nil || !m.NodeModulesOn(ctx, a.Worktree) {
 		return
 	}
 	groups := nodemods.Plan(trackedFiles(a.Worktree), nodemods.ReadWorktreeFile(a.Worktree))

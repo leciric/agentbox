@@ -75,7 +75,13 @@ var githubURL = "https://github.com"
 // githubToken, when set, is what github.com gets, in place of whatever
 // credential helpers the user's gitconfig names for it (their gitconfig
 // stays as it is); other hosts keep the user's.
-func (r Repo) Fetch(ctx context.Context, remote, githubToken string) (err error) {
+func (r Repo) Fetch(ctx context.Context, remote, githubToken string) error {
+	return r.fetch(ctx, remote, githubToken)
+}
+
+// fetch is Fetch of refspecs, or of what the remote is configured to give when
+// there are none.
+func (r Repo) fetch(ctx context.Context, remote, githubToken string, refspecs ...string) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	var args []string
@@ -89,6 +95,7 @@ func (r Repo) Fetch(ctx context.Context, remote, githubToken string) (err error)
 	}
 	// remote comes from config an agent can write (UpstreamOf): never an option.
 	args = append(args, "fetch", "--quiet", "--no-write-fetch-head", gitsafe.UploadPack, "--end-of-options", remote)
+	args = append(args, refspecs...)
 	_, span := trace.Start(ctx, "git fetch", "dir", r.Root)
 	defer func() { span.End(err) }()
 	cmd := gitsafe.Command(ctx, r.Root, args...)

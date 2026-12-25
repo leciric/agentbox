@@ -75,6 +75,9 @@ func (m *Manager) CheckLeave(ctx context.Context, a state.Agent) (string, error)
 	if pool, ok := PoolOf(a); ok {
 		return "", fmt.Errorf("%s runs on the pool %s: move it to this machine first, then to the other AgentBox", a.Ref(), pool)
 	}
+	if err := stayUntrusted(a); err != nil {
+		return "", err
+	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return "", err

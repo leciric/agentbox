@@ -666,6 +666,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"title": str("a short name for the sidebar, like \"Reminders page\"; required without issue"),
 				"task":  str("what to do, directly: usually a few lines; required without issue, added after it with one"),
 				"issue": map[string]any{"type": "integer", "description": "an open issue's number (list_resources issues)"},
+				"pull": map[string]any{"type": "integer", "description": "the pull request it is to review, try or carry on. One from a " +
+					"fork the user hasn't allowed gets it no secrets, connectors or GitHub access"},
 				"branch": str("after the project's prefix: short kebab-case naming the work, like \"fix-login-redirect\", at most 48 " +
 					"characters. Pass one every time; a taken one gets -2 appended"),
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
@@ -687,7 +689,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					GoalChecks                               []string `json:"goal_checks"`
 					GoalBudget                               int      `json:"goal_budget"`
 					Title, Task, From, AI, Branch, Placement string
-					Issue                                    int
+					Issue, Pull                              int
 					ClaudeAccount                            string            `json:"claude_account"`
 					CodexAccount                             string            `json:"codex_account"`
 					CursorAccount                            string            `json:"cursor_account"`
@@ -747,7 +749,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					}
 				}
 				job, err := onMachine(c, args).CreateProjectAgent(ctx, api.CreateAgentRequest{
-					Title: in.Title, Task: in.Task, Issue: in.Issue, From: in.From, AI: ai, Branch: in.Branch, Placement: in.Placement,
+					Title: in.Title, Task: in.Task, Issue: in.Issue, Pull: in.Pull, From: in.From, AI: ai, Branch: in.Branch, Placement: in.Placement,
 					Autonomous: &autonomous, Model: in.Model, Effort: in.Effort,
 					ContextWindow:    in.ContextWindow,
 					ClaudeAccount:    in.ClaudeAccount,

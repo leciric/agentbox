@@ -96,6 +96,10 @@ func (c Client) watched(ctx context.Context, repo forge.Repo, number int) (forge
 		BaseBranch: mr.TargetBranch, UpdatedAt: mr.UpdatedAt,
 		Mergeable: mergeableOf(mr), Review: reviewOf(mr.DetailedMergeStatus),
 	}
+	pr.Fork, pr.Head = mr.fork()
+	if mr.Author != nil {
+		pr.Author = mr.Author.Username
+	}
 	if mr.HeadPipeline != nil {
 		pr.Checks = checksOf(mr.HeadPipeline.Status)
 		if pr.Checks == "failing" {

@@ -33,6 +33,7 @@ import (
 	"agentbox/internal/cursor"
 	"agentbox/internal/customize"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/homehost"
@@ -216,6 +217,8 @@ type Server struct {
 	// prSteer hands an agent a comment on its pull request that steers it
 	// (prsteer.go), waking it as prTell does: prSendAgent, or a test's.
 	prSteer func(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error)
+	// fetchPull is fetchPullRequest (forkpulls.go), or a test's.
+	fetchPull func(ctx context.Context, p state.Project, kind forge.Kind, number int) error
 	// prLead puts the watch's notice in front of a project's chat: tellLead,
 	// or a test's recorder.
 	prLead func(ctx context.Context, project, session, notice string, act bool)
@@ -848,6 +851,7 @@ func New(cfg Config) (*Server, error) {
 	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
+	s.fetchPull = s.fetchPullRequest
 	s.prTell, s.prSteer, s.prLead = s.prTellAgent, s.prSendAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired
 	s.processes.workers = s.runWorkers
@@ -1635,6 +1639,11 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/projects/{project}/pr-steering/users/{user}", s.byUser(s.removePRSteerUser))
 	h("GET /v1/projects/{project}/issues", s.projectIssues)
 	h("GET /v1/projects/{project}/pulls/{number}", s.pullRequestDetail)
+	h("PUT /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.allowForkPull))
+	h("DELETE /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.disallowForkPull))
+	h("GET /v1/projects/{project}/fork-authors", s.getForkAuthors)
+	h("POST /v1/projects/{project}/fork-authors", s.byUser(s.addForkAuthor))
+	h("DELETE /v1/projects/{project}/fork-authors/{user}", s.byUser(s.removeForkAuthor))
 	h("GET /v1/projects/{project}/pulls/{number}/files", s.pullRequestFiles)
 	h("GET /v1/projects/{project}/pulls/{number}/diff", s.pullFileDiff)
 	h("GET /v1/projects/{project}/pulls/image", s.pullRequestImage)

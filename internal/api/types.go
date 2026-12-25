@@ -1357,6 +1357,11 @@ const (
 )
 
 type Agent struct {
+	// Untrusted is set on an agent made for a pull request from a fork the
+	// user hadn't allowed: it was given no secrets, connectors or GitHub
+	// account, for as long as it lives.
+	Untrusted *UntrustedPull `json:"untrusted,omitempty"`
+
 	Ref        string `json:"ref"`
 	Project    string `json:"project"`
 	Name       string `json:"name"`
@@ -1550,6 +1555,16 @@ type CreateAgentRequest struct {
 	// Task, when set, is sent to the agent as its first message once it is
 	// ready. A project's chat uses it to hand work over in one step.
 	Task string `json:"task,omitempty"`
+	// Pull is the number of the pull request the agent is made for: to review
+	// it, try it or carry it on. When it is from a fork the user hasn't
+	// allowed, the agent is made untrusted (Agent.Untrusted). Left out, the
+	// daemon takes it from a pull request's number in Title or Task, or from
+	// where the agent starts.
+	Pull int `json:"pull,omitempty"`
+	// Continues is the daemon's own, never sent: what the past agent this one
+	// carries on was made for, when that was untrusted. Allowing the pull
+	// request since changes nothing about the work it left.
+	Continues *UntrustedPull `json:"-"`
 	// Issue, when set, is the number of one of the project's GitHub issues
 	// the agent is made for: its task is the issue (title, body and comments)
 	// followed by Task, when there is one, its pull request is to say
@@ -2732,6 +2747,9 @@ type PullRequest struct {
 	// Fork is set when its head branch is in another repository, which no
 	// other pull request can be stacked on.
 	Fork bool `json:"fork,omitempty"`
+	// From is whose fork that is and whether the user trusts it, for a pull
+	// request that has Fork set.
+	From *PullFork `json:"from,omitempty"`
 	// HeadSHA is the commit its branch is at. That, not HeadBranch, is what
 	// ties it to an agent: an agent's work is pushed under any branch name.
 	HeadSHA string `json:"headSha,omitempty"`
@@ -3360,6 +3378,8 @@ type AgentEvent struct {
 	// Flagged are the files of its changes that make tools run code, on a
 	// finish.
 	Flagged []FlaggedFile `json:"flagged,omitempty"`
+	// Untrusted is the agent's own (Agent.Untrusted), on a finish.
+	Untrusted *UntrustedPull `json:"untrusted,omitempty"`
 	// FlaggedUnread is set instead when they couldn't be read: not the same
 	// as none.
 	FlaggedUnread bool `json:"flaggedUnread,omitempty"`
