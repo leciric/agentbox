@@ -53,24 +53,24 @@ func (m *Manager) copyAgentFiles(ctx context.Context, project string, repo gitre
 	defer func() { _ = root.Close() }()
 	var copied []string
 	for _, rel := range in.Paths() {
-		content, mode, err := readAgentFile(repo, in.HasFile, rel)
-		if err != nil {
-			return nil, err
-		}
 		if in.HasFile {
 			// The branch's own file stays: a pattern is broad enough to name
-			// one that is ignored here and committed there.
-			if _, err := root.Lstat(rel); err == nil {
+			// one that is ignored here and committed there. And nothing goes
+			// through a link of the branch's, to where git wouldn't ignore it.
+			if _, err := root.Lstat(rel); err == nil || linked(root, path.Dir(rel)) {
 				m.logf("Left %s as the branch has it", rel)
 				continue
 			}
 		}
-		err = root.MkdirAll(path.Dir(rel), 0o755)
-		if err == nil {
-			err = root.WriteFile(rel, content, mode)
-		}
+		content, mode, err := readAgentFile(repo, in.HasFile, rel)
 		if err != nil {
-			m.logf("Skipped %s: the branch has a link or a file in the way (%v)", rel, err)
+			return nil, err
+		}
+		if err := writeIn(root, rel, content, mode); err != nil {
+			if !linked(root, rel) {
+				return nil, fmt.Errorf("copying %s: %w", rel, err)
+			}
+			m.logf("Skipped %s: the branch has a link or a file in the way", rel)
 			continue
 		}
 		copied = append(copied, rel)
@@ -79,6 +79,25 @@ func (m *Manager) copyAgentFiles(ctx context.Context, project string, repo gitre
 		m.logf("Copied %s from the project", listFiles(copied))
 	}
 	return copied, nil
+}
+
+func writeIn(root *os.Root, rel string, content []byte, mode fs.FileMode) error {
+	if err := root.MkdirAll(path.Dir(rel), 0o755); err != nil {
+		return err
+	}
+	return root.WriteFile(rel, content, mode)
+}
+
+// linked reports a link at rel or above it in root, or a file where one of its
+// folders would be.
+func linked(root *os.Root, rel string) bool {
+	for p := rel; p != "."; p = path.Dir(p) {
+		info, err := root.Lstat(p)
+		if err == nil && (info.Mode()&fs.ModeSymlink != 0 || (p != rel && !info.IsDir())) {
+			return true
+		}
+	}
+	return false
 }
 
 // readAgentFile reads one of the project's files. Without a .worktreeinclude a
@@ -179,10 +198,14 @@ func (m *Manager) sendAgentFiles(ctx context.Context, a state.Agent, repo gitrep
 	if creating {
 		m.reportFiles(ctx, a.Project, in)
 	}
+	free, err := m.freeInMachine(ctx, a, in.Paths())
+	if err != nil {
+		return nil, err
+	}
 	var sent []string
 	for _, rel := range in.Paths() {
-		// The branch's own file stays, as in a worktree here.
-		if in.HasFile && gitRun(repo.Root, "cat-file", "-e", a.BaseCommit+":"+rel) == nil {
+		if !slices.Contains(free, rel) {
+			m.logf("Left %s as the branch has it", rel)
 			continue
 		}
 		content, mode, err := readAgentFile(repo, in.HasFile, rel)
@@ -200,26 +223,65 @@ func (m *Manager) sendAgentFiles(ctx context.Context, a state.Agent, repo gitrep
 	return sent, nil
 }
 
-// agentFilesFor lists the files a has been given, for a brief written after it
-// was made: what the project's would be now, of those it can have.
-func (m *Manager) agentFilesFor(ctx context.Context, a state.Agent) []string {
-	if a.NoFiles {
-		return nil
+// freeScript prints the arguments, after the worktree, that name nothing there
+// and lead through no link or file.
+const freeScript = `cd -- "$1" || exit 1; shift
+for f; do
+  if [ -e "$f" ] || [ -L "$f" ]; then continue; fi
+  d=$f
+  while d=$(dirname -- "$d"); [ "$d" != . ]; do
+    if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then continue 2; fi
+  done
+  printf '%s\0' "$f"
+done`
+
+// freeInMachine is which of paths a's worktree in its machine has room for. The
+// machine is asked: its runner put back a branch, and work in progress, that
+// this computer may not have.
+func (m *Manager) freeInMachine(ctx context.Context, a state.Agent, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
 	}
-	in, kept, err := m.AgentFiles(ctx, a.Project)
+	out, err := m.Runtime.Exec(ctx, a.Instance, append([]string{"sh", "-c", freeScript, "sh", a.Worktree}, paths...)...)
+	if err != nil {
+		return nil, fmt.Errorf("looking for the branch's own files: %w", err)
+	}
+	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+}
+
+// agentFilesFor lists the files a was given, for a brief written after it was
+// made.
+func (m *Manager) agentFilesFor(ctx context.Context, a state.Agent) []string {
+	given, known, err := m.Store.AgentGivenFiles(ctx, a.Project, a.Name)
 	if err != nil {
 		return nil
 	}
-	if _, onPool := PoolOf(a); onPool {
-		if !kept.Send {
+	_, onPool := PoolOf(a)
+	if !known {
+		// Made before this was recorded: a pool's got none, and one here
+		// the .env files.
+		_, repo, err := m.project(ctx, a.Project)
+		if err != nil || onPool {
 			return nil
 		}
-		return in.Paths()
+		if given, err = repo.EnvFiles(); err != nil {
+			return nil
+		}
 	}
-	return slices.DeleteFunc(in.Paths(), func(rel string) bool {
+	if onPool {
+		return given
+	}
+	return slices.DeleteFunc(given, func(rel string) bool {
 		_, err := os.Lstat(filepath.Join(a.Worktree, rel))
 		return errors.Is(err, fs.ErrNotExist)
 	})
+}
+
+// recordFiles keeps what a's machine was just given.
+func (m *Manager) recordFiles(ctx context.Context, a state.Agent, files []string) {
+	if err := m.Store.SetAgentGivenFiles(ctx, a.Project, a.Name, files); err != nil {
+		m.logf("Couldn't record the files %s was given: %v", a.Ref(), err)
+	}
 }
 
 // carriedFiles reads a's files to go with it to another computer: none unless
@@ -268,16 +330,11 @@ func (m *Manager) writeCarried(worktree string, files []gitrepo.CarriedFile) ([]
 			m.logf("Refused %q, which isn't a file of a worktree", f.Path)
 			continue
 		}
-		if _, err := root.Lstat(f.Path); err == nil {
+		if _, err := root.Lstat(f.Path); err == nil || linked(root, path.Dir(f.Path)) {
 			continue
 		}
-		err := root.MkdirAll(path.Dir(f.Path), 0o755)
-		if err == nil {
-			err = root.WriteFile(f.Path, f.Content, f.Mode.Perm())
-		}
-		if err != nil {
-			m.logf("Skipped %s: %v", f.Path, err)
-			continue
+		if err := writeIn(root, f.Path, f.Content, f.Mode.Perm()); err != nil {
+			return nil, fmt.Errorf("writing %s: %w", f.Path, err)
 		}
 		written = append(written, f.Path)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,7 +114,7 @@ func TestPoolAgent(t *testing.T) {
 	}
 
 	// A gitignored .env, which stays here until the project sends them.
-	for name, content := range map[string]string{".git/info/exclude": ".env\n", ".env": "SECRET=1\n"} {
+	for name, content := range map[string]string{".git/info/exclude": ".env\n.env.local\n", ".env": "SECRET=1\n", ".env.local": "HERE=1\n"} {
 		if err := os.WriteFile(filepath.Join(f.repo.Root, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -184,6 +185,11 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal("paused a pool machine")
 	}
 
+	// A file the branch has by the time it starts again is left as it is.
+	if err := os.WriteFile(filepath.Join(ws, ".env.local"), []byte("THEIRS=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, ws, "add", "-f", ".env.local")
 	if err := f.m.Stop(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +224,12 @@ func TestPoolAgent(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, ".env")); err != nil || string(b) != "SECRET=1\n" {
 		t.Fatalf(".env once the project sends it = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws2, ".env.local")); err != nil || string(b) != "THEIRS=1\n" {
+		t.Fatalf("the branch's own .env.local = %q, %v", b, err)
+	}
+	if given, known, err := f.st.AgentGivenFiles(ctx, "hello-stack", a.Name); err != nil || !known || !slices.Equal(given, []string{".env"}) {
+		t.Fatalf("recorded as given %q, %v, %v", given, known, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
 		t.Fatalf("hello.txt after starting again = %q, %v", b, err)

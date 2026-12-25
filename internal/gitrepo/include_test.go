@@ -143,6 +143,7 @@ func TestIncludedStaysInTheRepository(t *testing.T) {
 	link(outside, "out.pem")
 	link("certs/dev.pem", "in.pem")
 	link(".git/config", "git.pem")
+	link("node_modules/pkg/.envrc", "module.pem")
 	link("certs", "dir.pem")
 	link(outside, ".env.shared")
 	link(filepath.Dir(outside), "linked") // a linked folder isn't looked into
@@ -158,7 +159,7 @@ func TestIncludedStaysInTheRepository(t *testing.T) {
 			t.Errorf("copied %s", f)
 		}
 	}
-	want := []string{".env.shared symlink", "big.pem too-large", "dir.pem symlink", "git.pem symlink", "out.pem symlink"}
+	want := []string{".env.shared symlink", "big.pem too-large", "dir.pem symlink", "git.pem symlink", "module.pem node-modules", "out.pem symlink"}
 	if !slices.Equal(skipped, want) {
 		t.Errorf("skipped %q, want %q", skipped, want)
 	}

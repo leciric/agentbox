@@ -982,6 +982,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 			return fail("env files", err)
 		}
 	}
+	m.recordFiles(ctx, a, envFiles)
 
 	if m.NodeModules != nil {
 		undo = append(undo, func() { m.NodeModules.Remove(a.Instance) })

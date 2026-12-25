@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"net/http"
 
 	"agentbox/internal/api"
@@ -13,9 +14,17 @@ func (s *Server) getAgentFiles(w http.ResponseWriter, r *http.Request) error {
 	return s.writeAgentFiles(w, r)
 }
 
-// setAgentFiles turns sending them off this computer on or off. Only the
-// user's clients reach it: a project's chat and its agents have no route to it.
+// errFilesUserOnly refuses a project's chat the switch that sends secrets off
+// this computer.
+var errFilesUserOnly = errors.New("only the user chooses whether a project's gitignored files leave this computer, in the project's settings or their own terminal: ask them to")
+
+// setAgentFiles turns sending them off this computer on or off. A project's
+// agents have no route to it, and its chat, whose shell reaches the daemon's
+// socket as the user's own does, is refused (peer.go).
 func (s *Server) setAgentFiles(w http.ResponseWriter, r *http.Request) error {
+	if s.fromLead(r.Context()) {
+		return errFilesUserOnly
+	}
 	project := r.PathValue("project")
 	if _, err := s.store.Project(r.Context(), project); err != nil {
 		return err

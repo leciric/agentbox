@@ -2603,6 +2603,8 @@ var migrations = []string{
 		seen    TEXT NOT NULL DEFAULT ''
 	)`,
 	`ALTER TABLE agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE agents ADD COLUMN given_files TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

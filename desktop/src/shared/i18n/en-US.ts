@@ -5790,6 +5790,9 @@ export const enUS = {
   'projectSettings.generalDescription': 'What this project is called, how it looks in the sidebar, and where its code is.',
   'projectSettings.iconDescription': 'How the project shows in the sidebar: an emoji, one of the repository’s icons, or an image.',
   'projectSettings.iconKeywords': 'icon emoji image logo picture avatar',
+  // The native app's Repository settings still list the env files.
+  'project.view.envFiles': 'Env files',
+  'project.view.envNone': 'none',
   'agentFiles.label': 'Files agents get',
   'agentFiles.description': 'Gitignored files copied into each new agent: the .env files, and what the repository\'s .worktreeinclude adds.',
   'agentFiles.keywords': 'env .env files secrets gitignore ignored worktreeinclude .envrc pem certificates send pool computer',

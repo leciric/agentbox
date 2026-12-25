@@ -438,6 +438,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 	if err != nil {
 		return fail("env files", err)
 	}
+	m.recordFiles(ctx, a, files)
 
 	home, err := m.rehomeSession(ar, a.Worktree)
 	if err != nil {

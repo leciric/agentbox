@@ -2004,7 +2004,7 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
-	case errors.Is(err, errUserOnly):
+	case errors.Is(err, errUserOnly), errors.Is(err, errFilesUserOnly):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden

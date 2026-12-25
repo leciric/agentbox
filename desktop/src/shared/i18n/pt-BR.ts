@@ -5790,6 +5790,8 @@ export const ptBR: Messages = {
   'projectSettings.generalDescription': 'Como este projeto se chama, como aparece na barra lateral e onde está o código.',
   'projectSettings.iconDescription': 'Como o projeto aparece na barra lateral: um emoji, um dos ícones do repositório ou uma imagem.',
   'projectSettings.iconKeywords': 'ícone icone emoji imagem logo figura avatar icon',
+  'project.view.envFiles': 'Arquivos env',
+  'project.view.envNone': 'nenhum',
   'agentFiles.label': 'Arquivos que os agentes recebem',
   'agentFiles.description': 'Arquivos ignorados pelo git copiados para cada agente novo: os arquivos .env e o que o .worktreeinclude do repositório acrescenta.',
   'agentFiles.keywords': 'env .env arquivos segredos gitignore ignorados worktreeinclude .envrc pem certificados enviar pool computador',

@@ -221,7 +221,8 @@ conversation; a Claude Code agent's session comes along too, so it resumes that 
 tools start a new session there that is told the conversation so far. Running processes, Docker
 containers and images, ignored files, anything else outside the worktree, and its desktop stay
 behind. The exception is the [files agents get](agent-lifecycle.md#files-git-ignores), `.env` among
-them: a project that sends them off your computer gives them to its pool agents too. It stays the same agent: its chat, timeline, checkpoints, pull
+them: a project that sends them off your computer gives them to its pool agents too. Moving an agent
+back to your machine doesn't copy them into its new worktree. It stays the same agent: its chat, timeline, checkpoints, pull
 request and review are its own wherever it runs.
 
 The new machine is checked before the old one goes: if the move fails, the agent stays where it was,

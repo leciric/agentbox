@@ -266,6 +266,7 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	if err != nil {
 		return a, "env files", err
 	}
+	m.recordFiles(ctx, a, files)
 	m.logf("Configuring git, AI tool logins and the agent brief")
 	if err := m.configure(ctx, a, "", files, task); err != nil {
 		return a, "configure", err

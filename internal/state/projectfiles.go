@@ -51,3 +51,31 @@ func (s *Store) SetProjectSeenFiles(ctx context.Context, project string, seen []
 		ON CONFLICT(project) DO UPDATE SET seen = excluded.seen`, project, string(b))
 	return err
 }
+
+// SetAgentGivenFiles records the gitignored files an agent's machine was
+// just given, for what is written about it later.
+func (s *Store) SetAgentGivenFiles(ctx context.Context, project, agent string, files []string) error {
+	if files == nil {
+		files = []string{}
+	}
+	b, err := json.Marshal(files)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE agents SET given_files = ? WHERE project = ? AND name = ?`, string(b), project, agent)
+	return err
+}
+
+// AgentGivenFiles is what SetAgentGivenFiles last recorded; known is false for
+// an agent made before it was.
+func (s *Store) AgentGivenFiles(ctx context.Context, project, agent string) (files []string, known bool, err error) {
+	var given string
+	err = s.db.QueryRowContext(ctx, `SELECT given_files FROM agents WHERE project = ? AND name = ?`, project, agent).Scan(&given)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && given == "") {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return files, true, json.Unmarshal([]byte(given), &files)
+}

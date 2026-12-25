@@ -164,13 +164,9 @@ func (r Repo) Included() (Included, error) {
 			skip(SkipNodeModules)
 			continue
 		}
-		real, info, reason := resolveInside(root, f.Path)
+		_, info, reason := resolveInside(root, f.Path)
 		if reason != "" {
 			skip(reason)
-			continue
-		}
-		if real != filepath.Join(root, f.Path) && insideGitDir(root, real) {
-			skip(SkipSymlink)
 			continue
 		}
 		f.Size = info.Size()
@@ -364,8 +360,12 @@ func resolveInside(root, rel string) (string, fs.FileInfo, string) {
 	if err != nil {
 		return "", nil, SkipUnreadable
 	}
-	if !inside(root, real) {
+	// Where a link leads is held to the same rules as the link's own path.
+	if !inside(root, real) || insideDir(root, real, ".git") {
 		return "", nil, SkipSymlink
+	}
+	if insideDir(root, real, "node_modules") {
+		return "", nil, SkipNodeModules
 	}
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() {
@@ -383,10 +383,11 @@ func inside(root, name string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// insideGitDir reports a path in a .git, whose config can hold a token.
-func insideGitDir(root, name string) bool {
+// insideDir reports a path under root in a folder named dir: a .git, whose
+// config can hold a token, or node_modules.
+func insideDir(root, name, dir string) bool {
 	rel, err := filepath.Rel(root, name)
-	return err == nil && slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), ".git")
+	return err == nil && slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), dir)
 }
 
 // ReadIncluded reads one of the files Included answered, following a link only

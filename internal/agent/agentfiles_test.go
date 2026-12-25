@@ -76,7 +76,7 @@ exit 0`))
 		t.Errorf("wrote outside the worktree: %v", entries)
 	}
 	// Before any agent, what the file adds is new; .env is not.
-	if out := log.String(); !strings.Contains(out, "New since the last agent: certs/dev.pem, local/x.pem (") || !strings.Contains(out, "Skipped local/x.pem") {
+	if out := log.String(); !strings.Contains(out, "New since the last agent: certs/dev.pem, local/x.pem (") || !strings.Contains(out, "Left local/x.pem as the branch has it") {
 		t.Errorf("log:\n%s", out)
 	}
 

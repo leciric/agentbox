@@ -63,13 +63,16 @@ certs/*.pem
 - Only files git ignores are copied: a tracked file is in the worktree already, and an untracked one
   that isn't ignored is yours. Nothing outside the repository is copied, through a link or otherwise.
 - `node_modules`, build output (`dist/`, `build/`, `target/`, …), files over 10 MB, and anything past
-  1,000 files or 100 MB in all are skipped. The log of the create says what was skipped.
+  1,000 files or 100 MB in all are skipped. The log of the create says what was skipped. Without a
+  `.worktreeinclude`, the `.env` files are copied as they always were, whatever their size or wherever
+  a link of yours leads.
 - A folder git ignores as a whole is searched only when a line reaches into it: by naming it
   (`certs/`, `vendor/**/key.pem`), or with `**/` followed by a folder in its path
   (`**/.claude/*.md`). So `**/.envrc` never walks `node_modules`.
 - As in `.gitignore`, a `!` line can't leave out a file whose whole folder an earlier line matched:
   write `certs/*` rather than `certs/` before `!certs/old.pem`.
-- A file the branch already has is left as the branch has it.
+- With a `.worktreeinclude`, and on a pool or another computer, a file the branch already has is
+  left as the branch has it.
 
 The file is read from your project's folder as it is now, not from the agent's branch. Anyone who can
 change it chooses what your agents see, so the project's settings list what would be copied now

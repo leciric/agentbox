@@ -129,7 +129,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
       description: t('agentFiles.sendDescription'),
       label: t('agentFiles.sendLabel'),
       keywords: t('agentFiles.keywords'),
-      render: () => <SendAgentFilesRow project={project} />,
+      render: () => <SendAgentFilesRow key={project.name} project={project} />,
     },
         {
           id: 'branch-prefix',
