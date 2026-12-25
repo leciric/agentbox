@@ -18,7 +18,7 @@
 // was picked there. Dragged at its left edge, the list and an agent each
 // keep their own width. lib/rightPanel.ts has its rules and state.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlarmClock, ListTodo, ArrowLeft, ChevronsRight, Camera, Briefcase, Crown, Film, FileText, FolderTree, CircleDot, GanttChart, GitBranch, GitPullRequest, Globe, Image as ImageIcon, Images, LoaderCircle, Maximize, MessagesSquare, Minimize, Monitor, MousePointer2, Play, Plus, Power, Settings, SlidersHorizontal, Smartphone, SquareTerminal, TabletSmartphone, Unplug, Users, X, type LucideIcon } from 'lucide-react';
+import { Activity, AlarmClock, ListTodo, ArrowLeft, ChevronsRight, Camera, Briefcase, Crown, Film, FileText, FolderTree, CircleDot, GanttChart, GitBranch, GitPullRequest, Globe, History, Image as ImageIcon, Images, LoaderCircle, Maximize, MessagesSquare, Minimize, Monitor, MousePointer2, Play, Plus, Power, Settings, SlidersHorizontal, Smartphone, SquareTerminal, TabletSmartphone, Unplug, Users, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
@@ -101,6 +101,7 @@ import { PullRequestsPanel } from '../PullRequestsPanel';
 import { TerminalTab } from '../TerminalTab';
 import { TimelinePanel, useTimeline } from '../timeline/Timeline';
 import { ShareButton } from '../ShareButton';
+import { openReplay } from '../../lib/replay';
 import { Button } from '../ui/button';
 import { Switch } from '../ui/switch';
 import { dotLabel, FeatureDot, useFeatureDot, type FeatureDotState } from '../FeatureDot';
@@ -705,6 +706,7 @@ function StatusDot({ whose, busy }: { whose: Whose; busy?: boolean }) {
 // ——— The views ———
 
 function Body({ project, chat, whose, view, width, focus, onSelect }: { project: string; chat: string; whose: Whose; view: PanelView; width: number; focus?: string; onSelect: (view: View) => void }) {
+  const t = useT();
   if (projectWide(view)) return null;
   const titled = (body: ReactNode) => (
     <>
@@ -742,7 +744,15 @@ function Body({ project, chat, whose, view, width, focus, onSelect }: { project:
       if (whose.kind === 'lead') return null;
       return (
         <>
-          <ViewTitle view={view} after={<ShareButton compact agentRef={unPast(whoseRef(whose))} className="ml-auto" />} />
+          <ViewTitle view={view} after={
+              <span className="ml-auto flex items-center gap-1">
+                <Button size="icon-sm" variant="ghost" className="size-6" title={t('agent.menu.replay')} aria-label={t('agent.menu.replay')} onClick={() => openReplay({ ref: unPast(whoseRef(whose)), title: whoseTitle(t, whose), past: whose.kind === 'past' })} data-timeline-replay>
+                  <History />
+                </Button>
+                <ShareButton compact agentRef={unPast(whoseRef(whose))} />
+              </span>
+            }
+          />
           <TimelinePanel project={project} agentRef={unPast(whoseRef(whose))} />
         </>
       );

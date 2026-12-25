@@ -11,12 +11,12 @@ import (
 
 // baseSyncInterval is how often the daemon fetches each project's remote and
 // fast-forwards its base branch (state.Project.BaseSyncOff). A new agent
-// doesn't wait for it: creating one syncs first too.
+// doesn't wait for it: creating one asks the remote too (agent/basesync.go).
 const baseSyncInterval = 5 * time.Minute
 
 // baseSyncIdle is how often a project nobody views is synced, or every
 // project while the computer is on battery or hot (presence.go). A new agent
-// still syncs first, so it never starts from a stale base.
+// asks the remote itself, so it never starts from a stale base unnoticed.
 const baseSyncIdle = 30 * time.Minute
 
 // baseSyncDue is whether a project last synced at last is due at now.

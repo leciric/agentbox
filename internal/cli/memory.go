@@ -219,9 +219,8 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 			Name: "search_memory",
 			Description: "Search what this project remembers: what earlier agents found out, the decisions that " +
 				"were made and why, the problems nobody has fixed, and the reports agents filed as they finished. " +
-				"Search it before you spend time working something out — the gotcha you are about to hit has " +
-				"probably already cost somebody an hour. Exact words work: a filename, a port, a package name, an " +
-				"error string. Memory is the project's, not yours: it outlives you and every other agent.",
+				"Search it before you spend time working something out. Exact words work: a filename, a port, a package name, an " +
+				"error string.",
 			Schema: object([]string{"query"}, map[string]any{
 				"query": str("what you are looking for: words, a filename, a port, an error message"),
 				"limit": map[string]any{"type": "integer", "description": "how many of each kind to return; 20 by default"},
@@ -247,8 +246,7 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 			Description: "File what you did, as you finish. This is not your final message to the user — it is the " +
 				"structured record the project keeps, which the next agent and the project's chat read long after " +
 				"this conversation is gone. Be honest about what is unfinished: a report that says \"done\" over " +
-				"something half-built is worse than no report. Put what you found out that wasn't asked for in " +
-				"discoveries, what you chose and why in decisions, and what is still wrong in remaining_issues.",
+				"something half-built is worse than no report.",
 			Schema: object([]string{"summary"}, map[string]any{
 				"summary": str("what happened, in a few sentences: what works now, and what doesn't"),
 				"task":    str("what you were asked to do, in one line"),
@@ -314,15 +312,12 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		},
 		{
 			Name: "request_credential",
-			Description: "Ask the user for a credential you lack, and wait for their answer. Use it when something fails " +
-				"on auth: a push or gh answering \"Repository not found\", 403 or \"permission denied\" (kind github), or " +
-				"a key the task needs that isn't in your environment (kind secret, with the variable's name). The user " +
-				"answers in the app, where they pick a GitHub account or type the value, and AgentBox puts it into your " +
-				"environment itself: the value never passes through you or any chat. What you get back is only what " +
-				"happened — which account you have now, the variable it is in, or that they refused and why. Never ask " +
-				"for a credential in chat or with agentbox ask, and never ask the user to paste one: a value written in " +
-				"a conversation is kept as text. A key your AI tool itself reads (ANTHROPIC_API_KEY, OPENAI_API_KEY) is " +
-				"for your code and its tests only: your AI tool keeps running on its own account. Ask once, for what you actually need.",
+			Description: "Ask the user for a credential you lack, and wait for their answer. They give it in the app, " +
+				"where they pick a GitHub account or type the value, and AgentBox puts it into your environment itself: " +
+				"the value never passes through you or any chat. What you get back is only what happened — which " +
+				"account you have now, the variable it is in, or that they refused and why. A key your AI tool itself " +
+				"reads (ANTHROPIC_API_KEY, OPENAI_API_KEY) is for your code and its tests only: your AI tool keeps " +
+				"running on its own account. Ask once, for what you actually need.",
 			Schema: object([]string{"kind", "reason"}, map[string]any{
 				"kind": choiceOf("what you need. \"github\" is a GitHub account that can reach this repository, which "+
 					"becomes this project's account and replaces GH_TOKEN and GITHUB_TOKEN here. \"secret\" is a value "+

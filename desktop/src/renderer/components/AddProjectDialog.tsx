@@ -395,7 +395,7 @@ export function AddProjectDialog({
                   link: (c) => (
                     <button type="button" className="font-medium text-brand-300 hover:underline" onClick={() => {
                         onOpenChange(false);
-                        openSettingsSection('accounts', 'project-accounts');
+                        openSettingsSection('profiles', 'project-accounts');
                       }}
                     >
                       {c}

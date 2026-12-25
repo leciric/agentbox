@@ -17,7 +17,7 @@ service never sees them, and it never holds a session that could read them.
 
 ## Signing a computer in
 
-**In the app**: open **Settings → Computers** and click **Sign in**. A page opens in your browser.
+**In the app**: open **Settings → Places** and click **Sign in**. A page opens in your browser.
 Sign in, check that the page shows the same code as the app, and approve the computer.
 
 **From a terminal**:
@@ -51,15 +51,15 @@ by itself. Tap a computer to open it, and **Settings → Switch computer** to go
   and signs it out.
 
 Your phone gets a session on each computer, like the one pairing with a QR code gives. It is listed
-under **Settings → Computers → This computer → Paired phones**. A phone that came through Connect has the same
+under **Settings → Places → This computer → Paired phones**. A phone that came through Connect has the same
 permissions as a paired phone, and you change them there the same way. If you remove it there, it
 connects again the next time it lists your computers, unless that computer requires approval for new
 devices. To keep a device out, sign it out on your account page (see below).
 
 ## Opening your other computers from the app
 
-On a computer signed in to Connect, **Settings → Computers → Your computers** lists the other
-computers on the same account. Pick one there, or in the computer switcher at the top of the
+On a computer signed in to Connect, **Settings → Places → Where agents can run** lists the other
+computers on the same account. Open one there, or from the list of places at the foot of the
 sidebar, and the window switches to it: its projects, chats and agents, in the same views as this
 computer's. **This computer** switches back.
 
@@ -84,20 +84,20 @@ and it shows here again if it does something new there. **Drop** in the review a
 computer you drop it on: the agent is back to review once it finishes new work.
 
 The computer you open from is a device of that computer, as a phone is. It is listed there under
-**Settings → Computers → This computer → Paired phones**, with its own name, and it asks for approval if that computer
+**Settings → Places → This computer → Paired phones**, with its own name, and it asks for approval if that computer
 requires it. Signing the computer you open from out of Connect ends its sessions on the others.
 
 ## Requiring approval for new devices
 
 By default, any device signed in to your account can connect. If you turn on **Require approval for
-new devices** in **Settings → Computers**, a new device has to wait. It shows a short code, and it
+new devices** in **Settings → Places**, a new device has to wait. It shows a short code, and it
 connects only after you approve that code on the computer:
 
-- in **Settings → Computers**, where the waiting device is listed with its code, or
+- in **Settings → Places**, where the waiting device is listed with its code, or
 - with `agentbox connect approve <code>`.
 
 Each computer remembers the devices you approved, so a device is asked only once per computer. To
-make a device ask again, forget it under **Settings → Computers**, or run
+make a device ask again, forget it under **Settings → Places**, or run
 `agentbox connect forget <key>` with the key `agentbox connect status` shows. Forgetting a device
 also ends its sessions on that computer.
 
@@ -109,7 +109,7 @@ connect, whatever the service says.
 - **Sign a device out**: on your account page at `https://connect.useagentbox.dev`, choose **Sign
   out** next to the device. Every computer on the account ends that device's sessions.
 - **Unlink a computer**: choose **Unlink** next to it on your account page, run
-  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Computers**. Its address
+  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Places**. Its address
   is removed. The phones and computers that came through Connect lose their sessions there.
 - **QR code phones are not affected**: a phone paired with a QR code stays paired when you sign a
   computer out of Connect.
@@ -132,7 +132,7 @@ A hub (`agentbox-hub`) is an AgentBox Connect service too. Everything on this pa
 with it; only the address you sign in to changes, and the accounts are the hub's: its users sign in
 with Microsoft, GitHub, or a browser approved from a device already signed in.
 
-- **A computer**: in **Settings → Computers**, click **Add a hub**, type the hub's address (such as
+- **A computer**: in **Settings → Places**, click **Add a hub**, type the hub's address (such as
   `https://hub.example.com`) and sign in. From a terminal:
   `agentbox connect --service https://hub.example.com`. The computer is then reached through the hub,
   at an address under it, instead of a Cloudflare Tunnel of its own.

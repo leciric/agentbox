@@ -167,6 +167,9 @@ func (s *Server) stepIdleReclaim(ctx context.Context, now time.Time) {
 			if st.IsLead() || st.Status != state.AgentReady {
 				continue
 			}
+			if st.Unreachable {
+				continue // as it was: its State is only what it last was
+			}
 			if st.State != "running" {
 				s.forgetFrozen(st.Ref()) // stopped or paused by something else
 				continue
@@ -270,6 +273,9 @@ const idleUnfinishedStop = 3 * time.Hour
 // freezeIdle freezes what an idle agent left running and takes its cold file
 // cache, aside.
 func (s *Server) freezeIdle(ctx context.Context, a state.Agent, idleFor time.Duration) bool {
+	if s.diskHeld(a.Instance) {
+		return false // its writers are paused in turns (diskcap.go)
+	}
 	f, err := s.idleCgroups.Freeze(a.Instance)
 	if err != nil {
 		s.logf("idle reclaim: freezing %s: %v", a.Ref(), err)

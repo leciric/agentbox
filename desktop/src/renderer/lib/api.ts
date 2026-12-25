@@ -930,7 +930,12 @@ export const api = {
   timeline: (ref: string) => call<T.Timeline>('GET', `${agent(ref)}/timeline`),
   // saveShare saves what the agent did as one page to send anyone, where the
   // user picks (a browser downloads it): where it went, or '' for nowhere.
-  saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // With replay, a page that plays the run.
+  saveShare: (ref: string, replay = false) => window.agentbox.saveShare(`${agent(ref)}/share${replay ? '?replay=1' : ''}`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}${replay ? '-replay' : ''}.html`),
+  // What an agent did, moment by moment (lib/replay.ts): the run's index, and
+  // a page of its moments; a past agent's too.
+  replay: (ref: string) => call<T.Replay>('GET', `${agent(ref)}/replay`),
+  replayPage: (ref: string, page: number) => call<T.ReplayPage>('GET', `${agent(ref)}/replay/moments?page=${page}`),
   // A recording's steps and idle stretches, worked out once by the daemon
   // (internal/daemon/media_steps.go).
   mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),
@@ -989,6 +994,7 @@ export const api = {
   // ("30m"), resource samples over a window ("1h"), and the app's own spans.
   diagnosticSpans: (since: string) => call<T.DiagnosticsSpans>('GET', `/v1/diagnostics/spans?since=${encodeURIComponent(since)}`),
   diagnosticStalls: (since: string) => call<T.DiagnosticsStalls>('GET', `/v1/diagnostics/stalls?since=${encodeURIComponent(since)}`),
+  diagnosticCreates: (since: string) => call<T.DiagnosticsCreates>('GET', `/v1/diagnostics/creates?since=${encodeURIComponent(since)}`),
   diagnosticFiles: () => call<T.DiagnosticsFiles>('GET', '/v1/diagnostics/files'),
   diagnosticResources: (span: D.ResourceWindow) => call<T.DiagnosticsResources>('GET', `/v1/diagnostics/resources?window=${span}`),
   diagnosticPackageCache: () => call<T.DiagnosticsPackageCache>('GET', '/v1/diagnostics/package-cache'),
@@ -1010,6 +1016,8 @@ export const api = {
   terminalTails: (project: string, agents: string[], lines?: number) =>
     call<T.TerminalTails>('GET', `/v1/projects/${encodeURIComponent(project)}/terminals?agents=${encodeURIComponent(agents.join(','))}${lines ? `&lines=${lines}` : ''}`),
   auth: () => call<T.AuthStatus>('GET', '/v1/auth'),
+  // Every place agents can run, computers and hubs, with who uses each.
+  places: () => call<T.Places>('GET', '/v1/places'),
   accountProfiles: () => call<T.AccountProfile[]>('GET', '/v1/auth/account-profiles'),
   createAccountProfile: (req: T.CreateAccountProfileRequest) => call<T.AccountProfile>('POST', '/v1/auth/account-profiles', req),
   updateAccountProfile: (id: number, req: T.UpdateAccountProfileRequest) => call<T.AccountProfile>('PATCH', `/v1/auth/account-profiles/${id}`, req),

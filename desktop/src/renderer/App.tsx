@@ -94,6 +94,7 @@ import { leadsAlerts, reportRoute } from "./lib/windows";
 import { WorkPage } from "./components/WorkView";
 import { markOpen } from "./lib/appTiming";
 import { RecapView } from "./components/RecapView";
+import { ReplayHost } from "./components/replay/Replay";
 import type { WorkFilter } from "./lib/work";
 import { OfficeView } from "./components/office/OfficeView";
 import { CockpitView, isCockpitEscape } from "./components/cockpit/CockpitView";
@@ -965,6 +966,7 @@ export function App({ initial }: { initial?: View } = {}) {
         }}
       />
       <PagePreviewHost onSelect={select} />
+      <ReplayHost onSelect={select} />
       <PageArrivals
         onNotified={(id, open) =>
           waiting.current.set(id, () => {

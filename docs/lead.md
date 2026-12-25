@@ -139,6 +139,9 @@ is kept short: a family of operations on one thing is one tool, with an `action`
 - `list_agents` — list the project's agents and their status, or its past (archived) ones.
 - `tell_agent` — send a message into a running agent's chat.
 - `read_agent` — read an agent's chat transcript, or (`show`) its diff or the diff's summary.
+- `profiles` — list and change the account profiles: their AI accounts, the [places](places.md) their
+  projects' agents may run, and which projects use them. Allowing a pool or deleting a profile waits
+  for your approval.
 - `run_in_agent` — run a shell command inside an agent's machine.
 - `copy_to_agent` — copy a file or directory into an agent's machine, from another agent's
   machine (`from`) or from one of the user's projects on the host.

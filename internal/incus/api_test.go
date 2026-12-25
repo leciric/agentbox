@@ -640,3 +640,55 @@ func TestInstancesAsksTheStateOfWhatRuns(t *testing.T) {
 		t.Errorf("Incus gone after the list: Instances = %+v, want an error", all)
 	}
 }
+
+// Edit makes every change it is given in one PUT, in their order, and none of
+// them when one can't be made.
+func TestAPIEditIsOneCall(t *testing.T) {
+	f := startFakeAPI(t)
+	f.add(api.InstanceFull{Instance: api.Instance{
+		Name: "agent-01", Status: "Stopped", StatusCode: api.Stopped,
+		InstancePut: api.InstancePut{
+			Config:  map[string]string{"limits.cpu": "2"},
+			Devices: map[string]map[string]string{"worktree": {"type": "disk", "source": "/another"}},
+		},
+	}})
+	puts := func() (n int) {
+		for _, r := range f.recorded() {
+			if strings.HasPrefix(r, "PUT /instances/agent-01") {
+				n++
+			}
+		}
+		return n
+	}
+	ctx := context.Background()
+	c := Client{}
+	if err := c.Edit(ctx, "agent-01",
+		RemoveDeviceEdit("worktree"),
+		AddDeviceEdit("worktree", "disk", "source=/mine", "path=/mine"),
+		SetConfigEdit("raw.idmap=both 1000 1000"),
+		UnsetConfigEdit("limits.cpu"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := puts(); n != 1 {
+		t.Errorf("Edit() made %d updates, want 1", n)
+	}
+	d, err := c.Details(ctx, "agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Devices["worktree"]["source"] != "/mine" || d.Config["raw.idmap"] != "both 1000 1000" || d.Config["limits.cpu"] != "" {
+		t.Errorf("after Edit(): %+v", d)
+	}
+
+	err = c.Edit(ctx, "agent-01", SetConfigEdit("user.new=1"), AddDeviceEdit("worktree", "disk"))
+	if err == nil || !strings.Contains(err.Error(), "config device add agent-01 worktree disk: The device already exists") {
+		t.Errorf("Edit() with a device that is there = %v", err)
+	}
+	if d, _ := c.Details(ctx, "agent-01"); d.Config["user.new"] != "" {
+		t.Error("an Edit() that failed changed the instance")
+	}
+	if err := c.Edit(ctx, "agent-01"); err != nil || puts() != 1 {
+		t.Errorf("Edit() of nothing = %v, with %d updates", err, puts())
+	}
+}
