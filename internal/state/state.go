@@ -2595,6 +2595,32 @@ var migrations = []string{
 		resets_at INTEGER NOT NULL,
 		PRIMARY KEY (account, name, at)
 	)`,
+	// An agent's own events (AgentEventsOf), which the review and work lists
+	// read for each agent they show: by project alone, each of those reads
+	// went through all of its project's.
+	`CREATE INDEX agent_events_by_agent ON agent_events (project, agent, created_at)`,
+	// Every job ever run stays in jobs, with its log: the newest ones
+	// (Jobs), the last of a target (JobActivityFor, asked about each running
+	// agent every few minutes) and those running now were each a read of it all.
+	`CREATE INDEX jobs_by_time ON jobs (created_at)`,
+	`CREATE INDEX jobs_by_target ON jobs (target, created_at)`,
+	`CREATE INDEX jobs_running ON jobs (kind, target) WHERE status = 'running'`,
+	// What past agents spent, by their own ids (ArchivedTokens): every page of
+	// the archive summed the whole ledger to find its few.
+	`CREATE INDEX token_usage_by_agent_id ON token_usage (agent_id)`,
+	// What a paired AgentBox spent (SharePeerUsage): the messages its people
+	// wrote, which are few, and the ledger's rows of the turns they started.
+	// Asked of each peer several times a minute, it went through the whole
+	// ledger and looked up the message behind every row of it.
+	`CREATE INDEX chat_items_by_author ON chat_items (author, project, agent, id) WHERE author != ''`,
+	`CREATE INDEX token_usage_by_turn ON token_usage (turn) WHERE turn != ''`,
+	// The calls that published a page (PageCalls): a handful in a project's
+	// chats, which its artifacts list read whole to find them. The query
+	// repeats the WHERE verbatim, as for chat_items_user_created.
+	`CREATE INDEX chat_items_pages ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+			json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+			OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
