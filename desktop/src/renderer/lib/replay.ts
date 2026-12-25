@@ -204,7 +204,8 @@ export function advance(track: Track, shots: readonly Shot[], x: number, dt: num
 
 // Opening a replay: an agent's menu, a past agent's page and the Timeline
 // panel all ask for it, and App's ReplayHost shows it.
-export type ReplayOf = { ref: string; title: string; past: boolean };
+// onLeave closes what it was opened over, when it goes to the agent's chat.
+export type ReplayOf = { ref: string; title: string; past: boolean; onLeave?: () => void };
 let opened: ReplayOf | null = null;
 const listeners = new Set<() => void>();
 

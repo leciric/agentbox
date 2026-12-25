@@ -94,6 +94,7 @@ function Replay({ of, onSelect }: { of: R.ReplayOf; onSelect: (view: View) => vo
           run={run}
           onShowInChat={(item) => {
             R.openReplay(null);
+            of.onLeave?.();
             requestReveal({ chat: { project: project!, agent, item } });
             onSelect(of.past ? { kind: 'pastAgents', ref: of.ref } : { kind: 'agent', ref: of.ref, tab: 'chat' });
           }}
