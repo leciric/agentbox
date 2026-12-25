@@ -3,10 +3,10 @@
 // (turned on in the app on the computer) and confirming it here: the daemon
 // refuses a phone's merge that doesn't say so.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, FileDiff } from 'lucide-react';
+import { ChevronRight, FileDiff, GitFork } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { prChecksText } from '../lib/agentStatus';
 import { api } from '../lib/api';
@@ -88,7 +88,8 @@ function MergeButton({ pr, onClick }: { pr: T.PullRequest; onClick: () => void }
   );
 }
 
-// PullDetails is a pull request's title, and its number, base, checks and agent.
+// PullDetails is a pull request's title, and its number, base, checks and agent,
+// and that it is from a fork the user hasn't allowed.
 function PullDetails({ pr, agent }: { pr: T.PullRequest; agent?: boolean }) {
   const t = useT();
   return (
@@ -115,6 +116,13 @@ function PullDetails({ pr, agent }: { pr: T.PullRequest; agent?: boolean }) {
         </span>
         {agent && pr.agent && <ChevronRight className="size-3.5 shrink-0 text-faint" />}
       </p>
+      {/* A stranger's, which only the desktop app allows. */}
+      {pr.state === 'open' && pr.from?.trust === T.ForkUntrusted && (
+        <p className="flex items-center gap-1 text-caption font-medium text-amber-300" data-phone-pull-fork>
+          <GitFork className="size-3.5 shrink-0" />
+          {t('pulls.fork.untrusted')}
+        </p>
+      )}
     </>
   );
 }

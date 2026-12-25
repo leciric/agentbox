@@ -178,7 +178,8 @@ func (s *Server) markForks(ctx context.Context, p state.Project, kind forge.Kind
 	}
 }
 
-// strangers are the numbers of open that are from a fork, whoever's it is, but
+// strangers are the numbers of open that no agent of the user's can have
+// opened: every one from a fork, allowed or a listed author's included, but
 // the user's own.
 func (j forkJudge) strangers(open []forge.WatchedPR) map[int]bool {
 	out := map[int]bool{}
