@@ -51,7 +51,7 @@ func TestAdoptArgsMoveThePidIntoAProtectedScope(t *testing.T) {
 func TestServiceProtectionsProtectTheSliceAndIncus(t *testing.T) {
 	t.Parallel()
 	got := map[string]string{}
-	for _, u := range serviceProtections(16*gib) {
+	for _, u := range serviceProtections(16 * gib) {
 		got[u.unit] = strings.Join(u.props, " ")
 	}
 	if !strings.Contains(got["system.slice"], "MemoryMin=3221225472 MemoryLow=4294967296 MemorySwapMax=0") {

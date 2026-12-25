@@ -55,14 +55,14 @@ func TestSharedLimits(t *testing.T) {
 
 // The three kills of 24 Dec 2026 whose Mem-Info was kept, from the VM's
 // kernel log, in KiB but for the pages. What the agents held isn't in it: it
-// is what is left once the daemon, incusd, the chats and the services have
-// what they held (services, 3.3 GiB: 2.2 and 1.0 GB by their cgroups that
-// evening, and the VM's other services). At each kill the agents were under the limit they
-// had then, a fixed 2 GiB less than the VM; the limit now is at or under
-// what they held, so one of theirs is killed first.
+// is what is left without what system.slice, agentbox.leads and user.slice
+// held later that evening (the kernel's own memory is counted as the agents',
+// so they held less). At each kill the agents were under the limit they had
+// then, 2 GiB less than the VM; the limit now is, to a step, at or under it,
+// whatever the rest did, so one of theirs is killed first.
 func TestAgentsLimitActsBeforeTheVMRunsOut(t *testing.T) {
 	const kib = int64(1) << 10
-	const services = 3380 << 20
+	const services = 2216390656 + 1073049600 + 97402880
 	for _, k := range []struct {
 		at                                       string
 		pages, reserved                          int64
