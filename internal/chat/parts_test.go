@@ -278,6 +278,9 @@ func TestAPermissionIsTimed(t *testing.T) {
 	if r.Parts[api.PartPermission] < 200*time.Millisecond || r.Tools > 100*time.Millisecond {
 		t.Errorf("permission %v, tools %v of %v", r.Parts[api.PartPermission], r.Tools, r.Wall)
 	}
+	if call := timings(t, store, state.TimingTool, 1)[0]; call.Wall > 100*time.Millisecond {
+		t.Errorf("the call took %v: it counts the wait for its permission", call.Wall)
+	}
 }
 
 // quietly has the chat's clock run ahead, so its turn has been silent for d.

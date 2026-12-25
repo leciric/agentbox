@@ -321,6 +321,26 @@ func (c *conversation) clockPending(what string) {
 	}
 }
 
+// callAnswered has the call a permission request was about run from now, when
+// the request was answered: what it waited is the permission's, not the
+// call's, and claude-agent-acp doesn't say when a quick one starts. Caller
+// holds c.mu.
+func (c *conversation) callAnswered(callID string) {
+	started := func(clocks map[string]*toolClock) {
+		if k := clocks[callID]; k != nil && k.ran.IsZero() {
+			k.ran = time.Now()
+		}
+	}
+	if c.turn != nil {
+		started(c.turn.clocks)
+	}
+	if c.adapter != nil {
+		for _, sa := range c.adapter.subagents {
+			started(sa.clocks)
+		}
+	}
+}
+
 // Waits says that a's running turn waits for something the chat can't see,
 // api.PartQuestion say, until the func it returns is called.
 func (m *Manager) Waits(a state.Agent, part string) (over func()) {

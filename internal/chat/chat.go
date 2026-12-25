@@ -1264,6 +1264,7 @@ func (m *Manager) Answer(a state.Agent, itemID, optionID string) (api.ChatItem, 
 	}
 	delete(c.pending, itemID)
 	c.clockPending("")
+	c.callAnswered(it.Permission.CallID)
 	reply(out, nil)
 	// However long the question waited, that was somebody's time, not the
 	// turn's: its clock starts again from the answer.
