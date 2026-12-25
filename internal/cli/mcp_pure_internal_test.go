@@ -38,6 +38,24 @@ func TestDescribeFleet(t *testing.T) {
 	}
 }
 
+func TestDescribeFleetContextAndStuck(t *testing.T) {
+	at := time.Now().Add(-12 * time.Minute)
+	got := describeFleet(api.Fleet{Agents: []api.FleetAgent{
+		{Agent: api.Agent{Name: "agent-01", Context: &api.AgentContext{Percent: 83, At: &at},
+			Stuck: &api.AgentStuck{Git: api.GitRebase, Since: time.Now().Add(-3 * time.Hour)}}},
+		{Agent: api.Agent{Name: "agent-02"}},
+	}})
+	first, second, _ := strings.Cut(got, "- agent-02")
+	for _, want := range []string{"context: 83% full, as of 12m ago", "stuck: idle in the middle of a rebase since 3h ago"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("describeFleet missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(second, "context:") || strings.Contains(second, "stuck:") {
+		t.Errorf("an agent without either says something:\n%s", got)
+	}
+}
+
 func TestDescribeSecrets(t *testing.T) {
 	if got := describeSecrets(nil); !strings.Contains(got, "have no secrets") {
 		t.Errorf("describeSecrets(none) = %q", got)

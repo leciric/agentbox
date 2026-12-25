@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type * as T from '../../shared/api';
 import { monitorScreen } from '../../shared/monitor';
 import { ReviewOrderSwitch, RiskReason } from '../components/ReviewOrder';
+import { StuckBadge } from '../components/StuckBadge';
 import { AgentMonitor } from '../components/v2/AgentMonitor';
 import { useProjectReview } from '../components/v2/ReviewV2';
 import { groupRows, type PanelGroup } from '../lib/agentCounts';
@@ -95,6 +96,7 @@ function AgentRow({ row: { agent, st }, chats, fleet, question, risk, control, o
           <RiskReason risk={risk} className="text-caption" />
           <span className="flex min-w-0 items-center gap-2 truncate text-caption tabular-nums text-faint">
             {agent.title && <span className="truncate">{agent.name}</span>}
+            <StuckBadge stuck={agent.stuck} />
             {pr && (
               <span className="flex shrink-0 items-center gap-1" data-phone-agent-pr={pr.number}>
                 <GitPullRequest className={cn('size-3', pr.state === 'merged' ? 'text-violet-300' : checksTone(pr.checks))} />#{pr.number}
