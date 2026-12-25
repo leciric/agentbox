@@ -51,14 +51,55 @@ export interface TrayStatus {
   projects: TrayProject[];
 }
 
-const moving = new Set(['agent', 'notification', 'notification.seen', 'question', 'review', 'pulls', 'project']);
+export type TrayPart = keyof TrayData;
+export const trayParts: readonly TrayPart[] = ['agents', 'projects', 'questions', 'review'];
 
-// movesTray reports whether an event can change what the tray shows. A read
-// of GitHub that found nothing new says so when it ends, and doesn't: the
-// tray's own reads start those, so reading again for one would never stop.
-export function movesTray(event: unknown): boolean {
-  const { type, data } = (event ?? {}) as { type?: unknown; data?: Partial<T.PullsChange> | null };
-  return typeof type === 'string' && moving.has(type) && !(type === 'pulls' && data?.unchanged);
+// What each event can change of what the tray shows: each part is a list of its
+// own in the daemon, the review one git's work over every project.
+const moves: Record<string, readonly TrayPart[]> = {
+  agent: ['agents'],
+  notification: ['questions', 'agents'],
+  'notification.seen': ['questions'],
+  question: ['questions', 'agents'],
+  review: ['review'],
+  pulls: ['review'],
+  project: trayParts,
+};
+
+// movesTray is which parts of the tray an event moves. A read of GitHub that
+// found nothing new says so when it ends, and moves none: the tray's own reads
+// start those, so reading again for one would never stop.
+// known is whether the tray holds that agent, so the event is enough
+// (applyToTray).
+export function movesTray(event: unknown, known: (ref: string) => boolean = () => false): readonly TrayPart[] {
+  const { type, data } = (event ?? {}) as { type?: unknown; data?: Partial<T.PullsChange> & Partial<T.AgentEvent> & Partial<T.AgentChange> | null };
+  if (typeof type !== 'string' || (type === 'pulls' && data?.unchanged)) return [];
+  // A finish puts an agent on Ready to review, and a removal takes it off.
+  if (type === 'agent.event') return data?.kind === 'finished' ? ['review'] : [];
+  if (type === 'agent' && data?.removed) return ['agents', 'review'];
+  if (type === 'agent' && data?.state && known(String(data.ref))) return [];
+  return Object.hasOwn(moves, type) ? moves[type] : [];
+}
+
+// applyToTray is what the tray holds after an event that says all there is to
+// know: a known agent's machine or chat moved. undefined when it changes
+// nothing here, or only a read can tell (movesTray).
+export function applyToTray(data: TrayData, event: unknown): TrayData | undefined {
+  const { type, data: change } = (event ?? {}) as { type?: unknown; data?: unknown };
+  let ref: string;
+  let next: Partial<T.Agent>;
+  if (type === 'agent') {
+    const c = change as T.AgentChange;
+    if (c.removed) return undefined;
+    [ref, next] = [c.ref, { state: c.state }];
+  } else if (type === 'chat') {
+    const c = change as T.ChatEvent;
+    if (!c.session) return undefined;
+    [ref, next] = [c.agent, { chat: c.session.state, stalledSince: c.session.stalledSince }];
+  } else return undefined;
+  const agent = data.agents.find((a) => a.ref === ref);
+  if (!agent || (Object.keys(next) as (keyof T.Agent)[]).every((k) => agent[k] === next[k])) return undefined;
+  return { ...data, agents: data.agents.map((a) => (a === agent ? { ...a, ...next } : a)) };
 }
 
 // perProject is the most items a project lists before "N more".

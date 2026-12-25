@@ -719,7 +719,15 @@ func lowOutput(dir string, env []string, args ...string) (string, error) {
 
 func outputAt(low bool, dir string, env []string, args ...string) (out string, err error) {
 	span := trace.Begin(gitSpan(args), "dir", dir)
-	defer func() { span.End(err) }()
+	defer func() {
+		// Exit status 1 with nothing said is git's "no", to "is this an
+		// ancestor?" or "does this ref exist?": an answer, not a failure.
+		if NotFound(err) {
+			span.End(nil)
+			return
+		}
+		span.End(err)
+	}()
 	if ferr := faultAt(dir); ferr != nil {
 		return "", &gitError{args: args, err: ferr}
 	}

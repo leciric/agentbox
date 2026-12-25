@@ -174,6 +174,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // agent moved between them.
         const change = event.data as T.LeadSessionsChange;
         void queryClient.invalidateQueries({ queryKey: ['leadSessions', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['projectChat', change.project], exact: true });
         void queryClient.invalidateQueries({ queryKey: ['fleet', change.project] });
         void queryClient.invalidateQueries({ queryKey: ['sessionOutput', change.project] });
         break;

@@ -5,7 +5,7 @@ import { diffLines } from 'diff';
 import { isYours, ownWords } from '../../shared/chatWords.ts';
 import type * as T from '../../shared/api';
 import { formatNumber, t } from '../../shared/i18n/index.ts';
-import { api, isProjectChat } from './api.ts';
+import { api, isProjectChat, sessionOfRef } from './api.ts';
 
 export const chatKey = (ref: string) => ['chat', ref];
 
@@ -67,6 +67,7 @@ const keepEvents = 4000;
 // its events start counting again.
 export function resetChatEvents(): void {
   recent.clear();
+  leadStates.clear();
 }
 
 // A chat opens on its latest messages, and older ones come a page at a time as
@@ -293,6 +294,39 @@ export function prependPage(thread: T.ChatThread, page: T.ChatThread, events: T.
   return { ...thread, items: [...catchUp(items, page.seq, events), ...thread.items], older: page.older };
 }
 
+// projectChatPoll is how often a project's chat (GET …/lead) is read again with
+// nothing said to have moved. Events carry what it shows, and a stream that
+// lost any is read again whole (events.ts), so this only catches a daemon from
+// before that. Each project's was read every minute: with 57 of them, 58 of
+// the requests the app sent a minute, for answers it had.
+export const projectChatPoll = 5 * 60_000;
+
+// chatRank orders a chat's states by how much they say it is doing, as the
+// daemon does for a project's chat across its sessions (internal/daemon/lead.go).
+const chatRank: Record<string, number> = { off: 0, error: 1, ready: 2, starting: 3, waiting: 4, running: 5 };
+const rankOf = (state: string | undefined) => chatRank[state ?? ''] ?? 0;
+
+// projectChatMoved puts a lead's state on its project's chat, which is the
+// busiest of its sessions'. One that got busier than the chat is the chat's
+// state. One that was the busiest and calmed down leaves it to the others:
+// known when this is the only one, asked otherwise.
+function projectChatMoved(queryClient: QueryClient, ref: string, state: string): void {
+  const project = ref.split('/')[0];
+  const key = ['projectChat', project];
+  const was = leadStates.get(ref);
+  leadStates.set(ref, state);
+  const info = queryClient.getQueryData<T.ProjectChat>(key);
+  if (!info || info.chat === state) return;
+  const others = queryClient.getQueryData<T.LeadSession[]>(['leadSessions', project]);
+  const only = info.ref === ref && (!others || others.length <= 1);
+  if (only || rankOf(state) > rankOf(info.chat)) queryClient.setQueryData<T.ProjectChat>(key, { ...info, chat: state });
+  else if (was !== state) void queryClient.invalidateQueries({ queryKey: key, exact: true });
+}
+
+// The last state each lead's events gave, by ref: a chat says its state with
+// every change to its session, and most don't move it.
+const leadStates = new Map<string, string>();
+
 export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void {
   const list = recent.get(ev.agent) ?? [];
   list.push(ev);
@@ -309,11 +343,8 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
         ? agents.map((a) => (a.ref === ev.agent ? { ...a, chat: state, stalledSince, background } : a))
         : agents,
     );
-    // The lead isn't in the agents list: its state is on the project's chat,
-    // which the rail's Project chat avatar reads.
-    queryClient.setQueryData<T.ProjectChat>(['projectChat', ev.agent.split('/')[0]], (info) =>
-      info && info.ref === ev.agent && info.chat !== state ? { ...info, chat: state } : info,
-    );
+    // A lead isn't in the agents list: its state is on the project's chat.
+    if (sessionOfRef(ev.agent)) projectChatMoved(queryClient, ev.agent, state);
   }
   // A lead's last message, for UI v2's sidebar row (ProjectChat.last).
   const line = lastLineOf(ev.item);

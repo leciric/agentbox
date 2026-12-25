@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../shared/api';
-import { macTitle, movesTray, offline, oneLine, perProject, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
+import { applyToTray, macTitle, movesTray, offline, oneLine, perProject, summary, trayMenu, trayStatus, type TrayData } from './traymodel.ts';
 
 const agent = (project: string, name: string, over: Partial<T.Agent> = {}): T.Agent => ({ ref: `${project}/${name}`, project, name, title: '', state: 'running', ...over }) as T.Agent;
 const project = (name: string, displayName = ''): T.Project => ({ name, displayName }) as T.Project;
@@ -129,11 +129,34 @@ test('labels stay on one line, cut with an ellipsis', () => {
 });
 
 test('what moved reads the tray again, and GitHub read with nothing new does not', () => {
-  assert.equal(movesTray({ type: 'agent', data: { ref: 'web/agent-1' } }), true);
-  assert.equal(movesTray({ type: 'review', data: 'web' }), true);
-  assert.equal(movesTray({ type: 'review' }), true);
-  assert.equal(movesTray({ type: 'pulls', data: { project: 'web' } }), true);
-  assert.equal(movesTray({ type: 'pulls', data: { project: 'web', unchanged: true } }), false);
-  assert.equal(movesTray({ type: 'usage', data: {} }), false);
-  assert.equal(movesTray(null), false);
+  assert.deepEqual(movesTray({ type: 'agent', data: { ref: 'web/agent-1' } }), ['agents']);
+  assert.deepEqual(movesTray({ type: 'agent', data: { ref: 'web/agent-1', removed: true } }), ['agents', 'review']);
+  assert.deepEqual(movesTray({ type: 'agent.event', data: { project: 'web', kind: 'finished' } }), ['review']);
+  assert.deepEqual(movesTray({ type: 'agent.event', data: { project: 'web', kind: 'created' } }), []);
+  assert.deepEqual(movesTray({ type: 'question', data: {} }), ['questions', 'agents']);
+  assert.deepEqual(movesTray({ type: 'review', data: 'web' }), ['review']);
+  assert.deepEqual(movesTray({ type: 'review' }), ['review']);
+  assert.deepEqual(movesTray({ type: 'pulls', data: { project: 'web' } }), ['review']);
+  assert.deepEqual(movesTray({ type: 'pulls', data: { project: 'web', unchanged: true } }), []);
+  assert.deepEqual(movesTray({ type: 'project' }), ['agents', 'projects', 'questions', 'review']);
+  assert.deepEqual(movesTray({ type: 'usage', data: {} }), []);
+  assert.deepEqual(movesTray({ type: 'constructor' }), []);
+  assert.deepEqual(movesTray(null), []);
+});
+
+test('an event that says how a known agent moved is applied, and nothing read', () => {
+  const held = data({ agents: [agent('web', 'agent-1'), agent('web', 'agent-2')] });
+  const known = (ref: string) => held.agents.some((a) => a.ref === ref);
+  const stopped = { type: 'agent', data: { ref: 'web/agent-1', state: 'stopped' } };
+  assert.deepEqual(movesTray(stopped, known), []);
+  assert.equal(trayStatus(applyToTray(held, stopped)).running, 1);
+  assert.deepEqual(movesTray({ type: 'agent', data: { ref: 'web/agent-9', state: 'running' } }, known), ['agents'], 'a new one is read');
+  assert.deepEqual(movesTray({ type: 'agent', data: { ref: 'web/agent-1' } }, known), ['agents'], 'an account changed: no state in it');
+  const working = applyToTray(held, { type: 'chat', data: { agent: 'web/agent-2', seq: 1, session: { state: 'running' } } });
+  assert.equal(trayStatus(working).working, 1);
+  // What says nothing new leaves the tray alone, as chats do many times a second.
+  assert.equal(applyToTray(working!, { type: 'chat', data: { agent: 'web/agent-2', seq: 2, session: { state: 'running' } } }), undefined);
+  assert.equal(applyToTray(held, { type: 'chat', data: { agent: 'web/agent-2', seq: 3, item: {} } }), undefined);
+  assert.equal(applyToTray(held, { type: 'agent', data: { ref: 'web/agent-1', removed: true } }), undefined);
+  assert.equal(applyToTray(held, { type: 'usage', data: {} }), undefined);
 });

@@ -28,6 +28,7 @@ import * as A from '../../../shared/api';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
+import { projectChatPoll } from '../../lib/chat';
 import { usePrefetchMedia } from '../../lib/mediaPages';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { useHiddenNav, type NavId } from '../../lib/hiddenNav';
@@ -1062,7 +1063,7 @@ function OfficeRow({ active, needs, onClick }: { active: boolean; needs: number;
 // HomeRow is the Home chat, across every project, with its last line.
 function HomeRow({ active, onClick }: { active: boolean; onClick: () => void }) {
   const t = useT();
-  const chat = useQuery({ queryKey: ['projectChat', A.HomeProject], queryFn: () => api.projectChat(A.HomeProject), refetchInterval: 60_000 });
+  const chat = useQuery({ queryKey: ['projectChat', A.HomeProject], queryFn: () => api.projectChat(A.HomeProject), refetchInterval: projectChatPoll });
   const line = leadLine(chat.data?.last);
   const now = useNow(60_000);
   return (
@@ -1142,7 +1143,7 @@ function ProjectLead({
   const t = useT();
   const drafted = useDraftProjects().has(project.name);
   const queryClient = useQueryClient();
-  const chat = useQuery({ queryKey: ['projectChat', project.name], queryFn: () => api.projectChat(project.name), refetchInterval: 60_000 });
+  const chat = useQuery({ queryKey: ['projectChat', project.name], queryFn: () => api.projectChat(project.name), refetchInterval: projectChatPoll });
   // The chat's sessions are listed above the chat, not here: the row's spinner
   // and dot say that any of them is working or has said something unseen.
   const sessions = useQuery({ queryKey: ['leadSessions', project.name], queryFn: () => api.leadSessions(project.name) }).data ?? [];

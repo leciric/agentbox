@@ -7,6 +7,7 @@ import { api, type ChatPage } from './api.ts';
 import {
   agentPermissionState,
   applyChatEvent,
+  resetChatEvents,
   asleep,
   takesMessages,
   changedFiles,
@@ -819,6 +820,46 @@ test('a lead’s finished message becomes its last line, and nothing else does',
   // An agent of the project isn't its lead.
   applyChatEvent(queryClient, { agent: 'p/agent-1', seq: 1, item: item({ text: 'Done' }) });
   assert.equal(queryClient.getQueryData<T.ProjectChat>(['projectChat', 'p'])?.last?.text, 'Ship it');
+});
+
+test('a project’s chat is as busy as its busiest session, and is only asked when an event can’t say', () => {
+  const queryClient = new QueryClient();
+  const key = ['projectChat', 'busy'];
+  const chat = () => queryClient.getQueryData<T.ProjectChat>(key)?.chat;
+  const asked = () => queryClient.getQueryState(key)?.isInvalidated;
+  const say = (agent: string, state: string) => applyChatEvent(queryClient, { agent, seq: 1, session: { state } as T.ChatSession });
+  const fresh = (state: string) => queryClient.setQueryData(key, { project: 'busy', ref: 'busy/lead', started: true, chat: state } satisfies T.ProjectChat);
+  fresh('ready');
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }, { id: 's2' }] as T.LeadSession[]);
+  say('busy/lead.s2', 'running');
+  assert.equal(chat(), 'running');
+  assert.equal(asked(), false);
+  // The other one is quiet: the chat still works.
+  say('busy/lead', 'ready');
+  assert.equal(chat(), 'running');
+  assert.equal(asked(), true);
+  fresh('running');
+  // Said again, nothing moved: not asked again.
+  say('busy/lead', 'ready');
+  assert.equal(asked(), false);
+  // The busiest calms down: what's left is the daemon's to say.
+  say('busy/lead.s2', 'ready');
+  assert.equal(asked(), true);
+  // An only session is the chat.
+  fresh('running');
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }] as T.LeadSession[]);
+  say('busy/lead', 'error');
+  assert.equal(chat(), 'error');
+  assert.equal(asked(), false);
+  // An agent isn't a session of it.
+  say('busy/agent-1', 'running');
+  assert.equal(chat(), 'error');
+  // After a reconnect, what a session said before it counts for nothing.
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }, { id: 's2' }] as T.LeadSession[]);
+  fresh('running');
+  resetChatEvents();
+  say('busy/lead.s2', 'ready');
+  assert.equal(asked(), true);
 });
 
 test('agentPermissionState reads an agent request a lead shows as its outcome follows it', () => {
