@@ -178,3 +178,29 @@ func TestFetchPull(t *testing.T) {
 		t.Error("a pull request that isn't there was fetched")
 	}
 }
+
+// A worktree whose base branch moved while its machine was made is put on the
+// new commit by AgentBox's own git, which doesn't read the agent's
+// configuration either.
+func TestAForksFilesStayHiddenWhenTheBaseMoves(t *testing.T) {
+	repo, wt := hostile(t)
+	if err := gitrepo.HideFiles(wt, execfiles.Loaded); err != nil {
+		t.Fatal(err)
+	}
+	commit, err := repo.ResolveCommit("fork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gitrepo.ResetWorktree(wt, commit); err != nil {
+		t.Fatal(err)
+	}
+	got := filesIn(t, wt)
+	for _, bad := range []string{".claude", ".Gemini", ".mcp.json", ".env", "CLAUDE.md", "AGENTS.md", ".cursor"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("moving to the new base brought %s into the folder: %s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "feature.go") {
+		t.Errorf("the new base's own code isn't there: %s", got)
+	}
+}

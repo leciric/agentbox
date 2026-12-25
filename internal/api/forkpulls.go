@@ -114,3 +114,12 @@ func (c *Client) DisallowForkPull(ctx context.Context, project string, number in
 	var out PullFork
 	return out, c.do(ctx, http.MethodDelete, forkAllowPath(project, number), nil, &out)
 }
+
+// ForkRead is what the daemon found out about the pull request a new agent is
+// for (CreateAgentRequest.Fork).
+type ForkRead struct {
+	Done bool // it has looked
+	// Stranger is the pull request, in words, when it is from a fork the user
+	// hasn't allowed: the agent will be untrusted, and runs on this computer.
+	Stranger string
+}
