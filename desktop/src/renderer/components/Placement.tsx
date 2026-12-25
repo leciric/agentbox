@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
+import { computerPlaces, defaultPlaceOf, places, poolOf, withDefault, type Place, type PlaceKind } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
@@ -25,9 +25,9 @@ export function usePools() {
   return useQuery({ queryKey: ['pools'], queryFn: api.pools });
 }
 
-// useComputers lists the account's other computers on AgentBox Connect as
-// places for a project, each asked whether it has the project; none when this
-// one isn't linked, or no project is chosen yet.
+// useComputers lists the user's other computers, on AgentBox Connect and on the
+// hub account, as places for a project, each asked whether it has the project;
+// none when this one is on neither, or no project is chosen yet.
 export function useComputers(project: string | undefined, enabled = true) {
   const q = useQuery({
     queryKey: ['project-machines', project],
@@ -129,7 +129,11 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
   const pools = usePools();
   // A server's projects all run on its pool, the one place it offers.
   const server = useServer();
-  const options = places(project, pools.data ?? [], true, server);
+  const fallback = defaultPlaceOf(project);
+  // Another computer shows only as the default it already is.
+  const computers = useComputers(project.name, !server && fallback.startsWith('machine:')).filter((c) => c.value === fallback);
+  const listed = places(project, pools.data ?? [], true, server, computers);
+  const options = server ? listed : withDefault(listed, project);
   const save = useMutation({
     mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
     onSuccess: async (updated) => {
@@ -140,7 +144,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const value = save.isPending ? save.variables : placementValue(project.placement);
+  const value = save.isPending ? save.variables : fallback;
   const hasPools = options.some((o) => o.kind === 'pool');
   return (
     <SettingRow
@@ -149,7 +153,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       description={t('placement.description')}
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
-          <PlacementPicker id="project-placement" label={t('placement.label')} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(placement) => save.mutate(placement)} />
+          <PlacementPicker id="project-placement" label={t('placement.label')} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(placement) => placement !== value && save.mutate(placement)} />
           {server && <ServerNote server={server} />}
           {hasPools && !server && (
             <p className={cn('text-caption leading-snug', project.githubRepo ? 'text-subtle' : 'text-amber-300')} data-placement-pool-means>

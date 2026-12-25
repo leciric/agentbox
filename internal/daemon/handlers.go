@@ -60,7 +60,7 @@ func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
 // projectInfoWith is projectInfo, optionally without the .env scan, which
 // walks the whole tree: the projects list leaves it to the single-project GET.
 func (s *Server) projectInfoWith(p state.Project, shared projectShared, envFiles bool) api.Project {
-	info := projectSettingsWith(p, shared)
+	info := s.projectSettingsWith(p, shared)
 	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
 	facts := s.repoFacts.read(p.Root)
 	info.Branch, info.NoRemote, info.GitHubRepo = facts.branch, facts.noRemote, facts.github
@@ -101,7 +101,7 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 // projectSettings is projectInfo without what it reads from the repository,
 // which can take seconds on a large one shared from a Mac.
 func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Project {
-	return projectSettingsWith(p, s.projectShared(ctx, p.Name))
+	return s.projectSettingsWith(p, s.projectShared(ctx, p.Name))
 }
 
 // projectShared is what projectSettings reads besides the project itself, for
@@ -121,7 +121,7 @@ func (s *Server) projectShared(ctx context.Context, name string) projectShared {
 	return sh
 }
 
-func projectSettingsWith(p state.Project, shared projectShared) api.Project {
+func (s *Server) projectSettingsWith(p state.Project, shared projectShared) api.Project {
 	own := shared.listings[p.Name]
 	info := api.Project{PRWatch: p.PRWatch, PRWatching: p.PRWatch == state.PRWatchOn || (p.PRWatch != state.PRWatchOff && shared.prWatch), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
 		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed),
@@ -130,7 +130,7 @@ func projectSettingsWith(p state.Project, shared projectShared) api.Project {
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishCheck: finishCheckOf(p), FinishCheckSet: p.FinishCheckSet, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
-		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
+		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, Places: s.apiProjectPlaces(p), CreatedAt: p.CreatedAt}
 	info.PRSteering, info.IconVersion = own.PRSteering, own.IconVersion
 	info.MaxRunning, info.MaxRunningNow = own.MaxRunning, cmp.Or(own.MaxRunning, shared.maxRunning)
 	return info
@@ -835,14 +835,22 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		p.ReviewModel, p.ReviewRounds = model, stored
 	}
 	if req.Placement != nil {
-		placement, err := s.checkPlacement(p, *req.Placement)
+		placement, err := s.checkPlacement(r.Context(), p, *req.Placement)
 		if err != nil {
 			return err
 		}
 		if err := s.store.SetProjectPlacement(r.Context(), p.Name, placement); err != nil {
 			return err
 		}
-		p.Placement = placement
+		if p, err = s.store.Project(r.Context(), p.Name); err != nil {
+			return err
+		}
+		s.profilesChanged()
+	}
+	if req.Places != nil {
+		if err := s.updateProjectPlaces(r.Context(), &p, *req.Places); err != nil {
+			return err
+		}
 	}
 	return writeJSON(w, http.StatusOK, s.projectInfo(r.Context(), p))
 }
@@ -1458,6 +1466,12 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 // byLead says the project's chat asked for the agent, so it is waiting to hear
 // how its task went (D87).
 func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byLead bool) error {
+	if err := s.placeNew(r.Context(), &req, s.reachFor(r.Context(), req, byLead, true)); err != nil {
+		return err
+	}
+	if req.Machine != "" {
+		return s.createAgentOnMachine(w, r, req) // connectlead.go
+	}
 	j, err := s.createAgentJob(r.Context(), req, byLead)
 	if err != nil {
 		return err
@@ -1481,10 +1495,14 @@ func (s *Server) createAgentJob(ctx context.Context, req api.CreateAgentRequest,
 }
 
 // withTool puts on the reply that started an agent's job the tool it runs and
-// why, when it isn't the lead's.
+// why, when it isn't the lead's, and where it runs when the request didn't say.
 func withTool(j api.Job, req api.CreateAgentRequest) api.Job {
+	if req.OriginID != "" && req.Placement == pool.Local {
+		// Another computer's lead chose this one, which its own answer says.
+		req.PlaceNotice = ""
+	}
 	if j.ID != "" {
-		j.AI, j.Notice = req.AI, req.ToolNotice
+		j.AI, j.Notice = req.AI, strings.TrimSpace(req.ToolNotice+" "+req.PlaceNotice)
 	}
 	return j
 }
@@ -1518,18 +1536,10 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			req.From = a.Branch
 		}
 	}
-	// Where the machine runs: the project's, unless the request says.
-	if req.Placement == "" {
-		req.Placement = p.Placement
-	}
-	if req.Placement != "" {
-		placement, err := s.checkAgentPlacement(ctx, p, req.Placement)
-		if err != nil {
-			return fail(err)
-		}
-		// "local" stays said, so that a creator reading "" as the project's
-		// placement doesn't send a local agent to the pool.
-		req.Placement = cmp.Or(placement, pool.Local)
+	// Where the machine runs (places.go). "local" stays said, so that a
+	// creator reading "" as the project's default doesn't send it elsewhere.
+	if err := s.placeNew(ctx, &req, s.reachFor(ctx, req, byLead, false)); err != nil {
+		return fail(err)
 	}
 	if req.AI == "" {
 		req = s.defaultTool(ctx, p, req)
@@ -1680,6 +1690,13 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 	}
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		began := time.Now()
+		if req.Placement == "" {
+			// Queued by a daemon from before places were always decided first.
+			if err := s.placeNew(ctx, &req, reachPools); err != nil {
+				return nil, err
+			}
+		}
+		_, _ = fmt.Fprintln(log, placedLine(req))
 		// A peer's slot held for it is given back as the job ends: the agent
 		// it made counts by its machine from then.
 		defer s.releaseShareSlot(req.ShareHold)

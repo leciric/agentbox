@@ -16,7 +16,8 @@ const poolPrefix = 'pool:';
 // Another computer of the account is a machine, not a placement: the create
 // request takes it as `machine`, "connect:<ConnectMachine.id>" (the daemon's
 // connectOriginPrefix). The picker's value is "machine:connect:<id>".
-const computerPrefix = 'machine:connect:';
+const machinePrefix = 'machine:';
+const computerPrefix = machinePrefix + 'connect:';
 
 // 'agentbox' is another AgentBox paired with this one: only a move goes there
 // (MoveAgentDialog), and the agent is that AgentBox's from then on.
@@ -55,18 +56,33 @@ export function computerOf(placement: string | undefined): string | undefined {
   return placement?.startsWith(computerPrefix) ? placement.slice(computerPrefix.length) : undefined;
 }
 
-// computerPlaces are the account's other AgentBox Connect computers among a
-// project's machines (GET /v1/projects/{project}/machines, whose ids are
-// already "connect:<id>") as places. One that is off, that couldn't be asked,
-// or that doesn't have the project — the daemon never clones it there — is
-// listed greyed with the reason.
+// computerPlaces are the user's other computers among a project's machines
+// (GET /v1/projects/{project}/machines) as places: those on AgentBox Connect,
+// whose ids are already "connect:<id>", and those of a hub account. One that is
+// off, that couldn't be asked, or a Connect one that doesn't have the project —
+// the daemon clones it only on a hub's — is listed greyed with the reason.
 export function computerPlaces(machines: T.Machine[]): Place[] {
   return machines
-    .filter((m) => m.from === 'connect')
+    .filter((m) => m.from === 'connect' || m.from === 'hub')
     .map((m) => {
-      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : !m.hasProject ? t('placement.computerNoProject') : undefined;
-      return { kind: 'computer', value: 'machine:' + m.id, name: m.name || m.hostname || m.id, detail: t('placement.computerDetail'), unavailable };
+      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : m.from === 'connect' && !m.hasProject ? t('placement.computerNoProject') : undefined;
+      return { kind: 'computer', value: machinePrefix + m.id, name: m.name || m.hostname || m.id, detail: t(m.from === 'hub' ? 'placement.hubComputerDetail' : 'placement.computerDetail'), unavailable };
     });
+}
+
+// defaultPlaceOf is where a project's new agents go by default, as the pickers'
+// value. T.Project.placement leaves out another computer.
+export function defaultPlaceOf(project: Pick<T.Project, 'places'> | undefined): string {
+  return project?.places.default || localPlacement;
+}
+
+// withDefault is a picker's options with the project's default among them: a
+// computer that isn't listed (yet, or any more) still shows as another
+// computer, rather than the picker saying this one.
+export function withDefault(options: Place[], project: Pick<T.Project, 'places'> | undefined): Place[] {
+  const value = defaultPlaceOf(project);
+  if (!value.startsWith(machinePrefix) || options.some((o) => o.value === value)) return options;
+  return [...options.slice(0, 1), { kind: 'computer', value, name: t('placement.otherComputer'), detail: '' }, ...options.slice(1)];
 }
 
 // onPool says an agent's machine is a pool's pod: it has no snapshots,
@@ -125,7 +141,8 @@ export function poolDetail(pool: Pick<T.Pool, 'hub' | 'info'>): string {
 // lets the project onto it (the daemon grants it in the same save), so every
 // connected pool is offered, and only a missing GitHub origin greys one out.
 //
-// computers are other computers of the account (computerPlaces), offered only where an agent is created: a project's default can't be one.
+// computers are the user's other computers (computerPlaces), offered where an
+// agent is created. A project's default may be one: withDefault adds it.
 //
 // On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
 // it has no machine of its own for agents, and refuses any other pool.

@@ -220,6 +220,7 @@ pub struct Project {
     pub review_rounds: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
+    pub places: ProjectPlaces,
     #[serde(rename = "prWatching")]
     pub pr_watching: bool,
     #[serde(rename = "prSteering")]
@@ -510,6 +511,8 @@ pub struct UpdateProjectRequest {
     pub review_rounds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placement: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<UpdateProjectPlaces>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1952,6 +1955,8 @@ pub struct Job {
     pub ai: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub notice: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3815,8 +3820,153 @@ pub struct AccountProfile {
     pub open_code_accounts: BTreeMap<String, String>,
     #[serde(rename = "allowedAccounts", deserialize_with = "nullable")]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    pub places: ProfilePlaces,
     #[serde(deserialize_with = "nullable")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Places {
+    #[serde(deserialize_with = "nullable")]
+    pub places: Vec<Place>,
+    #[serde(deserialize_with = "nullable")]
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub self_: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hostname: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub version: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+    #[serde(rename = "lastSeenAt", skip_serializing_if = "is_empty")]
+    pub last_seen_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<PlaceLoad>,
+    #[serde(deserialize_with = "nullable")]
+    pub profiles: Vec<PlaceProfile>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<PlaceProject>,
+    #[serde(rename = "canOpen")]
+    pub can_open: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub pools: Vec<PlacePool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlacePool {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
+    pub hub_pool: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<PlaceLoad>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<PoolInfo>,
+    #[serde(deserialize_with = "nullable")]
+    pub profiles: Vec<PlaceProfile>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<PlaceProject>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceLoad {
+    pub running: i64,
+    pub queued: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub max: i64,
+    #[serde(rename = "memoryTotal", skip_serializing_if = "is_empty")]
+    pub memory_total: i64,
+    #[serde(rename = "memoryAvailable", skip_serializing_if = "is_empty")]
+    pub memory_available: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceProfile {
+    pub id: i64,
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceProject {
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfilePlaces {
+    #[serde(rename = "allComputers")]
+    pub all_computers: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub allowed: Vec<String>,
+    pub default: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPlaces {
+    #[serde(rename = "allComputers")]
+    pub all_computers: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub allowed: Vec<String>,
+    pub default: String,
+    #[serde(rename = "ownAllowed")]
+    pub own_allowed: bool,
+    #[serde(rename = "ownDefault")]
+    pub own_default: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateProfilePlaces {
+    #[serde(rename = "allComputers", skip_serializing_if = "Option::is_none")]
+    pub all_computers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateProjectPlaces {
+    #[serde(rename = "allComputers", skip_serializing_if = "Option::is_none")]
+    pub all_computers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    #[serde(rename = "ownAllowed", skip_serializing_if = "Option::is_none")]
+    pub own_allowed: Option<bool>,
+    #[serde(rename = "ownDefault", skip_serializing_if = "Option::is_none")]
+    pub own_default: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3850,6 +4000,8 @@ pub struct UpdateAccountProfileRequest {
         skip_serializing_if = "is_empty"
     )]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<UpdateProfilePlaces>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -10502,6 +10654,8 @@ pub const VM_MISSING: &str = "missing";
 pub const SPAN_LEVEL_WARN: &str = "warn";
 pub const SPAN_SOURCE_APP: &str = "app";
 pub const EVENT_CUSTOMIZATION: &str = "customization";
+pub const EVENT_PROFILES: &str = "profiles";
+pub const PLACE_LOCAL: &str = "local";
 pub const EVENT_SPEECH: &str = "speech";
 pub const SPEECH_ENGINE_LOCAL: &str = "local";
 pub const SPEECH_ENGINE_OPEN_AI: &str = "openai";
