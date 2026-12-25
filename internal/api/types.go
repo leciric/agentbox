@@ -878,6 +878,12 @@ type Settings struct {
 	// share of the cores alone. On unless it was turned off; it reaches each
 	// command as it starts.
 	FewerWorkersForMemory bool `json:"fewerWorkersForMemory"`
+	// SlowHeavyWriters says whether an agent that keeps writing a lot to the
+	// disk has its commands paused in turns to hold it to a steady rate
+	// ("Slow agents that keep writing to the disk"), so AgentBox and the
+	// others get their share. On unless it was turned off; it reaches every
+	// agent at once.
+	SlowHeavyWriters bool `json:"slowHeavyWriters"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
@@ -1195,6 +1201,9 @@ type UpdateSettingsRequest struct {
 	// FewerWorkersForMemory turns "Fewer build workers when memory is short"
 	// on or off.
 	FewerWorkersForMemory *bool `json:"fewerWorkersForMemory,omitempty"`
+	// SlowHeavyWriters turns "Slow agents that keep writing to the disk" on
+	// or off.
+	SlowHeavyWriters *bool `json:"slowHeavyWriters,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`
@@ -1732,12 +1741,11 @@ type PressureStatus struct {
 }
 
 // AgentsMemory is every agent's machine together under the shared limit
-// they are placed in (agentbox.agents): what they use, the memory.high they
-// are throttled at and the memory.max past which the kernel kills in them
-// (0 for none), and the share of the last 10 seconds, in percent, some task
-// of theirs stalled on memory. The VM's cap less a small reserve, it is what
-// they may have of the VM; nothing waits for it, they slow and then are
-// killed at it.
+// they are placed in (agentbox.agents): what they use, its memory.high (none,
+// 0, since nothing waits for memory) and the memory.max past which the kernel
+// kills in them (0 for none), and the share of the last 10 seconds, in
+// percent, some task of theirs stalled on memory. The limit is the VM's
+// memory less what everything else in it holds and a margin.
 type AgentsMemory struct {
 	Used    int64   `json:"used"`
 	High    int64   `json:"high,omitempty"`
