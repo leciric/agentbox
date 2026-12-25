@@ -140,6 +140,8 @@ type Devices interface {
 	// SetConfig sets key=value pairs on the machine.
 	SetConfig(ctx context.Context, name string, pairs ...string) error
 	UnsetConfig(ctx context.Context, name, key string) error
+	// Edit makes several of these changes in one call, all of them or none.
+	Edit(ctx context.Context, name string, edits ...incus.Edit) error
 }
 
 // Snapshots is what a runtime that keeps a machine's state to go back to,
@@ -232,6 +234,7 @@ func (u unsupported) Config(context.Context, string) (map[string]string, error) 
 }
 func (u unsupported) SetConfig(context.Context, string, ...string) error { return u.err() }
 func (u unsupported) UnsetConfig(context.Context, string, string) error  { return u.err() }
+func (u unsupported) Edit(context.Context, string, ...incus.Edit) error  { return u.err() }
 
 func (u unsupported) Snapshots(context.Context, string) ([]incus.Snapshot, error) {
 	return nil, u.err()

@@ -90,6 +90,7 @@ func (m *Manager) Move(ctx context.Context, a state.Agent, to string) (MoveResul
 		return res, err
 	}
 	if name, ok := strings.CutPrefix(res.To, pool.PoolPrefix); ok {
+		m.Finished(ctx, a)
 		return m.moveToPool(ctx, a, p, repo, name, res)
 	}
 	return m.moveHere(ctx, a, p, repo, res)

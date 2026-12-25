@@ -705,6 +705,9 @@ type Server struct {
 	// that job's ID: one marked creating that isn't was left incomplete
 	// (agenttasks.go).
 	making map[string]string
+	// onceMade, under mu, is what waits for the job making an agent to end,
+	// by the agent's ref (onceItsMade).
+	onceMade map[string][]func()
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -1399,7 +1402,30 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		PoolRemote:          s.poolRemote,
 		PoolOnly:            s.cfg.PoolOnly,
 		LeadSandbox:         s.cfg.LeadSandbox,
+		Later:               s.finishAgent,
+		BaseMoved:           s.tellBaseMoved,
 	}
+}
+
+// finishAgent runs what is left of making an agent beside its first turn
+// (agent.Manager.Later). It logs to the daemon's log, since the create's job,
+// and its log, end once the agent has begun.
+func (s *Server) finishAgent(rest func(context.Context, *agent.Manager)) {
+	s.bgChecks.Go(func() { rest(s.background(), s.manager(s.cfg.Log)) })
+}
+
+// tellBaseMoved tells an agent at work on its first task that its base branch
+// had moved when it began (agent.Manager.BaseMoved).
+//
+// The remote may answer before the create's job has sent the task, which has
+// to be the agent's first message, so the note waits for that job's end. It
+// doesn't hold the caller: a catch-up, before the task, waits for it.
+func (s *Server) tellBaseMoved(_ context.Context, a state.Agent, note string) {
+	s.onceItsMade(a.Ref(), func() {
+		if _, err := s.chat.Send(a, note); err != nil {
+			s.logf("telling %s that its base branch moved: %v", a.Ref(), err)
+		}
+	})
 }
 
 // secrets is the store of keys and tokens the user hands to agents, sealed
@@ -1701,6 +1727,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/host/load", s.putHostLoad)
 	h("GET /v1/diagnostics/spans", s.diagnosticsSpans)
 	h("GET /v1/diagnostics/stalls", s.diagnosticsStalls)
+	h("GET /v1/diagnostics/creates", s.diagnosticsCreates)
 	h("GET /v1/diagnostics/resources", s.diagnosticsResources)
 	h("GET /v1/here", s.getHere)
 	h("PUT /v1/here", s.putHere)

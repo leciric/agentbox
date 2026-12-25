@@ -61,6 +61,7 @@ func (s *site) VolumeUsage(_ context.Context, pool, name string) (int64, error) 
 }
 func (s *site) AddDevice(context.Context, string, string, string, ...string) error { return nil }
 func (s *site) RemoveDevice(context.Context, string, string) error                 { return nil }
+func (s *site) Edit(context.Context, string, ...incus.Edit) error                  { return nil }
 func (s *site) Details(context.Context, string) (incus.Details, error)             { return incus.Details{}, nil }
 func (s *site) Config(context.Context, string) (map[string]string, error)          { return nil, nil }
 func (s *site) SetConfig(context.Context, string, ...string) error                 { return nil }

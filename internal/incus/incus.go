@@ -109,9 +109,23 @@ func startSpan(ctx context.Context, args []string) (context.Context, *trace.Live
 	if trace.Default() == nil || len(args) == 0 {
 		return ctx, nil
 	}
-	ctx, span := trace.Start(ctx, "incus "+args[0])
-	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-		span.Set("target", args[1])
+	name, target, device := args[0], "", ""
+	switch {
+	case args[0] == "config" && len(args) > 4 && args[1] == "device":
+		// "incus config device add", and to which machine and device: never
+		// the device's options, nor a key's value.
+		name, target, device = strings.Join(args[:3], " "), args[3], args[4]
+	case args[0] == "config" && len(args) > 2:
+		name, target = strings.Join(args[:2], " "), args[2]
+	case len(args) > 1 && !strings.HasPrefix(args[1], "-"):
+		target = args[1]
+	}
+	ctx, span := trace.Start(ctx, "incus "+name)
+	if target != "" {
+		span.Set("target", target)
+	}
+	if device != "" {
+		span.Set("device", device)
 	}
 	return ctx, span
 }
@@ -578,7 +592,9 @@ func (c Client) WaitReady(ctx context.Context, name string, timeout time.Duratio
 	defer cancel()
 	// Fails for a "degraded" system too, which is fine for agents.
 	_, _ = c.Exec(ctx, name, "systemctl", "is-system-running", "--wait")
-	for {
+	// The address is usually there by now or a moment later: a whole second
+	// between looks would often be most of the wait.
+	for pause := 50 * time.Millisecond; ; pause = min(pause*2, time.Second) {
 		inst, err := c.Instance(ctx, name)
 		if err == nil && inst.IPv4() != "" {
 			return inst, nil
@@ -594,7 +610,7 @@ func (c Client) WaitReady(ctx context.Context, name string, timeout time.Duratio
 				return inst, fmt.Errorf("%s did not get an IPv4 address within %s", name, timeout)
 			}
 			return inst, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(pause):
 		}
 	}
 }
