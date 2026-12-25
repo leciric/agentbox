@@ -240,11 +240,15 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	if gitName == "" || gitEmail == "" {
 		gitName, gitEmail = "AgentBox", "agentbox@users.noreply.github.com"
 	}
+	sessionKey, err := pool.SessionKey(m.Pools.PoolsFile, poolName, remote, a.Branch)
+	if err != nil {
+		return a, "setting the runner up", err
+	}
 	info, err := c.Setup(ctx, placed.ID, runnerapi.Setup{
 		Repo: remote, Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
 		User:     runnerapi.User{Name: m.User.Name, UID: m.User.UID, GID: m.User.GID},
 		GitToken: token, GitName: gitName, GitEmail: gitEmail,
-		Session: m.poolSession(ctx, a),
+		Session: m.poolSession(ctx, a), SessionKey: sessionKey,
 	})
 	if err != nil {
 		return a, "setting the runner up", err

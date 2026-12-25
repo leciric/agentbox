@@ -329,6 +329,32 @@ runnerSecret:
   # Or the secret itself: the chart then makes the Secret.
   value: ""
 
+# --- End-to-end encryption ----------------------------------------------------
+# With a runner key, everything between a user's computer and its agents'
+# machines is encrypted end to end: the hub, the ingress and anything else on
+# the way pass on what they can't read or change (docs/hub.md). Off by default.
+#   agentbox pool key new > runner.key                    # once, on your computer
+#   kubectl create secret generic agentbox-runner-key --from-file=key=runner.key
+#   agentbox pool key connect ana-laptop < runner.key     # one per computer
+# The hub is never given either key, only told that the pool has one. An init
+# container reads the runner key and makes the pod an identity of its own from
+# it; the container the agent works in never sees the key. Every runner then
+# refuses a computer without a connect key: hand those out first. Agents on
+# runners from before go on until they are stopped.
+encryption:
+  # The name of a Secret that holds the runner key (abx_rk_…), under `key`.
+  existingSecret: ""
+  key: key
+  # Or the key itself: the chart then makes the Secret, and Helm's release
+  # history has it too.
+  value: ""
+  # With server.enabled the hub's own AgentBox uses the pool as well, and needs
+  # a connect key (abx_ck_…) in a Secret of its own. The hub's process then
+  # reads what that AgentBox sends its agents: it is that AgentBox.
+  server:
+    existingSecret: ""
+    key: key
+
 # --- KEDA ----------------------------------------------------------------------
 # KEDA itself (2.12 or newer) is installed apart: `helm install keda
 # kedacore/keda -n keda --create-namespace`.

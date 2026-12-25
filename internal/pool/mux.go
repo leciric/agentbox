@@ -44,9 +44,13 @@ var errNoMux = errors.New("no mux")
 // mux is one placement's mux, shared by every Client of its pool.
 type mux struct {
 	mu      sync.Mutex
+	conn    net.Conn // what session runs on
 	session *yamux.Session
 	http    *http.Client
+	// Until retryAt a mux isn't tried again, and err is why: errNoMux for a
+	// placement to be reached the old way.
 	retryAt time.Time
+	err     error
 }
 
 var (
@@ -54,8 +58,14 @@ var (
 	muxes   = map[string]*mux{}
 )
 
+// muxKey is what a placement's mux is known by: with the pool's key, so that
+// one opened in the clear is never used once the pool is encrypted.
+func (c *Client) muxKey(id string) string {
+	return c.Pool.Hub + "\x00" + c.Pool.Token + "\x00" + c.Pool.Key + "\x00" + id
+}
+
 func (c *Client) muxOf(id string) *mux {
-	key := c.Pool.Hub + "\x00" + c.Pool.Token + "\x00" + id
+	key := c.muxKey(id)
 	muxesMu.Lock()
 	defer muxesMu.Unlock()
 	m := muxes[key]
@@ -68,7 +78,7 @@ func (c *Client) muxOf(id string) *mux {
 
 // dropMux closes and forgets the placement's mux, as it ends.
 func (c *Client) dropMux(id string) {
-	key := c.Pool.Hub + "\x00" + c.Pool.Token + "\x00" + id
+	key := c.muxKey(id)
 	muxesMu.Lock()
 	m := muxes[key]
 	delete(muxes, key)
@@ -80,12 +90,16 @@ func (c *Client) dropMux(id string) {
 		}
 		m.mu.Unlock()
 	}
+	c.solved(id)
 }
 
 // session is the placement's mux, dialled on first use and again once it
-// drops; errNoMux when the placement is to be reached the old way.
+// drops; errNoMux when the placement is to be reached the old way, which one
+// of an encrypted pool never is: there, any other error is why it can't be
+// reached.
 func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.Client, error) {
-	if c.NoMux || os.Getenv(NoMuxEnv) != "" {
+	secure := c.Pool.Encrypted()
+	if !secure && (c.NoMux || os.Getenv(NoMuxEnv) != "") {
 		return nil, nil, errNoMux
 	}
 	// A mux that is up while its hub isn't is waiting to resume: a stream
@@ -100,34 +114,50 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 		return m.session, m.http, nil
 	}
 	if time.Now().Before(m.retryAt) {
-		return nil, nil, errNoMux
+		return nil, nil, m.err
 	}
 	// Resumable: a hub replica going away cuts the connection, not the
 	// streams on it, the AI tool's turn among them.
-	conn, config, err := c.dialResumable(ctx, id, runnerapi.PathMux, nil)
+	var conn net.Conn
+	var config *yamux.Config
+	var err error
+	if secure {
+		conn, config, err = c.dialSecure(ctx, id, runnerapi.SecureMux)
+	} else {
+		conn, config, err = c.dialResumable(ctx, id, runnerapi.PathMux, nil)
+	}
+	fail := func(again time.Duration, err error) (*yamux.Session, *http.Client, error) {
+		m.retryAt, m.err = time.Now().Add(again), err
+		return nil, nil, err
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
 		var st statusError
-		if errors.As(err, &st) && (st.code == http.StatusNotFound || st.code == http.StatusMethodNotAllowed) {
-			m.retryAt = time.Now().Add(muxRetryNone)
-		} else if errors.Is(err, agentrt.ErrUnreachable) {
-			// The hub's gate says when to try again, not the mux.
+		switch {
+		case ctx.Err() != nil:
+			return nil, nil, ctx.Err()
+		case errors.Is(err, agentrt.ErrUnreachable):
+			// The hub's gate says when to try again, not the mux. It isn't
+			// errNoMux either: nothing goes the old way.
 			return nil, nil, err
-		} else {
-			m.retryAt = time.Now().Add(muxRetryFailed)
+		case secure || errors.Is(err, ErrEncryptedOnly):
+			// Never the old way, which is in the clear.
+			c.problem(id, err)
+			return fail(secureRetry, err)
+		case errors.As(err, &st) && (st.code == http.StatusNotFound || st.code == http.StatusMethodNotAllowed):
+			return fail(muxRetryNone, errNoMux)
 		}
-		return nil, nil, errNoMux
+		return fail(muxRetryFailed, errNoMux)
 	}
 	s, err := yamux.Client(conn, config)
 	if err != nil {
 		_ = conn.Close()
-		m.retryAt = time.Now().Add(muxRetryFailed)
-		return nil, nil, errNoMux
+		if secure {
+			return fail(secureRetry, err)
+		}
+		return fail(muxRetryFailed, errNoMux)
 	}
-	m.session = s
-	m.http = &http.Client{Transport: &http.Transport{
+	m.conn, m.session = conn, s
+	m.http = &http.Client{Transport: muxTransport{conn: conn, on: &http.Transport{
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			st, err := s.OpenStream()
 			if err != nil {
@@ -143,14 +173,34 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 		IdleConnTimeout:     time.Minute,
 		// The streams are already in the hub's TLS; the runner's API
 		// answers compress themselves where it pays (gzip below).
-	}}
+	}}}
 	return s, m.http, nil
 }
 
-// statusError is an HTTP answer that wasn't a success, as dial saw it.
+// muxTransport sends requests on a mux, conn. The pool token stays here, as
+// the hub keeps it from the runner on the old way: on the mux it would go
+// all the way to the agent's machine.
+type muxTransport struct {
+	conn net.Conn
+	on   *http.Transport
+}
+
+func (t muxTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Del("Authorization")
+	resp, err := t.on.RoundTrip(req)
+	if err != nil {
+		return nil, refusal(t.conn, err)
+	}
+	return resp, nil
+}
+
+// statusError is an HTTP answer that wasn't a success, as dial saw it, and
+// whether the runner itself gave it rather than the hub.
 type statusError struct {
-	code int
-	err  error
+	code   int
+	runner bool
+	err    error
 }
 
 func (e statusError) Error() string { return e.err.Error() }
@@ -159,33 +209,53 @@ func (e statusError) Unwrap() error { return e.err }
 // openStream opens a stream on the placement's mux and sends its first line,
 // without waiting for anything: errNoMux when there's no mux.
 func (c *Client) openStream(ctx context.Context, id string, open runnerapi.MuxOpen) (*muxConn, error) {
-	s, _, err := c.session(ctx, id)
-	if err != nil {
-		return nil, err
+	for try := 0; ; try++ {
+		s, _, err := c.session(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		conn := c.muxOf(id).connOf(s)
+		st, err := s.OpenStream()
+		if err == nil {
+			if err = runnerapi.WriteMuxOpen(st, open); err == nil {
+				return &muxConn{Stream: st, on: conn, r: bufio.NewReader(st)}, nil
+			}
+			_ = st.Close()
+		}
+		// The mux dropped since: the old way, this once, or where there is
+		// none, once more on a new mux.
+		if !c.Pool.Encrypted() {
+			return nil, errNoMux
+		}
+		if try > 0 {
+			return nil, refusal(conn, fmt.Errorf("the encrypted connection to the runner dropped: %w", err))
+		}
+		_ = s.Close()
 	}
-	st, err := s.OpenStream()
-	if err != nil {
-		// The mux dropped since: the old way, this once.
-		return nil, errNoMux
+}
+
+// connOf is what s runs on, nil once the mux has moved on from it.
+func (m *mux) connOf(s *yamux.Session) net.Conn {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.session != s {
+		return nil
 	}
-	if err := runnerapi.WriteMuxOpen(st, open); err != nil {
-		_ = st.Close()
-		return nil, errNoMux
-	}
-	return &muxConn{Stream: st, r: bufio.NewReader(st)}, nil
+	return m.conn
 }
 
 // muxConn is a dial or command on a stream: its first read waits for the
 // runner's answer line.
 type muxConn struct {
 	*yamux.Stream
+	on       net.Conn // what its mux runs on
 	r        *bufio.Reader
 	answered sync.Once
 	err      error
 }
 
 func (c *muxConn) answer() error {
-	c.answered.Do(func() { c.err = runnerapi.ReadMuxAnswer(c.r) })
+	c.answered.Do(func() { c.err = refusal(c.on, runnerapi.ReadMuxAnswer(c.r)) })
 	return c.err
 }
 
@@ -298,11 +368,15 @@ func (c *Client) runMux(ctx context.Context, id string, req runnerapi.ExecReques
 	}
 }
 
-// runnerHTTP is how to send the runner's API a request: on the mux, or
-// through the hub's proxy.
-func (c *Client) runnerHTTP(ctx context.Context, id string) (cl *http.Client, base string, onMux bool) {
-	if _, h, err := c.session(ctx, id); err == nil {
-		return h, "http://runner", true
+// runnerHTTP is how to send the runner's API a request: on the mux, or through
+// the hub's proxy where that is the old way (errNoMux).
+func (c *Client) runnerHTTP(ctx context.Context, id string) (cl *http.Client, base string, err error) {
+	_, h, err := c.session(ctx, id)
+	switch {
+	case err == nil:
+		return h, "http://runner", nil
+	case errors.Is(err, errNoMux):
+		return c.http(), c.Pool.Hub + hubapi.PoolRunnerAPI(urlPathEscape(id)), nil
 	}
-	return c.http(), c.Pool.Hub + hubapi.PoolRunnerAPI(urlPathEscape(id)), false
+	return nil, "", err
 }
