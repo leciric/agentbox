@@ -182,7 +182,7 @@ func TestProxyEndsWithTheVM(t *testing.T) {
 // when nothing listens. A burst of the app's requests waits for the queue
 // rather than failing.
 func TestDialVsockQueuedWaitsForAFullQueue(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "vsock.sock")
+	socket := filepath.Join(shortDir(t, "vsock.sock"), "vsock.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
