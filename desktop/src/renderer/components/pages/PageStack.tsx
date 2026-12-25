@@ -31,7 +31,7 @@ const pile = [
 const fan = [-1.5, 1.2, -0.8];
 // The room the pile takes above the composer, with its margin: the chat
 // leaves it at its end (ChatTab), so its last message isn't under the pile.
-export const pileRoom = Math.round((cardW * 0.625 + captionH) * piled) + 12;
+export const pileRoom = Math.round((cardW * 0.625 + captionH) * piled) + 8;
 
 // PageStack is the pages a chat's agents published or updated that you
 // haven't opened, piled at the composer's corner: in the lead's chat every
@@ -71,7 +71,7 @@ export function PageStack({ agent }: { agent: T.Agent }) {
 
   return (
     <div
-      className="pointer-events-none absolute bottom-full right-2 z-10 mb-3 md:right-3"
+      className="pointer-events-none absolute bottom-full right-2 z-10 mb-2 md:right-3"
       style={{ width: cardW, height: cardW * 0.625 + 40 }}
       data-page-stack={fanned ? 'open' : 'closed'}
       aria-label={mode === 'always' ? t('pages.stack.labelAll', { count: list.length }) : t('pages.stack.label', { count: list.length })}
