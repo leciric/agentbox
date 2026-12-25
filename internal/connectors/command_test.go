@@ -306,6 +306,15 @@ func alive(pid string) bool {
 	return err == nil && !strings.Contains(string(b), ") Z ")
 }
 
+// A server that answers with the request's id as text is heard all the same,
+// the daemon's own initialize included.
+func TestCommandAnsweringWithTextIDs(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, CommandTimes{}, "textids").approve()
+	a := r.chat("pawly", "agent-1")
+	a.want(a.call("echo", "heard", 0), "heard")
+}
+
 // Two agents, using the same request IDs and progress tokens, over one
 // process: each gets its own answers, progress and questions.
 func TestCommandSharedByTwoAgents(t *testing.T) {
