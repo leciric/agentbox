@@ -51,27 +51,40 @@ func (m *Manager) copyAgentFiles(ctx context.Context, project string, repo gitre
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	var copied []string
+	var free []string
 	for _, rel := range in.Paths() {
 		if in.HasFile {
 			// The branch's own file stays: a pattern is broad enough to name
-			// one that is ignored here and committed there. And nothing goes
-			// through a link of the branch's, to where git wouldn't ignore it.
+			// one that is ignored here and committed there.
 			if _, err := root.Lstat(rel); err == nil || linked(root, path.Dir(rel)) {
 				m.logf("Left %s as the branch has it", rel)
 				continue
 			}
+		}
+		// Nothing goes through a link of the branch's, to where git wouldn't
+		// ignore it.
+		if linked(root, rel) {
+			m.logf("Skipped %s: the branch has a link or a file in the way", rel)
+			continue
+		}
+		free = append(free, rel)
+	}
+	ignored, err := gitrepo.IgnoreIn(worktree, free)
+	if err != nil {
+		return nil, fmt.Errorf("ignoring the files in the worktree: %w", err)
+	}
+	var copied []string
+	for _, rel := range free {
+		if !slices.Contains(ignored, rel) {
+			m.logf(leftUnignored, rel)
+			continue
 		}
 		content, mode, err := readAgentFile(repo, in.HasFile, rel)
 		if err != nil {
 			return nil, err
 		}
 		if err := writeIn(root, rel, content, mode); err != nil {
-			if !linked(root, rel) {
-				return nil, fmt.Errorf("copying %s: %w", rel, err)
-			}
-			m.logf("Skipped %s: the branch has a link or a file in the way", rel)
-			continue
+			return nil, fmt.Errorf("copying %s: %w", rel, err)
 		}
 		copied = append(copied, rel)
 	}
@@ -80,6 +93,10 @@ func (m *Manager) copyAgentFiles(ctx context.Context, project string, repo gitre
 	}
 	return copied, nil
 }
+
+// leftUnignored is the log's line for a file not written because git, where it
+// would land, wouldn't ignore it.
+const leftUnignored = "Left out %s: the branch doesn't ignore it, so it could be committed"
 
 func writeIn(root *os.Root, rel string, content []byte, mode fs.FileMode) error {
 	if err := root.MkdirAll(path.Dir(rel), 0o755); err != nil {
@@ -138,31 +155,11 @@ func (m *Manager) reportFiles(ctx context.Context, project string, in gitrepo.In
 			m.logf("Skipped %d more: the project's settings list them", len(in.Skipped)-i)
 			break
 		}
-		m.logf("Skipped %s: %s", s.Path, skipReason(s.Reason))
+		m.logf("Skipped %s: %s", s.Path, gitrepo.SkipText(s.Reason))
 	}
 	if err := m.Store.SetProjectSeenFiles(ctx, project, in.Paths()); err != nil {
 		m.logf("Couldn't record the files given: %v", err)
 	}
-}
-
-func skipReason(reason string) string {
-	switch reason {
-	case gitrepo.SkipSymlink:
-		return "a link leading out of what may be copied"
-	case gitrepo.SkipNodeModules:
-		return "node_modules is never copied"
-	case gitrepo.SkipBuildOutput:
-		return "build output is never copied"
-	case gitrepo.SkipLarge:
-		return fmt.Sprintf("over %d MB", gitrepo.MaxIncludedFile>>20)
-	case gitrepo.SkipBudget:
-		return fmt.Sprintf("past %d files or %d MB in all", gitrepo.MaxIncludedFiles, gitrepo.MaxIncludedTotal>>20)
-	case gitrepo.SkipRepository:
-		return "another repository or worktree"
-	case gitrepo.SkipSearch:
-		return "too many files to search"
-	}
-	return "not a file that can be read"
 }
 
 // maxListed is how many files a log line or a brief names.
@@ -198,14 +195,19 @@ func (m *Manager) sendAgentFiles(ctx context.Context, a state.Agent, repo gitrep
 	if creating {
 		m.reportFiles(ctx, a.Project, in)
 	}
-	free, err := m.freeInMachine(ctx, a, in.Paths())
+	places, err := m.prepareInMachine(ctx, a, in.Paths())
 	if err != nil {
 		return nil, err
 	}
 	var sent []string
 	for _, rel := range in.Paths() {
-		if !slices.Contains(free, rel) {
+		switch places[rel] {
+		case placeFree:
+		case placeTaken:
 			m.logf("Left %s as the branch has it", rel)
+			continue
+		default:
+			m.logf(leftUnignored, rel)
 			continue
 		}
 		content, mode, err := readAgentFile(repo, in.HasFile, rel)
@@ -223,30 +225,58 @@ func (m *Manager) sendAgentFiles(ctx context.Context, a state.Agent, repo gitrep
 	return sent, nil
 }
 
-// freeScript prints the arguments, after the worktree, that name nothing there
-// and lead through no link or file.
-const freeScript = `cd -- "$1" || exit 1; shift
-for f; do
-  if [ -e "$f" ] || [ -L "$f" ]; then continue; fi
+// What prepareInMachine says of a path.
+const (
+	placeFree  = 'w' // nothing is there, and git ignores it
+	placeTaken = 't' // the worktree has something there, or in the way
+)
+
+// prepareScript takes, after the worktree, each path with its info/exclude
+// line. It prints each path after a letter: t for one taken, w for one git
+// ignores, added to info/exclude if need be, u for one it still doesn't.
+const prepareScript = `cd -- "$1" || exit 1; shift
+g() { git -c safe.directory='*' -c core.excludesFile=/dev/null "$@"; }
+x=$(g rev-parse --git-path info/exclude) || exit 1
+mkdir -p -- "$(dirname -- "$x")" || exit 1
+while [ $# -ge 2 ]; do
+  f=$1 line=$2; shift 2
+  if [ -e "$f" ] || [ -L "$f" ]; then printf 't%s\0' "$f"; continue; fi
   d=$f
   while d=$(dirname -- "$d"); [ "$d" != . ]; do
-    if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then continue 2; fi
+    if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then printf 't%s\0' "$f"; continue 2; fi
   done
-  printf '%s\0' "$f"
+  if ! g check-ignore -q --no-index -- "$f"; then
+    if [ -n "$line" ]; then printf '\n%s\n' "$line" >>"$x" || exit 1; fi
+    g check-ignore -q --no-index -- "$f" || { printf 'u%s\0' "$f"; continue; }
+  fi
+  printf 'w%s\0' "$f"
 done`
 
-// freeInMachine is which of paths a's worktree in its machine has room for. The
-// machine is asked: its runner put back a branch, and work in progress, that
-// this computer may not have.
-func (m *Manager) freeInMachine(ctx context.Context, a state.Agent, paths []string) ([]string, error) {
+// prepareInMachine readies a's worktree in its machine for paths: which it has
+// room for, and each of those ignored there before it is written. The machine
+// is asked: its runner put back a branch, and work in progress, that this
+// computer may not have, and its clone has none of this computer's ignore
+// rules.
+func (m *Manager) prepareInMachine(ctx context.Context, a state.Agent, paths []string) (map[string]byte, error) {
+	places := map[string]byte{}
 	if len(paths) == 0 {
-		return nil, nil
+		return places, nil
 	}
-	out, err := m.Runtime.Exec(ctx, a.Instance, append([]string{"sh", "-c", freeScript, "sh", a.Worktree}, paths...)...)
+	argv := []string{"sh", "-c", prepareScript, "sh", a.Worktree}
+	for _, p := range paths {
+		line, _ := gitrepo.ExcludeLine(p)
+		argv = append(argv, p, line)
+	}
+	out, err := m.Runtime.Exec(ctx, a.Instance, argv...)
 	if err != nil {
-		return nil, fmt.Errorf("looking for the branch's own files: %w", err)
+		return nil, fmt.Errorf("making the worktree ignore the project's files: %w", err)
 	}
-	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+	for _, record := range strings.Split(out, "\x00") {
+		if record != "" {
+			places[record[1:]] = record[0]
+		}
+	}
+	return places, nil
 }
 
 // agentFilesFor lists the files a was given, for a brief written after it was
@@ -324,13 +354,28 @@ func (m *Manager) writeCarried(worktree string, files []gitrepo.CarriedFile) ([]
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	var written []string
+	var free []gitrepo.CarriedFile
+	var paths []string
 	for _, f := range files {
-		if !filepath.IsLocal(f.Path) || slices.ContainsFunc(strings.Split(f.Path, "/"), func(p string) bool { return strings.EqualFold(p, ".git") }) {
+		if !filepath.IsLocal(f.Path) || strings.ContainsRune(f.Path, 0) || slices.ContainsFunc(strings.Split(f.Path, "/"), func(p string) bool { return strings.EqualFold(p, ".git") }) {
 			m.logf("Refused %q, which isn't a file of a worktree", f.Path)
 			continue
 		}
-		if _, err := root.Lstat(f.Path); err == nil || linked(root, path.Dir(f.Path)) {
+		if _, err := root.Lstat(f.Path); err == nil || linked(root, f.Path) {
+			continue
+		}
+		free = append(free, f)
+		paths = append(paths, f.Path)
+	}
+	// This computer's repository may ignore none of what the other's did.
+	ignored, err := gitrepo.IgnoreIn(worktree, paths)
+	if err != nil {
+		return nil, fmt.Errorf("ignoring the files in the worktree: %w", err)
+	}
+	var written []string
+	for _, f := range free {
+		if !slices.Contains(ignored, f.Path) {
+			m.logf(leftUnignored, f.Path)
 			continue
 		}
 		if err := writeIn(root, f.Path, f.Content, f.Mode.Perm()); err != nil {

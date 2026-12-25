@@ -465,16 +465,9 @@ func (m *matcher) match(paths []string) (map[string]verdict, error) {
 	if len(paths) == 0 {
 		return verdicts, nil
 	}
-	// No excludes of the user's own: only the include file's lines.
-	cmd := gitsafe.Command(context.Background(), m.dir, "-c", "core.excludesFile="+os.DevNull, "check-ignore", "--no-index", "--verbose", "--non-matching", "-z", "--stdin")
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	// 1 says none matched.
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return nil, fmt.Errorf("matching %s: %w: %s", IncludeFile, err, strings.TrimSpace(stderr.String()))
+	out, err := checkIgnore(m.dir, paths, "--verbose", "--non-matching")
+	if err != nil {
+		return nil, fmt.Errorf("matching %s: %w", IncludeFile, err)
 	}
 	// Each answer is source, line number, pattern and path.
 	fields := bufio.NewScanner(bytes.NewReader(out))
@@ -497,6 +490,26 @@ func (m *matcher) match(paths []string) (map[string]verdict, error) {
 	return verdicts, fields.Err()
 }
 
+// checkIgnore is "git check-ignore" of paths in dir, by its ignore files and
+// info/exclude, not the user's global excludes.
+func checkIgnore(dir string, paths []string, args ...string) ([]byte, error) {
+	if len(paths) == 0 {
+		return nil, nil // git refuses an empty list
+	}
+	args = append([]string{"-c", "core.excludesFile=" + os.DevNull, "check-ignore", "--no-index", "-z", "--stdin"}, args...)
+	cmd := gitsafe.Command(context.Background(), dir, args...)
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	// 1 says none is ignored.
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, &gitError{args: args, err: err, stderr: strings.TrimSpace(stderr.String())}
+	}
+	return out, nil
+}
+
 func splitNUL(data []byte, atEOF bool) (int, []byte, error) {
 	if i := bytes.IndexByte(data, 0); i >= 0 {
 		return i + 1, data[:i], nil
@@ -512,4 +525,25 @@ type CarriedFile struct {
 	Path    string      `json:"path"`
 	Content []byte      `json:"content"`
 	Mode    fs.FileMode `json:"mode"`
+}
+
+// SkipText says in words why a file isn't copied, by its Skip constant.
+func SkipText(reason string) string {
+	switch reason {
+	case SkipSymlink:
+		return "a link leading out of what may be copied"
+	case SkipNodeModules:
+		return "node_modules is never copied"
+	case SkipBuildOutput:
+		return "build output is never copied"
+	case SkipLarge:
+		return fmt.Sprintf("over %d MB", MaxIncludedFile>>20)
+	case SkipBudget:
+		return fmt.Sprintf("past %d files or %d MB in all", MaxIncludedFiles, MaxIncludedTotal>>20)
+	case SkipRepository:
+		return "another repository or worktree"
+	case SkipSearch:
+		return "too many files to search"
+	}
+	return "not a file that can be read"
 }

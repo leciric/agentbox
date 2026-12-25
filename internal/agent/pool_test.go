@@ -114,7 +114,7 @@ func TestPoolAgent(t *testing.T) {
 	}
 
 	// A gitignored .env, which stays here until the project sends them.
-	for name, content := range map[string]string{".git/info/exclude": ".env\n.env.local\n", ".env": "SECRET=1\n", ".env.local": "HERE=1\n"} {
+	for name, content := range map[string]string{".git/info/exclude": ".env.local\n.env.pool\n", ".env": "SECRET=1\n", ".env.local": "HERE=1\n", ".env.pool": "SECRET=2\n"} {
 		if err := os.WriteFile(filepath.Join(f.repo.Root, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +228,7 @@ func TestPoolAgent(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(ws2, ".env.local")); err != nil || string(b) != "THEIRS=1\n" {
 		t.Fatalf("the branch's own .env.local = %q, %v", b, err)
 	}
-	if given, known, err := f.st.AgentGivenFiles(ctx, "hello-stack", a.Name); err != nil || !known || !slices.Equal(given, []string{".env"}) {
+	if given, known, err := f.st.AgentGivenFiles(ctx, "hello-stack", a.Name); err != nil || !known || !slices.Equal(given, []string{".env", ".env.pool"}) {
 		t.Fatalf("recorded as given %q, %v, %v", given, known, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
@@ -243,6 +243,15 @@ func TestPoolAgent(t *testing.T) {
 	// it did so after the refs were deleted, the WIP ref would be back.
 	if err := os.WriteFile(filepath.Join(ws2, "later.txt"), []byte("later\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// .env.pool is ignored by this computer's info/exclude alone, which the clone
+	// hasn't: what it pushes of its work in progress must still leave it out.
+	wip, _, err := f.m.PoolWorkInProgress(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := testutil.Git(t, bare, "ls-tree", "-r", "--name-only", wip); !strings.Contains(files, "later.txt") || slices.Contains(strings.Fields(files), ".env.pool") {
+		t.Fatalf("its work in progress on GitHub holds:\n%s", files)
 	}
 	if err := f.m.Destroy(ctx, a, agent.DestroyOptions{Force: true, DeleteBranch: true}); err != nil {
 		t.Fatal(err)

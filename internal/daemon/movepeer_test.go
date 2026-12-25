@@ -177,7 +177,7 @@ func TestMoveAgentToPairedAgentBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	peerRepo := project.Root
-	for name, content := range map[string]string{".git/info/exclude": ".env\n", ".env": "SECRET=1\n"} {
+	for name, content := range map[string]string{".git/info/exclude": ".env.local\n", ".env.local": "SECRET=1\n"} {
 		if err := os.WriteFile(filepath.Join(peerRepo, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -205,10 +205,14 @@ func TestMoveAgentToPairedAgentBox(t *testing.T) {
 	if got := strings.TrimSpace(testutil.Git(t, a.Worktree, "rev-parse", "HEAD")); got != head {
 		t.Errorf("its HEAD there = %s, want %s", got, head)
 	}
-	for name, want := range map[string]string{"committed.txt": "changed since\n", "untracked.txt": "not added yet\n", ".env": "SECRET=1\n"} {
+	for name, want := range map[string]string{"committed.txt": "changed since\n", "untracked.txt": "not added yet\n", ".env.local": "SECRET=1\n"} {
 		if got, err := os.ReadFile(filepath.Join(a.Worktree, name)); err != nil || string(got) != want {
 			t.Errorf("%s there = %q, %v; want %q", name, got, err, want)
 		}
+	}
+	// Nothing there ignored .env.local: it must not arrive as a file to commit.
+	if status := testutil.Git(t, a.Worktree, "status", "--porcelain", "--untracked-files=all"); strings.Contains(status, ".env") {
+		t.Errorf("the .env.local sent is there to be committed:\n%s", status)
 	}
 	ownerRepo := filepath.Join(owner.root, "repos", "hello-stack")
 	if _, err := exec.Command("git", "-C", ownerRepo, "rev-parse", "--verify", "refs/agentbox/snapshots/agent-02/turn-1").Output(); err != nil {

@@ -14,7 +14,7 @@ import (
 
 func TestCreateGivesTheIgnoredFilesTheRepositoryAsksFor(t *testing.T) {
 	f := setup(t, fakeIncus(t, `case "$1" in
-  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}}]' ;;
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-05","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}}]' ;;
   query)
     case "$2" in
       */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
@@ -99,6 +99,32 @@ exit 0`))
 		if out := log.String(); !strings.Contains(out, "Skipped certs/root.pem: not a file that can be read") {
 			t.Errorf("log:\n%s", out)
 		}
+	}
+
+	// Ignored here by rules an agent's git hasn't: an uncommitted .gitignore.
+	// And one the branch's own .gitignore brings back.
+	ignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, ".gitignore"), string(ignore)+"!certs/back.pem\n")
+	testutil.Git(t, root, "add", ".gitignore")
+	testutil.Git(t, root, "commit", "-qm", "Bring one back")
+	write(filepath.Join(root, ".gitignore"), string(ignore)+".env.local\n")
+	write(filepath.Join(root, ".env.local"), "SECRET=2\n")
+	write(filepath.Join(root, "certs/back.pem"), "key\n")
+	wt = create(true)
+	if b, err := os.ReadFile(filepath.Join(wt, ".env.local")); err != nil || string(b) != "SECRET=2\n" {
+		t.Errorf(".env.local = %q, %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(wt, "certs/back.pem")); !os.IsNotExist(err) {
+		t.Errorf("copied a file the branch doesn't ignore: %v", err)
+	}
+	if out := log.String(); !strings.Contains(out, "Left out certs/back.pem: the branch doesn't ignore it") {
+		t.Errorf("log:\n%s", out)
+	}
+	if status := testutil.Git(t, wt, "status", "--porcelain", "--untracked-files=all"); strings.TrimSpace(status) != "" {
+		t.Errorf("left to be committed:\n%s", status)
 	}
 
 	wt = create(false)

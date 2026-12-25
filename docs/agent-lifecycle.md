@@ -62,7 +62,8 @@ certs/*.pem
 
 - Only files git ignores are copied: a tracked file is in the worktree already, and an untracked one
   that isn't ignored is yours. Nothing outside the repository is copied, through a link or otherwise.
-- `node_modules`, build output (`dist/`, `build/`, `target/`, …), files over 10 MB, and anything past
+- `node_modules`, build output folders git ignores as a whole (`dist/`, `build/`, `target/`, …; a
+  folder that also holds tracked files isn't one), files over 10 MB, and anything past
   1,000 files or 100 MB in all are skipped, as is a file that can't be read (a root-owned `0600` key,
   say). The log of the create says what was skipped. Without a
   `.worktreeinclude`, the `.env` files are copied as they always were, whatever their size or wherever
@@ -80,6 +81,12 @@ The file is read from your project's folder as it is now, not from the agent's b
 change it chooses what your agents see, so the project's settings list what would be copied now
 (**Files agents get**, or `agentbox project files <project>`), and a create's log names what is new
 since the last agent.
+
+Each copy is ignored where it lands before it is written, so that it isn't committed. A rule can be
+yours alone (`.git/info/exclude`, your global excludes, an uncommitted `.gitignore`): then AgentBox
+adds the file to the `info/exclude` of the repository it lands in, the other computer's or the pool
+clone's when it is sent there. A file the branch's own `.gitignore` brings back with `!` is left out,
+and the create's log says so.
 
 These are often secrets, so they stay on your computer. Turn on **Send these files off this
 computer** (`agentbox project files <project> --send`) to give them to agents on a
