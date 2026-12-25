@@ -20,7 +20,7 @@ import { t } from '../shared/i18n/index.ts';
 import type { ApiResponse } from './daemon';
 import { isSafeExternalUrl } from './externalurl';
 import { badgeText, trayIcon, type TrayIconSpec, type TrayTone } from './trayicon';
-import { macTitle, movesTray, offline, summary, trayMenu, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayStatus, type TrayTarget } from './traymodel';
+import { macTitle, movesTray, offline, readings, summary, trayMenu, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayStatus, type TrayTarget } from './traymodel';
 import { actOnVM, vmPower } from './vmpower';
 
 const onMac = process.platform === 'darwin';
@@ -64,6 +64,7 @@ export class AppTray {
   private tray?: Tray;
   private saved = load();
   private status: TrayStatus = offline;
+  private data?: TrayData; // what status was last worked out from
   private vm: 'on' | 'off' | 'none' = 'none';
   private timer?: NodeJS.Timeout;
   private poll?: NodeJS.Timeout;
@@ -173,18 +174,17 @@ export class AppTray {
       return JSON.parse(res.body) as V;
     };
     const unseen = new URLSearchParams({ limit: pageSize, unseen: '1' });
-    try {
-      const [agents, projects, questions, review] = await Promise.all([
-        get<T.Agent[]>('/v1/agents'),
-        get<T.Project[]>('/v1/projects'),
-        get<T.NotificationPage>(`/v1/notifications?${unseen}`),
-        this.saved.reviewing ? get<T.ReviewPage>(`/v1/review?limit=${pageSize}`) : Promise.resolve(undefined),
-      ]);
-      return { agents, projects, questions, review };
-    } catch (err) {
-      console.error('tray:', err instanceof Error ? err.message : err);
-      return undefined;
+    const [agents, projects, questions, review] = await Promise.allSettled([
+      get<T.Agent[]>('/v1/agents'),
+      get<T.Project[]>('/v1/projects'),
+      get<T.NotificationPage>(`/v1/notifications?${unseen}`),
+      this.saved.reviewing ? get<T.ReviewPage>(`/v1/review?limit=${pageSize}`) : Promise.resolve(undefined),
+    ]);
+    for (const r of [agents, projects, questions, review]) {
+      if (r.status === 'rejected') console.error('tray:', r.reason instanceof Error ? r.reason.message : r.reason);
     }
+    this.data = readings({ agents, projects, questions, review }, this.data);
+    return this.data;
   }
 
   private icon(tone: TrayTone, waiting: number, working: number): NativeImage {

@@ -3778,6 +3778,20 @@
     "height": 900
   },
   {
+    "id": "pool-agent-unreachable-dark",
+    "description": "agent-112's pool can't be reached: the list and its panel say so, and it stays among the working — dark",
+    "query": "app=agent-112&pool=away&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "sidebar-agents-failing-dark",
+    "description": "The agents can't be listed: every project still shows, none under Idle, and the sidebar says what isn't known — dark",
+    "query": "app=project&agents=fail&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
     "id": "deep-ocean-chat",
     "description": "The whole app at 1440×900 on agent-41's chat in Deep Ocean: the high-contrast panels darker than the chat, the teal accent and each menu's hue",
     "query": "app=agent-41&theme=deep-ocean",
