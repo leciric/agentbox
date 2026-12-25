@@ -54,28 +54,16 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 		m.logf("%s keeps node_modules in its worktree: %v", a.Ref(), err)
 		return
 	}
-	want := map[string][2]string{} // device: source, path
-	defer func() {
-		for name, d := range devices {
-			if !strings.HasPrefix(name, nodeModulesDevice) {
-				continue
-			}
-			if w, ok := want[name]; ok && d["source"] == w[0] && d["path"] == w[1] {
-				delete(want, name)
-				continue
-			}
-			if err := m.devices().RemoveDevice(ctx, a.Instance, name); err != nil {
-				m.logf("removing %s from %s: %v", name, a.Ref(), err)
-			}
-		}
-		for name, w := range want {
-			if err := m.devices().AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
-				m.logf("%s keeps %s in its worktree: %v", a.Ref(), w[1], err)
-			}
-		}
-	}()
+	m.remount(ctx, a, devices, nodeModulesDevice, m.planNodeModules(ctx, a))
+}
+
+// planNodeModules is the mounts ensureNodeModules gives a (device: source, path),
+// their directories made on the VM's disk. A machine that is still being made
+// has them added with its other devices.
+func (m *Manager) planNodeModules(ctx context.Context, a state.Agent) map[string][2]string {
+	want := map[string][2]string{}
 	if m.NodeModules == nil || m.NodeModulesOn == nil || a.Untrusted != nil || !m.NodeModulesOn(ctx, a.Worktree) {
-		return
+		return want
 	}
 	groups := nodemods.Plan(trackedFiles(a.Worktree), nodemods.ReadWorktreeFile(a.Worktree))
 	// A node_modules the worktree already has, from before, stays in use.
@@ -94,7 +82,7 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 		}
 	}
 	if len(kept) == 0 {
-		return
+		return want
 	}
 	meta := nodeModulesMeta{Groups: kept, ABI: m.nodeABI(ctx, a)}
 	installs := nodeModulesInstalls(a.Worktree, meta)
@@ -102,7 +90,7 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 	restored, err := m.NodeModules.Prepare(a.Instance, a.Project, installs)
 	if err != nil {
 		m.logf("%s keeps node_modules in its worktree: %v", a.Ref(), err)
-		return
+		return want
 	}
 	if len(restored) > 0 {
 		m.logf("Gave %s the node_modules already installed for %s, in %s", a.Ref(), strings.Join(restored, ", "), time.Since(start).Round(time.Millisecond))
@@ -117,6 +105,25 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 			n++
 		}
 	}
+	return want
+}
+
+// remount makes the devices of a's machine whose names start with prefix the
+// ones of want (device: source, path), from devices, what it has.
+func (m *Manager) remount(ctx context.Context, a state.Agent, devices map[string]map[string]string, prefix string, want map[string][2]string) {
+	for name, d := range devices {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if w, ok := want[name]; ok && d["source"] == w[0] && d["path"] == w[1] {
+			delete(want, name)
+			continue
+		}
+		if err := m.devices().RemoveDevice(ctx, a.Instance, name); err != nil {
+			m.logf("removing %s from %s: %v", name, a.Ref(), err)
+		}
+	}
+	m.addMounts(ctx, a, want)
 }
 
 // nodeModulesDirs are the directories of a's worktree whose node_modules are

@@ -67,25 +67,16 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 		}
 		return state.Agent{}, &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
-	if step, err := m.makeMachine(ctx, a, repo, source, envFiles, task, "", &undo); err != nil {
+	if step, err := m.makeMachineFrom(ctx, a, machinePlan{
+		repo: repo, source: source, envFiles: envFiles, task: task,
+		tree: func(context.Context) error { return m.recordFirstTree(a, repo) },
+	}, &undo); err != nil {
 		return fail(step, err)
-	}
-	// The first snapshot, unless the create got as far as its worktree half.
-	if _, err := repo.ResolveRef(snapshotRef(a.Name, initialSnapshot)); err != nil {
-		m.logf("Taking the %q snapshot", initialSnapshot)
-		if _, err := m.takeSnapshot(ctx, a, initialSnapshot, false); err != nil {
-			return fail("snapshot", err)
-		}
-	} else if err := m.snapshots().CreateSnapshot(ctx, a.Instance, initialSnapshot); err != nil {
-		return fail("snapshot", err)
 	}
 	if err := m.Store.SetAgentStatus(ctx, a.Project, a.Name, state.AgentReady); err != nil {
 		return fail("state", err)
 	}
 	a.Status = state.AgentReady
-	m.EnsureImageCache(ctx, a)
-	m.EnsureDockerOnDemand(ctx, a)
-	m.EnsureBrowser(ctx, a)
-	m.EnsureNesting(ctx, a, p)
+	m.finishLater(ctx, a, p, nil)
 	return a, nil
 }

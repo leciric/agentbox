@@ -35,7 +35,11 @@ func (m *Manager) ToolsInMachine(ctx context.Context, a state.Agent) (map[string
 	}
 	out := map[string]error{}
 	var found strings.Builder
-	_ = m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "for c in codex opencode gemini copilot; do command -v \"$c\" >/dev/null && echo \"$c\"; done; true", nil, &found, io.Discard)
+	err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "for c in codex opencode gemini copilot; do command -v \"$c\" >/dev/null && echo \"$c\"; done; true", nil, &found, io.Discard)
+	if err != nil {
+		// It hasn't said, which isn't that it has none of them.
+		return nil, fmt.Errorf("asking %s's machine which AI tools it has: %w", a.Ref(), err)
+	}
 	have := strings.Fields(found.String())
 	for tool, adapter := range ChatAdapters {
 		out[tool] = nil

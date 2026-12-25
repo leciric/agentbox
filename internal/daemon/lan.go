@@ -1457,6 +1457,10 @@ var lanRefused = []struct {
 	}},
 	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
 		"GET /v1/projects/{project}/machines",
+		"GET /v1/places",
+	}},
+	{"What a pull request or issue link in a terminal is, for the desktop app's hover card: the phone shows no terminal", []string{
+		"GET /v1/projects/{project}/forge-link",
 	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
@@ -1563,6 +1567,7 @@ var lanRefused = []struct {
 		"PUT /v1/host/load",
 		"GET /v1/diagnostics/spans",
 		"GET /v1/diagnostics/stalls",
+		"GET /v1/diagnostics/creates",
 		"GET /v1/diagnostics/resources",
 		"GET /v1/diagnostics/package-cache",
 		"POST /v1/diagnostics/client-spans",
@@ -1649,6 +1654,8 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/restore",
 		"POST /v1/agents/{project}/{agent}/rollback",
 		"GET /v1/agents/{project}/{agent}/timeline",
+		"GET /v1/agents/{project}/{agent}/replay",
+		"GET /v1/agents/{project}/{agent}/replay/moments",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
 		"GET /v1/agents/{project}/{agent}/snapshots",

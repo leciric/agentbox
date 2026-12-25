@@ -58,6 +58,41 @@ type poolState struct {
 	// older than them, which answers hubapi.PathPoolPools 404 and serves
 	// one pool, whatever a placement or a claim names.
 	pools []hubapi.PoolInfo
+	// intercept is Intercept's.
+	intercept func(w http.ResponseWriter, r *http.Request, runner http.RoundTripper) bool
+}
+
+// Intercept has f see every request a daemon makes of a runner before the hub
+// passes it on, as a hub that means harm would, with the way to the runner:
+// f answers true for one it dealt with itself. Nil passes everything on.
+func (h *Hub) Intercept(f func(w http.ResponseWriter, r *http.Request, runner http.RoundTripper) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pool.intercept = f
+}
+
+// SetSession makes the hub hold data as the session id of every agent it keeps
+// that session of: a hub that changed one.
+func (h *Hub) SetSession(id string, data []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k := range h.pool.sessions {
+		if strings.HasSuffix(k, "\x00"+id) {
+			h.pool.sessions[k] = data
+		}
+	}
+}
+
+// Session is the session id as the hub holds it, of whichever agent.
+func (h *Hub) Session(id string) []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, data := range h.pool.sessions {
+		if strings.HasSuffix(k, "\x00"+id) {
+			return data
+		}
+	}
+	return nil
 }
 
 // SetPools makes the hub serve these named pools, with their descriptors:
@@ -221,6 +256,12 @@ func (h *Hub) createPlacement(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fail(w, http.StatusBadRequest, "this hub has no pool "+strconv.Quote(pool))
 		return
+	}
+	for _, info := range h.pool.pools {
+		if info.Name == pool && info.Encrypted && !req.Encrypted {
+			fail(w, http.StatusBadRequest, "this pool is encrypted end to end: update AgentBox, and connect the pool again with its connect key")
+			return
+		}
 	}
 	h.pool.next++
 	p := &placement{
@@ -532,6 +573,10 @@ func (h *Hub) runnerSession(w http.ResponseWriter, r *http.Request) {
 	}
 	key := strings.Join([]string{p.poolToken, p.req.Repo, p.req.Branch, r.PathValue("id")}, "\x00")
 	if r.Method == http.MethodPut {
+		if !strings.HasPrefix(string(body), hubapi.PoolSessionSealed) {
+			fail(w, http.StatusNotFound, "this hub keeps only encrypted sessions")
+			return
+		}
 		h.pool.sessions[key] = body
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -578,10 +623,13 @@ func (h *Hub) runnerProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	proxy := p.proxy
+	proxy, intercept := p.proxy, h.pool.intercept
 	h.mu.Unlock()
 	if proxy == nil {
 		fail(w, http.StatusServiceUnavailable, "the runner isn't connected")
+		return
+	}
+	if intercept != nil && intercept(w, r, proxy.Transport) {
 		return
 	}
 	proxy.ServeHTTP(w, r)

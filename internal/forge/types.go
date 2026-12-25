@@ -97,6 +97,19 @@ func FoldChecks(runs []CheckRun) string {
 	return state
 }
 
+// Reference is a pull request or an issue in brief: what a link to one shows
+// when it's pointed at (Forge.Lookup). Draft and Checks are a pull request's.
+type Reference struct {
+	IsPull bool
+	Number int
+	Title  string
+	State  string // open or closed; a pull request also merged
+	Checks string // passing, failing, pending, or "" when there are none
+	Draft  bool
+	URL    string
+	Author string
+}
+
 // PullFile is one file a pull request changes. Patch is its unified diff,
 // without the file header; left out for a binary file and for a diff too big
 // to send.

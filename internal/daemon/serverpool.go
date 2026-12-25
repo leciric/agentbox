@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"agentbox/internal/api"
@@ -63,6 +65,36 @@ func (s *Server) notOnServer(feature, what, how string) error {
 // absentIncus is Config.Incus.Absent on a server: what every Incus call says.
 const absentIncus = "this is an AgentBox server, whose agents all run on a pool"
 
+const (
+	// PoolKeyEnv holds a server's pool's connect key (Config.PoolKey).
+	PoolKeyEnv = "AGENTBOX_POOL_KEY"
+	// PoolKeyNone, in its place, says that the pool isn't encrypted, even if
+	// it was: how a server whose pool's encryption is turned off is told.
+	// With no key and without it, a pool that was encrypted is an error: a
+	// key that went missing never means going on in the clear.
+	PoolKeyNone = "none"
+)
+
+// PoolKeyFromEnv is Config.PoolKey as the environment has it. Set and empty is
+// an error, as an empty Secret would have it.
+func PoolKeyFromEnv() (string, error) {
+	key, given := os.LookupEnv(PoolKeyEnv)
+	if key = strings.TrimSpace(key); given && key == "" {
+		return "", fmt.Errorf("$%s is empty: it holds the pool's connect key (abx_ck_…), or %q for a pool that isn't encrypted", PoolKeyEnv, PoolKeyNone)
+	}
+	return key, nil
+}
+
+// serverPool is the pool cfg gives by its hub and token, and whether it is
+// said not to be encrypted (PoolKeyNone).
+func serverPool(cfg Config) (c pool.Config, inTheClear bool) {
+	c = pool.Config{Name: cfg.PoolOnly, Hub: cfg.PoolHub, Token: cfg.PoolToken, Key: cfg.PoolKey}
+	if c.Key == PoolKeyNone {
+		c.Key, inTheClear = "", true
+	}
+	return c, inTheClear
+}
+
 // setupServer checks and completes cfg for an AgentBox server, before New
 // opens anything: the pool must be one this daemon can reach, connected
 // already or given by its hub and token, which saveServerPool saves once the
@@ -74,7 +106,7 @@ func setupServer(cfg *Config) error {
 		return err
 	}
 	if cfg.PoolHub != "" || cfg.PoolToken != "" {
-		c := pool.Config{Name: name, Hub: cfg.PoolHub, Token: cfg.PoolToken}
+		c, _ := serverPool(*cfg)
 		if err := c.Check(); err != nil {
 			return fmt.Errorf("the server's pool %s: %w", name, err)
 		}
@@ -94,8 +126,21 @@ func (s *Server) saveServerPool() error {
 	if !s.onServer() || (s.cfg.PoolHub == "" && s.cfg.PoolToken == "") {
 		return nil
 	}
-	c := pool.Config{Name: s.cfg.PoolOnly, Hub: s.cfg.PoolHub, Token: s.cfg.PoolToken}
-	if err := pool.Save(s.poolsPath(), c); err != nil {
+	c, inTheClear := serverPool(s.cfg)
+	if inTheClear {
+		if old, err := pool.Find(s.poolsPath(), c.Name); err == nil && old.Encrypted() {
+			s.logf("the pool %s isn't encrypted any more (%s=%s)", c.Name, PoolKeyEnv, PoolKeyNone)
+		}
+		if err := pool.SaveInTheClear(s.poolsPath(), c); err != nil {
+			return fmt.Errorf("the server's pool %s: %w", c.Name, err)
+		}
+		return nil
+	}
+	err := pool.Save(s.poolsPath(), c)
+	if errors.Is(err, pool.ErrWouldDecrypt) {
+		return fmt.Errorf("the server's pool %s was encrypted, and $%s doesn't give its connect key any more: give it, or set it to %q to go on without encryption", c.Name, PoolKeyEnv, PoolKeyNone)
+	}
+	if err != nil {
 		return fmt.Errorf("the server's pool %s: %w", c.Name, err)
 	}
 	return nil

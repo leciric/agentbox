@@ -805,6 +805,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -863,6 +864,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -1398,6 +1400,27 @@ export function untrackedChat(): T.ChatThread {
         updatedAt: at(60_000),
       },
       { id: 'o2', turn: 'o1', kind: 'assistant', text: 'The migration is running in the background.', createdAt: at(61_000), updatedAt: at(61_000) },
+    ],
+  };
+}
+
+// waitsChat is a chat whose finished turn waited, most of it for a permission
+// nobody answered overnight, and whose running one the model has left without
+// an answer.
+export function waitsChat(ref: string): T.ChatThread {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const night = 9 * 3600_000;
+  return {
+    agent: ref,
+    seq: 6,
+    session: { state: 'running', tool: 'claude', options: [], commands: [], turnStartedAt: at(8 * 60_000), quietSince: at(6 * 60_000) },
+    items: [
+      { id: 'n1', turn: 'n1', kind: 'user', text: 'Restart the dev server and check the page.', createdAt: at(night), updatedAt: at(night),
+        result: { state: 'completed', stopReason: 'end_turn', endedAt: at(night - 28_999_000), waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'silent', ms: 312_000 }] } },
+      { id: 'n2', turn: 'n1', kind: 'tool', tool: { callId: 'n2', name: 'Bash', title: 'pgrep -f vite | xargs -r kill', kind: 'execute', status: 'completed', command: 'pgrep -f vite | xargs -r kill' }, createdAt: at(night - 4_000), updatedAt: at(night - 28_670_000) },
+      { id: 'n3', turn: 'n1', kind: 'assistant', text: 'The dev server is running again, and the page loads.', createdAt: at(night - 28_999_000), updatedAt: at(night - 28_999_000) },
+      { id: 'n4', turn: 'n4', kind: 'user', text: 'Now run the tests.', createdAt: at(8 * 60_000), updatedAt: at(8 * 60_000) },
+      { id: 'n5', turn: 'n4', kind: 'tool', tool: { callId: 'n5', name: 'Bash', title: 'npm test', kind: 'execute', status: 'completed', command: 'npm test' }, createdAt: at(7 * 60_000), updatedAt: at(6 * 60_000) },
     ],
   };
 }
@@ -2284,6 +2307,7 @@ let defaultsSettings = {
   continueAfterRestart: true,
   compactIdleChats: true,
   fewerWorkersForMemory: true,
+  slowHeavyWriters: true,
   creditAITool: false,
   forgeGitLab: false,
   builtWithBadge: false,
@@ -2449,6 +2473,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'continueAfterRestart',
     'compactIdleChats',
     'fewerWorkersForMemory',
+    'slowHeavyWriters',
     'creditAITool',
     'builtWithBadge',
     'claudeCompactWindow',
@@ -2692,7 +2717,7 @@ export function seedSettings(queryClient: QueryClient): void {
   // Work, which may use only the work Codex account, and chooses its own
   // Claude Code account.
   const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
-    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, places: { allComputers: true, allowed: [], default: 'local' }, projects: [], ...p,
   });
   devState.accountProfiles = [
     profile(1, 'Default', {}),
@@ -3455,6 +3480,7 @@ export function installDevBridge(): void {
         if (method === 'PATCH') {
           if (typeof req.name === 'string') prof.name = req.name;
           for (const k of ['claudeAccount', 'codexAccount', 'cursorAccount', 'geminiAccount', 'copilotAccount'] as const) if (typeof req[k] === 'string') prof[k] = req[k] as string;
+          if (req.places) prof.places = { ...prof.places, ...(req.places as T.UpdateProfilePlaces) };
           prof.allowedAccounts = { ...prof.allowedAccounts };
           for (const [key, l] of Object.entries((req.allowedAccounts as Record<string, string[]>) ?? {})) {
             if (l.length > 0) prof.allowedAccounts[key] = l;
@@ -3470,6 +3496,14 @@ export function installDevBridge(): void {
       if (patched && req?.githubAccount !== undefined) {
         const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
         project.githubAccount = req.githubAccount;
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      if (patched && req?.places) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        const change = req.places;
+        const from = devState.accountProfiles?.find((p) => p.id === project.accountProfile)?.places ?? project.places;
+        const own = { ownAllowed: change.ownAllowed ?? (change.allowed || change.allComputers !== undefined ? true : project.places.ownAllowed), ownDefault: change.ownDefault ?? (change.default ? true : project.places.ownDefault) };
+        project.places = { ...project.places, ...change, ...(own.ownAllowed ? {} : { allComputers: from.allComputers, allowed: from.allowed }), ...(own.ownDefault ? {} : { default: from.default }), ...own };
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
       // And the tool its agents run and what they start on with it, which a

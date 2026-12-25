@@ -78,6 +78,13 @@ func openCodeAdapter(adapter ChatAdapter, version opencode.Release) ChatAdapter 
 // label). The terminal interface really is "cli" and sets nothing.
 const claudeEntrypoint = "CLAUDE_CODE_ENTRYPOINT=agentbox"
 
+// claudeNoArtifacts turns off Claude Code's Artifact tools, which publish
+// pages to claude.ai and which our entrypoint turns on: about 8,000 tokens of
+// an agent's first request, sent again with every one after it, and nothing
+// in AgentBox shows or uses such a page. A 1 in settings.json's "env" wins
+// over it, for whoever wants them back.
+const claudeNoArtifacts = "CLAUDE_CODE_ARTIFACT=0"
+
 // claudeExecutableEnv points the adapter at spec, AgentBox's Claude Code
 // (mise's claude, at the pin or the version "Keep Claude Code up to date"
 // moved agents to), rather than the one its Agent SDK bundles: the SDK's
@@ -163,7 +170,7 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 	}
 	env = append(env, toolEnv()...)
 	if a.AI == "claude" {
-		env = append(env, claudeEntrypoint)
+		env = append(env, claudeEntrypoint, claudeNoArtifacts)
 	}
 	if a.AI == "gemini" {
 		env = append(env, geminiNoRelaunch)
@@ -321,7 +328,7 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 	args := adapter.Args
 	var env string
 	if a.AI == "claude" {
-		env = claudeEntrypoint + " " + claudeExecutableEnv(image.Overrides(overrides).Spec("claude")) + " "
+		env = claudeEntrypoint + " " + claudeNoArtifacts + " " + claudeExecutableEnv(image.Overrides(overrides).Spec("claude")) + " "
 		command = claudeAdapterCommand(spec)
 	}
 	if a.AI == "gemini" {

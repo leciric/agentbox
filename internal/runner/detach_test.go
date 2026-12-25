@@ -54,6 +54,21 @@ func TestSpoolSpillsAndTrims(t *testing.T) {
 	}
 }
 
+// An adapter that answers a prompt with its id as text ends the turn too.
+func TestRPCWatchTextID(t *testing.T) {
+	ended := 0
+	w := newRPCWatch(func() { ended++ })
+	w.input([]byte(`{"jsonrpc":"2.0","id":12,"method":"session/prompt","params":{}}` + "\n"))
+	w.output([]byte(`{"jsonrpc":"2.0","id":"012","result":{}}` + "\n"))
+	if !w.turning() {
+		t.Fatal("a reply under other text ended the turn")
+	}
+	w.output([]byte(`{"jsonrpc":"2.0","id":"12","result":{"stopReason":"end_turn"}}` + "\n"))
+	if w.turning() || ended != 1 {
+		t.Fatalf("the turn's answer didn't end it (ended %d times)", ended)
+	}
+}
+
 // The watch tells a turn at work from one waiting on the user, from the
 // JSON-RPC going by, however it is cut into reads; and keeps the adapter's
 // unanswered requests, with where they were, for a daemon starting afresh.

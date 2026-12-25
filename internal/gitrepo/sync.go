@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,16 @@ const FetchTimeout = 30 * time.Second
 type Upstream struct {
 	Remote string // the remote's name, like origin
 	Ref    string // its remote-tracking ref, like refs/remotes/origin/main
+}
+
+// branch is the branch on the remote that up.Ref follows, by the refspec git
+// clone writes: "" for a ref that follows it any other way.
+func (up Upstream) branch() string {
+	name, ok := strings.CutPrefix(up.Ref, "refs/remotes/"+up.Remote+"/")
+	if !ok || name == "" {
+		return ""
+	}
+	return "refs/heads/" + name
 }
 
 // UpstreamOf is branch's copy on a remote: the branch it tracks, or else
@@ -79,39 +90,96 @@ func (r Repo) Fetch(ctx context.Context, remote, githubToken string) error {
 	return r.fetch(ctx, remote, githubToken)
 }
 
-// fetch is Fetch of refspecs, or of what the remote is configured to give when
-// there are none.
-func (r Repo) fetch(ctx context.Context, remote, githubToken string, refspecs ...string) (err error) {
+// fetch is Fetch for the refspecs given, or, with none, for all of remote's
+// branches.
+func (r Repo) fetch(ctx context.Context, remote, githubToken string, refspecs ...string) error {
+	args := []string{"fetch", "--quiet", "--no-write-fetch-head"}
+	if len(refspecs) > 0 {
+		// Somebody waits for these: the whole fetch, every few minutes, is
+		// what brings tags and tidies the repository.
+		args = append(args, "--no-tags", "--no-auto-maintenance")
+	}
+	// remote comes from config an agent can write (UpstreamOf): never an option.
+	args = append(args, gitsafe.UploadPack, "--end-of-options", remote)
+	_, err := r.askRemote(ctx, "fetch", remote, githubToken, append(args, refspecs...))
+	return err
+}
+
+// askRemote runs git args, which talk to remote, the way Fetch describes, and
+// returns its output. what names it in an error.
+func (r Repo) askRemote(ctx context.Context, what, remote, githubToken string, args []string) (out string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	var args []string
 	env := []string{"SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never"}
 	if githubToken != "" {
 		// An empty helper clears the ones configured before it, the
 		// user's for github.com included, since -c is read last.
 		key := "credential." + githubURL + ".helper="
-		args = append(args, "-c", key, "-c", key+GitHubCredentialHelper)
+		args = append([]string{"-c", key, "-c", key + GitHubCredentialHelper}, args...)
 		env = append(env, "GH_TOKEN="+githubToken)
 	}
-	// remote comes from config an agent can write (UpstreamOf): never an option.
-	args = append(args, "fetch", "--quiet", "--no-write-fetch-head", gitsafe.UploadPack, "--end-of-options", remote)
-	args = append(args, refspecs...)
-	_, span := trace.Start(ctx, "git fetch", "dir", r.Root)
+	_, span := trace.Start(ctx, "git "+what, "dir", r.Root)
 	defer func() { span.End(err) }()
 	cmd := gitsafe.Command(ctx, r.Root, args...)
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	// ssh, started by git, holds the output open after git is killed.
 	cmd.WaitDelay = 2 * time.Second
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("git fetch %s: no answer in %s", remote, FetchTimeout)
+			return "", fmt.Errorf("git %s %s: no answer in %s", what, remote, FetchTimeout)
 		}
-		return fmt.Errorf("git fetch %s: %w: %s", remote, err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("git %s %s: %w: %s", what, remote, err, strings.TrimSpace(stderr.String()))
 	}
-	return nil
+	return stdout.String(), nil
+}
+
+// Moved asks ups' remotes where those branches are now, and returns the ones
+// whose remote-tracking ref isn't there: what a fetch would move. It is one
+// round trip for each remote, and neither reads nor writes the repository's
+// objects, where Fetch does both. A branch its remote doesn't have is left out.
+// One whose ref doesn't say which branch it follows counts as moved.
+func (r Repo) Moved(ctx context.Context, githubToken string, ups ...Upstream) ([]Upstream, error) {
+	var moved []Upstream
+	byRemote := map[string][]Upstream{}
+	var remotes []string
+	for _, up := range ups {
+		if up.branch() == "" {
+			moved = append(moved, up)
+			continue
+		}
+		if byRemote[up.Remote] == nil {
+			remotes = append(remotes, up.Remote)
+		}
+		if !slices.Contains(byRemote[up.Remote], up) {
+			byRemote[up.Remote] = append(byRemote[up.Remote], up)
+		}
+	}
+	for _, remote := range remotes {
+		args := []string{"ls-remote", "--quiet", gitsafe.UploadPack, "--end-of-options", remote}
+		for _, up := range byRemote[remote] {
+			args = append(args, up.branch())
+		}
+		out, err := r.askRemote(ctx, "ls-remote", remote, githubToken, args)
+		if err != nil {
+			return nil, err
+		}
+		tips := map[string]string{}
+		for line := range strings.Lines(out) {
+			if f := strings.Fields(line); len(f) == 2 {
+				tips[f[1]] = f[0]
+			}
+		}
+		for _, up := range byRemote[remote] {
+			tip, ok := tips[up.branch()]
+			if have, err := r.ResolveRef(up.Ref); ok && (err != nil || have != tip) {
+				moved = append(moved, up)
+			}
+		}
+	}
+	return moved, nil
 }
 
 // Ahead is where up is when it is strictly ahead of branch — it has every
@@ -173,10 +241,28 @@ type Synced struct {
 	Moved    bool     // whether it was fast-forwarded
 }
 
-// syncing keeps SyncBase and Merge to one at a time per repository: the
-// daemon's own sync, every few minutes, the one before an agent is created
+// syncing keeps SyncBase, SyncMoved and Merge to one at a time per repository:
+// the daemon's own sync, every few minutes, the one before an agent is created
 // and a merge would otherwise move the same refs at once.
 var syncing sync.Map // Root → *sync.Mutex
+
+func (r Repo) lockSync() (unlock func()) {
+	mu, _ := syncing.LoadOrStore(r.Root, new(sync.Mutex))
+	mu.(*sync.Mutex).Lock()
+	return mu.(*sync.Mutex).Unlock
+}
+
+// synced is when this process last knew a repository's base branch to be where
+// its remote has it.
+var synced sync.Map // Root → time.Time
+
+// SyncedAt is when SyncBase or SyncMoved last succeeded on the repository, in
+// this process: the zero time when neither has.
+func (r Repo) SyncedAt() time.Time {
+	at, _ := synced.Load(r.Root)
+	t, _ := at.(time.Time)
+	return t
+}
 
 // SyncBase fetches the remote of the repository's base branch (BaseBranch)
 // and fast-forwards the branch to the remote's copy when it is strictly
@@ -187,16 +273,60 @@ func (r Repo) SyncBase(ctx context.Context, githubToken string) (Synced, error) 
 	if !ok {
 		return Synced{}, nil
 	}
-	mu, _ := syncing.LoadOrStore(r.Root, new(sync.Mutex))
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
-	synced := Synced{Branch: branch, Upstream: up}
+	defer r.lockSync()()
+	at := time.Now()
 	if err := r.Fetch(ctx, up.Remote, githubToken); err != nil {
-		return synced, err
+		return Synced{Branch: branch, Upstream: up}, err
 	}
+	synced.Store(r.Root, at)
 	moved, err := r.FastForward(branch, up)
-	synced.Moved = moved
-	return synced, err
+	return Synced{Branch: branch, Upstream: up, Moved: moved}, err
+}
+
+// SyncMoved is SyncBase for somebody who waits for it, once Moved, asked at
+// at, has said which branches moved: only those are fetched. With none, the
+// base branch is still fast-forwarded to what was fetched before.
+func (r Repo) SyncMoved(ctx context.Context, githubToken string, at time.Time, moved []Upstream) (Synced, error) {
+	branch, base, ok := r.BaseBranch()
+	out := Synced{Branch: branch, Upstream: base}
+	if len(moved) == 0 {
+		synced.Store(r.Root, at)
+		if !ok {
+			return out, nil
+		}
+		// Nothing to do, usually: then a sync in progress isn't waited for.
+		if _, behind := r.Ahead(branch, base); !behind {
+			return out, nil
+		}
+	}
+	defer r.lockSync()()
+	refspecs := map[string][]string{}
+	for _, up := range moved {
+		refspecs[up.Remote] = append(refspecs[up.Remote], "+"+up.branch()+":"+up.Ref)
+	}
+	for remote, specs := range refspecs {
+		if slices.ContainsFunc(moved, func(up Upstream) bool { return up.Remote == remote && up.branch() == "" }) {
+			specs = nil // one doesn't say its branch: all of them
+		}
+		if err := r.fetch(ctx, remote, githubToken, specs...); err != nil {
+			return out, err
+		}
+	}
+	synced.Store(r.Root, at)
+	if !ok {
+		return out, nil
+	}
+	var err error
+	out.Moved, err = r.FastForward(branch, base)
+	return out, err
+}
+
+// ResetWorktree puts the worktree at dir, and the branch checked out in it, on
+// commit, for a worktree nobody has worked in yet: what it tracked that
+// changed is lost.
+func ResetWorktree(dir, commit string) error {
+	_, err := run(dir, sparse(dir, "reset", "--hard", "--quiet", commit, "--")...)
+	return err
 }
 
 // checkoutOf is the directory of the worktree branch is checked out in, the

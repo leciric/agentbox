@@ -78,3 +78,12 @@ export function spanDetails(span: T.TraceSpan, version?: string): string {
   if (version) lines.push(`agentbox: ${version}`);
   return lines.join('\n');
 }
+
+// stepBar is where a step of making an agent ran within the create's total
+// time, in percent: at least wide enough to see, and never past the end.
+export function stepBar(step: Pick<T.CreateStep, 'startMs' | 'durationMs'>, totalMs: number): { left: number; width: number } {
+  if (totalMs <= 0) return { left: 0, width: 100 };
+  const width = Math.min(Math.max((step.durationMs / totalMs) * 100, 0.75), 100);
+  const left = Math.min(Math.max((step.startMs / totalMs) * 100, 0), 100 - width);
+  return { left, width };
+}

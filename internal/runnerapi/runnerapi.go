@@ -1,7 +1,8 @@
 // Package runnerapi is the API a pool's runner (agentbox runner) serves on its
 // tunnel, and the daemon speaks to it through the hub (hubapi.PoolRunnerAPI).
 // The hub only passes it through, which is why it isn't in hubapi: the hub
-// never reads it.
+// never reads it, and can't in a pool with a key, where all of it is inside
+// TLS between the two (PathSecure).
 //
 // Plain requests are JSON. What streams — a command's input and output, a
 // connection to a port in the pod, the agent's socket back to the daemon — is
@@ -128,11 +129,15 @@ type Info struct {
 	// Detach says the runner runs detached commands (ExecRequest.Detach,
 	// MuxAttach): one older than them doesn't.
 	Detach bool `json:"detach,omitempty"`
+	// Encrypted says it has its pool's key, and serves daemons only on
+	// PathSecure.
+	Encrypted bool `json:"encrypted,omitempty"`
 }
 
 // Setup is what a runner needs before it can work: what to clone, who the
 // agent's user is, and the credentials, files and secrets it gets. It goes
-// to the runner once, through the hub, which keeps none of it.
+// to the runner once, through the hub, which keeps none of it, and in a pool
+// with a key (PathSecure) can't read it.
 type Setup struct {
 	// Repo, Branch, Ref and Commit are the placement's (hubapi.PoolPlacementRequest).
 	Repo   string `json:"repo"`
@@ -158,6 +163,11 @@ type Setup struct {
 	// it (hubapi.PoolRunnerSession), into its User's home: a pod's disk
 	// goes with the pod. "" for none, or another AI tool.
 	Session string `json:"session,omitempty"`
+	// SessionKey is what the runner seals its agent's sessions with before
+	// the hub keeps them, and opens the one it brings back with
+	// (poolkey.SealSession): the daemon's, the same for each of the agent's
+	// runners. With none, from an older daemon, the runner keeps no session.
+	SessionKey []byte `json:"sessionKey,omitempty"`
 }
 
 // User is the agent's user in the pod.

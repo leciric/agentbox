@@ -268,7 +268,9 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&effort, "effort", "", "how hard this agent thinks, as Claude Code names it, like xhigh or low (default: the effort new agents start on, then high)")
 	f.IntVar(&req.Pull, "pull", 0, "the pull request it is for; one from a fork you haven't allowed gets it no secrets, connectors or GitHub access (agentbox forks)")
 	f.StringVar(&req.From, "from", "", "branch or commit to start from (default: the branch checked out in the project)")
-	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name> for a pool you connected with agentbox pool connect (default: the project's placement, agentbox project placement)")
+	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name>, a place the project may use (default: the project's default place, agentbox project places)")
+	f.StringVar(&req.Machine, "machine", "", "run it on another of your computers the project may use, by its name (agentbox places)")
+	cmd.MarkFlagsMutuallyExclusive("placement", "machine")
 	f.StringVar(&req.ClaudeAccount, "claude-account", "", "a stored Claude Code account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CodexAccount, "codex-account", "", "with --ai codex, a stored Codex account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CursorAccount, "cursor-account", "", "with --ai cursor, a stored Cursor account for this agent (default: the project's, then this machine's default)")
@@ -293,7 +295,17 @@ func newCreateCmd(a *app) *cobra.Command {
 }
 
 // finishAgentJob waits for a job that makes an agent, then describes the agent.
+// One made on another computer is that computer's job, which says how it goes in
+// the project's chat.
 func finishAgentJob(cmd *cobra.Command, c *api.Client, j api.Job, start time.Time) error {
+	if j.Machine != "" {
+		where := fmt.Sprintf("Creating it on %s (job %s there).", j.Machine, j.ID)
+		if j.Done() {
+			where = "Creating it. " + strings.TrimSpace(j.Notice) // the project's default place
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s The project's chat hears how it goes.\n", where)
+		return nil
+	}
 	j, err := waitJob(cmd, c, j)
 	if err != nil {
 		return err
@@ -381,7 +393,7 @@ func newListCmd(a *app) *cobra.Command {
 			var goals []string
 			for _, ag := range agents {
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					ag.Ref, describeAI(ag.AI, ag.Autonomous), ag.State, ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
+					ag.Ref, describeAI(ag.AI, ag.Autonomous), machineState(ag), ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
 				if g := ag.Goal; g != nil && g.Status != api.GoalCleared {
 					goals = append(goals, fmt.Sprintf("  %s: %s", ag.Ref, g.Objective))
 				}

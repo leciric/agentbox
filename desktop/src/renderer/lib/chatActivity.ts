@@ -15,6 +15,7 @@ export type Activity =
   | { kind: 'permission'; title: string }
   | { kind: 'compacting' }
   | { kind: 'thinking'; since?: string }
+  | { kind: 'quiet'; since?: string }
   // working is a quiet lead's turn, whose work is folded away in its chat.
   | { kind: 'working'; since?: string }
   | { kind: 'tool'; label: string; command?: string; since?: string }
@@ -37,7 +38,9 @@ export function liveActivity(thread: T.ChatThread | undefined): Activity | undef
   const head = thread.items.findLast((it) => it.kind === 'user');
   const running = !!head && !head.result;
   if (running || session.state === 'running') {
-    const since = running ? head.createdAt : session.turnStartedAt;
+    const since = session.turnStartedAt ?? (running ? head.createdAt : undefined);
+    // Nothing running explains the silence: the model hasn't answered.
+    if (session.quietSince) return { kind: 'quiet', since: session.quietSince };
     if (running && head.quiet) return { kind: 'working', since };
     const body = running ? thread.items.filter((it) => it.turn === head.id && !it.parent && !isSilent(it)) : [];
     // Tool calls can run side by side: the one that started last is news.
@@ -77,6 +80,8 @@ export function activityStatus(activity: Activity): ChatStatus {
       return { text: t('chat.activity.compacting'), tone: 'live', live: true };
     case 'thinking':
       return { text: t('chat.activity.thinking'), tone: 'live', live: true, since: activity.since };
+    case 'quiet':
+      return { text: t('chat.activity.quiet'), tone: 'warning', live: true, since: activity.since };
     case 'working':
       return { text: t('chat.activity.working'), tone: 'live', live: true, since: activity.since };
     case 'writing':

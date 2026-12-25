@@ -35,7 +35,7 @@ func newLostSetup(t *testing.T, runnerGone time.Duration) *lostSetup {
 	hub := hubtest.New(t)
 	repo, _ := origin(t)
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken()}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken(), Key: testKeys.connect}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := pool.ClientFor(pools, "team")
@@ -53,6 +53,7 @@ func newLostSetup(t *testing.T, runnerGone time.Duration) *lostSetup {
 	go func() {
 		dir := t.TempDir()
 		s.done <- runner.Run(rctx, runner.Config{
+			Key: testKeys.runner,
 			Hub: hub.URL, Secret: hub.RunnerSecret(), Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
 			ClaimFor: 10 * time.Second, PushEvery: time.Hour, Log: logWriter{t},
 			Hostname: "runner-0", Node: "aks-spot-0",
@@ -102,7 +103,9 @@ func (s *lostSetup) assertEnded(t *testing.T) {
 // up, so it has no clone and reports no push); the
 // placement ends as soon as its tunnel is down, without waiting RunnerGone,
 // and OnLost hears why, with nobody looking at the machine.
-func TestLostDraining(t *testing.T) {
+func TestLostDraining(t *testing.T) { bothWays(t, testLostDraining) }
+
+func testLostDraining(t *testing.T) {
 	s := newLostSetup(t, time.Hour)
 	start := time.Now()
 	s.sigterm()
@@ -120,7 +123,9 @@ func TestLostDraining(t *testing.T) {
 // TestLostVanished: a runner gone without a word may dial again, so it is
 // waited for, RunnerGone; then the placement ends and OnLost hears it
 // vanished.
-func TestLostVanished(t *testing.T) {
+func TestLostVanished(t *testing.T) { bothWays(t, testLostVanished) }
+
+func testLostVanished(t *testing.T) {
 	s := newLostSetup(t, 500*time.Millisecond)
 	start := time.Now()
 	s.hub.Vanish(s.p.ID)
@@ -136,7 +141,9 @@ func TestLostVanished(t *testing.T) {
 
 // TestLostNotForAStop: a machine stopped through the runtime isn't lost,
 // even though its runner then goes away.
-func TestLostNotForAStop(t *testing.T) {
+func TestLostNotForAStop(t *testing.T) { bothWays(t, testLostNotForAStop) }
+
+func testLostNotForAStop(t *testing.T) {
 	s := newLostSetup(t, 200*time.Millisecond)
 	if err := s.rt.Stop(context.Background(), "m"); err != nil {
 		t.Fatal(err)

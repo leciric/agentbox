@@ -117,6 +117,11 @@ func TestATaskIsKeptWhileTheMachineIsMade(t *testing.T) {
 		t.Fatalf("while its machine is made, agent-01's task is kept as %+v (%v); want create_agent's task", tk, ok)
 	}
 
+	// The remote answers that main moved before the task is sent: the note
+	// about it waits, and doesn't hold whoever brings it.
+	const note = "main moved while your machine was being made"
+	d.srv.tellBaseMoved(ctx, a, note)
+
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +137,23 @@ func TestATaskIsKeptWhileTheMachineIsMade(t *testing.T) {
 		t.Errorf("the first prompt is %q, want the task as create_agent gave it", got[0])
 	}
 	waitFor(t, "the task to be forgotten", func() bool { _, ok := taskKept(t, d, a); return !ok })
+	var said []string
+	waitFor(t, "the note to be in the chat", func() bool {
+		view, err := d.srv.chat.Thread(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said = nil
+		for _, it := range view.Items {
+			if it.Kind == "user" {
+				said = append(said, it.Text)
+			}
+		}
+		return len(said) >= 2
+	})
+	if len(said) != 2 || said[0] != longTask || said[1] != note {
+		t.Errorf("the agent was told %q, want its task and then the note", said)
+	}
 }
 
 // keptTaskOnly is agent-01 as AgentBox stopping between making it and

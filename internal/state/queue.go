@@ -207,6 +207,37 @@ func (s *Store) ProjectMaxRunning(ctx context.Context, name string) (int, error)
 	return n, err
 }
 
+// ProjectListing is what the projects list shows of a project that isn't in
+// its Project: each is kept somewhere of its own.
+type ProjectListing struct {
+	MaxRunning  int   // ProjectMaxRunning
+	PRSteering  bool  // PRSteering's On
+	IconVersion int64 // ProjectIconVersion
+}
+
+// ProjectListings reads every project's, by name, or only that of the one
+// named: one query, where the list, which the app polls, asked four of each.
+func (s *Store) ProjectListings(ctx context.Context, name string) (map[string]ProjectListing, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.name, p.max_running,
+			EXISTS (SELECT 1 FROM pr_steering t WHERE t.project = p.name),
+			coalesce((SELECT i.updated_at FROM project_icons i WHERE i.project = p.name), 0)
+		FROM projects p WHERE ? IN ('', p.name)`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]ProjectListing{}
+	for rows.Next() {
+		var name string
+		var l ProjectListing
+		if err := rows.Scan(&name, &l.MaxRunning, &l.PRSteering, &l.IconVersion); err != nil {
+			return nil, err
+		}
+		out[name] = l
+	}
+	return out, rows.Err()
+}
+
 // SetProjectMaxRunning sets the project's own number of agents at once, 0 to
 // follow the installation's.
 func (s *Store) SetProjectMaxRunning(ctx context.Context, name string, n int) error {

@@ -725,9 +725,10 @@ func TestRenderLeadNotes(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Project notes", "- 2026-09-18: the e2e tests need a Postgres on 5432.", "`notes` appends", "reads them as they are now",
-		// It can change one entry, and only because it was asked to (D82).
-		"`edit` and `remove` change one entry", "**when the user asks you to**",
-		"matches nothing, or more than one, changes nothing",
+		// It can change an entry only because it was asked to (D82). What a
+		// quote that matches nothing does is in the tool's own description
+		// (TestNotesToolSaysWhatAQuoteDoes in internal/cli).
+		"`edit` and `remove` are for **when the user asks you to**",
 		// Which store a fact belongs in, and that the user is told which.
 		"### Notes or memory", "pasted into **every** agent's brief", "When in doubt, `remember`",
 		"**Say which of the two you used, and why, in a sentence.**",
