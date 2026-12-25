@@ -60,7 +60,7 @@ const (
 	// packed.
 	packAtLeast = 400
 	// packedTitle is how much of a long title a stub keeps, and
-	// packedTitleEnd how much of that is its end, which ToolCallsNamed asks
+	// packedTitleEnd how much of that is its end, which PageCalls asks
 	// about. A command's title is the whole command.
 	packedTitle    = 200
 	packedTitleEnd = 60
