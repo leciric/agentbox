@@ -76,7 +76,7 @@ export function TerminalLinkCard({ agent, terminal }: { agent: T.Agent; terminal
       else void forgeLink(target);
     };
     const files = () => queryClient.fetchQuery({ queryKey: ['files', agent.ref], queryFn: () => api.files(agent.ref), staleTime: 4000 });
-    return links.serve({ root: agent.worktree, forge, files: canShowFiles() ? files : undefined }, open);
+    return links.serve({ root: agent.worktree, forge, files, showsFiles: canShowFiles }, open);
   }, [links, agent, forge, addr, queryClient]);
 
   useEffect(() => {

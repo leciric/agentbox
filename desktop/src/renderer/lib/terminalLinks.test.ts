@@ -1,6 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { canShowFiles, onShowFiles } from './files.ts';
 import { existingFile, findLinks, isLoopback, lineAt, previewOf, targetOfUrl, webAddress, type LinkContext } from './terminalLinks.ts';
 
 const context: LinkContext = { root: '/w/app', forge: 'github', files: async () => ({ files: [], truncated: false }) };
@@ -42,6 +43,19 @@ test('findLinks takes a path only with its line, inside the worktree', () => {
   assert.deepEqual(targets('at (/w/app/src/a.ts:3:14)'), [{ kind: 'file', path: 'src/a.ts', line: 3 }]);
   assert.deepEqual(targets('src/a.ts(12,5): error'), [{ kind: 'file', path: 'src/a.ts', line: 12 }]);
   assert.deepEqual(targets('src/a.ts /etc/passwd:1 ../x.go:2 12:30:45 host:8080 v1.2:3 http://example.com/a.js:12').map((l) => l.kind), ['web']);
+});
+
+test('a path is a link as soon as a panel can show it, and not after', () => {
+  // The terminal's context is made once; the panel registers later, and again
+  // each time another agent is opened.
+  const c = { ...context, showsFiles: canShowFiles };
+  assert.deepEqual(found('src/a.ts:3', c), []);
+  for (let i = 0; i < 2; i++) {
+    const off = onShowFiles(() => {});
+    assert.deepEqual(found('src/a.ts:3', c), [['src/a.ts:3', 'file']]);
+    off();
+    assert.deepEqual(found('src/a.ts:3', c), []);
+  }
 });
 
 test('existingFile finds a path, or the one file ending in it', () => {

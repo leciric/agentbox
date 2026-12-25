@@ -1,5 +1,5 @@
 // The links in a terminal: which text is one, and which of them the pointer
-// is on. What each opens is components/TerminalLinks.tsx's.
+// is on. What each opens is components/TerminalLinkCard.tsx's.
 //
 // Nothing here runs when a terminal prints. xterm.js asks for the links of
 // one row, the row under the pointer, so a log going by costs nothing. What a
@@ -36,6 +36,9 @@ export interface LinkContext {
   root: string;
   forge?: 'github' | 'gitlab';
   files?: () => Promise<WorktreeFiles>;
+  // showsFiles is whether an opened file would show, asked each time a row is
+  // read: the panel that shows it comes and goes after the terminal does.
+  showsFiles?: () => boolean;
 }
 
 // webAddress is raw as an http or https address, spelled as the browser would
@@ -121,7 +124,7 @@ export function findLinks(text: string, context: LinkContext): FoundLink[] {
       if (m[1] === '#' || context.forge === 'gitlab') add(m.index, m[0], { kind: 'forge', ref: m[0] });
     }
   }
-  if (context.files) {
+  if (context.files && (context.showsFiles?.() ?? true)) {
     for (const m of text.matchAll(paths)) {
       const file = fileLinkOf(m[1], context.root);
       const line = Number(m[2] ?? m[3]);
