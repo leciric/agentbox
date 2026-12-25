@@ -327,7 +327,7 @@ func TestASilentTurnIsCarriedOn(t *testing.T) {
 		t.Errorf("carried on with %q", p)
 	}
 	waitFor(t, "the end reported", func() bool { all := fin.all(); return len(all) == 1 && all[0].State == "cancelled" })
-	th = waitThread(t, m, testAgent, "the notice", func(th api.ChatThread) bool {
+	waitThread(t, m, testAgent, "the notice", func(th api.ChatThread) bool {
 		return slices.ContainsFunc(th.Items, func(it api.ChatItem) bool {
 			return it.Kind == "notice" && strings.Contains(it.Text, "said nothing for 16 minutes")
 		})

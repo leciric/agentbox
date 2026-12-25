@@ -100,7 +100,6 @@ func (s *Server) watchStalls(ctx context.Context) {
 				s.logf("stall watch: nothing ran on this machine for %s, until now: it slept, or was stopped or starved", shortDuration(now.Sub(last)))
 				s.chat.Slept(last, now)
 			}
-			last = now
 			s.checkStalls(ctx, now)
 			last = time.Now()
 		}
