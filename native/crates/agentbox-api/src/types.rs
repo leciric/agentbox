@@ -7939,6 +7939,10 @@ pub struct Todo {
     pub job: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub spare: bool,
+    #[serde(rename = "spareAt", skip_serializing_if = "Option::is_none")]
+    pub spare_at: Option<String>,
     #[serde(rename = "createdBy")]
     pub created_by: String,
     #[serde(rename = "createdAt")]
@@ -7956,6 +7960,8 @@ pub struct TodoRequest {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spare: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7996,6 +8002,76 @@ pub struct TodoCounts {
 #[serde(default)]
 pub struct TodoChange {
     pub project: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlan {
+    pub project: String,
+    pub settings: QuotaPlanSettings,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ClaudeLimit>,
+    pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub window: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub detail: String,
+    #[serde(rename = "beginsAt", skip_serializing_if = "Option::is_none")]
+    pub begins_at: Option<String>,
+    #[serde(rename = "resetsAt", skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    pub running: i64,
+    #[serde(rename = "maxRunning")]
+    pub max_running: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub todos: Vec<QuotaTodo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlanSettings {
+    pub on: bool,
+    #[serde(rename = "beforeHours")]
+    pub before_hours: i64,
+    #[serde(rename = "stopPercent")]
+    pub stop_percent: i64,
+    #[serde(rename = "quietFrom", skip_serializing_if = "is_empty")]
+    pub quiet_from: String,
+    #[serde(rename = "quietTo", skip_serializing_if = "is_empty")]
+    pub quiet_to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaTodo {
+    pub id: String,
+    pub text: String,
+    pub position: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "waitsForAgent", skip_serializing_if = "is_empty")]
+    pub waits_for_agent: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub behind: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlanRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    #[serde(rename = "beforeHours", skip_serializing_if = "Option::is_none")]
+    pub before_hours: Option<i64>,
+    #[serde(rename = "stopPercent", skip_serializing_if = "Option::is_none")]
+    pub stop_percent: Option<i64>,
+    #[serde(rename = "quietFrom", skip_serializing_if = "Option::is_none")]
+    pub quiet_from: Option<String>,
+    #[serde(rename = "quietTo", skip_serializing_if = "Option::is_none")]
+    pub quiet_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -9110,6 +9186,10 @@ pub struct ClaudeLimitWindow {
     pub utilization: f64,
     #[serde(rename = "resetsAt")]
     pub resets_at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub old: bool,
+    #[serde(rename = "leftAtReset", skip_serializing_if = "Option::is_none")]
+    pub left_at_reset: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

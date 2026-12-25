@@ -591,6 +591,9 @@ export const api = {
   removeTodo: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/todos/${encodeURIComponent(id)}`),
   orderTodos: (projectName: string, ids: string[]) => call<T.Todo[]>('PUT', `${project(projectName)}/todos/order`, { ids } satisfies T.TodoOrder),
   startTodo: (projectName: string, id: string, req: T.TodoStartRequest) => call<T.TodoStart>('POST', `${project(projectName)}/todos/${encodeURIComponent(id)}/start`, req),
+  // When marked todos start on spare quota (internal/daemon/quota.go).
+  quotaPlan: (projectName: string) => call<T.QuotaPlan>('GET', `${project(projectName)}/quota-plan`),
+  setQuotaPlan: (projectName: string, req: T.QuotaPlanRequest) => call<T.QuotaPlan>('PATCH', `${project(projectName)}/quota-plan`, req),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),

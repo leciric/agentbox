@@ -71,6 +71,10 @@ func (s *Server) runSchedules(ctx context.Context) {
 	s.settleScheduleRuns(ctx)
 	for {
 		s.fireDueSchedules(ctx, time.Now())
+		// The quota planner has no moment of its own to wake at: what it waits
+		// for changes with every chat, so it looks each time the runner does,
+		// which is at least once a minute.
+		s.planQuota(ctx, time.Now())
 		wait := maxScheduleIdle
 		if next, ok, err := s.store.NextScheduleTime(ctx); err == nil && ok {
 			wait = min(wait, max(time.Until(next), 0)+50*time.Millisecond)
