@@ -9,7 +9,7 @@ It's off until you turn it on.
 
 ## Turning it on and pairing a phone
 
-In the app: **Settings → Computers**, turn on **Chat from your phone**. A QR code appears; scan it with
+In the app: **Settings → Places**, turn on **Chat from your phone**. A QR code appears; scan it with
 the phone's camera and open the link. The phone is paired, and shows your chats.
 
 From the command line:
@@ -29,7 +29,7 @@ once, open chat included.
 
 ### What a paired phone may do
 
-Each paired phone has its own switches in **Settings → Computers**, under its name:
+Each paired phone has its own switches in **Settings → Places**, under its name:
 
 - **Read**: projects, chats, the review, pull requests with their checks and labels, and each
   project's todo list.
@@ -58,10 +58,10 @@ itself, on Linux, on a Mac and on Windows alike, and passes what the phone sends
 
 - **On Windows**, the app opens it, so a phone reaches AgentBox while the app is open. The first time,
   Windows Firewall asks whether to allow `agentbox.exe`: allow it on private networks. If it was
-  turned down, or the computer is on a network Windows calls public, **Settings → Computers** says so and
+  turned down, or the computer is on a network Windows calls public, **Settings → Places** says so and
   what to allow (Windows Security → Firewall & network protection → Allow an app through firewall).
 - **On a Mac**, if the firewall is on (System Settings → Network → Firewall), macOS may ask whether
-  `agentbox` may accept incoming network connections: allow it. **Settings → Computers** says when the
+  `agentbox` may accept incoming network connections: allow it. **Settings → Places** says when the
   firewall blocks it.
 
 ## From anywhere
@@ -76,7 +76,7 @@ puts the same page on an https address on the internet, through a
 that AgentBox runs itself. No port is opened on your computer or your router: AgentBox connects out
 to Cloudflare, and Cloudflare brings the phone's requests back through that connection.
 
-In the app: **Settings → Computers**, turn on **Reach from anywhere**. The first time, AgentBox downloads
+In the app: **Settings → Places**, turn on **Reach from anywhere**. The first time, AgentBox downloads
 Cloudflare's `cloudflared` (about 40 MiB, checked against the release's published checksum). Once
 the tunnel is up, the QR code carries its https address; pair the phone with it as usual.
 
@@ -102,7 +102,7 @@ default: the hub gives this computer an address of its own on the hub's domain, 
 stays the same across restarts, so a paired phone keeps working. The hub only hands out the address
 and the tunnel's token: the phone's traffic goes through Cloudflare straight to this computer, never
 through the hub, and phones still pair with a QR code from this computer, which the hub can't make.
-Choose it in **Settings → Computers → This computer → Reach from anywhere → Stable address (via hub)**, or `agentbox phone tunnel on --hub`.
+Choose it in **Settings → Places → This computer → Reach from anywhere → Stable address (via hub)**, or `agentbox phone tunnel on --hub`.
 A hub gives out addresses only once whoever runs it gives it a Cloudflare zone (see the hub's
 README); one that doesn't leaves you on a quick tunnel. A hub on Tailscale gives an address in
 your tailnet instead, which only your devices reach, with Tailscale on: see
@@ -117,7 +117,7 @@ For an address that stays, use a **named tunnel** of your own, on a domain you h
 1. In Cloudflare's dashboard, under Networks → Tunnels, create a tunnel (cloudflared type).
 2. Give it a public hostname, like `chat.example.com`, whose service is `http://localhost:7781`.
 3. Copy its token: the long string after `cloudflared service install`.
-4. In **Settings → Computers → This computer → Reach from anywhere → Use your own Cloudflare tunnel**, enter the hostname and paste the
+4. In **Settings → Places → This computer → Reach from anywhere → Use your own Cloudflare tunnel**, enter the hostname and paste the
    token; or run `agentbox phone tunnel on --hostname chat.example.com` and paste it when asked.
 
 The token is stored encrypted, like your secrets, and never shown again. **Quick tunnel** switches
@@ -142,7 +142,7 @@ AgentBox's icon, opening full screen without the browser's bars:
 - **iPhone and iPad** (Safari): **Share → Add to Home Screen**.
 
 An app installed on an iPhone doesn't share Safari's cookies, so it isn't paired even when Safari
-was: open it, make a new QR code on the computer (**Pair a phone** in Settings → Computers, or
+was: open it, make a new QR code on the computer (**Pair a phone** in Settings → Places, or
 `agentbox phone pair`), and either tap **Scan the QR code**, which uses the phone's camera from inside
 the app, or paste the pairing link (the computer shows it under the QR code, with a button that copies
 it) into **Or paste the pairing link**. Android's installed app shares Chrome's pairing.

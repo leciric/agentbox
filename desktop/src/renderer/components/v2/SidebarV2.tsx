@@ -83,7 +83,7 @@ import { openRunning, useRunningRequest } from '../../lib/running';
 import { useRunningCount } from '../RunningProcesses';
 import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt, wakeTime } from '../../lib/sessions';
 import { useServer } from '../ServerOff';
-import { ComputerSwitcher, useShowComputers } from '../Computers';
+import { PlaceSwitcher, useShowPlaces } from '../Places';
 
 const stLabel: Record<AgentSt, MessageKey> = {
   needs: 'v2.st.needs',
@@ -129,7 +129,7 @@ function HeaderLandscape({ nightly }: { nightly: boolean }) {
 
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
-  const showComputers = useShowComputers();
+  const showPlaces = useShowPlaces();
   const hiddenNav = useHiddenNav();
   const office = useUiOffice();
   const queryClient = useQueryClient();
@@ -809,12 +809,12 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           its dialog and carries the count of what can be killed, and the update
           check.
           Home, the chat and its Status tab, heads the list above. Above the
-          icons, the computer this window manages, and every other one to
-          switch to (Settings → Computers lists the same), while there is
-          another computer to tell this one from (showComputers). */}
-      {showComputers && (
+          icons, the computer this window manages, opening to every place agents
+          can run (Settings → Places lists the same), while there is another
+          to tell this one from (showPlaces). */}
+      {showPlaces && (
         <div className="border-t border-line-faint px-2 pt-2" data-v2-computer>
-          <ComputerSwitcher compact />
+          <PlaceSwitcher compact />
         </div>
       )}
       <div className="flex items-center gap-1 p-2" data-v2-foot>
