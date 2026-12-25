@@ -185,7 +185,7 @@ Ctrl+click it (⌘+click on a Mac) to open it. A plain click never opens anythin
 | Link | Opens |
 | --- | --- |
 | A web address, also one wrapped over several rows | your browser |
-| `http://localhost:5173`, `127.0.0.1` | the agent's [preview address](machines.md), never your own computer |
+| `http://localhost:5173`, `127.0.0.1` | the agent’s preview address (`http://5173.<agent>.<project>.localhost:7777`), never your own computer |
 | A GitHub or GitLab pull request or issue: its address, or `#123` in the project's own repository (`!123` for a GitLab merge request) | the app, for a pull request of one of your projects and for this project's open issues; else your browser |
 | A path with a line, `internal/chat/chat.go:572`, for a file the agent's worktree has | the file panel, at that line |
 
