@@ -10,7 +10,7 @@ import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
 import { choiceName, claudeChoices } from '../lib/modelChoices';
-import { defaultPlaceOf, places, requestPlace, withDefault } from '../lib/placement';
+import { places, projectPlace, requestPlace } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
@@ -123,11 +123,10 @@ export function NewAgentDialog({
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, enabled: open && form.ai === 'opencode' });
   const base = useQuery({ queryKey: ['base', form.project], queryFn: () => api.base(form.project), enabled: open && form.project !== '' && !server });
   const selected = projects.data?.find((p) => p.name === form.project);
-  // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
+  // Where it can run: offered once there is another place to choose (Settings → Places).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
   const computers = useComputers(selected?.name, open && !server);
-  const listed = places(selected, pools.data ?? [], false, server, computers);
-  const placeOptions = server ? listed : withDefault(listed, selected);
+  const placeOptions = places(selected, pools.data ?? [], server, computers);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';
@@ -370,9 +369,9 @@ export function NewAgentDialog({
               <Field
                 label={t('placement.agentLabel')}
                 htmlFor="agent-placement"
-                hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === defaultPlaceOf(selected))?.name ?? '')}
+                hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === projectPlace(selected))?.name ?? '')}
               >
-                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || defaultPlaceOf(selected)} options={placeOptions} onChange={(value) => set('placement', value)} />
+                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || projectPlace(selected)} options={placeOptions} onChange={(value) => set('placement', value)} />
               </Field>
             )}
 

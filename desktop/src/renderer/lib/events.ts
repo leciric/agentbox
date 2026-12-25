@@ -308,7 +308,7 @@ export function connectEvents(queryClient: QueryClient): void {
         queryClient.setQueryData(['restartHold'], event.data as T.RestartHold);
         break;
       case T.EventLAN:
-        // Phones: turned on or off, one paired or revoked (Settings → Computers).
+        // Phones: turned on or off, one paired or revoked (Settings → Places).
         // Other apps without a hub too: their local port and the tunnel
         // (Settings, Other apps).
         void queryClient.invalidateQueries({ queryKey: ['lan'] });
@@ -320,6 +320,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // AgentBox Connect: signed in or out, its tunnel, a device waiting
         // for approval (Settings, Connect).
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        void queryClient.invalidateQueries({ queryKey: ['places'] });
         break;
       case T.EventShare:
         // Another AgentBox paired, unpaired or given projects (Settings,
