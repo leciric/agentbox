@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { savedHubs, setTarget, type Target } from './connection';
 import { type ApiResponse } from './daemon';
 import { EventStream, type ConnectionState } from './events';
+import { SharedLines } from './lines';
 import { Streams } from './streams';
 import { appCommandDirection, swipeDirection } from './navcommand';
 import { trackWindow, updateWindow, windowOptions } from './windowstate';
@@ -62,6 +63,7 @@ class Link {
   readonly events: EventStream;
   alerts?: AppWindow;
   private reads = new Map<string, { at: number; answer: Promise<ApiResponse> }>();
+  private readonly overviews = new SharedLines<ApiResponse>();
 
   constructor(
     readonly key: string,
@@ -71,7 +73,7 @@ class Link {
     this.events = new EventStream(
       target,
       (event) => {
-        this.reads.clear();
+        this.forget();
         for (const w of this.windows) send(w, 'daemon:event', event);
         hooks.onEvent(this, event);
       },
@@ -82,11 +84,22 @@ class Link {
     );
   }
 
+  // lines is read for an answer that comes a line at a time (main/lines.ts).
+  lines(path: string, onLines: (lines: string[]) => void, ask: (onLines: (lines: string[]) => void) => Promise<ApiResponse>): Promise<ApiResponse> {
+    return this.overviews.read(path, onLines, ask);
+  }
+
+  // forget drops what was read, or asked for, before something changed.
+  private forget(): void {
+    this.reads.clear();
+    this.overviews.clear();
+  }
+
   // read answers a request, sharing a GET's answer with every window that
   // asks for it while it's on its way or just came back.
   read(method: string, path: string, ask: () => Promise<ApiResponse>): Promise<ApiResponse> {
     if (method !== 'GET') {
-      this.reads.clear();
+      this.forget();
       return ask();
     }
     const known = this.reads.get(path);

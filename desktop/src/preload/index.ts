@@ -20,6 +20,7 @@ export interface ConnectionState {
   error?: string;
   starting?: { since: number; step: string }; // the daemon is being started (main/daemon.ts StartProgress)
   slow?: boolean; // the daemon is there but not answering in time (main/events.ts)
+  resumed?: boolean; // connected again, with every event since (main/events.ts)
 }
 
 export type { StaleDaemon } from '../main/staledaemon';
@@ -222,6 +223,8 @@ function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void):
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+let overviews = 0;
+
 // The app's windows (main/windows.ts). Each window is loaded with its id and
 // the route it opens on in its address (?window=<id>&route=<View as JSON>).
 const query = new URLSearchParams(location.search);
@@ -270,6 +273,22 @@ const bridge = {
   },
   request: (method: string, path: string, body?: unknown): Promise<ApiResponse> =>
     ipcRenderer.invoke('api:request', method, path, body),
+  // overview asks for one (GET /v1/overview), and gives its lines as they come,
+  // then how it ended. Undefined in a browser, whose pages ask for each project
+  // on its own (web/bridge.ts).
+  overview: ((path, onLines) => {
+    const id = ++overviews;
+    return new Promise<ApiResponse>((resolve) => {
+      const stop = listen('api:lines', (of: number, lines: string[], end?: ApiResponse) => {
+        if (of !== id) return;
+        if (lines.length > 0) onLines(lines);
+        if (!end) return;
+        stop();
+        resolve(end);
+      });
+      ipcRenderer.send('api:lines', id, path);
+    });
+  }) as ((path: string, onLines: (lines: string[]) => void) => Promise<ApiResponse>) | undefined,
   connection: (): Promise<ConnectionState> => ipcRenderer.invoke('daemon:connection'),
   onConnection: (fn: (state: ConnectionState) => void) => listen('daemon:connection', fn),
   onEvent: (fn: (event: unknown) => void) => listen('daemon:event', fn),
