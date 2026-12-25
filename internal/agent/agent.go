@@ -2917,6 +2917,11 @@ type Status struct {
 	// PoolRunner is the runner pod a pool agent's machine has, once one took
 	// its placement; nil otherwise.
 	PoolRunner *pool.Runner
+	// Unreachable is a pool agent whose hub can't be reached now: State is
+	// what its machine last was, "unknown" when nothing said since the
+	// daemon started. It isn't stopped or gone, so nothing may stop, replace
+	// or remove it, or start it somewhere else, over State.
+	Unreachable bool
 }
 
 func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
@@ -2966,10 +2971,15 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 		default:
 			if inst, ok := byName[a.Instance]; ok {
 				s.State, s.IP, s.StartedAt = displayState(inst.Status), inst.IPv4(), inst.LastUsedAt
+				s.Unreachable = inst.Unreachable
+			} else if _, onPool := PoolOf(a); onPool && a.PoolPlacement != "" {
+				// It holds a placement, and its pool's machines couldn't be
+				// listed (agentrt.Placed).
+				s.State, s.Unreachable = "unknown", true
 			}
 		}
 		if a.Status == state.AgentQueued {
-			s.State = state.AgentQueued // no machine yet, and none looked for
+			s.State, s.Unreachable = state.AgentQueued, false // no machine yet, and none looked for
 		}
 		if m.Pools != nil && a.Placement != "" {
 			if q, ok := m.Pools.Queued(a.Instance); ok {
@@ -3002,7 +3012,7 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 				// unfinished, so read it as any other.
 				s.State = "missing"
 				if inst, ok := byName[a.Instance]; ok {
-					s.State, s.IP = displayState(inst.Status), inst.IPv4()
+					s.State, s.IP, s.Unreachable = displayState(inst.Status), inst.IPv4(), inst.Unreachable
 				}
 			}
 		}

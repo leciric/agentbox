@@ -462,6 +462,13 @@ type Server struct {
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
+	// quotaFailed is, by project, the quota planner's last start that failed
+	// (quota.go).
+	quotaFailed sync.Map
+	// quotaCreating is, by project, the todo of the planner's last start while
+	// it is still making its agent, and quotaClock is a test's clock (quotaNow).
+	quotaCreating sync.Map
+	quotaClock    func() time.Time
 	// quietRuns are the runs that may end without a word (schedules.go) this
 	// daemon started and hasn't heard the end of, by ID.
 	quietRuns sync.Map
@@ -1523,6 +1530,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	// The project's todo list (todos.go).
 	s.todoRoutes("/v1/projects/{project}", false, h)
 	h("GET /v1/todos/counts", s.todoCounts)
+	// The quota planner, over that list (quota.go).
+	h("GET /v1/projects/{project}/quota-plan", s.getQuotaPlan)
+	h("PATCH /v1/projects/{project}/quota-plan", s.setQuotaPlan)
 	h("GET /v1/instructions", s.getInstructions)
 	h("PUT /v1/instructions", s.setInstructions)
 	// Agent lifecycle hooks (hooks.go).
@@ -1992,7 +2002,7 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
-	case errors.Is(err, errUserOnly):
+	case errors.Is(err, errUserOnly), errors.Is(err, state.ErrTodoMarked):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden

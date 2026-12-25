@@ -22,7 +22,7 @@
 // lib/leadFirst.ts's, shared/projectOrder.ts's and shared/sidebarHidden.ts's.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
+import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleAlert, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react';
 import * as A from '../../../shared/api';
 import type * as T from '../../../shared/api';
@@ -157,6 +157,11 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   const kept = useV2Projects();
   const [q, setQ] = useState('');
   const filters: Filters = { st: kept.st, projects: kept.projects, q };
+  // Until the agents are in, or while they can't be read, nothing is known of
+  // what a project is up to: every project shows, in one list, none under Idle
+  // and none left out by a filter on its agents' states.
+  const loaded = counts.loaded;
+  const showing: Filters = loaded ? filters : { ...filters, st: [] };
   const onFilters = (f: Filters) => {
     if (f.st !== kept.st || f.projects !== kept.projects) setFilterChoice(f.st, f.projects);
     setQ(f.q);
@@ -259,14 +264,14 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
       projects: where === 'remote' ? [] : localProjects,
       pins: kept.pins,
       activity: new Map((activity.data ?? []).map((a) => [a.project, a])),
-      active,
+      active: loaded ? active : new Set(localProjects.map((p) => p.name)),
       drafts,
       manual: looseOrder,
       label,
     });
     // label is projectLabel's, the same each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localProjects, where, activity.data, active, drafts, kept.pins, grouping, looseOrder]);
+  }, [localProjects, where, activity.data, loaded, active, drafts, kept.pins, grouping, looseOrder]);
   const pinned = new Set(kept.pins);
   const ctx = { busy, keep: pinned };
   const { layout, save } = useSidebarLayout();
@@ -285,27 +290,25 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   const { sections: userSections, shown: inSection } = sectionsAside(sec.lists, new Set([...arranged.pinned, ...arranged.hidden].map((p) => p.name)));
   const loose = (ps: T.Project[]) => ps.filter((p) => !inSection.has(p.name));
   const lists = {
-    pinned: projectRows(arranged.pinned, rows, filters, expanded, label, ctx),
-    rest: projectRows(loose(arranged.rest), rows, filters, expanded, label, ctx),
-    idle: projectRows(loose(arranged.idle), rows, filters, expanded, label, ctx),
-    hidden: projectRows(arranged.hidden, rows, filters, expanded, label, ctx),
+    pinned: projectRows(arranged.pinned, rows, showing, expanded, label, ctx),
+    rest: projectRows(loose(arranged.rest), rows, showing, expanded, label, ctx),
+    idle: projectRows(loose(arranged.idle), rows, showing, expanded, label, ctx),
+    hidden: projectRows(arranged.hidden, rows, showing, expanded, label, ctx),
   };
-  const remoteRows = where === 'local' ? [] : projectRows(remoteProjects, rows, filters, expanded, label, ctx);
+  const remoteRows = where === 'local' ? [] : projectRows(remoteProjects, rows, showing, expanded, label, ctx);
   const searching = q.trim() !== '';
   // Under a search or a filter, a section shows what matches in it, open,
   // and one with nothing that matches doesn't show; otherwise every section
   // does, an empty one too, to drop projects into.
-  const filtering = searching || filterCount(filters) > 0;
+  const filtering = searching || filterCount(showing) > 0;
   const sectionLists = userSections.flatMap((list) => {
-    const shown = projectRows(list.projects, rows, filters, expanded, label, ctx);
+    const shown = projectRows(list.projects, rows, showing, expanded, label, ctx);
     return filtering && shown.length === 0 ? [] : [{ section: list.section!, list, shown }];
   });
   const [naming, setNaming] = useState<{ id: string; move?: string } | null>(null); // a section being named: its id, or '' for a new one
   const [deleting, setDeleting] = useState<T.Section | null>(null);
   // Stop project's dialog lives here, above the lists: a row moving from Projects to Idle as its agents stop is remounted, and must not close it.
   const [stopping, setStopping] = useState<{ project: string; label: string; refs: string[] } | null>(null);
-  // Until the agents are in, every project would read idle.
-  const loaded = counts.loaded;
   // With nothing above it, the Idle list is the list: open, and not a fold.
   const idleOnly = lists.pinned.length + lists.rest.length + sectionLists.length === 0;
   // Otherwise it is folded, and a click opens it only until something starts:
@@ -753,16 +756,22 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
             {server ? t('shell.home.cloneFromGitHub') : t('shell.sidebar.addFirst')}
           </button>
         )}
-        {loaded && where !== 'remote' && top.map(section)}
-        {loaded && remoteRows.length > 0 && (
+        {counts.failed && (
+          <p className="mx-2 mt-1 flex items-start gap-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-micro text-subtle" role="status" data-v2-agents-unknown>
+            <CircleAlert className="mt-px size-3 shrink-0" />
+            {t('v2.sidebar.agentsUnknown')}
+          </p>
+        )}
+        {where !== 'remote' && top.map(section)}
+        {remoteRows.length > 0 && (
           <div data-v2-remote>
             <ListHead>{t('shell.sidebar.remote')}</ListHead>
             {remoteRows.map((p) => lead(p))}
           </div>
         )}
-        {loaded && nothing && <div className="px-2.5 py-1.5 text-micro text-subtle">{t('v2.sidebar.nothingMatches')}</div>}
+        {nothing && <div className="px-2.5 py-1.5 text-micro text-subtle">{t('v2.sidebar.nothingMatches')}</div>}
         {/* Idle and Hidden dock at the bottom, just above the foot, the free space above them. */}
-        {loaded && where !== 'remote' && dock.length > 0 && (
+        {where !== 'remote' && dock.length > 0 && (
           <div className="mt-auto pt-3" data-v2-dock>
             {dock.map(section)}
           </div>

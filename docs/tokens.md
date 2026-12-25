@@ -82,6 +82,46 @@ if that file exists, else the first alphabetically, else none.
   serves it back, filtered to accounts that still exist; `list_resources` (a lead MCP tool, see
   [The lead and its MCP tools](lead.md)) surfaces the same data.
 
+Each Claude figure is shown with when its window resets, how old it is, and about how much will be
+left at the reset. That goes by the last 24 hours for a weekly window and the last hour for the
+5-hour one, or by the average since the window started until there is that much history. A figure is
+"unknown" once its window has reset, or when it is older than 12 hours (weekly) or 1 hour (5-hour):
+the account may have been used outside AgentBox since.
+
+## Using the week's quota before it resets
+
+What is left of a Claude plan's week is lost when it resets. A project can have AgentBox start some
+of its todos as that nears:
+
+1. Mark todos **When there's quota to spare** in the project's Todos tab, with
+   `agentbox todo spare <project> <id>`, or by asking the project's chat.
+2. Turn on **Use the week's quota before it resets** at the top of that tab, or with
+   `agentbox quota <project> on`. It is off until you do, and only you can turn it on.
+
+A marked todo starts with the text it has then. A paired AgentBox can't mark one, change its text,
+reopen it or change the plan; [a phone](phone.md) changes its text or reopens it only if it may
+create agents.
+
+Marked todos then start by themselves, in the list's order and within the project's agent limit.
+You choose:
+
+| Setting | Default | On the command line |
+|---|---|---|
+| How long before the weekly reset to begin | 24 hours | `--before 12` |
+| The level to stop starting more at, for the week and the 5-hour window | 95% | `--stop-at 90` |
+| Quiet hours, when nothing starts | none | `--quiet 09:00-18:00` |
+
+The tab and `agentbox quota <project>` show what would start and when, also while it is off. Each
+start is said in the project's chat and on the todo, and takes the todo's mark off.
+
+- It uses the one Claude account the project already uses, and never moves work to another.
+- It starts one todo, then waits for the account's next figure before the next one.
+- It starts nothing on an unknown weekly figure: a chat on the account brings a new one.
+- Agents already running aren't stopped at the level you set, so the week can end above it.
+- If AgentBox was off until after the reset, nothing starts late.
+- A start that fails gives the todo its mark back and is tried again 15 minutes after it failed. The
+  chat is told the first time only, until a start works, you change the plan or the week resets.
+
 GitHub accounts are the parallel mechanism for `gh`/PR access — stored the same way
 (`<account>.token` plus a `<account>.login` file, under `~/.local/share/agentbox/github/`) and
 assignable per project or agent — but they carry no usage limits; `internal/daemon/githubaccount.go`
