@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"slices"
 	"time"
 
 	"agentbox/internal/acp"
@@ -21,8 +20,11 @@ import (
 // first token is from the request to the first thing streamed. A tool
 // call runs from when the tool says it does (in_progress), or else from
 // the last the model wrote of it, to when it returned; a permission it
-// waited for is in that. Calls in parallel overlap, so the turn's tool
+// waited for is not in that. Calls in parallel overlap, so the turn's tool
 // time is when at least one ran.
+//
+// What is neither is named too (parts.go): waiting for the user, a silent
+// model, subagents, a machine that slept.
 
 // maxToolDetail is how much of a tool call's title a timing row keeps.
 const maxToolDetail = 200
@@ -64,8 +66,12 @@ func (k *toolClock) from() time.Time {
 	return k.wrote
 }
 
-// span is a stretch of time a tool call ran.
-type span struct{ from, to time.Time }
+// span is a stretch of time, and what it was: the tool that ran, as a turn's
+// toolSpans have it.
+type span struct {
+	from, to time.Time
+	what     string
+}
 
 // clockTool times tool, which u just updated, keyed in clocks; open is
 // whether it hadn't returned before u. Once it returns its row is queued,
@@ -75,6 +81,9 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	if !open {
 		return span{}, false // it returned already, and was timed then
 	}
+	if t := c.turn; sub == "" && t != nil && t.left[tool.CallID] {
+		return span{}, false // it runs on in the background, timed until it went there
+	}
 	k := clocks[tool.CallID]
 	if k == nil {
 		k = &toolClock{wrote: now}
@@ -83,9 +92,12 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	switch toolPhase(u) {
 	case toolDone:
 		delete(clocks, tool.CallID)
-		ran := span{k.from(), now}
+		ran := span{from: k.from(), to: now}
 		c.recordTool(tool, sub, turn, ran, tool.Status)
-		return ran, true
+		// The turn's tools have it from when the model handed it over: what
+		// is between that and running is the call's, but for the permission
+		// it waited for, which is a part of its own.
+		return span{from: k.wrote, to: now, what: toolWhat(tool)}, true
 	case toolRunning:
 		if k.ran.IsZero() {
 			k.ran = now
@@ -118,58 +130,113 @@ func (c *conversation) stopClock(t *turn, tool *api.ChatTool, now time.Time) {
 		return
 	}
 	delete(t.clocks, tool.CallID)
-	ran := span{k.from(), now}
-	t.toolSpans = append(t.toolSpans, ran)
-	c.recordTool(tool, "", t.id, ran, "stopped")
+	t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(tool)})
+	c.recordTool(tool, "", t.id, span{from: k.from(), to: now}, "stopped")
 }
 
-// timeTurn queues t's timing row: it ended at now, as ended says
-// (api.ChatTurnResult.State). Caller holds c.mu.
-func (c *conversation) timeTurn(t *turn, ended string, now time.Time) {
-	if t.startedAt.IsZero() {
+// leaveCall ends the timing of a main-loop tool call whose work went to the
+// background: a Monitor, which claude-agent-acp keeps in_progress until the
+// monitor ends though the model has its result and goes on, or a command
+// codex-acp left in a terminal. Counted to its end, the call hid everything
+// the turn did meanwhile. Caller holds c.mu.
+func (c *conversation) leaveCall(callID string) {
+	t := c.turn
+	if t == nil || t.left[callID] {
 		return
 	}
-	row := turnTiming(t, now)
+	it := c.tools[callID]
+	if it == nil || it.Tool == nil || !toolOpen(it.Tool) {
+		return
+	}
+	now := time.Now()
+	if k := t.clocks[callID]; k != nil {
+		delete(t.clocks, callID)
+		t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(it.Tool)})
+		c.recordTool(it.Tool, "", t.id, span{from: k.from(), to: now}, "background")
+	}
+	if t.left == nil {
+		t.left = map[string]bool{}
+	}
+	t.left[callID] = true
+	if len(t.clocks) == 0 && t.genFrom.IsZero() {
+		t.asked(now)
+	}
+}
+
+// toolWhat is a tool call in a log line: its tool, never what it was given.
+func toolWhat(t *api.ChatTool) string {
+	if isCompaction(t) {
+		return compactionTitle
+	}
+	return cmp(t.Name, t.Kind, "a tool call")
+}
+
+// timeTurn queues t's timing row and those of its long waits, and says in the
+// log what can't be explained: it ended at now, as ended says
+// (api.ChatTurnResult.State). It returns the parts, for the turn's result.
+// Caller holds c.mu.
+func (c *conversation) timeTurn(t *turn, ended string, now time.Time) map[string]time.Duration {
+	if t.startedAt.IsZero() {
+		return nil
+	}
+	if last := c.m.lookedAt.Load(); last != nil && slept(*last, now) {
+		// It ended as the machine woke, before the watch could look.
+		t.others = append(t.others, &wait{span{from: *last, to: now}, api.PartAsleep})
+	}
+	row, stretches := turnTiming(t, now)
 	row.Project, row.Agent, row.AgentID, row.AI = c.agent.Project, c.agent.Name, c.agent.ID, c.agent.AI
 	row.Name, row.Status = optionValueOf(c.session.Options, "model"), ended
-	c.m.recordTiming(row)
-}
-
-// turnTiming is t's timing row, as it ends at now: who ran it left out.
-func turnTiming(t *turn, now time.Time) state.TimingRow {
-	row := state.TimingRow{
-		Kind: state.TimingTurn, Turn: t.id, At: t.startedAt, Wall: now.Sub(t.startedAt),
-		Model: t.generated, FirstToken: t.firstToken, TTFT: t.ttft, ModelCalls: t.modelCalls,
-		Tools: busy(t.toolSpans), ToolCalls: len(t.toolSpans),
-	}
-	switch {
-	case !t.promptAt.IsZero():
-		row.Start = t.promptAt.Sub(t.startedAt)
-	case !t.woken:
-		// Its prompt never went: it waited for the tool all along.
-		row.Start = row.Wall
-	}
-	return row
-}
-
-// busy is how long at least one of spans ran.
-func busy(spans []span) time.Duration {
-	spans = slices.Clone(spans)
-	slices.SortFunc(spans, func(a, b span) int { return a.from.Compare(b.from) })
-	var total time.Duration
-	var end time.Time
-	for _, s := range spans {
-		switch {
-		case !s.to.After(s.from):
-		case s.from.After(end):
-			total += s.to.Sub(s.from)
-			end = s.to
-		case s.to.After(end):
-			total += s.to.Sub(end)
-			end = s.to
+	rows := []state.TimingRow{row}
+	for _, s := range stretches {
+		long := s.to.Sub(s.from)
+		if long < longWait {
+			continue
+		}
+		rows = append(rows, c.waitRow(t.id, s, ""))
+		if unexplained(s.part) {
+			c.m.logf("chat %s: %s of its turn went by with nothing to show for it (%s), from %s to %s, %s",
+				c.agent.Ref(), long.Round(time.Second), s.part, s.from.Format(time.TimeOnly), s.to.Format(time.TimeOnly), t.after(s.from))
 		}
 	}
-	return total
+	c.m.recordTiming(rows...)
+	return row.Parts
+}
+
+// waitRow is the timing row of s, a long wait. Caller holds c.mu.
+func (c *conversation) waitRow(turn string, s stretch, status string) state.TimingRow {
+	return state.TimingRow{
+		Kind: state.TimingWait, Project: c.agent.Project, Agent: c.agent.Name, AgentID: c.agent.ID, AI: c.agent.AI,
+		Turn: turn, Name: s.part, Detail: s.what, Status: status, At: s.from, Wall: s.to.Sub(s.from),
+	}
+}
+
+// turnTiming is t's timing row, as it ends at now, who ran it left out, and
+// the stretches its parts are made of.
+func turnTiming(t *turn, now time.Time) (state.TimingRow, []stretch) {
+	from := wall(t.timedFrom())
+	if wall(now).Before(from) {
+		now = from // the clock was set back
+	}
+	row := state.TimingRow{
+		Kind: state.TimingTurn, Turn: t.id, At: from, Wall: wall(now).Sub(from),
+		FirstToken: t.firstToken, TTFT: t.ttft, ModelCalls: t.modelCalls, ToolCalls: len(t.toolSpans),
+		Parts: map[string]time.Duration{},
+	}
+	stretches := t.stretches(now)
+	for _, s := range stretches {
+		long := s.to.Sub(s.from)
+		switch s.part {
+		case partStart:
+			row.Start += long
+		case partModel:
+			row.Model += long
+		case partTools:
+			row.Tools += long
+		default:
+			row.Parts[s.part] += long
+		}
+	}
+	return row, stretches
 }
 
 // recordTiming queues timing rows for the store, when there is one.

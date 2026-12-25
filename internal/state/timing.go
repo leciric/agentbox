@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,16 @@ const (
 	TimingTurn    = "turn"
 	TimingTool    = "tool"
 	TimingCommand = "command"
+	// TimingWait is a stretch of a minute or more that a turn waited
+	// (Name says for what, api.Part…), or a chat between two turns for its
+	// usage limit (api.PartLimit).
+	TimingWait = "wait"
 )
+
+// TimingDetached is the Status of a turn's row that covers only what one
+// daemon saw of it: AgentBox closed and the turn went on in its runner. The
+// next daemon's row starts where this one ends (TimedUntil).
+const TimingDetached = "detached"
 
 // KeepTiming is how long timing rows are kept: long enough to compare this
 // week's with last week's, short enough that a busy installation's rows,
@@ -72,6 +82,9 @@ type TimingRow struct {
 	// main loop's ToolCalls ran (Tools).
 	Start, Model, FirstToken, TTFT, Tools time.Duration
 	ModelCalls, ToolCalls                 int
+	// Parts is what the rest of a turn went on, by api.Part…: what Start,
+	// Model and Tools leave of Wall, all of it. Nil in a row from before it.
+	Parts map[string]time.Duration
 
 	// A command's: the worker count the daemon gave it (HeavyStart.Workers), 0 when none, and its exit
 	// status, -1 when it didn't say.
@@ -172,8 +185,8 @@ func (s *Store) addTimings(ctx context.Context, rows []TimingRow) error {
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO timing
 		(kind, project, agent, agent_id, ai, turn, name, detail, sub, status, started_at, ms,
-		 start_ms, model_ms, first_token_ms, ttft_ms, model_calls, tool_ms, tool_calls, jobs, exit_code)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 start_ms, model_ms, first_token_ms, ttft_ms, model_calls, tool_ms, tool_calls, jobs, exit_code, parts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -181,7 +194,7 @@ func (s *Store) addTimings(ctx context.Context, rows []TimingRow) error {
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.Kind, r.Project, r.Agent, r.AgentID, r.AI, r.Turn, r.Name, r.Detail, r.Sub, r.Status,
 			r.At.UnixMilli(), r.Wall.Milliseconds(), r.Start.Milliseconds(), r.Model.Milliseconds(), r.FirstToken.Milliseconds(),
-			r.TTFT.Milliseconds(), r.ModelCalls, r.Tools.Milliseconds(), r.ToolCalls, r.Jobs, r.ExitCode); err != nil {
+			r.TTFT.Milliseconds(), r.ModelCalls, r.Tools.Milliseconds(), r.ToolCalls, r.Jobs, r.ExitCode, partsJSON(r.Parts)); err != nil {
 			return err
 		}
 	}
@@ -191,7 +204,7 @@ func (s *Store) addTimings(ctx context.Context, rows []TimingRow) error {
 // pruneTiming drops rows that started before cutoff, kind by kind, so each
 // delete reads timing_by_time.
 func (s *Store) pruneTiming(ctx context.Context, cutoff time.Time) error {
-	for _, kind := range []string{TimingTurn, TimingTool, TimingCommand} {
+	for _, kind := range []string{TimingTurn, TimingTool, TimingCommand, TimingWait} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM timing WHERE kind = ? AND started_at < ?`, kind, cutoff.UnixMilli()); err != nil {
 			return err
 		}
@@ -236,6 +249,12 @@ type TimingSum struct {
 	Commands, FailedCommands                    int64
 	CommandTime                                 time.Duration
 	LastAt                                      time.Time
+	// Parts is what the rest of the turns' time went on, api.PartOther what
+	// nothing accounts for; Limits and Limited are the waits for a usage
+	// limit between turns.
+	Parts   map[string]time.Duration
+	Limits  int64
+	Limited time.Duration
 }
 
 // TimingSums adds up each agent's turns and heavy commands, busiest first.
@@ -245,23 +264,23 @@ func (s *Store) TimingSums(ctx context.Context, f TimingFilter) ([]TimingSum, er
 	sum := func(project, agent string) *TimingSum {
 		ref := project + "/" + agent
 		if byRef[ref] == nil {
-			byRef[ref] = &TimingSum{Project: project, Agent: agent}
+			byRef[ref] = &TimingSum{Project: project, Agent: agent, Parts: map[string]time.Duration{}}
 			order = append(order, byRef[ref])
 		}
 		return byRef[ref]
 	}
 	ms := func(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 	where, args := f.where(TimingTurn)
-	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, COUNT(*), SUM(model_calls > 0), SUM(ms), SUM(start_ms),
-		SUM(model_ms), SUM(first_token_ms), SUM(ttft_ms), SUM(model_calls), SUM(tool_ms), SUM(tool_calls), MAX(started_at + ms)
+	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, SUM(status != '`+TimingDetached+`'), SUM(model_calls > 0 AND status != '`+TimingDetached+`'), SUM(ms), SUM(start_ms),
+		SUM(CASE WHEN parts = '' THEN MAX(ms - start_ms - model_ms - tool_ms, 0) ELSE 0 END), SUM(model_ms), SUM(CASE WHEN status != '`+TimingDetached+`' THEN first_token_ms ELSE 0 END), SUM(ttft_ms), SUM(model_calls), SUM(tool_ms), SUM(tool_calls), MAX(started_at + ms)
 		FROM timing`+where+` GROUP BY project, agent`, args...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var project, agent string
-		var turns, answered, wall, start, model, first, ttft, calls, tools, toolCalls, last int64
-		if err := rows.Scan(&project, &agent, &turns, &answered, &wall, &start, &model, &first, &ttft, &calls, &tools, &toolCalls, &last); err != nil {
+		var turns, answered, wall, start, other, model, first, ttft, calls, tools, toolCalls, last int64
+		if err := rows.Scan(&project, &agent, &turns, &answered, &wall, &start, &other, &model, &first, &ttft, &calls, &tools, &toolCalls, &last); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -269,6 +288,44 @@ func (s *Store) TimingSums(ctx context.Context, f TimingFilter) ([]TimingSum, er
 		t.Turns, t.Answered, t.ModelCalls, t.ToolCalls = turns, answered, calls, toolCalls
 		t.Wall, t.Start, t.Model, t.FirstToken, t.TTFT, t.Tools = ms(wall), ms(start), ms(model), ms(first), ms(ttft), ms(tools)
 		t.LastAt = time.UnixMilli(last)
+		if other > 0 {
+			t.Parts["other"] = ms(other) // rows from before a turn's parts were kept
+		}
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT project, agent, key, SUM(value) FROM
+		(SELECT project, agent, parts FROM timing`+where+` AND parts != ''), json_each(parts) GROUP BY project, agent, key`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var project, agent, part string
+		var total int64
+		if err := rows.Scan(&project, &agent, &part, &total); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		sum(project, agent).Parts[part] += ms(total)
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	where, args = f.where(TimingWait)
+	rows, err = s.db.QueryContext(ctx, `SELECT project, agent, COUNT(*), SUM(ms) FROM timing`+where+` AND name = 'limit' GROUP BY project, agent`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var project, agent string
+		var n, total int64
+		if err := rows.Scan(&project, &agent, &n, &total); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		t := sum(project, agent)
+		t.Limits, t.Limited = n, ms(total)
 	}
 	if err := closeRows(rows); err != nil {
 		return nil, err
@@ -347,7 +404,7 @@ func (s *Store) ToolTimeSums(ctx context.Context, f TimingFilter, limit int) ([]
 func (s *Store) SlowestTimings(ctx context.Context, kind string, f TimingFilter, limit int) ([]TimingRow, error) {
 	where, args := f.where(kind)
 	rows, err := s.db.QueryContext(ctx, `SELECT kind, project, agent, agent_id, ai, turn, name, detail, sub, status,
-		started_at, ms, start_ms, model_ms, first_token_ms, ttft_ms, model_calls, tool_ms, tool_calls, jobs, exit_code
+		started_at, ms, start_ms, model_ms, first_token_ms, ttft_ms, model_calls, tool_ms, tool_calls, jobs, exit_code, parts
 		FROM timing`+where+` ORDER BY ms DESC, started_at DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
@@ -356,14 +413,61 @@ func (s *Store) SlowestTimings(ctx context.Context, kind string, f TimingFilter,
 	for rows.Next() {
 		var r TimingRow
 		var at, wall, start, model, first, ttft, tools int64
+		var parts string
 		if err := rows.Scan(&r.Kind, &r.Project, &r.Agent, &r.AgentID, &r.AI, &r.Turn, &r.Name, &r.Detail, &r.Sub, &r.Status,
-			&at, &wall, &start, &model, &first, &ttft, &r.ModelCalls, &tools, &r.ToolCalls, &r.Jobs, &r.ExitCode); err != nil {
+			&at, &wall, &start, &model, &first, &ttft, &r.ModelCalls, &tools, &r.ToolCalls, &r.Jobs, &r.ExitCode, &parts); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		ms := func(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 		r.At, r.Wall, r.Start, r.Model, r.FirstToken, r.TTFT, r.Tools = time.UnixMilli(at), ms(wall), ms(start), ms(model), ms(first), ms(ttft), ms(tools)
+		r.Parts = parseParts(parts)
 		out = append(out, r)
 	}
 	return out, closeRows(rows)
+}
+
+// partsJSON is a turn's parts as its row keeps them, in milliseconds: "" for
+// a row that has none, "{}" for a turn all of whose time is accounted for.
+func partsJSON(parts map[string]time.Duration) string {
+	if parts == nil {
+		return ""
+	}
+	out := make(map[string]int64, len(parts))
+	for part, long := range parts {
+		out[part] = long.Milliseconds()
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func parseParts(raw string) map[string]time.Duration {
+	var in map[string]int64
+	if raw == "" || json.Unmarshal([]byte(raw), &in) != nil {
+		return nil
+	}
+	out := make(map[string]time.Duration, len(in))
+	for part, ms := range in {
+		out[part] = time.Duration(ms) * time.Millisecond
+	}
+	return out
+}
+
+// TimedUntil is when the time an earlier daemon recorded of a turn ends
+// (TimingDetached), zero when none did.
+func (s *Store) TimedUntil(ctx context.Context, project, agent, turn string) (time.Time, error) {
+	if err := s.FlushTiming(ctx); err != nil {
+		return time.Time{}, err
+	}
+	var until sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(started_at + ms) FROM timing
+		WHERE project = ? AND agent = ? AND kind = ? AND turn = ? AND status = ?`,
+		project, agent, TimingTurn, turn, TimingDetached).Scan(&until)
+	if err != nil || !until.Valid {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(until.Int64), nil
 }

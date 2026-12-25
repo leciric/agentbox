@@ -442,7 +442,7 @@ export type Row =
   // quiet is a quiet lead's turn (ChatItem.quiet): the fold says "Show work".
   | { type: 'fold'; key: string; turn: string; label: string; open: boolean; empty?: boolean; quiet?: boolean }
   // work is a running quiet turn's, once it has any: folded until opened.
-  | { type: 'working'; key: string; since: string; stalledSince?: string; work?: { turn: string; open: boolean } }
+  | { type: 'working'; key: string; since: string; stalledSince?: string; quietSince?: string; work?: { turn: string; open: boolean } }
   | { type: 'thinking'; key: string; quiet?: boolean }
   | { type: 'note'; key: string; item: T.ChatItem }
   | { type: 'subagent'; key: string; item: T.ChatItem; children: T.ChatItem[] }
@@ -612,7 +612,7 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
     // it, because work it left running in the background ended.
     if (user?.woken) rows.push({ type: 'woken', key: user.id, item: user });
     else if (user && !isSilent(user)) rows.push({ type: 'user', key: user.id, item: user });
-    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: user.createdAt, stalledSince: thread.session?.stalledSince, ...(quiet && hidden > 0 && { work: { turn: turn.id, open } }) });
+    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: thread.session?.turnStartedAt ?? user.createdAt, stalledSince: thread.session?.stalledSince, quietSince: thread.session?.quietSince, ...(quiet && hidden > 0 && { work: { turn: turn.id, open } }) });
     else if (hidden > 0) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user!), open, ...(quiet && { quiet }) });
     // Stopped before it did or said anything: its label alone says it was,
     // where the message would otherwise sit there as if never answered.
@@ -705,10 +705,34 @@ const isQuietWork = (it: T.ChatItem) => !!it.work || (it.kind === 'permission' &
 
 function foldLabel(user: T.ChatItem): string {
   const result = user.result!;
-  const took = formatDuration((Date.parse(result.endedAt) - Date.parse(user.createdAt)) / 1000);
-  if (result.state === 'cancelled') return t('chat.fold.stopped', { time: took });
-  if (result.state === 'failed') return t('chat.fold.failed', { time: took });
-  return t('chat.fold.worked', { time: took });
+  const took = formatDuration((Date.parse(result.endedAt) - Date.parse(result.startedAt ?? user.createdAt)) / 1000);
+  const key = result.state === 'cancelled' ? 'chat.fold.stopped' : result.state === 'failed' ? 'chat.fold.failed' : 'chat.fold.worked';
+  return [t(key, { time: took }), ...waitLabels(result.waits)].join(' · ');
+}
+
+// The parts of a turn's time (api.Part…) worth telling: what it waited for.
+const waitKeys = {
+  permission: 'chat.waits.permission',
+  question: 'chat.waits.question',
+  credential: 'chat.waits.credential',
+  silent: 'chat.waits.silent',
+  subagents: 'chat.waits.subagents',
+  background: 'chat.waits.background',
+  compaction: 'chat.waits.compaction',
+  paused: 'chat.waits.paused',
+  asleep: 'chat.waits.asleep',
+  away: 'chat.waits.away',
+  ending: 'chat.waits.ending',
+  other: 'chat.waits.other',
+} as const;
+
+// waitLabels says what a turn waited for longest, two things at most. A part
+// this app doesn't know, from a newer daemon, is left out.
+function waitLabels(waits: T.TimingPart[] | undefined): string[] {
+  return (waits ?? []).flatMap((w) => {
+    const key = waitKeys[w.part as keyof typeof waitKeys];
+    return key ? [t(key, { time: formatDuration(w.ms / 1000) })] : [];
+  }).slice(0, 2);
 }
 
 export function formatDuration(seconds: number): string {

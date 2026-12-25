@@ -115,12 +115,12 @@ func TestTurnModelWaits(t *testing.T) {
 	}
 }
 
-// TestBusy: calls in parallel count once, and one inside another not at all.
-func TestBusy(t *testing.T) {
+// TestUnion: calls in parallel count once, and one inside another not at all.
+func TestUnion(t *testing.T) {
 	t.Parallel()
 	start := time.Now()
 	s := func(from, to float64) span {
-		return span{start.Add(time.Duration(from * float64(time.Second))), start.Add(time.Duration(to * float64(time.Second)))}
+		return span{from: start.Add(time.Duration(from * float64(time.Second))), to: start.Add(time.Duration(to * float64(time.Second)))}
 	}
 	for _, tc := range []struct {
 		spans []span
@@ -133,8 +133,12 @@ func TestBusy(t *testing.T) {
 		{[]span{s(0, 1), s(1, 2)}, 2 * time.Second},
 		{[]span{s(3, 3), s(4, 2)}, 0},
 	} {
-		if got := busy(tc.spans); got != tc.want {
-			t.Errorf("busy(%v) = %v, want %v", tc.spans, got, tc.want)
+		var got time.Duration
+		for _, s := range union(tc.spans) {
+			got += s.to.Sub(s.from)
+		}
+		if got != tc.want {
+			t.Errorf("union(%v) = %v, want %v", tc.spans, got, tc.want)
 		}
 	}
 }
@@ -149,13 +153,13 @@ func TestTurnStart(t *testing.T) {
 	prompted := &turn{startedAt: start, promptAt: start.Add(2 * time.Second)}
 	never := &turn{startedAt: start}
 	woken := &turn{startedAt: start, woken: true}
-	if got := turnTiming(prompted, end); got.Start != 2*time.Second || got.Wall != 10*time.Second {
+	if got, _ := turnTiming(prompted, end); got.Start != 2*time.Second || got.Wall != 10*time.Second {
 		t.Errorf("prompted: start %v of %v", got.Start, got.Wall)
 	}
-	if got := turnTiming(never, end); got.Start != 10*time.Second {
+	if got, _ := turnTiming(never, end); got.Start != 10*time.Second {
 		t.Errorf("never prompted: start %v", got.Start)
 	}
-	if got := turnTiming(woken, end); got.Start != 0 {
+	if got, _ := turnTiming(woken, end); got.Start != 0 {
 		t.Errorf("woken: start %v", got.Start)
 	}
 }

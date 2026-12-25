@@ -1871,6 +1871,12 @@ pub struct TimingTotals {
     pub command_ms: i64,
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1900,6 +1906,12 @@ pub struct AgentTiming {
     pub command_ms: i64,
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
     #[serde(rename = "lastAt")]
     pub last_at: String,
 }
@@ -1947,6 +1959,25 @@ pub struct TimedCommand {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct TimingPart {
+    pub part: String,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimedWait {
+    pub agent: String,
+    pub turn: String,
+    pub part: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#for: String,
+    pub at: String,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TimingReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
@@ -1975,6 +2006,12 @@ pub struct TimingReport {
     #[serde(rename = "failedCommands")]
     pub failed_commands: i64,
     #[serde(deserialize_with = "nullable")]
+    pub parts: Vec<TimingPart>,
+    #[serde(rename = "limitMS")]
+    pub limit_ms: i64,
+    #[serde(rename = "limitWaits")]
+    pub limit_waits: i64,
+    #[serde(deserialize_with = "nullable")]
     pub agents: Vec<AgentTiming>,
     #[serde(deserialize_with = "nullable")]
     pub tools: Vec<ToolTiming>,
@@ -1982,6 +2019,8 @@ pub struct TimingReport {
     pub slow_calls: Vec<TimedCall>,
     #[serde(rename = "slowCommands", deserialize_with = "nullable")]
     pub slow_commands: Vec<TimedCommand>,
+    #[serde(rename = "longWaits", deserialize_with = "nullable")]
+    pub long_waits: Vec<TimedWait>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7542,6 +7581,8 @@ pub struct ChatSession {
     pub turn_started_at: Option<String>,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(rename = "quietSince", skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub options: Vec<ChatOption>,
     #[serde(deserialize_with = "nullable")]
@@ -8374,6 +8415,10 @@ pub struct ChatTurnResult {
     pub stop_reason: String,
     #[serde(rename = "endedAt")]
     pub ended_at: String,
+    #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub waits: Vec<TimingPart>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
 }

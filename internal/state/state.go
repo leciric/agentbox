@@ -2679,6 +2679,10 @@ var migrations = []string{
 	// It outlives the machine, for the agent that is restored or continued.
 	`ALTER TABLE agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE archived_agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
+	// What a turn's time went on beside the model, its tools and starting
+	// (TimingRow.Parts), as JSON of milliseconds by part; '' in a row from
+	// before it.
+	`ALTER TABLE timing ADD COLUMN parts TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
