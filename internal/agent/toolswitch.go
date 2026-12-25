@@ -94,6 +94,9 @@ func (m *Manager) SwitchTool(ctx context.Context, a state.Agent, tool, account s
 	if a.Interface == state.InterfaceCLI {
 		return a, fmt.Errorf("%s is used from its terminal: switch it to the chat first", a.Ref())
 	}
+	if err := RefuseUntrusted(a, "another AI tool's login beside its own"); err != nil {
+		return a, err
+	}
 	if _, ok := ChatAdapters[tool]; !ok {
 		return a, fmt.Errorf("unknown AI tool %q: use claude, codex, opencode, cursor, gemini or copilot", tool)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/image"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
 )
@@ -173,5 +174,85 @@ func TestAServerRefusesAnUntrustedAgent(t *testing.T) {
 	f.m.PoolOnly = "server"
 	if _, err := f.m.Create(context.Background(), "hello-stack", agent.CreateOptions{AI: "none", Untrusted: stranger}); err == nil || !strings.Contains(err.Error(), "Allow the pull request") {
 		t.Errorf("Create = %v, want it refused, saying what to do", err)
+	}
+}
+
+// signInEverywhere signs AgentBox in to every AI tool, each with a marker of
+// its own.
+func signInEverywhere(t *testing.T, f fixture) {
+	t.Helper()
+	creds := f.m.Creds
+	if err := creds.SaveClaudeToken("", "sk-ant-oat01-claude-key"); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []struct{ tool, provider, auth string }{
+		{"codex", "", `{"OPENAI_API_KEY":"codex-key"}`},
+		{"opencode", "anthropic", `{"type":"api","key":"oc-anthropic-key"}`},
+		{"opencode", "openrouter", `{"type":"api","key":"oc-openrouter-key"}`},
+		{"opencode", "github-copilot", `{"type":"oauth","refresh":"gho_oc-copilot-key","access":"x","expires":0}`},
+		{"cursor", "", `{"apiKey":"cursor-key"}`},
+		{"gemini", "", `{"GEMINI_API_KEY":"gemini-key"}`},
+		{"copilot", "", `{"COPILOT_GITHUB_TOKEN":"github_pat_copilot-key","login":"octocat"}`},
+	} {
+		if err := creds.SaveToolAccount(a.tool, a.provider, "", []byte(a.auth)); err != nil {
+			t.Fatalf("%s: %v", a.tool, err)
+		}
+	}
+}
+
+// An untrusted agent's machine has the one login its AI tool works with, and
+// none of the others', which a trusted one is given for the commands it runs.
+func TestAnUntrustedAgentHasOneLogin(t *testing.T) {
+	t.Setenv("INCUS_CONFIG", `{"user.agentbox.with-opencode":"1","user.agentbox.tools":"`+image.Pin("claude")+" "+image.Pin("codex")+" "+image.Pin("opencode")+`"}`)
+	markers := []string{"claude-key", "codex-key", "oc-anthropic-key", "oc-openrouter-key", "oc-copilot-key", "cursor-key", "gemini-key", "copilot-key"}
+	openrouter, copilot := "openrouter/some-model", "github-copilot/some-model"
+	for _, tc := range []struct {
+		ai    string
+		model *string
+		want  string
+	}{
+		{"none", nil, ""},
+		{"claude", nil, "claude-key"},
+		{"codex", nil, "codex-key"},
+		{"opencode", nil, "oc-anthropic-key"},
+		{"opencode", &openrouter, "oc-openrouter-key"},
+	} {
+		f, files := untrustedProject(t)
+		signInEverywhere(t, f)
+		a, err := f.m.Create(context.Background(), "hello-stack", agent.CreateOptions{AI: tc.ai, Model: tc.model, Untrusted: stranger})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.ai, err)
+		}
+		// And after a start's look for lost files, and a change to connectors,
+		// which write the tools' configuration again.
+		if _, err := f.m.SyncConnectors(context.Background(), "hello-stack", a.Name); err != nil {
+			t.Errorf("%s: %v", tc.ai, err)
+		}
+		all := everythingIn(t, files, a.Instance)
+		for _, marker := range markers {
+			if got := strings.Contains(all, marker); got != (marker == tc.want) {
+				t.Errorf("%s: the machine has %s: %v", tc.ai, marker, got)
+			}
+		}
+		if _, err := f.m.SwitchTool(context.Background(), a, "codex", ""); err == nil {
+			t.Errorf("%s: it was given a second tool's login", tc.ai)
+		}
+	}
+
+	// Copilot signs in with a GitHub token, in OpenCode too.
+	f, files := untrustedProject(t)
+	signInEverywhere(t, f)
+	a, err := f.m.Create(context.Background(), "hello-stack", agent.CreateOptions{AI: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := everythingIn(t, files, a.Instance); !strings.Contains(all, "github_pat_copilot-key") || !strings.Contains(all, "codex-key") {
+		t.Error("a trusted agent wasn't given the other tools' logins, so this test proves nothing")
+	}
+	for _, opts := range []agent.CreateOptions{{AI: "copilot"}, {AI: "opencode", Model: &copilot}} {
+		opts.Untrusted = stranger
+		if _, err := f.m.Create(context.Background(), "hello-stack", opts); err == nil || !strings.Contains(err.Error(), "GitHub token") {
+			t.Errorf("%s on Copilot: %v, want it refused, saying why", opts.AI, err)
+		}
 	}
 }

@@ -189,6 +189,8 @@ branch. It:
 
 - has no secrets, env files, connectors, GitHub or GitLab access or project memory, and can't ask for
   them;
+- is signed in to its own AI tool only (with OpenCode, to its model's provider), and can't switch
+  tools. It can't run on GitHub Copilot, which signs in with a GitHub token: creating one is refused;
 - starts from the base image rather than the project's saved base, and shares no package caches;
 - can read and change files but can't commit: the repository's `.git` is read-only to it;
 - has none of the files that tools load by themselves in its folder, the project's included: AI tools'

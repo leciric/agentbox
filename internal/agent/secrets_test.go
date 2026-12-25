@@ -19,7 +19,7 @@ import (
 //
 // incus.WriteFile runs `incus exec <instance> -T -- sh -c <script> sh <path>
 // <uid:gid> <mode>` with the content on stdin; that shape is what the exec case
-// below recognises.
+// below recognises. $INCUS_CONFIG, when set, is every machine's configuration.
 func recordingIncus(t *testing.T, instances string) (incus.Client, string) {
 	t.Helper()
 	files := t.TempDir()
@@ -30,7 +30,7 @@ func recordingIncus(t *testing.T, instances string) (incus.Client, string) {
     case "$2" in
       */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
       */snapshots) echo '[]' ;;
-      *) echo '{"config": {}, "devices": {}}' ;;
+      *) [ -n "$INCUS_CONFIG" ] || INCUS_CONFIG='{}'; echo '{"config": '"$INCUS_CONFIG"', "devices": {}}' ;;
     esac ;;
   exec)
     if [ "$5" = "sh" ] && [ "$6" = "-c" ] && [ $# -eq 11 ]; then

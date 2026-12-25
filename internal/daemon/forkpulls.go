@@ -232,8 +232,10 @@ var (
 	pullRefs   = regexp.MustCompile(`(?i)(?:^|/)(?:pull|pulls|pr|mr|merge-requests)[/-](\d{1,9})(?:/|$)`)
 )
 
-// maxPullMentions is how many numbers in a task are looked up.
-const maxPullMentions = 5
+// maxPullMentions is how many numbers in a task are asked about. Those AgentBox
+// has read as a fork's come first, so they never fall off the end of a long
+// list.
+const maxPullMentions = 20
 
 // pullsNamed are the numbers text names as this repository's pull requests, or
 // issues, which are numbered with them.
@@ -255,7 +257,7 @@ func pullsNamed(text string, repo forge.Repo) []int {
 	for _, m := range pullWords.FindAllStringSubmatch(text, -1) {
 		add("", m[1])
 	}
-	return out[:min(len(out), maxPullMentions)]
+	return out
 }
 
 // forkLookup is how long finding out what a task's pull requests are may take.
@@ -285,7 +287,13 @@ func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgen
 	ctx, cancel := context.WithTimeout(github.WithCaller(ctx, "forks"), forkLookup)
 	defer cancel()
 	j := s.forkJudge(ctx, p, client.Kind())
-	numbers := slices.Concat(s.pullsStartedFrom(ctx, p, client, repo, req, j), pullsNamed(req.Title+"\n"+req.Task, repo))
+	named := pullsNamed(req.Title+"\n"+req.Task, repo)
+	slices.SortStableFunc(named, func(a, b int) int {
+		_, aFork := j.pulls[a]
+		_, bFork := j.pulls[b]
+		return cmp.Compare(btoi(bFork), btoi(aFork))
+	})
+	numbers := slices.Concat(s.pullsStartedFrom(ctx, p, client, repo, req, j), named[:min(len(named), maxPullMentions)])
 	if req.Pull != 0 {
 		numbers = slices.Insert(numbers, 0, req.Pull)
 	}
@@ -319,6 +327,13 @@ func (s *Server) pullOf(ctx context.Context, p state.Project, req api.CreateAgen
 		req.Pull = trusted.Number // judged again when the agent is made
 	}
 	return req, nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func untrustedNotice(f state.ForkPull, moved bool) string {

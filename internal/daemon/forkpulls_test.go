@@ -70,7 +70,7 @@ func TestPullsNamedInATask(t *testing.T) {
 		"Fixed upstream in other/lib#12 and https://github.com/other/lib/pull/9": nil,
 		"acme/app#12": {12},
 		"Use colour #123456789012 or a &#12; entity, 12 times": nil,
-		"#1 #2 #3 #4 #5 #6": {1, 2, 3, 4, 5},
+		"#1 #2 #3 #4 #5 #6": {1, 2, 3, 4, 5, 6},
 		"nothing here":      nil,
 	} {
 		if got := pullsNamed(text, repo); !slices.Equal(got, want) {

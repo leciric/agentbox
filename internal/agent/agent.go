@@ -839,6 +839,10 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	}
 	if a.Untrusted != nil {
 		a.GitHubAccount, a.Connectors = "", []string{}
+		var err error
+		if a.OpenCodeAccounts, err = m.oneProvider(pl); err != nil {
+			return state.Agent{}, err
+		}
 	}
 	if pl.restore != nil {
 		a.ID = pl.restore.ID
