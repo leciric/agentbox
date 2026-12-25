@@ -330,6 +330,10 @@
 //   ?people=here|typing     with ?app=project, Kelvin in the project's chat (and Ana on an agent):
 //                           the presence line above the composer, with the "ready to
 //                           review" banner docked to it; typing, Kelvin is typing too
+//   &notices=cache-expired,tasks,…
+//                           with ?app=project or an agent's: these notices above
+//                           the composer together (dev/notices.ts lists them);
+//                           &people=here|typing and &pages=lead add theirs
 //   ?app=home|project|pulls|issues|agent-99|settings
 //                           the whole App, sidebar, top bar, page and panel, as
 //                           the window shows it, open on Home, the project's
@@ -513,6 +517,7 @@ function MaybeBench({ scope, children }: { scope: MediaScope; children: ReactNod
 
 import { mockMedia, NotificationsPreview, seedNotifications } from './notifications';
 import { seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
+import { seedNotices } from './notices';
 import { PipFinish, seedPip } from './pip';
 import { seedPick } from './pick';
 import { seedTimelines } from './timeline';
@@ -1411,6 +1416,13 @@ if (params.get('nightly') === '1') seedNightly(queryClient);
 if (params.get('cache') === 'due') {
   seedCacheCard(queryClient);
   chooseSession(PROJECT, 'prod-login-500s');
+}
+// &notices=a,b,… with ?app=project (the lead's chat) or an agent's: those
+// notices above its composer together (dev/notices.ts).
+const notices = params.get('notices')?.split(',');
+if (notices && appView) {
+  if (appView === 'project') chooseSession(PROJECT, 'prod-login-500s');
+  seedNotices(queryClient, appView === 'project' ? `${PROJECT}/lead.prod-login-500s` : `${PROJECT}/${appView}`, notices, fixtures.agents);
 }
 if (params.get('tabgroups')) chooseSession(PROJECT, 'main');
 // ?mounted=1&session=<id>: the chat opens on that session, such as

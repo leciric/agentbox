@@ -603,10 +603,12 @@ export function Composer({
           : t('chat.composer.placeholder');
 
   return (
-    <div className="relative" data-chat-composer>
+    // The notices and the box below them are one column, spaced as ChatTab
+    // spaces what it puts above this one.
+    <div className="relative flex flex-col gap-2" data-chat-composer>
       {plan && <TasksBadge plan={plan} />}
       {signedOut ? (
-        <Attached tone="amber" className={nudged ? 'bg-amber-400/25 ring-2 ring-amber-300/80' : undefined}>
+        <ComposerNotice tone="amber" className={nudged ? 'bg-amber-400/25 ring-2 ring-amber-300/80' : undefined}>
           <div className="flex items-center gap-2 text-ui" data-chat-signed-out data-nudged={nudged || undefined}>
             <LogIn className="size-3.5 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-amber-100/90">{t('chat.composer.signedOut')}</p>
@@ -617,9 +619,9 @@ export function Composer({
               {t('chat.composer.logIn')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : asleep && reviewCard ? null : asleep ? (
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-center gap-2 text-ui" data-chat-asleep={asleep.state}>
             {asleep.starting || inFlight ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted" /> : <Moon className="size-3.5 shrink-0 text-muted" />}
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">{t('chat.composer.asleep', { state: asleep.state, name: agent.name })}</p>
@@ -632,7 +634,7 @@ export function Composer({
               {t('chat.composer.wake', { state: asleep.state })}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : requests.length > 0 && thread ? (
         <PermissionBanner agent={agent} thread={thread} request={requests[0]} count={requests.length} />
       ) : cacheCard ? (
@@ -662,7 +664,7 @@ export function Composer({
           }}
         />
       ) : session?.limited && !busy ? (
-        <Attached tone="amber">
+        <ComposerNotice tone="amber">
           <div className="flex items-start gap-2 text-ui">
             <Hourglass className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-amber-100/90">{limitMessage(session)}</p>
@@ -685,9 +687,9 @@ export function Composer({
               {t('chat.limit.resumeNow')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.state === 'error' && !busy ? (
-        <Attached tone="rose">
+        <ComposerNotice tone="rose">
           <div className="flex items-start gap-2 text-ui">
             <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-rose-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-rose-100/90">{session.error}</p>
@@ -695,19 +697,19 @@ export function Composer({
               {retry.isPending ? t('chat.composer.starting') : t('chat.composer.startAgain')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.state === 'starting' && !busy ? (
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-center gap-2 text-ui text-muted">
             <LoaderCircle className="size-3.5 animate-spin" />
             {session.detail || t('chat.composer.startingTool', { tool })}
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.toolsChanged || session?.quietChanged ? (
         // The connectors, or whether leads are quiet, changed since the AI tool started, which reads its
         // MCP servers only then. The daemon restarts it before the next
         // message when it can resume the session; "Reload now" doesn't wait.
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-start gap-2 text-ui" data-chat-tools-changed>
             <Plug className="mt-0.5 size-3.5 shrink-0 text-muted" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">
@@ -723,7 +725,7 @@ export function Composer({
               {t('chat.composer.reloadNow')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : null}
 
       <div
@@ -1067,9 +1069,10 @@ const tones = {
   neutral: 'border-line-strong bg-attached-neutral/90',
 };
 
-// Attached is a banner that sits on the composer's top edge.
-function Attached({ tone, className, children }: { tone: keyof typeof tones; className?: string; children: ReactNode }) {
-  return <div className={cn('relative mx-auto -mb-4 w-[calc(100%-2.5rem)] animate-slide-up rounded-t-2xl border border-b-0 px-3.5 pb-6 pt-2.5 backdrop-blur-xl transition-[box-shadow,background-color] duration-300', tones[tone], className)}>{children}</div>;
+// ComposerNotice is a card above the composer, as wide as it. It takes no
+// margin of its own: the column it is in spaces the cards.
+function ComposerNotice({ tone, className, children }: { tone: keyof typeof tones; className?: string; children: ReactNode }) {
+  return <div className={cn('animate-slide-up rounded-2xl border px-3.5 pb-2 pt-2.5 backdrop-blur-xl transition-[box-shadow,background-color] duration-300', tones[tone], className)}>{children}</div>;
 }
 
 function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; thread: T.ChatThread; request: T.ChatItem; count: number }) {
@@ -1081,7 +1084,7 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
   const detail = approval ? permission.detail : tool?.command || (tool?.paths?.[0] && relativePath(tool.paths[0], agent.worktree));
   const diffs = permission.diffs?.length ? permission.diffs : tool?.diffs;
   return (
-    <Attached tone="amber">
+    <ComposerNotice tone="amber">
       <div data-chat-permission={request.id}>
         <div className="flex items-center gap-2 text-caption">
           <ShieldAlert className="size-3.5 shrink-0 text-amber-300" />
@@ -1116,7 +1119,7 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
           keys
         />
       </div>
-    </Attached>
+    </ComposerNotice>
   );
 }
 
@@ -1191,7 +1194,7 @@ function CacheCard({
   const compacting = choose.isPending && choose.variables?.compact;
   const waiting = held ?? (choose.isPending ? choose.variables?.message : fresh.isPending ? fresh.variables : null);
   return (
-    <Attached tone="amber">
+    <ComposerNotice tone="amber">
       <div data-chat-cache={expired ? 'expired' : 'expiring'}>
         <div className="flex items-center gap-2 text-caption">
           <Hourglass className="size-3.5 shrink-0 text-amber-300" />
@@ -1237,7 +1240,7 @@ function CacheCard({
           </button>
         </div>
       </div>
-    </Attached>
+    </ComposerNotice>
   );
 }
 
@@ -1257,7 +1260,7 @@ function TasksBadge({ plan }: { plan: T.ChatPlanEntry[] }) {
   const finished = done === plan.length;
   const current = plan.find((e) => e.status === 'in_progress') ?? plan.find((e) => e.status === 'pending');
   return (
-    <Attached tone="neutral">
+    <ComposerNotice tone="neutral">
       <button className="flex w-full items-center gap-2 text-left text-caption" aria-expanded={open} onClick={() => setOpen(!open)} data-chat-tasks>
         <ListTodo className="size-3.5 shrink-0 text-muted" />
         <span className="shrink-0 text-subtle">{t('chat.tasks.label')}</span>
@@ -1284,7 +1287,7 @@ function TasksBadge({ plan }: { plan: T.ChatPlanEntry[] }) {
           ))}
         </ol>
       )}
-    </Attached>
+    </ComposerNotice>
   );
 }
 

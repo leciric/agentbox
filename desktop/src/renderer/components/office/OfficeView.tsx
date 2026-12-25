@@ -721,7 +721,7 @@ export function OfficeView({ onSelect, onBack }: { onSelect: (view: View) => voi
                 onStart={() => agentAction.mutate({ ref: chatAgent.ref, name: chatAgent.state === 'paused' ? 'resume' : 'start' })}
                 // What it asks, over the composer you answer it in.
                 aboveComposer={chatQuestion && (
-                  <div className="mb-2 flex max-h-32 min-w-0 gap-2 overflow-y-auto rounded-xl bg-amber-400/10 px-3 py-2 text-ui text-amber-200 ring-1 ring-amber-400/40 [overflow-wrap:anywhere]" data-office-chat-question>
+                  <div className="flex max-h-32 min-w-0 gap-2 overflow-y-auto rounded-2xl bg-amber-400/10 px-3 py-2 text-ui text-amber-200 ring-1 ring-amber-400/40 [overflow-wrap:anywhere]" data-office-chat-question>
                     <span className="mt-1.5 size-2 shrink-0 animate-pulse rounded-full bg-amber-400" />
                     <span className="min-w-0">{chatQuestion}</span>
                   </div>

@@ -4132,5 +4132,19 @@
       "[data-chat-setup]",
       "[data-chat-setup-row=\"effort\"]"
     ]
+  },
+  {
+    "id": "notices-pair-dark",
+    "description": "The lead's chat with the review count and the expired prompt cache's card above the composer: the same width, one gap apart — dark",
+    "query": "app=project&notices=cache-expired&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "notices-all-light",
+    "description": "Every notice that shows together above the composer, in a narrow window: presence, review count, tasks, cache card and the pages pile — light",
+    "query": "app=project&notices=cache-expired,tasks&people=typing&pages=lead&theme=light",
+    "width": 480,
+    "height": 800
   }
 ]

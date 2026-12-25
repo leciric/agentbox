@@ -234,6 +234,8 @@ export function ChatTab({
     // The room left for the composer is padding, which only the border box includes.
     observer.observe(inner, { box: 'border-box' });
     observer.observe(bottom);
+    // And the view itself, which a row arriving above the chat makes shorter.
+    observer.observe(box);
     const holder = bottom.firstElementChild;
     const stackWatch = new MutationObserver(measure);
     if (holder) stackWatch.observe(holder, { childList: true });
@@ -447,7 +449,9 @@ export function ChatTab({
       {/* While one of its popups is open, the composer comes over a files
           panel floating over the chat (components/files), so the popup can be used. */}
       <div ref={composer} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 has-[[role=listbox]]:z-40 md:px-6 md:pb-5">
-        <div className="pointer-events-auto relative mx-auto w-full max-w-4xl">
+        {/* Every notice over the composer is a child of this column or of
+            the composer's own: the gap alone spaces them, so none has a margin. */}
+        <div className="pointer-events-auto relative mx-auto flex w-full max-w-4xl flex-col gap-2">
           {offlineNote !== undefined ? (
             <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-overlay px-4 py-2.5 shadow-pop backdrop-blur-xl" data-chat-computer-offline>
               <CloudOff className="size-4 shrink-0 text-subtle" />
@@ -483,9 +487,6 @@ export function ChatTab({
             </div>
           ) : (
             <>
-              {/* The presence line goes first: what is above the composer
-                  (the review banner, an agent's card) is docked to its top
-                  edge, so nothing may sit between them. */}
               <ChatPeople chatRef={agent.ref} />
               {agent.waitingForImage && <ImageWait agent={agent} />}
               {typeof aboveComposer === 'function' ? aboveComposer(sleeping ? { state: sleeping, starting, onStart } : undefined) : aboveComposer}
