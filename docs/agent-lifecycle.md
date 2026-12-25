@@ -45,6 +45,44 @@ stateDiagram-v2
 `Status` only ever holds the top row of the diagram (`creating`/`ready`); the container states
 below it (`running`/`stopped`/`paused`) are read from Incus, not from `state.db`.
 
+## Files git ignores
+
+A new worktree has none of the files git ignores, so each agent is given copies of some from your
+project's folder: its `.env` and `.env.*` files (not `.env.example` and the like).
+
+A repository can ask for more with a `.worktreeinclude` file at its root, the one Claude Code and
+Orca read. It uses `.gitignore` syntax:
+
+```gitignore
+**/.envrc
+certs/*.pem
+# A "!" line leaves a file out, a .env file too.
+!.env.local
+```
+
+- Only files git ignores are copied: a tracked file is in the worktree already, and an untracked one
+  that isn't ignored is yours. Nothing outside the repository is copied, through a link or otherwise.
+- `node_modules`, build output (`dist/`, `build/`, `target/`, …), files over 10 MB, and anything past
+  1,000 files or 100 MB in all are skipped. The log of the create says what was skipped.
+- A folder git ignores as a whole is searched only when a line reaches into it: by naming it
+  (`certs/`, `vendor/**/key.pem`), or with `**/` followed by a folder in its path
+  (`**/.claude/*.md`). So `**/.envrc` never walks `node_modules`.
+- As in `.gitignore`, a `!` line can't leave out a file whose whole folder an earlier line matched:
+  write `certs/*` rather than `certs/` before `!certs/old.pem`.
+- A file the branch already has is left as the branch has it.
+
+The file is read from your project's folder as it is now, not from the agent's branch. Anyone who can
+change it chooses what your agents see, so the project's settings list what would be copied now
+(**Files agents get**, or `agentbox project files <project>`), and a create's log names what is new
+since the last agent.
+
+These are often secrets, so they stay on your computer. Turn on **Send these files off this
+computer** (`agentbox project files <project> --send`) to give them to agents on a
+[hub's pool](hub.md) and to agents you move to another computer. An agent you create on another
+computer gets that computer's own files.
+
+`agentbox create --no-env` gives an agent none of them, wherever it goes later.
+
 ## `create_agent`, end to end
 
 Creating an agent is triggered from the lead over its `create_agent` MCP tool (see
@@ -90,7 +128,7 @@ Steps, from `build()` in `internal/agent/agent.go`:
 5. Create the git worktree and branch: `internal/gitrepo`'s `AddWorktree(path, branch, commit)`
    runs `git worktree add --quiet -b <branch> <path> <commit>`; its undo removes the worktree and
    deletes the branch.
-6. Optionally copy env files into the worktree.
+6. Copy [the gitignored files agents get](#files-git-ignores) into the worktree.
 7. Create the Incus container: copy from a snapshot (the project's own saved base, or
    `agentbox-base/ready` — see [The base image](base-image.md)), strip devices carried over from
    the clone, mount the worktree and its `.git` as disk devices so git crosses the container

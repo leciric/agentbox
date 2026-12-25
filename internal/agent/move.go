@@ -216,7 +216,7 @@ func (m *Manager) moveToPool(ctx context.Context, a state.Agent, p state.Project
 		}
 		return res, &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
-	placed, step, err := m.placeOnPool(ctx, a, repo, "")
+	placed, step, err := m.placeOnPool(ctx, a, repo, "", false)
 	if err != nil {
 		return back(step, err)
 	}

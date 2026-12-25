@@ -53,6 +53,9 @@ type Leaving struct {
 	// Home is a directory laid out as its user's home with its AI tool's
 	// session in it, for its worktree here; "" when none came along.
 	Home string
+	// Files are its gitignored files, when its project sends them off this
+	// computer (agentfiles.go).
+	Files []gitrepo.CarriedFile
 
 	repo gitrepo.Repo
 }
@@ -99,6 +102,9 @@ func (m *Manager) Leave(ctx context.Context, a state.Agent) (*Leaving, error) {
 		return nil, err
 	}
 	l := &Leaving{Agent: a, Origin: origin, repo: repo}
+	if l.Files, err = m.carriedFiles(ctx, a, repo); err != nil {
+		return nil, fmt.Errorf("reading the project's files: %w", err)
+	}
 	local := m.localRuntime()
 	inst, err := local.Instance(ctx, a.Instance)
 	if err != nil {
@@ -185,6 +191,9 @@ type Arrival struct {
 	// laid out as its home there with its AI tool's session, or "".
 	Worktree, Session string
 	SessionID         string
+	// Files and NoFiles are Leaving's Files and its agent's NoFiles.
+	Files   []gitrepo.CarriedFile
+	NoFiles bool
 	// Added runs once the agent is listed and its machine made, before it
 	// is ready: what fails there undoes the arrival. refs maps each of Refs
 	// to the ref it is on here.
@@ -375,7 +384,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 		Source: image.SnapshotRef(), Interface: iface, FinishNotice: ar.FinishNotice,
 		ClaudeAccount: logins.Claude, CodexAccount: logins.Codex, OpenCodeAccounts: logins.OpenCode,
 		CursorAccount: logins.Cursor, GeminiAccount: logins.Gemini, CopilotAccount: logins.Copilot,
-		GitHubAccount: ghAccount,
+		GitHubAccount: ghAccount, NoFiles: ar.NoFiles,
 	}
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now()
@@ -425,6 +434,11 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 		}
 	}
 
+	files, err := m.writeCarried(a.Worktree, ar.Files)
+	if err != nil {
+		return fail("env files", err)
+	}
+
 	home, err := m.rehomeSession(ar, a.Worktree)
 	if err != nil {
 		m.logf("Its %s session couldn't be put back (%v): its chat starts a new one, told the conversation", a.AI, err)
@@ -433,7 +447,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 	if m.NodeModules != nil {
 		undo = append(undo, func() { m.NodeModules.Remove(a.Instance) })
 	}
-	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), nil, "", home, &undo); err != nil {
+	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), files, "", home, &undo); err != nil {
 		return fail(step, err)
 	}
 	if ar.Added != nil {

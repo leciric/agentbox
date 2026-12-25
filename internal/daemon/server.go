@@ -1537,6 +1537,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/instructions", s.setInstructions)
 	// Agent lifecycle hooks (hooks.go).
 	s.hookRoutes("/v1/projects/{project}", "user", h)
+	h("GET /v1/projects/{project}/agent-files", s.getAgentFiles)
+	h("PUT /v1/projects/{project}/agent-files", s.setAgentFiles)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
 	h("GET /v1/projects/{project}/sync", s.getProjectSync)

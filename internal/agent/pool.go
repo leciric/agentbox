@@ -138,7 +138,7 @@ func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo 
 		}
 		*undo = append(*undo, undoWIP)
 	}
-	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task)
+	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task, true)
 	if err != nil {
 		return a, step, err
 	}
@@ -153,7 +153,7 @@ func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo 
 // starting commit pushed to the agent's temporary ref, a runner claimed and
 // set up with the agent's credentials, its socket back to AgentBox, and its
 // configuration, brief and terminal as on any machine.
-func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.Repo, task string) (state.Agent, string, error) {
+func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.Repo, task string, creating bool) (state.Agent, string, error) {
 	poolName, _ := PoolOf(a)
 	c, err := m.Pools.Client(poolName)
 	if err != nil {
@@ -262,8 +262,12 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 		m.logf("Its Claude Code session is back, for its chat to resume")
 	}
 	m.keepPoolSocket(a)
+	files, err := m.sendAgentFiles(ctx, a, repo, creating)
+	if err != nil {
+		return a, "env files", err
+	}
 	m.logf("Configuring git, AI tool logins and the agent brief")
-	if err := m.configure(ctx, a, "", nil, task); err != nil {
+	if err := m.configure(ctx, a, "", files, task); err != nil {
 		return a, "configure", err
 	}
 	m.logf("Starting the tmux session")
@@ -352,7 +356,7 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 		// doesn't linger.
 		_ = m.Runtime.ForceStop(ctx, a.Instance)
 	}
-	if _, step, err := m.placeOnPool(ctx, a, repo, ""); err != nil {
+	if _, step, err := m.placeOnPool(ctx, a, repo, "", false); err != nil {
 		return &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
 	return nil

@@ -1438,6 +1438,10 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
+	{"The gitignored files agents are given, and whether these secrets leave the computer, which its user says there", []string{
+		"GET /v1/projects/{project}/agent-files",
+		"PUT /v1/projects/{project}/agent-files",
+	}},
 	{"Who may steer agents from pull request comments, which only the computer's user says, from the computer", []string{
 		"GET /v1/projects/{project}/pr-steering",
 		"PUT /v1/projects/{project}/pr-steering",

@@ -299,7 +299,7 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 		baseRef:    baseRef,
 		baseCommit: head,
 		tree:       tree,
-		copyEnv:    true,
+		copyEnv:    !src.NoFiles,
 		connectors: src.Connectors, // a copy is given what its source was
 	})
 }
@@ -343,6 +343,7 @@ func (m *Manager) forkOnPool(ctx context.Context, src state.Agent, poolName stri
 		baseRef:       baseRef,
 		baseCommit:    head,
 		tree:          tree,
+		copyEnv:       !src.NoFiles,
 		connectors:    src.Connectors,
 	})
 }

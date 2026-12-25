@@ -112,7 +112,13 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello"})
+	// A gitignored .env, which stays here until the project sends them.
+	for name, content := range map[string]string{".git/info/exclude": ".env\n", ".env": "SECRET=1\n"} {
+		if err := os.WriteFile(filepath.Join(f.repo.Root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello", CopyEnv: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +136,9 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatalf("stored %+v, %v", stored, err)
 	}
 	poolGetsSharedSecrets(ctx, t, f, filepath.Join(dir, "home", ".config", "agentbox", "secrets.env"))
+	if _, err := os.Lstat(filepath.Join(ws, ".env")); !os.IsNotExist(err) {
+		t.Fatalf(".env reached the pool without being turned on: %v", err)
+	}
 	// The starting commit went to the agent's temporary ref.
 	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)"); !strings.Contains(out, runnerapi.TempRefPrefix+a.Instance) {
 		t.Fatalf("refs on the remote: %s", out)
@@ -201,8 +210,14 @@ func TestPoolAgent(t *testing.T) {
 	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.st.SetProjectSendFiles(ctx, "hello-stack", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.m.Start(ctx, a); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws2, ".env")); err != nil || string(b) != "SECRET=1\n" {
+		t.Fatalf(".env once the project sends it = %q, %v", b, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
 		t.Fatalf("hello.txt after starting again = %q, %v", b, err)

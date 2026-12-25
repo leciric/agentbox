@@ -348,6 +348,28 @@ export interface NotesRequest {
   text: string;
 }
 
+export interface AgentFiles {
+  hasFile: boolean;
+  files: AgentFile[];
+  skipped: SkippedFile[];
+  send: boolean;
+}
+
+export interface AgentFile {
+  path: string;
+  size: number;
+  listed: boolean;
+}
+
+export interface SkippedFile {
+  path: string;
+  reason: string;
+}
+
+export interface AgentFilesRequest {
+  send: boolean;
+}
+
 export interface Instructions {
   text: string;
   updatedAt?: string;

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/gitrepo"
 	"agentbox/internal/portable"
 )
 
@@ -56,6 +57,11 @@ type AgentMeta struct {
 	// Refs are the bundle's other refs, its checkpoints, by their names
 	// there (refs/agentbox/snapshots/<name>/…).
 	Refs []string `json:"refs,omitempty"`
+	// Files are the gitignored files that go with it, when its project sends
+	// them off the computer, and NoFiles an agent made to have none. An
+	// AgentBox from before them leaves both out.
+	Files   []gitrepo.CarriedFile `json:"files,omitempty"`
+	NoFiles bool                  `json:"noFiles,omitempty"`
 	// Worktree is where its worktree was, which its session's files name.
 	Worktree string `json:"worktree"`
 	// SessionID is its AI tool's session, whose files are in the session

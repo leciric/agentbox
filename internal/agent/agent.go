@@ -458,7 +458,7 @@ type CreateOptions struct {
 	// GitHubAccount picks a stored GitHub account for this agent; empty means
 	// the project's account, then the machine's default, then none.
 	GitHubAccount string
-	CopyEnv       bool // copy gitignored env files from the project
+	CopyEnv       bool // copy gitignored files from the project (agentfiles.go)
 	Clean         bool // start from the base image even if the project has a saved base
 	// FinishNotice is this agent's own choice of what it does to its
 	// project's chat when it genuinely finishes: state.FinishNoticesChat,
@@ -825,6 +825,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		Connectors:       pl.connectors,
 		HookVars:         pl.hookVars,
 		CreatedBySession: pl.leadSession,
+		NoFiles:          !pl.copyEnv,
 	}
 	if pl.restore != nil {
 		a.ID = pl.restore.ID
@@ -977,14 +978,8 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	var envFiles []string
 	if pl.copyEnv {
 		var err error
-		if envFiles, err = pl.repo.EnvFiles(); err != nil {
+		if envFiles, err = m.copyAgentFiles(ctx, a.Project, pl.repo, a.Worktree); err != nil {
 			return fail("env files", err)
-		}
-		if err := copyFiles(pl.repo.Root, a.Worktree, envFiles); err != nil {
-			return fail("env files", err)
-		}
-		if len(envFiles) > 0 {
-			m.logf("Copied %s from the project", strings.Join(envFiles, ", "))
 		}
 	}
 
@@ -1974,7 +1969,7 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		BaseRef:         a.BaseRef,
 		Parent:          m.stackParent(ctx, a),
 		IP:              ip,
-		EnvFiles:        envFiles,
+		EnvFiles:        briefFiles(envFiles),
 		NodeModules:     m.nodeModulesDirs(a),
 		CargoTargets:    m.buildOutputDirs(a),
 		Secrets:         BriefSecrets(delivered),
@@ -2173,10 +2168,6 @@ func (m *Manager) RewriteBriefs(ctx context.Context, project string) error {
 	if err != nil {
 		return err
 	}
-	envFiles, err := repo.EnvFiles()
-	if err != nil {
-		return err
-	}
 	agents, err := m.Store.Agents(ctx, project)
 	if err != nil {
 		return err
@@ -2197,7 +2188,7 @@ func (m *Manager) RewriteBriefs(ctx context.Context, project string) error {
 		if err != nil || inst.Status != "Running" {
 			continue
 		}
-		if err := m.writeBrief(ctx, a, inst.IPv4(), envFiles); err != nil {
+		if err := m.writeBrief(ctx, a, inst.IPv4(), m.agentFilesFor(ctx, a)); err != nil {
 			failed = append(failed, a.Ref())
 		}
 	}
@@ -2239,22 +2230,7 @@ func (m *Manager) Restack(ctx context.Context, a state.Agent, ref, commit string
 	if err != nil || inst.Status != "Running" {
 		return a, nil
 	}
-	return a, m.writeBrief(ctx, a, inst.IPv4(), m.projectEnvFiles(ctx, a.Project))
-}
-
-// projectEnvFiles lists a project's gitignored env files for a brief written
-// after the agent was created. It is the same list creating one copies, unless
-// the project gained an env file since.
-func (m *Manager) projectEnvFiles(ctx context.Context, project string) []string {
-	_, repo, err := m.project(ctx, project)
-	if err != nil {
-		return nil
-	}
-	files, err := repo.EnvFiles()
-	if err != nil {
-		return nil
-	}
-	return files
+	return a, m.writeBrief(ctx, a, inst.IPv4(), m.agentFilesFor(ctx, a))
 }
 
 // SetClaudeAccount moves an agent to another stored Claude Code account: when
@@ -2596,7 +2572,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 	// The same for the project's notes, which may have changed while the
 	// machine was down: nothing else rewrites the brief of an agent that
 	// already exists. Never let it keep an agent from starting.
-	if err := m.writeBrief(ctx, a, inst.IPv4(), m.projectEnvFiles(ctx, a.Project)); err != nil {
+	if err := m.writeBrief(ctx, a, inst.IPv4(), m.agentFilesFor(ctx, a)); err != nil {
 		m.logf("couldn't write %s's brief: %v", a.Ref(), err)
 	}
 	if err := m.ensureSession(ctx, a); err != nil {
@@ -3099,27 +3075,6 @@ func (m *Manager) logf(format string, args ...any) {
 	if m.Log != nil {
 		_, _ = fmt.Fprintf(m.Log, "==> "+format+"\n", args...)
 	}
-}
-
-func copyFiles(srcRoot, dstRoot string, rel []string) error {
-	for _, r := range rel {
-		src, dst := filepath.Join(srcRoot, r), filepath.Join(dstRoot, r)
-		info, err := os.Stat(src)
-		if err != nil {
-			return err
-		}
-		content, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // gitConfig builds an agent's ~/.gitconfig: its git identity (GitIdentity), and, when it has a GitHub account, what `gh auth setup-git`

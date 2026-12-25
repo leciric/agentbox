@@ -25,6 +25,7 @@ import type { SettingEntry, SettingGroup, SettingSection } from '../lib/settings
 import { ProjectProfileRow } from './AccountProfiles';
 import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
+import { AgentFilesRow, SendAgentFilesRow } from './AgentFiles';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 import { PRSteering } from './PRSteering';
@@ -115,6 +116,20 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
       label: t('projectSettings.repositoryLabel'),
       keywords: t('projectSettings.repositoryKeywords'),
       render: () => <RepositoryRow project={project} />,
+    },
+    {
+      id: 'agent-files',
+      description: t('agentFiles.description'),
+      label: t('agentFiles.label'),
+      keywords: t('agentFiles.keywords'),
+      render: () => <AgentFilesRow project={project} />,
+    },
+    {
+      id: 'send-agent-files',
+      description: t('agentFiles.sendDescription'),
+      label: t('agentFiles.sendLabel'),
+      keywords: t('agentFiles.keywords'),
+      render: () => <SendAgentFilesRow project={project} />,
     },
         {
           id: 'branch-prefix',
@@ -583,14 +598,11 @@ function ProjectIconRow({ project }: { project: T.Project }) {
   );
 }
 
-// RepositoryRow is where the project's code is: its folder, the branch new
-// agents start from, and the env files they get. Not a setting (adding the
-// project chose them), but what someone opening General looks for first.
+// RepositoryRow is where the project's code is: its folder and the branch new
+// agents start from. Not a setting (adding the project chose them), but what
+// someone opening General looks for first.
 function RepositoryRow({ project }: { project: T.Project }) {
   const t = useT();
-  // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this row asks for them.
-  const detail = useQuery({ queryKey: ['project', project.name], queryFn: () => api.project(project.name) });
-  const envFiles = detail.data?.envFiles ?? [];
   const line = (label: string, value: string, title?: string) => (
     <div className="grid min-w-0 grid-cols-[8rem_minmax(0,1fr)] gap-3 text-caption">
       <dt className="text-subtle">{label}</dt>
@@ -616,7 +628,6 @@ function RepositoryRow({ project }: { project: T.Project }) {
       <dl className="grid min-w-0 gap-1.5" data-project-repository>
         {line(t('project.view.folder'), project.root)}
         {line(t('project.view.newAgentsFrom'), project.branch)}
-        {line(t('project.view.envFiles'), envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone'))}
       </dl>
     </SettingRow>
   );

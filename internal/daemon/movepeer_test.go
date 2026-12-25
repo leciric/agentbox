@@ -171,6 +171,21 @@ func TestMoveAgentToPairedAgentBox(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A gitignored file, which only goes because the project sends them.
+	project, err := peer.srv.store.Project(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerRepo := project.Root
+	for name, content := range map[string]string{".git/info/exclude": ".env\n", ".env": "SECRET=1\n"} {
+		if err := os.WriteFile(filepath.Join(peerRepo, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := peer.srv.store.SetProjectSendFiles(ctx, "hello-stack", true); err != nil {
+		t.Fatal(err)
+	}
+
 	res, j := moveJob(t, peer, "hello-stack/agent-01", "Owner", owner)
 	if j.Status != api.JobSucceeded {
 		t.Fatalf("move job = %s: %s", j.Status, j.Error)
@@ -190,7 +205,7 @@ func TestMoveAgentToPairedAgentBox(t *testing.T) {
 	if got := strings.TrimSpace(testutil.Git(t, a.Worktree, "rev-parse", "HEAD")); got != head {
 		t.Errorf("its HEAD there = %s, want %s", got, head)
 	}
-	for name, want := range map[string]string{"committed.txt": "changed since\n", "untracked.txt": "not added yet\n"} {
+	for name, want := range map[string]string{"committed.txt": "changed since\n", "untracked.txt": "not added yet\n", ".env": "SECRET=1\n"} {
 		if got, err := os.ReadFile(filepath.Join(a.Worktree, name)); err != nil || string(got) != want {
 			t.Errorf("%s there = %q, %v; want %q", name, got, err, want)
 		}

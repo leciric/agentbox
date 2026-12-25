@@ -355,6 +355,9 @@ export const api = {
   // finished job's result is the Project.
   cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
+  // The gitignored files the project's new agents are given.
+  agentFiles: (name: string) => call<T.AgentFiles>('GET', `${project(name)}/agent-files`),
+  setSendAgentFiles: (name: string, send: boolean) => call<T.AgentFiles>('PUT', `${project(name)}/agent-files`, { send } satisfies T.AgentFilesRequest),
   // Who may steer the project's agents from comments on their pull requests.
   prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
   setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),

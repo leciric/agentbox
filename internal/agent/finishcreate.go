@@ -55,10 +55,7 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 			return state.Agent{}, errors.New("the base image isn't built: run agentbox image build")
 		}
 	}
-	envFiles, err := repo.EnvFiles()
-	if err != nil {
-		return state.Agent{}, err
-	}
+	envFiles := m.agentFilesFor(ctx, a)
 	var undo []func()
 	fail := func(step string, err error) (state.Agent, error) {
 		m.logf("%s failed; removing the new machine", step)

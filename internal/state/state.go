@@ -2595,6 +2595,14 @@ var migrations = []string{
 		resets_at INTEGER NOT NULL,
 		PRIMARY KEY (account, name, at)
 	)`,
+	// What a project's agents are given of its gitignored files
+	// (agentfiles.go), and the agents made to have none (--no-env).
+	`CREATE TABLE project_files (
+		project TEXT PRIMARY KEY REFERENCES projects(name),
+		send    INTEGER NOT NULL DEFAULT 0,
+		seen    TEXT NOT NULL DEFAULT ''
+	)`,
+	`ALTER TABLE agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3606,6 +3614,7 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 // table keyed by project must be listed here or in projectKept
 // (TestEveryProjectTableIsRemovedOrKept).
 var projectOwned = []string{
+	"project_files",
 	// Whether it is synced with the user's other computers; its records go
 	// with the sync (RemoveSyncProject).
 	"sync_projects",
@@ -4279,6 +4288,9 @@ type Agent struct {
 	// HookVars are what its creator gave its lifecycle hooks, which their
 	// templates read as {{vars.<name>}} (internal/hooks); nil for none.
 	HookVars map[string]string
+	// NoFiles is an agent made to be given none of the project's gitignored
+	// files (--no-env), which holds for it wherever it goes.
+	NoFiles bool
 	// Interface is how you work with the agent's AI tool: in the app's chat
 	// (InterfaceChat), or on its own command line in the terminal (InterfaceCLI).
 	Interface string
@@ -4365,7 +4377,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars, no_files`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -4399,9 +4411,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars, a.NoFiles)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -4787,7 +4799,7 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		var opencode, hookVars string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &a.NoFiles, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)
