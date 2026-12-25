@@ -47,6 +47,7 @@ type hubPoolJSON struct {
 	Spot        bool            `json:"spot"`
 	NodeSize    string          `json:"nodeSize"`
 	MaxRunners  int             `json:"maxRunners"`
+	Encrypted   bool            `json:"encrypted"`
 	Cost        json.RawMessage `json:"cost"`
 }
 
@@ -54,7 +55,8 @@ var poolNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
 // ParsePools reads a hub's pools from their JSON: a list of
 // {name, default, description, arch, isolation, spot, nodeSize, maxRunners,
-// cost}, where only name is needed, and cost is a NodeCost. At most one is
+// encrypted, cost}, where only name is needed, encrypted says its runners have
+// a runner key (hubapi.PoolDescriptor.Encrypted), and cost is a NodeCost. At most one is
 // "default": true; with none marked, the first is the default.
 func ParsePools(s string) ([]HubPool, error) {
 	var in []hubPoolJSON
@@ -87,7 +89,7 @@ func ParsePools(s string) ([]HubPool, error) {
 		}
 		seen[p.Name] = true
 		hp := HubPool{Name: p.Name, Default: p.Default, PoolDescriptor: hubapi.PoolDescriptor{
-			Description: p.Description, Arch: p.Arch, Isolation: p.Isolation, Spot: p.Spot, NodeSize: p.NodeSize, MaxRunners: p.MaxRunners,
+			Description: p.Description, Arch: p.Arch, Isolation: p.Isolation, Spot: p.Spot, NodeSize: p.NodeSize, MaxRunners: p.MaxRunners, Encrypted: p.Encrypted,
 		}}
 		if c := bytes.TrimSpace(p.Cost); len(c) > 0 && !bytes.Equal(c, []byte("null")) {
 			cost, err := ParseNodeCost(c)

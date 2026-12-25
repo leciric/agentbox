@@ -3718,6 +3718,7 @@ export interface PoolInfo {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
   running: number;
   queued: number;
 }
@@ -3729,6 +3730,7 @@ export interface PoolDescriptor {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
 }
 
 export interface Pool {
@@ -3738,6 +3740,13 @@ export interface Pool {
   hubPool?: string;
   info?: PoolInfo;
   infoError?: string;
+  encryption?: PoolEncryption;
+}
+
+export interface PoolEncryption {
+  state: string;
+  reason?: string;
+  fingerprint?: string;
 }
 
 export interface HubPoolsRequest {
@@ -3754,6 +3763,7 @@ export interface PoolConnectRequest {
   hub: string;
   token: string;
   hubPool?: string;
+  key?: string;
 }
 
 export interface PoolQueue {

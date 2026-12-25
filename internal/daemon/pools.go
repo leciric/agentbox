@@ -149,22 +149,26 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token, HubPool: req.HubPool}
+	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token, HubPool: req.HubPool, Key: req.Key}
 	if err := cfg.Check(); err != nil {
+		return err
+	}
+	if err := s.checkPoolRekey(r.Context(), cfg); err != nil {
 		return err
 	}
 	if err := checkHubAnswers(r.Context(), cfg.Hub); err != nil {
 		return err
 	}
-	if cfg.HubPool != "" {
-		// Only a hub that serves it: a hub older than named pools would
-		// put its agents in its one pool, whatever the name.
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		_, err := (&pool.Client{Pool: cfg}).HubPool(ctx)
-		cancel()
-		if err != nil {
-			return err
-		}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	info, err := (&pool.Client{Pool: cfg}).HubPool(ctx)
+	cancel()
+	// Only a hub that serves it: a hub older than named pools would put its
+	// agents in its one pool, whatever the name.
+	if err != nil && cfg.HubPool != "" {
+		return err
+	}
+	if err == nil && info != nil && info.Encrypted && !cfg.Encrypted() {
+		return fmt.Errorf("%s is encrypted end to end: connect it with its connect key (abx_ck_…), from whoever runs the pool", cfg.Name)
 	}
 	if err := pool.Save(s.poolsPath(), cfg); err != nil {
 		return err
@@ -175,6 +179,34 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// checkPoolRekey refuses to change the key of a pool while agents hold
+// machines on it: those were reached with the key it had, or in the clear, and
+// can't be with another. Stopping them saves their work and closes whatever
+// is still open to them.
+func (s *Server) checkPoolRekey(ctx context.Context, cfg pool.Config) error {
+	old, err := pool.Find(s.poolsPath(), cfg.Name)
+	if err != nil || old.Key == cfg.Key {
+		return nil // a new pool, or the same key
+	}
+	if old.Encrypted() && !cfg.Encrypted() {
+		return nil // which pool.Save refuses, saying why
+	}
+	agents, err := s.store.Agents(ctx, "")
+	if err != nil {
+		return err
+	}
+	var running []string
+	for _, a := range agents {
+		if a.Placement == pool.PoolPrefix+cfg.Name && a.PoolPlacement != "" {
+			running = append(running, a.Ref())
+		}
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("agents still run on %s with the key it has now, or none: stop %s, then connect it with the new one", cfg.Name, strings.Join(running, ", "))
+	}
+	return nil
 }
 
 // checkHubAnswers asks a hub for its info, which needs no session.

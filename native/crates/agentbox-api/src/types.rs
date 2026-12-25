@@ -6223,6 +6223,8 @@ pub struct PoolInfo {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
     pub running: i64,
     pub queued: i64,
 }
@@ -6241,6 +6243,8 @@ pub struct PoolDescriptor {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6256,6 +6260,18 @@ pub struct Pool {
     pub info: Option<PoolInfo>,
     #[serde(rename = "infoError", skip_serializing_if = "is_empty")]
     pub info_error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<PoolEncryption>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolEncryption {
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reason: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6281,6 +6297,8 @@ pub struct PoolConnectRequest {
     pub token: String,
     #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
     pub hub_pool: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
