@@ -29,8 +29,10 @@ import (
 // what a user waits for (pool.Bench), the old way (a WebSocket through the
 // hub for each connection and command, the hub asked on every status) and
 // the new (the runner's mux, statuses kept), and prints a table, also
-// written to $AGENTBOX_POOL_BENCH_OUT when set. It measures, it checks
-// nothing; only with $AGENTBOX_POOL_BENCH.
+// written to $AGENTBOX_POOL_BENCH_OUT when set. With
+// $AGENTBOX_POOL_BENCH_ENCRYPTED it compares the new way in the clear with the
+// same encrypted end to end instead. It measures, it checks nothing; only with
+// $AGENTBOX_POOL_BENCH.
 func TestPoolBench(t *testing.T) {
 	if os.Getenv("AGENTBOX_POOL_BENCH") == "" {
 		t.Skip("set AGENTBOX_POOL_BENCH=1 to measure")
@@ -68,9 +70,10 @@ func TestPoolBench(t *testing.T) {
 		rows = append(rows, r)
 		return r
 	}
+	encrypted := os.Getenv("AGENTBOX_POOL_BENCH_ENCRYPTED") != ""
 	for _, rtt := range rtts {
 		for _, old := range []bool{true, false} {
-			b := benchSetup(t, rtt, old)
+			b := benchSetup(t, rtt, old && !encrypted, encrypted && !old)
 			opts := pool.BenchOptions{Samples: samples, Workspace: b.ws, VNCPort: vncPort, PreviewPort: page, Assets: 40}
 			if vncPort <= 0 {
 				opts.VNCPort = -1
@@ -149,8 +152,12 @@ type benchRun struct {
 	old       bool
 }
 
-func benchSetup(t *testing.T, rtt time.Duration, old bool) *benchRun {
+func benchSetup(t *testing.T, rtt time.Duration, old, encrypted bool) *benchRun {
 	t.Helper()
+	var runnerKey, connectKey string
+	if encrypted {
+		runnerKey, connectKey = poolKeys(t)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	h := hubtest.New(t)
@@ -164,16 +171,16 @@ func benchSetup(t *testing.T, rtt time.Duration, old bool) *benchRun {
 	}
 	hc := &http.Client{Transport: tr}
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub, Token: h.PoolToken()}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub, Token: h.PoolToken(), Key: connectKey}); err != nil {
 		t.Fatal(err)
 	}
 	clients := func(cfg pool.Config) *pool.Client { return &pool.Client{Pool: cfg, HTTP: hc, NoMux: old} }
-	c := clients(pool.Config{Name: "team", Hub: hub, Token: h.PoolToken()})
+	c := clients(pool.Config{Name: "team", Hub: hub, Token: h.PoolToken(), Key: connectKey})
 	p, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: "bench", Label: "agentbox/bench", Repo: "file:///nowhere", Branch: "agentbox/bench"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, _, _ := startRunner(t, testHub{URL: h.URL, Token: h.PoolToken(), Secret: h.RunnerSecret()}, "runner-bench")
+	ws, _, _ := startRunner(t, testHub{URL: h.URL, Token: h.PoolToken(), Secret: h.RunnerSecret(), Key: runnerKey}, "runner-bench")
 	if _, err := c.WaitConnected(ctx, p.ID, 20*time.Millisecond, nil); err != nil {
 		t.Fatal(err)
 	}

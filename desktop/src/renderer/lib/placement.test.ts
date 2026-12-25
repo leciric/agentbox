@@ -238,3 +238,9 @@ test('pools on several hubs are grouped by hub, in the pickers and in Settings',
     ],
   );
 });
+
+test('a pool that can’t be reached is said, not its machine’s last state', () => {
+  const where = runsOn({ placement: 'pool:team', state: 'running', unreachable: true, poolRunner: { pod: 'p' } });
+  assert.equal(where.label, 'No connection to the pool right now');
+  assert.equal(where.pod, 'p');
+});

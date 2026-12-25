@@ -31,6 +31,7 @@ import (
 	"agentbox/internal/pool"
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
+	"agentbox/internal/trace"
 )
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) error {
@@ -53,13 +54,13 @@ func (s *Server) shutdown(w http.ResponseWriter, _ *http.Request) error {
 // Projects
 
 func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
-	return s.projectInfoWith(ctx, p, true)
+	return s.projectInfoWith(p, s.projectShared(ctx, p.Name), true)
 }
 
 // projectInfoWith is projectInfo, optionally without the .env scan, which
 // walks the whole tree: the projects list leaves it to the single-project GET.
-func (s *Server) projectInfoWith(ctx context.Context, p state.Project, envFiles bool) api.Project {
-	info := s.projectSettings(ctx, p)
+func (s *Server) projectInfoWith(p state.Project, shared projectShared, envFiles bool) api.Project {
+	info := s.projectSettingsWith(p, shared)
 	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
 	facts := s.repoFacts.read(p.Root)
 	info.Branch, info.NoRemote, info.GitHubRepo = facts.branch, facts.noRemote, facts.github
@@ -80,6 +81,7 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	shared := s.projectShared(ctx, "")
 	out := make([]api.Project, len(projects))
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
@@ -89,7 +91,7 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			out[i] = s.projectInfoWith(ctx, p, false)
+			out[i] = s.projectInfoWith(p, shared, false)
 		}()
 	}
 	wg.Wait()
@@ -99,7 +101,29 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 // projectSettings is projectInfo without what it reads from the repository,
 // which can take seconds on a large one shared from a Mac.
 func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Project {
-	info := api.Project{PRWatch: p.PRWatch, PRWatching: s.prWatchOn(ctx, p), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
+	return s.projectSettingsWith(p, s.projectShared(ctx, p.Name))
+}
+
+// projectShared is what projectSettings reads besides the project itself, for
+// every project of a list at once.
+type projectShared struct {
+	listings   map[string]state.ProjectListing
+	prWatch    bool // the installation's, for a project that follows it
+	maxRunning int  // likewise
+}
+
+// projectShared reads it for the project named, or for all of them.
+func (s *Server) projectShared(ctx context.Context, name string) projectShared {
+	var sh projectShared
+	sh.listings, _ = s.store.ProjectListings(ctx, name)
+	sh.prWatch = s.prWatchOn(ctx, state.Project{})
+	sh.maxRunning, _ = s.store.MaxRunning(ctx)
+	return sh
+}
+
+func (s *Server) projectSettingsWith(p state.Project, shared projectShared) api.Project {
+	own := shared.listings[p.Name]
+	info := api.Project{PRWatch: p.PRWatch, PRWatching: p.PRWatch == state.PRWatchOn || (p.PRWatch != state.PRWatchOff && shared.prWatch), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
 		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed),
 		AccountProfile: p.AccountProfile, AccountProfileName: p.AccountProfileName, AccountOverrides: nonNil(p.AccountOverrides), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
 		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
@@ -107,15 +131,8 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
 		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, Places: s.apiProjectPlaces(p), CreatedAt: p.CreatedAt}
-	if st, err := s.store.PRSteering(ctx, p.Name); err == nil {
-		info.PRSteering = st.On
-	}
-	info.MaxRunning, _ = s.store.ProjectMaxRunning(ctx, p.Name)
-	info.MaxRunningNow, _ = s.store.EffectiveMaxRunning(ctx, p.Name)
-	// One primary-key lookup: listProjects runs this for every project.
-	if v, err := s.store.ProjectIconVersion(ctx, p.Name); err == nil {
-		info.IconVersion = v
-	}
+	info.PRSteering, info.IconVersion = own.PRSteering, own.IconVersion
+	info.MaxRunning, info.MaxRunningNow = own.MaxRunning, cmp.Or(own.MaxRunning, shared.maxRunning)
 	return info
 }
 
@@ -1303,6 +1320,8 @@ func toAPIAgent(st agent.Status) api.Agent {
 		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
 		PoolRunner: toAPIPoolRunner(st.PoolRunner),
 
+		Unreachable: st.Unreachable,
+
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
 		CodexAccount:     a.CodexAccount,
@@ -1789,6 +1808,9 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			s.setupStepFailed(context.WithoutCancel(ctx), setupReport{step: setupFirstAgent, took: time.Since(began)}, err)
 			return nil, err
 		}
+		steps := trace.NewSteps(ctx, a.Ref())
+		defer func() { steps.End(nil) }()
+		steps.Next("handing it its task")
 		if req.OriginID != "" {
 			// Before its task is sent, so that its first notice already
 			// goes back to the lead that asked for it.
@@ -1819,7 +1841,9 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		// prompt carries this text (package chat, tasks.go).
 		send := first
 		if req.CatchUp {
-			what, err := s.manager(log).CatchUp(ctx, a)
+			s.manager(log).Finished(ctx, a) // its first snapshot is from before
+			what, err := s.manager(log).CatchUp(steps.Next("catching up with the base image"), a)
+			steps.Next("handing it its task")
 			if err != nil {
 				_, _ = fmt.Fprintf(log, "the agent was made, but it couldn't be caught up with the base image: %v\n", err)
 			}
@@ -2169,7 +2193,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) error {
 		}
 		interval = d
 	}
-	host, agents, err := s.manager(nil).Usage(r.Context(), interval)
+	host, agents, err := s.usageOver(r.Context(), interval)
 	if err != nil {
 		return err
 	}
@@ -2304,11 +2328,11 @@ func (s *Server) cpuUsage(w http.ResponseWriter, r *http.Request) error {
 		}
 		interval = d
 	}
-	usage, err := s.manager(nil).CPUUsage(r.Context(), interval)
+	host, agents, err := s.usageOver(r.Context(), interval)
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, toAPICPUUsage(usage))
+	return writeJSON(w, http.StatusOK, toAPICPUUsage(agent.CPUUsageOf(host, agents)))
 }
 
 // chooseImageComponents works out which optional components this build

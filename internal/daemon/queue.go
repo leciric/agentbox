@@ -154,13 +154,13 @@ func (s *Server) startingIn(project string, delta int) {
 
 // holdsPlace reports whether st counts against its project's number: a
 // worker whose machine is up (running, or paused by the disk guard, which
-// resumes it) and that hasn't finished and is waiting for review. An agent
+// resumes it), or can't be told to be down, and that hasn't finished and is waiting for review. An agent
 // being created is counted by its create instead (runQueue.starting).
 func (s *Server) holdsPlace(ctx context.Context, st agent.Status) bool {
 	if st.IsLead() || st.Status != state.AgentReady {
 		return false
 	}
-	if st.State != "running" && st.State != "paused" {
+	if st.State != "running" && st.State != "paused" && !st.Unreachable {
 		return false
 	}
 	_, finished := s.finishOf(ctx, st.Agent)

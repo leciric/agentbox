@@ -156,6 +156,9 @@ export function connectEvents(queryClient: QueryClient): void {
         if (chat.item?.kind === 'goal') void queryClient.invalidateQueries({ queryKey: ['agents'] });
         // A message sends a finished agent back to work: no longer to review.
         if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: [agentReviewPrefix, chat.agent] });
+        // An open replay of an agent at rest goes on with its new turn, and
+        // reads itself again from there while it works.
+        if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: ['replay', chat.agent] });
         // A tool call that finished may have changed files the tree shows.
         if (chat.item && changesFiles(chat.item)) refreshFiles(queryClient, chat.agent, api.fileStatus);
         // A page published on Hatch joins the project's pages.
@@ -174,6 +177,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // agent moved between them.
         const change = event.data as T.LeadSessionsChange;
         void queryClient.invalidateQueries({ queryKey: ['leadSessions', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['projectChat', change.project], exact: true });
         void queryClient.invalidateQueries({ queryKey: ['fleet', change.project] });
         void queryClient.invalidateQueries({ queryKey: ['sessionOutput', change.project] });
         break;
@@ -404,7 +408,7 @@ export function connectEvents(queryClient: QueryClient): void {
         if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
           queryClient.setQueryData<T.Agent[]>(
             ['agents'],
-            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
+            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, unreachable: change.unreachable, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
           );
         } else {
           void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -482,7 +486,7 @@ export function connectEvents(queryClient: QueryClient): void {
     connection = state;
     notify();
     if (reconnected) {
-      // A restarted daemon numbers chat events from the start again.
+      // What was sent while the stream was away is only in what is read from now on.
       resetChatEvents();
       void queryClient.invalidateQueries();
       loadHere();

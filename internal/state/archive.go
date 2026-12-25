@@ -315,8 +315,7 @@ func (s *Store) ArchivedTokens(ctx context.Context, ids []string) (map[string]To
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), sum(cost_usd)
-		FROM token_usage WHERE agent_id IN (?`+strings.Repeat(`, ?`, len(ids)-1)+`) GROUP BY agent_id`, args...)
+	rows, err := s.db.QueryContext(ctx, archivedTokensQuery(len(ids)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +329,11 @@ func (s *Store) ArchivedTokens(ctx context.Context, ids []string) (map[string]To
 		out[id] = sum
 	}
 	return out, rows.Err()
+}
+
+func archivedTokensQuery(ids int) string {
+	return `SELECT agent_id, sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), sum(cost_usd)
+		FROM token_usage WHERE agent_id IN (?` + strings.Repeat(`, ?`, ids-1) + `) GROUP BY agent_id`
 }
 
 // TokenSum is a total of token_usage rows.

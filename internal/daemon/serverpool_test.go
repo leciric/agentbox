@@ -24,6 +24,7 @@ import (
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
 	"agentbox/internal/pool"
+	"agentbox/internal/poolkey"
 	"agentbox/internal/testutil"
 )
 
@@ -182,6 +183,50 @@ func TestServerNeedsItsPool(t *testing.T) {
 	}
 	if _, err := os.Stat(pool.File(paths.In(root).Config)); err == nil {
 		t.Error("New saved the pool before taking the lock")
+	}
+}
+
+// A server's pool goes from encrypted to not, and back, as its configuration
+// says across restarts: only when it says so outright, since a key that went
+// missing is an error, which says both ways out.
+func TestServerPoolEncryptionTurnedOff(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runner, err := poolkey.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect, err := runner.ConnectKey("server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := pool.File(paths.In(root).Config)
+	restart := func(key string) error {
+		s, err := New(Config{Paths: paths.In(root), PoolOnly: "team", PoolHub: "http://hub.example.com", PoolToken: "abx_k_x", PoolKey: key})
+		if err != nil {
+			return err
+		}
+		return s.saveServerPool()
+	}
+	for _, step := range []struct {
+		key       string
+		encrypted bool
+		wrong     string
+	}{
+		{"", false, ""},
+		{connect.String(), true, ""},
+		{"", true, PoolKeyNone},
+		{PoolKeyNone, false, ""},
+		{PoolKeyNone, false, ""},
+		{connect.String(), true, ""},
+	} {
+		err := restart(step.key)
+		if (err == nil) != (step.wrong == "") || (err != nil && !strings.Contains(err.Error(), step.wrong)) {
+			t.Fatalf("starting with key %.10q = %v, want %q", step.key, err, step.wrong)
+		}
+		if p, err := pool.Find(file, "team"); err != nil || p.Encrypted() != step.encrypted {
+			t.Fatalf("after key %.10q the pool is encrypted = %t (%v), want %t", step.key, p.Encrypted(), err, step.encrypted)
+		}
 	}
 }
 

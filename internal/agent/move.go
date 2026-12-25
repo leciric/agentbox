@@ -90,6 +90,7 @@ func (m *Manager) Move(ctx context.Context, a state.Agent, to string) (MoveResul
 		return res, err
 	}
 	if name, ok := strings.CutPrefix(res.To, pool.PoolPrefix); ok {
+		m.Finished(ctx, a)
 		return m.moveToPool(ctx, a, p, repo, name, res)
 	}
 	return m.moveHere(ctx, a, p, repo, res)
@@ -324,7 +325,13 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	worktree := m.WorktreeFor(p, a.Name)
 
 	running := false
-	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
+	if errors.Is(err, agentrt.ErrUnreachable) {
+		// Taken for gone, its runner's work since its last push would be
+		// left behind.
+		return res, fmt.Errorf("%s's pool can't be reached, and its machine may hold work it hasn't pushed: move it once the pool can: %w", a.Ref(), err)
+	}
+	if err == nil && inst.Status == "Running" {
 		running = true
 	}
 	var home string
@@ -342,7 +349,6 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	ref := moveRef(a)
 	defer func() { _ = repo.DeleteRef(ref) }()
 	var wip, head string
-	var err error
 	if running {
 		m.logf("Having its runner push its work in progress")
 		if wip, head, err = m.snapshotOnPool(ctx, a, ref, runnerapi.WIPMarker); err != nil {

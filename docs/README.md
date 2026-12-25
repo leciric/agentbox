@@ -73,7 +73,7 @@ flowchart LR
 - [The token ledger and Claude accounts](tokens.md) — `token_usage`, `agentbox tokens`, multiple
   Claude accounts, and their five-hour and weekly limits.
 - [Diagnostics](diagnostics.md) — the daemon's local performance trace and stalls,
-  `agentbox trace summary`, where agents' time goes (`agentbox timing`), and the diagnostics API.
+  `agentbox trace summary`, how an agent was made (`agentbox trace creates`), where agents' time goes (`agentbox timing`), and the diagnostics API.
 - [The Linux VM's disk](vm-disk.md) — why it once stopped twice a second, the settings and tests
   that keep it fast, and how to measure it.
 - [Connectors](connectors.md) — MCP servers (Notion, Linear, or a program on your computer) that agents use, signed in
