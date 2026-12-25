@@ -131,6 +131,7 @@ export interface Project {
   reviewModel: string;
   reviewRounds: number;
   placement?: string;
+  places: ProjectPlaces;
   prWatching: boolean;
   prSteering: boolean;
   createdAt: string;
@@ -287,6 +288,7 @@ export interface UpdateProjectRequest {
   reviewModel?: string;
   reviewRounds?: number;
   placement?: string;
+  places?: UpdateProjectPlaces;
 }
 
 export interface Section {
@@ -1085,6 +1087,7 @@ export interface Job {
   finishedAt?: string;
   ai?: string;
   notice?: string;
+  machine?: string;
 }
 
 export interface HostUsage {
@@ -2252,7 +2255,93 @@ export interface AccountProfile {
   copilotAccount: string;
   openCodeAccounts: Record<string, string>;
   allowedAccounts: Record<string, string[]>;
+  places: ProfilePlaces;
   projects: string[];
+}
+
+export interface Places {
+  places: Place[];
+  errors: string[];
+}
+
+export interface Place {
+  id: string;
+  kind: string;
+  name: string;
+  self?: boolean;
+  from?: string;
+  hostname?: string;
+  version?: string;
+  url?: string;
+  state: string;
+  error?: string;
+  approvalCode?: string;
+  lastSeenAt?: string;
+  load?: PlaceLoad;
+  profiles: PlaceProfile[];
+  projects: PlaceProject[];
+  canOpen: boolean;
+  pools: PlacePool[];
+}
+
+export interface PlacePool {
+  id: string;
+  name: string;
+  hubPool?: string;
+  state: string;
+  error?: string;
+  load?: PlaceLoad;
+  info?: PoolInfo;
+  profiles: PlaceProfile[];
+  projects: PlaceProject[];
+}
+
+export interface PlaceLoad {
+  running: number;
+  queued: number;
+  max?: number;
+  memoryTotal?: number;
+  memoryAvailable?: number;
+}
+
+export interface PlaceProfile {
+  id: number;
+  name: string;
+  default: boolean;
+}
+
+export interface PlaceProject {
+  name: string;
+  default: boolean;
+}
+
+export interface ProfilePlaces {
+  allComputers: boolean;
+  allowed: string[];
+  default: string;
+}
+
+export interface ProjectPlaces {
+  allComputers: boolean;
+  allowed: string[];
+  default: string;
+  ownAllowed: boolean;
+  ownDefault: boolean;
+  problem?: string;
+}
+
+export interface UpdateProfilePlaces {
+  allComputers?: boolean;
+  allowed?: string[];
+  default?: string;
+}
+
+export interface UpdateProjectPlaces {
+  allComputers?: boolean;
+  allowed?: string[];
+  default?: string;
+  ownAllowed?: boolean;
+  ownDefault?: boolean;
 }
 
 export interface CreateAccountProfileRequest {
@@ -2269,6 +2358,7 @@ export interface UpdateAccountProfileRequest {
   copilotAccount?: string;
   openCodeAccounts?: Record<string, string>;
   allowedAccounts?: Record<string, string[]>;
+  places?: UpdateProfilePlaces;
 }
 
 export interface AssignAccountProfileRequest {
@@ -6462,6 +6552,8 @@ export const VMMissing = "missing";
 export const SpanLevelWarn = "warn";
 export const SpanSourceApp = "app";
 export const EventCustomization = "customization";
+export const EventProfiles = "profiles";
+export const PlaceLocal = "local";
 export const EventSpeech = "speech";
 export const SpeechEngineLocal = "local";
 export const SpeechEngineOpenAI = "openai";
