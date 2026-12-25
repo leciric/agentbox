@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -57,16 +58,18 @@ func printAgentFiles(w io.Writer, files api.AgentFiles) {
 	if len(files.Files) == 0 {
 		_, _ = fmt.Fprintln(w, "No gitignored files to give its agents.")
 	}
+	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	for _, f := range files.Files {
 		from := ".env"
 		if f.Listed {
 			from = ".worktreeinclude"
 		}
-		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\n", f.Path, transfer.Size(f.Size), from)
+		_, _ = fmt.Fprintf(t, "  %s\t%s\t%s\n", f.Path, transfer.Size(f.Size), from)
 	}
 	for _, f := range files.Skipped {
-		_, _ = fmt.Fprintf(w, "  %s\tnot copied: %s\n", f.Path, gitrepo.SkipText(f.Reason))
+		_, _ = fmt.Fprintf(t, "  %s\tnot copied: %s\n", f.Path, gitrepo.SkipText(f.Reason))
 	}
+	_ = t.Flush()
 	if files.Send {
 		_, _ = fmt.Fprintln(w, "Sent to agents on a hub's pool or moved to another computer.")
 	} else {

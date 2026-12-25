@@ -55,7 +55,6 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 			return state.Agent{}, errors.New("the base image isn't built: run agentbox image build")
 		}
 	}
-	envFiles := m.agentFilesFor(ctx, a)
 	var undo []func()
 	fail := func(step string, err error) (state.Agent, error) {
 		m.logf("%s failed; removing the new machine", step)
@@ -65,7 +64,7 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 		return state.Agent{}, &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
 	if step, err := m.makeMachineFrom(ctx, a, machinePlan{
-		repo: repo, source: source, envFiles: envFiles, task: task,
+		repo: repo, source: source, task: task,
 		tree: func(context.Context) error { return m.recordFirstTree(a, repo) },
 	}, &undo); err != nil {
 		return fail(step, err)

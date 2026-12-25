@@ -90,7 +90,7 @@ func (m *Manager) Recreate(ctx context.Context, a state.Agent, opts RecreateOpti
 		_ = m.Store.SetAgentStatus(cleanup, a.Project, a.Name, state.AgentReady)
 		return fmt.Errorf("making %s's machine: %s: %w", a.Ref(), step, err)
 	}
-	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), nil, "", opts.Home, &undo); err != nil {
+	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), "", opts.Home, &undo); err != nil {
 		return fail(step, err)
 	}
 	// The first snapshot's machine half was a machine fresh from the base,
