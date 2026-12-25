@@ -81,6 +81,8 @@ flowchart LR
 - [SnapShots](snapshots.md) — a shortcut, or `agentbox snap`, that sends the window you're in to a
   chat as a bug report, with its accessibility tree.
 - [Secrets](secrets.md) — API keys added to agents' requests from outside their machines, or put in their environment.
+- [Where agents run](places.md) — this computer, your others and hubs' pools: which of them each
+  profile's projects may use, and the default one.
 - [A hub](hub.md) — `npx agentbox-hub`, its setup link, connecting the app and your environments
   to it, and approving and revoking devices.
 - [Using AgentBox from another app](other-apps.md) — Claude Code, Cursor, Claude, ChatGPT and other

@@ -40,23 +40,30 @@ func PoolOf(a state.Agent) (string, bool) {
 }
 
 // placementFor is the pool an agent of p is created on: the one asked for, or
-// the project's; "" is this machine. A pool must be connected, and the
-// project's origin on GitHub, which the runner clones, and the pool must serve
-// the project.
-func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrepo.Repo, asked string) (string, error) {
+// the project's default; "" is this machine. The project's places must allow it
+// (state.Places). A pool must be connected, and the project's origin on
+// GitHub, which the runner clones. A default that is another computer is the
+// daemon's to send there, which it does before it gets here.
+func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string) (string, error) {
 	placement := asked
 	if placement == "" {
-		placement = p.Placement
+		placement = p.Places.Default
+		if m.PoolOnly != "" {
+			placement = pool.PoolPrefix + m.PoolOnly
+		}
 	}
-	if placement == "" && m.PoolOnly != "" {
-		placement = pool.PoolPrefix + m.PoolOnly
+	if strings.HasPrefix(placement, state.PlaceMachinePrefix) {
+		return "", fmt.Errorf("%s's new agents go to another computer by default, and this one can't be made there: name a place", p.Name)
 	}
 	name, err := pool.ParsePlacement(placement)
 	if err == nil {
 		err = m.checkPoolOnly(name)
 	}
-	if err != nil || name == "" {
+	if err != nil {
 		return "", err
+	}
+	if name == "" {
+		return "", p.CheckPlace(state.PlaceLocal, "")
 	}
 	if m.Pools == nil {
 		return "", fmt.Errorf("this AgentBox can't place agents on pools: %w", errNoPools)
@@ -64,11 +71,11 @@ func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrep
 	if _, err := pool.Find(m.Pools.PoolsFile, name); err != nil {
 		return "", err
 	}
+	if err := m.poolAllows(p, name); err != nil {
+		return "", err
+	}
 	if _, err := github.RepoOf(repo.Root); err != nil {
 		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
-	}
-	if err := m.poolAllows(ctx, name, p.Name); err != nil {
-		return "", err
 	}
 	if p.Nesting {
 		return "", errors.New("a pool's machines can't run Incus: turn nesting off for this project, or place its agents locally")
@@ -94,16 +101,13 @@ func (m *Manager) checkPoolOnly(name string) error {
 	return fmt.Errorf("the pool %s: %w, %s", name, ErrPoolOnly, m.PoolOnly)
 }
 
-// poolAllows refuses a pool that doesn't serve project.
-func (m *Manager) poolAllows(ctx context.Context, name, project string) error {
-	ok, err := m.Store.PoolAllows(ctx, name, project)
-	if err != nil {
-		return err
+// poolAllows refuses a pool p's places don't allow. An AgentBox server's one
+// pool is always allowed: it has nowhere else.
+func (m *Manager) poolAllows(p state.Project, name string) error {
+	if m.PoolOnly == name && name != "" {
+		return nil
 	}
-	if !ok {
-		return pool.NotAllowed(name, project)
-	}
-	return nil
+	return p.CheckPlace(pool.PoolPrefix+name, "")
 }
 
 // tempRef is where the daemon pushes an agent's starting commit, for its
@@ -329,8 +333,11 @@ func (m *Manager) KeepPoolAgents(ctx context.Context) error {
 }
 
 // startOnPool starts a pool agent: nothing when its runner is connected, a new
-// placement otherwise, which picks its work in progress back up.
-func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
+// placement otherwise, which picks its work in progress back up. A new
+// placement of a stopped agent is as much a placement as its first, so the
+// project's places must still allow the pool; replacing says that the agent was
+// running and lost its runner, and it stays where it runs.
+func (m *Manager) startOnPool(ctx context.Context, a state.Agent, replacing bool) error {
 	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
 		m.keepPoolSocket(a)
 		return m.ensureSession(ctx, a)
@@ -340,14 +347,12 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 		// ending that placement below would undo it.
 		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	}
-	_, repo, err := m.project(ctx, a.Project)
+	p, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return err
 	}
-	// A new placement is as much a placement as the first: the pool must
-	// still serve the project.
-	if name, ok := PoolOf(a); ok {
-		if err := m.poolAllows(ctx, name, a.Project); err != nil {
+	if name, ok := PoolOf(a); ok && !replacing {
+		if err := m.poolAllows(p, name); err != nil {
 			return err
 		}
 	}
@@ -400,7 +405,7 @@ func (m *Manager) ReplaceLost(ctx context.Context, a state.Agent, lost pool.Lost
 			a.Ref(), lost.Reason(), ReplaceAttempts, ReplaceWithin, ErrReplaceExhausted)
 	}
 	m.logf("%s's machine was lost: %s. Placing it again on a new runner", a.Ref(), lost.Reason())
-	if err := m.startOnPool(ctx, a); err != nil {
+	if err := m.startOnPool(ctx, a, true); err != nil {
 		return false, err
 	}
 	return true, nil

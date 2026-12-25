@@ -132,7 +132,10 @@ func (m *Manager) CheckMove(ctx context.Context, a state.Agent, to string) (Move
 			// first one's WIP ref: not offered yet.
 			return res, errors.New("an agent moves between this machine and a pool, not from one pool to another: move it here first")
 		}
-		_, err := m.placementFor(ctx, p, repo, res.To)
+		_, err := m.placementFor(p, repo, res.To)
+		return res, err
+	}
+	if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
 		return res, err
 	}
 	if m.Pools == nil {

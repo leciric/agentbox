@@ -227,8 +227,12 @@ type Project struct {
 	// back to be fixed before the project's chat is told what is left.
 	ReviewRounds int `json:"reviewRounds"`
 	// Placement is where the project's new agents run: "pool:<name>" for a
-	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	// pool connected with PUT /v1/pools/{name}, absent for this machine or
+	// another computer. Places.Default says which of all places it is.
 	Placement string `json:"placement,omitempty"`
+	// Places is where its agents may run, and go by default: its profile's
+	// places, with what it overrides.
+	Places ProjectPlaces `json:"places"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool `json:"prWatching"`
 	// PRSteering is whether comments on its agents' pull requests may steer
@@ -570,8 +574,12 @@ type UpdateProjectRequest struct {
 	ReviewRounds *int `json:"reviewRounds,omitempty"`
 	// Placement sets where the project's new agents run: "local" or "" for
 	// this machine, or "pool:<name>". A pool needs the project's origin to be
-	// on GitHub, and the pool to be connected.
+	// on GitHub, and the pool to be connected. It is the project's own
+	// default from then on (ProjectPlaces.OwnDefault); a place its profile
+	// doesn't allow starts overriding which are (OwnAllowed).
 	Placement *string `json:"placement,omitempty"`
+	// Places changes where its agents may run, or follows its profile again.
+	Places *UpdateProjectPlaces `json:"places,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -1663,6 +1671,11 @@ type CreateAgentRequest struct {
 	// ToolNotice is the daemon's own, never sent: why an agent that named no
 	// AI tool runs Claude Code rather than its lead's (Job.Notice).
 	ToolNotice string `json:"-"`
+	// RanOn and PlaceNotice are the daemon's own too, never sent: where the
+	// past agent it continues ran, and where an agent that named no place is
+	// made and why (Job.Notice; internal/daemon/places.go).
+	RanOn       string `json:"-"`
+	PlaceNotice string `json:"-"`
 	// OriginID, OriginName and OriginProject are, for an agent another
 	// machine's lead asked for through the hub, that machine's environment
 	// and the project there, whose lead its notices go to. Only the daemon
@@ -2090,9 +2103,18 @@ type Job struct {
 	// AI and Notice are on the reply that starts a create job only: the AI
 	// tool the agent runs, which a request naming none leaves to the
 	// project's lead, and why it runs Claude Code instead when the lead's
-	// tool can't run agents here.
+	// tool can't run agents here; and, for a request naming no place, where
+	// the agent runs and why.
 	AI     string `json:"ai,omitempty"`
 	Notice string `json:"notice,omitempty"`
+	// Machine is on that reply when the agent is made on another computer, the
+	// one the request named or, when it named none, the one its project's new
+	// agents go to by default: as CreateAgentRequest.Machine names it. It is
+	// made by a job of that computer's, which can't be followed or cancelled
+	// here; the project's chat hears how it goes. The job answered is that one
+	// when the request named the computer, and else one here that has already
+	// ended, whose log says where the agent went.
+	Machine string `json:"machine,omitempty"`
 }
 
 const (
@@ -6376,6 +6398,8 @@ type AccountProfile struct {
 	// AllowedAccounts are the accounts each tool may use, keyed as
 	// Project.AllowedAccounts; a tool it doesn't list may use every account.
 	AllowedAccounts map[string][]string `json:"allowedAccounts"`
+	// Places is where its projects' agents may run, and go by default.
+	Places ProfilePlaces `json:"places"`
 	// Projects are the projects (slugs) that use it.
 	Projects []string `json:"projects"`
 }
@@ -6399,6 +6423,8 @@ type UpdateAccountProfileRequest struct {
 	CopilotAccount   *string             `json:"copilotAccount,omitempty"`
 	OpenCodeAccounts *map[string]string  `json:"openCodeAccounts,omitempty"`
 	AllowedAccounts  map[string][]string `json:"allowedAccounts,omitempty"`
+	// Places changes where its projects' agents may run.
+	Places *UpdateProfilePlaces `json:"places,omitempty"`
 }
 
 // AssignAccountProfileRequest makes every project named use a profile

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, LoaderCircle, MessageSquare, Split, SquareTerminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { projectLabel } from '../lib/projectName';
@@ -9,7 +10,7 @@ import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
 import { choiceName, claudeChoices } from '../lib/modelChoices';
-import { placementValue, places, requestPlace } from '../lib/placement';
+import { defaultPlaceOf, places, requestPlace, withDefault } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
@@ -125,7 +126,8 @@ export function NewAgentDialog({
   // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
   const computers = useComputers(selected?.name, open && !server);
-  const placeOptions = places(selected, pools.data ?? [], false, server, computers);
+  const listed = places(selected, pools.data ?? [], false, server, computers);
+  const placeOptions = server ? listed : withDefault(listed, selected);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';
@@ -213,7 +215,12 @@ export function NewAgentDialog({
         ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
-      setJob(started);
+      if (started.machine) {
+        // That computer's job, which can't be followed here.
+        const name = placeOptions.find((o) => o.value === 'machine:' + started.machine)?.name ?? t('placement.otherComputer');
+        toast.success(t('project.newAgent.onComputer', { name }), { description: t('project.newAgent.onComputerDetail') });
+        onClose();
+      } else setJob(started);
       // The next agent starts where this one did, in a project that names
       // no tool of its own (startingPick).
       const model = form.ai === 'none' || form.ai === 'codex' ? '' : form.model;
@@ -363,9 +370,9 @@ export function NewAgentDialog({
               <Field
                 label={t('placement.agentLabel')}
                 htmlFor="agent-placement"
-                hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === placementValue(selected?.placement))?.name ?? '')}
+                hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === defaultPlaceOf(selected))?.name ?? '')}
               >
-                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || placementValue(selected?.placement)} options={placeOptions} onChange={(value) => set('placement', value)} />
+                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || defaultPlaceOf(selected)} options={placeOptions} onChange={(value) => set('placement', value)} />
               </Field>
             )}
 
