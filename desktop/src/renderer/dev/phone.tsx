@@ -48,7 +48,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { Toaster } from 'sonner';
 import type { ConnectionState } from '../../preload';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
@@ -74,6 +74,11 @@ const pulls = (project: string): T.ProjectPullRequests => ({
           { number: 479, title: 'fix: a reminder due at midnight shows on the right day', state: 'open', checks: 'failing', url: '', baseBranch: 'main', agent: 'agent-09', additions: 23, deletions: 4 },
           { number: 477, title: 'refactor: one clock for every reminder', state: 'open', checks: 'pending', url: '', baseBranch: 'main', additions: 88, deletions: 120 },
           { number: 470, title: 'WIP: push notifications', state: 'open', checks: '', url: '', baseBranch: 'main', draft: true },
+          // From a stranger's fork, which the user hasn't allowed.
+          {
+            number: 466, title: 'docs: fix a typo in the README', state: 'open', checks: 'passing', url: '', baseBranch: 'main', author: 'mallory-dev', fork: true,
+            from: { repo: 'mallory-dev/agentbox', ownerId: 6666, authorId: 6666, trust: T.ForkUntrusted },
+          },
         ],
 });
 // pullFiles is what #482 (any pull request here) changes, and patches each
