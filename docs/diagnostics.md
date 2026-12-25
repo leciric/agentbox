@@ -159,6 +159,7 @@ The app's Diagnostics page reads the same data over the daemon's socket:
 | --- | --- |
 | `GET /v1/diagnostics/spans?since=30m` | per span name: count, errors, p50/p95/max ms; the 50 slowest spans; the latest 50 failures |
 | `GET /v1/diagnostics/stalls?since=24h` | the stalls, newest first |
+| `GET /v1/diagnostics/creates?since=24h` | the agents made, newest first, each with its steps |
 | `GET /v1/diagnostics/resources?window=1h` | the VM's samples and each agent's |
 | `POST /v1/diagnostics/client-spans` | the app's own spans, up to 500 at a time, stored with `source: "app"` |
 | `GET /v1/timing?since=24h&project=&agent=&top=10` | turns' model, tool and start time in total and by agent; the slowest tools, calls and heavy commands |
