@@ -1,5 +1,5 @@
 // The saved computers: what a client keeps of every computer it reaches, and
-// the API the rest of the client (and Settings → Computers) uses to list,
+// the API the rest of the client (and Settings → Places) uses to list,
 // add, change and remove them. Every change is saved at once through the
 // client's own storage, which keeps it secret (the phone's secure storage,
 // the desktop's OS keyring): records hold credentials.
