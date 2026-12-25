@@ -2855,6 +2855,50 @@
     "height": 900
   },
   {
+    "id": "replay-dark",
+    "description": "an agent's run played back: the picture, what it said and did, its files and marks — dark",
+    "query": "app=project&replay=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-light",
+    "description": "the same — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-long",
+    "description": "a run of 7,000 moments, with no pictures — dark",
+    "query": "app=project&replay=1&long=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-small",
+    "description": "a replay in a small window — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 800,
+    "height": 600
+  },
+  {
     "id": "image-wait-dark",
     "description": "An agent asked for while the first base image downloads: its rail row and chat say it waits for the image, with the download's progress — dark",
     "query": "chat=imagewait&open=agent-100&theme=dark",

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, GitBranch, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, CalendarDays, GitBranch, History, LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -9,6 +9,7 @@ import { useT } from '../lib/i18n';
 import { asAgent, pastAgentsKey } from '../lib/pastAgents';
 import { workKey } from '../lib/work';
 import { projectLabel } from '../lib/projectName';
+import { openReplay } from '../lib/replay';
 import { useChatOpenAt } from '../lib/reveal';
 import { humanTokens } from '../lib/tokens';
 import { errorMessage, timeAgo } from '../lib/utils';
@@ -81,6 +82,12 @@ export function PastAgentView({ agentRef, onBack, onSelect }: { agentRef: string
                 )}
               </div>
             </div>
+          )}
+          {a && (
+            <Button size="sm" variant="ghost" onClick={() => openReplay({ ref: a.ref, title: a.title || a.name, past: true })} data-past-replay>
+              <History />
+              {t('agent.menu.replay')}
+            </Button>
           )}
         </div>
       </div>
