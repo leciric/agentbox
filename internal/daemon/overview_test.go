@@ -211,7 +211,7 @@ func TestPhoneReadsNoOverview(t *testing.T) {
 		"a paired AgentBox's":   context.WithValue(t.Context(), sharePeerKey{}, state.SharePeer{ID: "s1"}),
 		"one from a new way in": t.Context(),
 	} {
-		var h http.Handler = d.srv.routes()
+		h := d.srv.routes()
 		if ctx != t.Context() {
 			h = offersOverview(h)
 		}
