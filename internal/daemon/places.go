@@ -248,7 +248,8 @@ const (
 	// which is this computer's.
 	reachHere reach = iota
 	// reachPools adds the pools: what started the agent follows it from this
-	// computer, as a todo, an issue, a schedule or a group does.
+	// computer, as a todo, an issue, a schedule or a group does, or it names
+	// something of this computer's (namesOfHere).
 	reachPools
 	// reachAll adds the user's other computers.
 	reachAll
@@ -260,10 +261,26 @@ func (s *Server) reachFor(ctx context.Context, req api.CreateAgentRequest, byLea
 	switch {
 	case req.CatchUp || strings.HasPrefix(req.OriginID, shareOriginPrefix) || s.shareCreator(ctx, req.Project, req.LeadSession, byLead) != "":
 		return reachHere
-	case !leaves || req.Issue != 0 || req.OriginID != "":
+	case !leaves || req.Issue != 0 || req.OriginID != "" || namesOfHere(req) != "":
 		return reachPools
 	}
 	return reachAll
+}
+
+// namesOfHere is what req names that only this computer can tell apart, in
+// words, "" for nothing: an agent or a branch to start from, which another
+// computer hasn't or has another of by that name, and its accounts and
+// connectors.
+func namesOfHere(req api.CreateAgentRequest) string {
+	switch {
+	case req.From != "":
+		return "it starts from " + req.From + " as it is on this computer"
+	case cmp.Or(req.ClaudeAccount, req.CodexAccount, req.CursorAccount, req.GeminiAccount, req.CopilotAccount, req.GitHubAccount) != "" || len(req.OpenCodeAccounts) > 0:
+		return "it names an account of this computer"
+	case req.Connectors != nil && len(*req.Connectors) > 0:
+		return "it names connectors of this computer"
+	}
+	return ""
 }
 
 // placeNew decides where the agent req asks for is made, for every create: it
@@ -295,7 +312,7 @@ func (s *Server) placeNew(ctx context.Context, req *api.CreateAgentRequest, r re
 	}
 	if want != state.PlaceLocal {
 		called := s.placeCalled(ctx, want)
-		why := s.cantTake(ctx, p, want, r)
+		why := s.cantTake(ctx, p, want, r, *req)
 		if why == nil {
 			if machine, ok := strings.CutPrefix(want, state.PlaceMachinePrefix); ok {
 				req.Machine = machine
@@ -325,7 +342,7 @@ func placedLine(req api.CreateAgentRequest) string {
 
 // cantTake is why the place id can't take an agent of p's that nobody named it
 // for, nil when it can.
-func (s *Server) cantTake(ctx context.Context, p state.Project, id string, r reach) error {
+func (s *Server) cantTake(ctx context.Context, p state.Project, id string, r reach, req api.CreateAgentRequest) error {
 	if r == reachHere {
 		return errors.New("this kind of agent always runs on this computer")
 	}
@@ -343,6 +360,9 @@ func (s *Server) cantTake(ctx context.Context, p state.Project, id string, r rea
 		return nil
 	}
 	if r != reachAll {
+		if names := namesOfHere(req); names != "" {
+			return errors.New(names)
+		}
 		return errors.New("what started it follows it from here")
 	}
 	return s.machineTakes(ctx, p.Name, machine)

@@ -15,6 +15,7 @@ import (
 
 	"agentbox/hubapi"
 	"agentbox/internal/api"
+	"agentbox/internal/credentials"
 	"agentbox/internal/state"
 )
 
@@ -470,6 +471,19 @@ func TestWhereEachCreateGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What an agent can start from here: another agent, by its name, and a
+	// branch nobody pushed.
+	for _, branch := range []string{"agentbox/base-work", "unpushed"} {
+		gitIn(t, mustProject(t, d, "hello-stack").Root, "branch", branch)
+	}
+	if err := d.srv.store.AddAgent(ctx, state.Agent{Project: "hello-stack", Name: "base-agent", Instance: "base", AI: "claude", Status: state.AgentReady, CreatedAt: time.Now(), Branch: "agentbox/base-work"}); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := (credentials.Store{Dir: d.paths.Credentials()}).ClaudeAccounts()
+	if err != nil || len(accounts) == 0 {
+		t.Fatalf("Claude Code accounts = %v, %v", accounts, err)
+	}
+
 	n := 0
 	next := func(what string) string { n++; return fmt.Sprintf("%s %d", what, n) }
 	req := func() api.CreateAgentRequest {
@@ -522,6 +536,21 @@ func TestWhereEachCreateGoes(t *testing.T) {
 		{"the app, the command line and a phone", reachAll, "", func() (api.Job, error) { return d.client.CreateAgent(ctx, req()) }},
 		{"a project's chat", reachAll, "", func() (api.Job, error) { return m.lead.CreateProjectAgent(ctx, req()) }},
 		{"the Home chat", reachAll, "", func() (api.Job, error) { return home.CreateAgent(ctx, req()) }},
+		{"a chat stacking one on an agent", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.From = "base-agent"
+			return m.lead.CreateProjectAgent(ctx, r)
+		}},
+		{"the app starting from a branch here", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.From = "unpushed"
+			return d.client.CreateAgent(ctx, r)
+		}},
+		{"the app naming an account", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.ClaudeAccount = accounts[0].Name
+			return d.client.CreateAgent(ctx, r)
+		}},
 		{"an issue handed over", reachPools, "", func() (api.Job, error) {
 			n++
 			return d.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", Issue: 100 + n, AI: "claude"})
@@ -635,6 +664,9 @@ func TestWhereEachCreateGoes(t *testing.T) {
 			told := path.name != "a schedule" && !strings.HasPrefix(path.name, "another computer's") && !strings.HasPrefix(path.name, "a paired AgentBox's")
 			if fell && (!strings.Contains(line, "not on "+def.called) || told && !strings.Contains(j.Notice, "not on "+def.called)) {
 				t.Errorf("default %s, %s: %q, log %q; want both to say why it isn't on %s", def.name, path.name, j.Notice, line, def.called)
+			}
+			if def.called == laptop && strings.HasPrefix(path.name, "a chat stacking") && !strings.Contains(j.Notice, "it starts from base-agent") {
+				t.Errorf("default %s, %s: %q doesn't say why", def.name, path.name, j.Notice)
 			}
 			if def.off && path.far == reachAll && !strings.Contains(j.Notice, "Laptop is off") {
 				t.Errorf("default %s, %s: %q doesn't say Laptop is off", def.name, path.name, j.Notice)

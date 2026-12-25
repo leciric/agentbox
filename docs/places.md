@@ -49,6 +49,7 @@ neither can take it, and never goes to a pool you didn't choose.
 | --- | --- |
 | you, a project's chat or the Home chat | anywhere |
 | an issue, a todo, a scheduled task, a group to compare | this computer or a pool |
+| one that names a branch or an agent to start from, an account or a connector, which are this computer's | this computer or a pool |
 | someone you share the project with, `--catch-up`, a project's base | always runs on this computer |
 
 - A default can't take an agent when it is a computer that is off or doesn't have the project, a pool that
