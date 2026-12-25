@@ -302,12 +302,7 @@ func (m *Manager) agentFilesFor(ctx context.Context, a state.Agent) []string {
 	if onPool {
 		return given
 	}
-	return m.filesThere(a, given)
-}
-
-// filesThere are those of files that a's worktree on this computer has.
-func (m *Manager) filesThere(a state.Agent, files []string) []string {
-	return slices.DeleteFunc(slices.Clone(files), func(rel string) bool {
+	return slices.DeleteFunc(given, func(rel string) bool {
 		_, err := os.Lstat(filepath.Join(a.Worktree, rel))
 		return errors.Is(err, fs.ErrNotExist)
 	})
@@ -444,8 +439,8 @@ func (m *Manager) writeCarried(repo gitrepo.Repo, worktree string, files []gitre
 	return written, nil
 }
 
-// briefFiles keeps the brief short, which is sent with every model call.
-func briefFiles(files []string) []string {
+// BriefFiles keeps the brief short, which is sent with every model call.
+func BriefFiles(files []string) []string {
 	if len(files) <= maxListed {
 		return files
 	}

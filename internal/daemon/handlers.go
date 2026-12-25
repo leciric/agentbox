@@ -942,7 +942,7 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	envFiles, err := repo.EnvFiles()
+	included, err := repo.Included()
 	if err != nil {
 		return err
 	}
@@ -990,7 +990,7 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		Worktree:     s.manager(nil).WorktreeFor(p, name),
 		Branch:       a.Branch,
 		BaseRef:      repo.CurrentBranch(),
-		EnvFiles:     envFiles,
+		EnvFiles:     agent.BriefFiles(included.Paths()),
 		Secrets:      agent.BriefSecrets(delivered),
 		Android:      android.IsProject(p.Root),
 		VM:           hostos.InVM(),

@@ -1090,7 +1090,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	var late *baseCheck
 	made := a // what makeMachineFrom has, while tree moves a's base commit
 	if step, err := m.makeMachineFrom(ctx, made, machinePlan{
-		repo: pl.repo, source: pl.source, envFiles: envFiles, task: pl.task,
+		repo: pl.repo, source: pl.source, task: pl.task,
 		tree: func(ctx context.Context) error {
 			if pl.base != nil {
 				was := a.BaseCommit
@@ -1960,7 +1960,7 @@ func (m *Manager) briefKnowing(ctx context.Context, a state.Agent, ip string, en
 		BaseRef:         a.BaseRef,
 		Parent:          m.stackParent(ctx, a),
 		IP:              ip,
-		EnvFiles:        briefFiles(envFiles),
+		EnvFiles:        BriefFiles(envFiles),
 		NodeModules:     m.nodeModulesDirs(a),
 		CargoTargets:    m.buildOutputDirs(a),
 		Secrets:         BriefSecrets(delivered),

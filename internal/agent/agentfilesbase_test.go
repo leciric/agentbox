@@ -18,7 +18,7 @@ import (
 // were copied. What the newer base doesn't ignore, against info/exclude too,
 // mustn't stay where the agent could commit it, and what it has itself is its.
 func TestFilesGivenBeforeTheBaseMovedAreLookedAtAgain(t *testing.T) {
-	inc, _ := loggingIncus(t, createScript)
+	inc, pushed := recordingIncus(t, oneRunningAgent)
 	f := setup(t, inc)
 	root := f.repo.Root
 	write := func(dir, name, content string) {
@@ -39,11 +39,13 @@ func TestFilesGivenBeforeTheBaseMovedAreLookedAtAgain(t *testing.T) {
 	testutil.Git(t, root, "clone", "--quiet", remote, other)
 	write(other, ".gitignore", ".env\n.env.*\n!.env.shown\n!.env.example\n")
 	write(other, ".env.example", "theirs\n")
+	write(other, ".env.theirs", "theirs\n")
 	testutil.Git(t, other, "add", "-A")
+	testutil.Git(t, other, "add", "-f", ".env.theirs")
 	testutil.Git(t, other, "commit", "--quiet", "-m", "bring two back")
 	testutil.Git(t, other, "push", "--quiet", "origin", "main")
 	tip := testutil.Git(t, other, "rev-parse", "HEAD")
-	for _, name := range []string{".env", ".env.shown", ".env.example"} {
+	for _, name := range []string{".env", ".env.shown", ".env.example", ".env.theirs"} {
 		write(root, name, "SECRET="+name+"\n")
 	}
 
@@ -68,6 +70,14 @@ func TestFilesGivenBeforeTheBaseMovedAreLookedAtAgain(t *testing.T) {
 	}
 	if given, _, err := f.st.AgentGivenFiles(context.Background(), a.Project, a.Name); err != nil || !slices.Equal(given, []string{".env"}) {
 		t.Errorf("recorded as given: %v, %v", given, err)
+	}
+	// Its first brief says what it has of those, not what was copied before the
+	// base moved.
+	told := everythingIn(t, pushed, a.Instance)
+	_, list, found := strings.Cut(told, "were copied from the main checkout")
+	list, _, _ = strings.Cut(list, "\n## ")
+	if !found || !strings.Contains(list, "`.env`") || strings.Contains(list, ".env.theirs") || strings.Contains(list, ".env.shown") {
+		t.Errorf("its brief lists as copied:\n%s", list)
 	}
 }
 
