@@ -18,7 +18,7 @@
 // was picked there. Dragged at its left edge, the list and an agent each
 // keep their own width. lib/rightPanel.ts has its rules and state.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlarmClock, ArrowLeft, ChevronsRight, Camera, Briefcase, Crown, Film, FileText, FolderTree, CircleDot, GanttChart, GitBranch, GitPullRequest, Globe, Image as ImageIcon, Images, LoaderCircle, Maximize, MessagesSquare, Minimize, Monitor, MousePointer2, Play, Plus, Power, Settings, SlidersHorizontal, Smartphone, SquareTerminal, TabletSmartphone, Unplug, Users, X, type LucideIcon } from 'lucide-react';
+import { Activity, AlarmClock, ListTodo, ArrowLeft, ChevronsRight, Camera, Briefcase, Crown, Film, FileText, FolderTree, CircleDot, GanttChart, GitBranch, GitPullRequest, Globe, Image as ImageIcon, Images, LoaderCircle, Maximize, MessagesSquare, Minimize, Monitor, MousePointer2, Play, Plus, Power, Settings, SlidersHorizontal, Smartphone, SquareTerminal, TabletSmartphone, Unplug, Users, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
@@ -94,6 +94,7 @@ import { PageThumb } from '../pages/PageThumb';
 import { useProjectPages } from '../pages/usePages';
 import { standIn } from '../pip/standIn';
 import { SchedulesPanel } from '../SchedulesPanel';
+import { TodosPanel } from '../TodosPanel';
 import { ProjectSettingsBody } from '../ProjectView';
 import { PullRequestsPanel } from '../PullRequestsPanel';
 import { TerminalTab } from '../TerminalTab';
@@ -130,6 +131,7 @@ const viewIcon: Record<PanelView, LucideIcon> = {
   resources: Activity,
   pulls: GitPullRequest,
   issues: CircleDot,
+  todos: ListTodo,
   schedules: AlarmClock,
   settings: SlidersHorizontal,
 };
@@ -145,6 +147,7 @@ const viewLabel: Record<PanelView, MessageKey> = {
   resources: 'panel.view.resources',
   pulls: 'panel.view.pulls',
   issues: 'panel.view.issues',
+  todos: 'panel.view.todos',
   schedules: 'panel.view.schedules',
   settings: 'panel.view.settings',
 };
@@ -347,7 +350,7 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
   // Issues, beside it, is named by the switch the same way.
   const pulls = lead && (panel.wide === 'pulls' || panel.wide === 'issues');
   // Schedules, picked on an agent's switch, keeps the agent's header.
-  const home = lead && !preview && (pulls || (panel.wide === 'schedules' && (!whose || whose.kind === 'lead')) || (!over && (!whose || whose.kind === 'lead')));
+  const home = lead && !preview && (pulls || ((panel.wide === 'schedules' || panel.wide === 'todos') && (!whose || whose.kind === 'lead')) || (!over && (!whose || whose.kind === 'lead')));
   // An agent's header, or whoever else's the panel shows but the lead's home.
   const switcher = !!whose && !home && !preview;
   const fit = useNamedFit(`${ref}:${view}:${android}:${ios}`);
@@ -503,6 +506,7 @@ function LeadSwitch({ project, tab, files, count, pullsTab }: { project: string;
     issues: { icon: CircleDot, label: t('panel.view.issues'), on: tab === 'issues' },
     files: { icon: FolderTree, label: t('panel.view.files'), on: tab === 'files' && files },
     evidence: { icon: Images, label: t('panel.view.evidence'), on: tab === 'evidence' },
+    todos: { icon: ListTodo, label: t('panel.view.todos'), on: tab === 'todos' },
     schedules: { icon: AlarmClock, label: t('panel.view.schedules'), on: tab === 'schedules' },
   };
   return (
@@ -1200,6 +1204,16 @@ function ProjectView({ project, chat, view, section, titled, onSelect }: { proje
               openPanelOn(chat, 'settings');
             }}
           />
+        </div>
+      </>
+    );
+  }
+  if (view === 'todos') {
+    return (
+      <>
+        <ViewTitle view={view} after={title} />
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" data-panel-todos>
+          <TodosPanel project={project} onSelect={onSelect} />
         </div>
       </>
     );

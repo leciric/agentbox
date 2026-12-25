@@ -589,9 +589,10 @@ func (m *Manager) writeLeadLogin(ctx context.Context, a state.Agent, home string
 		run := func(ctx context.Context, args []string, stdin io.Reader) error {
 			cmd := exec.CommandContext(ctx, command, args...)
 			cmd.Dir = home
-			cmd.Env = []string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8"}
+			cmd.Env = []string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8", forChat(a)}
 			// The lead's HOME, which the lead writes: what OpenCode loads
-			// from it (its plugins) must not run in the hub's process.
+			// from it (its plugins) must not run in the hub's process, nor
+			// pass for the user.
 			cmd = m.LeadCommand(cmd)
 			cmd.Stdin = stdin
 			var out bytes.Buffer

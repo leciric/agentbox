@@ -84,6 +84,9 @@ func (m *Manager) HostHomeSpec(ctx context.Context, a state.Agent, info homehost
 	default:
 		return homehost.Spec{}, fmt.Errorf("%s runs only in AgentBox's VM", ChatAdapters[a.AI].Tool)
 	}
+	// The `agentbox` it runs there passes this on into the VM, where nothing
+	// else would tell it from the user's own.
+	spec.Env = append(spec.Env, forChat(a))
 	return spec, nil
 }
 
