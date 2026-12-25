@@ -82,6 +82,36 @@ func TestDiskWritten(t *testing.T) {
 	}
 }
 
+// A loop of `sudo dd` is held from its shell, not just the dd it is at; a
+// sudo that runs the chat's own tools isn't.
+func TestWriterHoldThroughSudo(t *testing.T) {
+	t.Parallel()
+	_, proc, machine := idleMachine(t)
+	session := filepath.Join(machine, "user.slice/user-1000.slice/session-c13.scope")
+	add := func(pid, ppid int, name, cmd string) {
+		dir := filepath.Join(proc, strconv.Itoa(pid))
+		writeCgroupFile(t, filepath.Join(dir, "status"), "Name:\t"+name+"\nPPid:\t"+strconv.Itoa(ppid)+"\nVmRSS:\t1 kB\n")
+		writeCgroupFile(t, filepath.Join(dir, "cmdline"), strings.ReplaceAll(cmd, " ", "\x00")+"\x00")
+	}
+	add(2000, 1214, "bash", "/bin/bash -c loop")
+	add(2001, 2000, "sudo", "sudo dd of=big")
+	add(2002, 2001, "dd", "dd of=big")
+	add(2010, 1214, "sudo", "sudo agentbox x")
+	add(2011, 2010, "agentbox", "/usr/local/bin/agentbox x")
+	writeCgroupFile(t, filepath.Join(session, "cgroup.procs"), "1188\n1189\n1214\n2000\n2001\n2002\n2010\n2011\n")
+	var wrote []string
+	h := &WriterHold{
+		machine: machine, proc: proc, own: func(string) {}, moved: map[int]string{}, write: idleWrite(t, &wrote, nil),
+		written: func([]int) map[int]int64 { return map[int]int64{2002: gib, 2010: gib} },
+	}
+	if _, err := h.Find(); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int]string{2000: session, 2001: session, 2002: session}; !maps.Equal(h.moved, want) {
+		t.Errorf("moved %v, want the loop's shell, sudo and dd", h.moved)
+	}
+}
+
 // What writes is held with the shell that started it, where it is when its
 // cgroup holds nothing else and moved when the chat shares it; the chat and
 // what doesn't write are left alone.

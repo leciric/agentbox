@@ -39,20 +39,9 @@ memory pressure: the VM had just restarted.
 | What | Why | Where |
 | --- | --- | --- |
 | Up to 4 queues, a thread each | One thread served everything, and any wait of its stopped all of it. | `poolQueues`, `internal/hostvm/chv/supervisor_procs.go` |
+| 24 GiB at full speed for each agent, then 32 MiB a second | An SSD kept busy writing makes everyone's saves wait, AgentBox's too. Turn it off in Settings → Storage and machine. | `DiskBudget`, `internal/agent/diskcap.go` |
 | BFQ with `slice_idle` 0 | BFQ waits up to 8 ms for a task's next request, with one or two requests at a disk that takes many. Its weights between agents and leads still apply, less strictly. | `UseBFQ`, `internal/agent/ioweight.go` |
 | btrfs read-ahead of 128 KiB | btrfs sets 4 MiB: short of memory, each missed 4 KiB page of a program read up to 4 MiB and pushed out others. A file keeps the read-ahead it was opened with, so a change reaches only programs started after it. | `LimitReadAhead`, `internal/agent/readahead.go` |
-
-| A budget for each agent's writes | An SSD whose fast cache is full makes every fsync wait, on both of the VM's disks, which no weight shares. On 24 December 2026 one agent's benchmark wrote 1.46 TB, and saves of the state database waited up to 15 s. | `DiskBudget`, `internal/agent/diskcap.go` |
-
-The budget is kept by pausing the processes that write, not by `io.max`. On btrfs an fsync writes a
-log every agent shares, and the kernel queues it behind the capped agent's own data. Three writers
-held to 10 MiB/s, and a 4 KiB fsync outside the cap:
-
-| | 95% under | Longest |
-| --- | ---: | ---: |
-| No writers | 5 ms | 8 ms |
-| `io.max` | 807 ms | 1,826 ms |
-| Paused in turns | 40 ms | 362 ms |
 
 Under a made-up load of 8 agents plus the real ones, alternating the old and new values of the last
 two every 25 s: agents waited for the disk 38% of the time against 18%, and leads 34% against 7%.

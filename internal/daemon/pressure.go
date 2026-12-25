@@ -175,7 +175,9 @@ func (s *Server) runPressure(ctx context.Context) {
 		return // a test steps it itself
 	}
 	s.protectDaemon()
-	go s.runAgentsLimit(ctx)
+	var limit sync.WaitGroup
+	defer limit.Wait() // stopping waits for its last write
+	limit.Go(func() { s.runAgentsLimit(ctx) })
 	go func() {
 		ticker := time.NewTicker(s.pressureEvery)
 		defer ticker.Stop()

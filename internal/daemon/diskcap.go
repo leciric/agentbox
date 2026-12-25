@@ -61,7 +61,10 @@ type diskCaps struct {
 
 	// off is Settings.SlowHeavyWriters turned off, kept here so that no look
 	// waits for the database.
-	off      atomic.Bool
+	off atomic.Bool
+	// held has each instance held to the rate, for diskHeld: mu is kept
+	// through a look, which may wait for sudo.
+	held     sync.Map
 	mu       sync.Mutex
 	agents   map[string]*diskCap
 	lastHeld time.Time // for the daemon's stall
@@ -130,6 +133,7 @@ func (s *Server) stepDiskCaps(now time.Time) (holding bool) {
 		if _, ok := written[instance]; !ok { // stopped
 			if c.hold != nil {
 				_ = c.hold.Release()
+				d.held.Delete(instance)
 			}
 			delete(d.agents, instance)
 		}
@@ -166,6 +170,7 @@ func (s *Server) stepDiskCap(instance string, c *diskCap, now time.Time) {
 			return
 		}
 		c.hold = d.hold(instance)
+		d.held.Store(instance, true)
 		c.paused, c.found = false, time.Time{}
 		s.logf("disk: %s wrote %s faster than %s/s: held to that until it writes less", instance,
 			agent.HumanBytes(agent.DiskBurst-c.budget.Left), agent.HumanBytes(agent.DiskRate))
@@ -175,6 +180,7 @@ func (s *Server) stepDiskCap(instance string, c *diskCap, now time.Time) {
 			s.logOnce("disk "+instance, fmt.Sprintf("disk: letting %s write again: %v", instance, err))
 		}
 		c.hold, c.paused = nil, false
+		d.held.Delete(instance)
 		s.logf("disk: %s writes less: no longer held", instance)
 		return
 	}
@@ -214,16 +220,15 @@ func (s *Server) releaseDiskCaps() {
 			s.logf("disk: letting %s write again: %v", instance, err)
 		}
 		c.hold, c.paused = nil, false
+		d.held.Delete(instance)
 	}
 }
 
 // diskHeld says whether an agent's machine is held to the rate: idle reclaim
 // leaves it alone, as both pause its processes.
 func (s *Server) diskHeld(instance string) bool {
-	s.diskCaps.mu.Lock()
-	defer s.diskCaps.mu.Unlock()
-	c := s.diskCaps.agents[instance]
-	return c != nil && c.hold != nil
+	_, held := s.diskCaps.held.Load(instance)
+	return held
 }
 
 var diskCappedText = fmt.Sprintf("Your machine has kept writing to the disk that every agent and AgentBox share, so its commands that write are now slowed to %s a second: "+

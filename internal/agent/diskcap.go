@@ -177,6 +177,13 @@ func (h *WriterHold) Find() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	for _, p := range procs {
+		if p.Name == "sudo" {
+			// Kept for what it runs, not for itself: a loop of `sudo dd` is
+			// held with its shell. One that runs the chat still is kept.
+			p.Name = ""
+		}
+	}
 	markKept(procs)
 	var pids []int
 	for pid, p := range procs {
