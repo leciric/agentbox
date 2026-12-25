@@ -46,8 +46,12 @@ install_tools() {
   cd "${TMPDIR:-/tmp}" || cd / || return 1
   ulimit -c 0 2>/dev/null || true
   timeout "${AGENTBOX_TOOLS_TIMEOUT:-600}" mise use -g "${specs[@]}" || return 1
-  # Writable by the agent's user too, as the Dockerfile leaves it.
-  chmod -R a+rwX "${MISE_DATA_DIR:-/opt/mise}" 2>/dev/null || true
+  # Writable by the agent's user too, as the Dockerfile leaves it. Only what
+  # isn't yet: chmod on a file of the image copies it whole into the
+  # container's own layer, even when its mode doesn't change, and chmod -R did
+  # that to all of /opt/mise, gigabytes on the node's disk for each agent.
+  find "${MISE_DATA_DIR:-/opt/mise}" ! -type l \( ! -perm -a+rw -o -type d ! -perm -a+x \) \
+    -exec chmod a+rwX {} + 2>/dev/null || true
   chmod -R a+rX /etc/mise 2>/dev/null || true
 }
 
@@ -235,6 +239,14 @@ STUB
 # Sourced (entrypoint_test.sh), it only defines its functions.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
+# What the hub makes a machine's own image with, once (agentbox-hub --runners):
+# the tools in it, so no runner there installs them. That image stays on the
+# machine: it may not be redistributed.
+if [[ ${1:-} == --bake-tools ]]; then
+  install_tools
+  exit
+fi
+
 if [[ ${1:-} == --install-tools ]]; then
   if [[ -f $TOOLS_TXT ]]; then
     install_tools || log "warning: could not install the agent tools (${STARTUP_TOOLS[*]}); serving the placement without them"
@@ -242,6 +254,25 @@ if [[ ${1:-} == --install-tools ]]; then
     log "warning: $TOOLS_TXT not found, not installing the agent tools"
   fi
   exit 0
+fi
+
+# AGENTBOX_RUNNER_DISK is a directory on the machine's disk (a mount) for all
+# this container writes: agentbox runner-disk moves the container's root there,
+# encrypted with a key of its own unless AGENTBOX_RUNNER_DISK_ENCRYPTION is off, and
+# starts this script again on it. Where it can't, the runner ends before it
+# claims a placement: it never goes on with plain files. Needs privilege.
+if [[ -n ${AGENTBOX_RUNNER_DISK:-} ]]; then
+  disk=$AGENTBOX_RUNNER_DISK
+  unset AGENTBOX_RUNNER_DISK
+  args=(--encryption "${AGENTBOX_RUNNER_DISK_ENCRYPTION:-required}")
+  if [[ -n ${AGENTBOX_RUNNER_DISK_LIMIT:-} ]]; then
+    if ! limit=$(quantity_bytes "$AGENTBOX_RUNNER_DISK_LIMIT"); then
+      log "error: AGENTBOX_RUNNER_DISK_LIMIT=$AGENTBOX_RUNNER_DISK_LIMIT is not a size"
+      exit 1
+    fi
+    args+=(--max-bytes "$limit")
+  fi
+  exec agentbox runner-disk enter "${args[@]}" "$disk" -- "$0" "$@"
 fi
 
 if [[ ${AGENTBOX_RUNNER_DOCKER:-0} == 1 ]]; then
