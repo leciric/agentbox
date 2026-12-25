@@ -86,7 +86,8 @@ Each copy is ignored where it lands before it is written, so that it isn't commi
 yours alone (`.git/info/exclude`, your global excludes, an uncommitted `.gitignore`): then AgentBox
 adds the file to the `info/exclude` of the repository it lands in, the other computer's or the pool
 clone's when it is sent there. A file the branch's own `.gitignore` brings back with `!` is left out,
-and the create's log says so.
+and the create's log says so. So is a file sent to another computer whose checkout has one of that
+name it doesn't ignore, and a `.gitignore` is never copied.
 
 These are often secrets, so they stay on your computer. Turn on **Send these files off this
 computer** (`agentbox project files <project> --send`) to give them to agents on a

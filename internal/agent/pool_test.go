@@ -119,6 +119,11 @@ func TestPoolAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// With nothing to be sent, what can't be read of them is no matter.
+	include := filepath.Join(f.repo.Root, ".worktreeinclude")
+	if err := os.WriteFile(include, []byte("*.pem\n"), 0); err != nil {
+		t.Fatal(err)
+	}
 	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello", CopyEnv: true})
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +140,9 @@ func TestPoolAgent(t *testing.T) {
 	stored, err := f.st.Agent(ctx, "hello-stack", a.Name)
 	if err != nil || stored.PoolPlacement != a.PoolPlacement || stored.Placement != "pool:team" {
 		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	if err := os.Remove(include); err != nil {
+		t.Fatal(err)
 	}
 	poolGetsSharedSecrets(ctx, t, f, filepath.Join(dir, "home", ".config", "agentbox", "secrets.env"))
 	if _, err := os.Lstat(filepath.Join(ws, ".env")); !os.IsNotExist(err) {

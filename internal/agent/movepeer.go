@@ -434,7 +434,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 		}
 	}
 
-	files, err := m.writeCarried(a.Worktree, ar.Files)
+	files, err := m.writeCarried(repo, a.Worktree, ar.Files)
 	if err != nil {
 		return fail("env files", err)
 	}

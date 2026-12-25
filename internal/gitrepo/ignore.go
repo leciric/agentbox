@@ -97,3 +97,13 @@ func appendLines(name string, lines []string) error {
 	}
 	return err
 }
+
+// Visible is the untracked files of the checkout that git doesn't ignore: its
+// user's own work, which no line added to info/exclude may hide.
+func (r Repo) Visible() ([]string, error) {
+	out, err := output(r.Root, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), nil
+}

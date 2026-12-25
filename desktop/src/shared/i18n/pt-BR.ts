@@ -5809,6 +5809,7 @@ export const ptBR: Messages = {
   'agentFiles.skip.unreadable': 'não copiado, não é um arquivo que possa ser lido',
   'agentFiles.skip.repository': 'não copiado, outro repositório ou worktree',
   'agentFiles.skip.tooMany': 'pesquisado só em parte, há arquivos demais',
+  'agentFiles.skip.ignoreRules': 'não copiado, um .gitignore mudaria o que o git ignora lá',
   'projectSettings.repositoryLabel': 'Repositório',
   'projectSettings.repositoryDescription': 'Onde está o código e o branch de onde os novos agentes partem. Escolhidos ao adicionar o projeto.',
   'projectSettings.repositoryKeywords': 'repositório repositorio repo pasta caminho diretório branch main arquivos visão geral',

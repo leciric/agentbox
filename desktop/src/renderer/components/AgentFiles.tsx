@@ -20,6 +20,7 @@ const reasons: Record<string, MessageKey> = {
   unreadable: 'agentFiles.skip.unreadable',
   repository: 'agentFiles.skip.repository',
   'too-many': 'agentFiles.skip.tooMany',
+  'ignore-rules': 'agentFiles.skip.ignoreRules',
 };
 
 function useAgentFiles(project: T.Project) {

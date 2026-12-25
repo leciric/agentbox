@@ -43,6 +43,7 @@ const (
 	SkipUnreadable  = "unreadable"   // not a regular file, or one that can't be read
 	SkipRepository  = "repository"   // another repository or worktree inside this one
 	SkipSearch      = "too-many"     // the search stopped after maxWalked entries
+	SkipIgnoreRules = "ignore-rules" // a .gitignore, which would change what git ignores where it lands
 )
 
 // buildOutputs are the folders that, ignored as a whole, hold what a build
@@ -159,6 +160,10 @@ func (r Repo) Included() (Included, error) {
 		skip := func(reason string) { in.Skipped = append(in.Skipped, SkippedFile{Path: f.Path, Reason: reason}) }
 		if slices.Contains(strings.Split(path.Dir(f.Path), "/"), "node_modules") {
 			skip(SkipNodeModules)
+			continue
+		}
+		if strings.EqualFold(path.Base(f.Path), ".gitignore") {
+			skip(SkipIgnoreRules)
 			continue
 		}
 		real, info, reason := resolveInside(root, f.Path)
@@ -544,6 +549,8 @@ func SkipText(reason string) string {
 		return "another repository or worktree"
 	case SkipSearch:
 		return "too many files to search"
+	case SkipIgnoreRules:
+		return "a .gitignore would change what git ignores there"
 	}
 	return "not a file that can be read"
 }

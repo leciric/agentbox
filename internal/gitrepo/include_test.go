@@ -188,3 +188,16 @@ func TestIncludeFileThatIsALink(t *testing.T) {
 		t.Errorf("files %q, skipped %q", files, skipped)
 	}
 }
+
+// A .gitignore given with the files would change what git ignores among them
+// where they land, after that was checked.
+func TestIncludedNeverGivesAGitignore(t *testing.T) {
+	repo := includeRepo(t, ".direnv/\n")
+	if err := os.WriteFile(filepath.Join(repo.Root, ".direnv", ".gitignore"), []byte("!allow\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, skipped := included(t, repo)
+	if slices.Contains(files, ".direnv/.gitignore") || !slices.Contains(files, ".direnv/allow") || !slices.Contains(skipped, ".direnv/.gitignore ignore-rules") {
+		t.Errorf("files %q, skipped %q", files, skipped)
+	}
+}

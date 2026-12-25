@@ -5810,6 +5810,7 @@ export const enUS = {
   'agentFiles.skip.unreadable': 'not copied, not a file that can be read',
   'agentFiles.skip.repository': 'not copied, another repository or worktree',
   'agentFiles.skip.tooMany': 'searched only in part, too many files',
+  'agentFiles.skip.ignoreRules': 'not copied, a .gitignore would change what git ignores there',
   'projectSettings.repositoryLabel': 'Repository',
   'projectSettings.repositoryDescription': 'Where the code is, and the branch new agents start from. Chosen when the project was added.',
   'projectSettings.repositoryKeywords': 'repository repo folder path directory branch main overview',

@@ -178,19 +178,20 @@ func (m *Manager) sendAgentFiles(ctx context.Context, a state.Agent, repo gitrep
 	if a.NoFiles {
 		return nil, nil
 	}
-	in, err := repo.Included()
-	if err != nil {
-		return nil, err
-	}
 	kept, err := m.Store.ProjectFiles(ctx, a.Project)
 	if err != nil {
 		return nil, err
 	}
 	if !kept.Send {
-		if len(in.Files) > 0 {
+		// Only to say so: nothing that goes wrong in looking stops the agent.
+		if in, err := repo.Included(); err == nil && len(in.Files) > 0 {
 			m.logf("Its %d gitignored file(s) (.env and the like) stay on this computer: the project's settings can send them", len(in.Files))
 		}
 		return nil, nil
+	}
+	in, err := repo.Included()
+	if err != nil {
+		return nil, err
 	}
 	if creating {
 		m.reportFiles(ctx, a.Project, in)
@@ -345,7 +346,7 @@ func (m *Manager) carriedFiles(ctx context.Context, a state.Agent, repo gitrepo.
 // writeCarried writes the files an arriving agent brought into its worktree,
 // and answers those written. The sender chose the paths: none may leave the
 // worktree or reach its .git, and what the branch has stays.
-func (m *Manager) writeCarried(worktree string, files []gitrepo.CarriedFile) ([]string, error) {
+func (m *Manager) writeCarried(repo gitrepo.Repo, worktree string, files []gitrepo.CarriedFile) ([]string, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
@@ -354,6 +355,11 @@ func (m *Manager) writeCarried(worktree string, files []gitrepo.CarriedFile) ([]
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	// Ignoring one of these would hide this user's own file of that name.
+	own, err := repo.Visible()
+	if err != nil {
+		return nil, err
+	}
 	var free []gitrepo.CarriedFile
 	var paths []string
 	for _, f := range files {
@@ -361,7 +367,15 @@ func (m *Manager) writeCarried(worktree string, files []gitrepo.CarriedFile) ([]
 			m.logf("Refused %q, which isn't a file of a worktree", f.Path)
 			continue
 		}
+		if strings.EqualFold(path.Base(f.Path), ".gitignore") {
+			m.logf("Refused %q, which would change what git ignores", f.Path)
+			continue
+		}
 		if _, err := root.Lstat(f.Path); err == nil || linked(root, f.Path) {
+			continue
+		}
+		if slices.Contains(own, f.Path) {
+			m.logf("Left out %s: your checkout has a file of that name that git doesn't ignore", f.Path)
 			continue
 		}
 		free = append(free, f)

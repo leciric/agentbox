@@ -31,7 +31,7 @@ type AgentFile struct {
 type SkippedFile struct {
 	Path string `json:"path"`
 	// Reason is symlink, node-modules, build-output, too-large, over-limit,
-	// unreadable, repository or too-many.
+	// unreadable, repository, too-many or ignore-rules.
 	Reason string `json:"reason"`
 }
 
