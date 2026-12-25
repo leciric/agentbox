@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/api"
 	"agentbox/internal/trace"
 )
 
@@ -36,6 +37,9 @@ type ArchivedAgent struct {
 	// Placement is where it ran, as Agent.Placement; "" also for one archived
 	// before this was kept.
 	Placement string
+	// Untrusted is Agent.Untrusted: an agent restored or continued from this
+	// one is as untrusted as it was.
+	Untrusted *api.UntrustedPull
 }
 
 // ArchivedChanges is what a past agent's kept branch changed, measured when
@@ -86,7 +90,7 @@ const archivedColumns = `project, name, id, title, task, ai, interface, branch, 
 // archivedSelect is what a read of the archive takes: archivedColumns, which
 // archiving writes, the changes measured later (SetArchivedChanges) and the
 // session that made the agent and where it ran.
-const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, placement`
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, placement, untrusted`
 
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
@@ -128,6 +132,15 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		a.Project, a.Name, a.ID, a.Title, task, a.AI, a.Interface, a.Branch, a.BaseRef, a.BaseCommit, a.GitHubAccount,
 		a.CreatedAt.Unix(), at.Unix(), pr.Number, pr.Title, pr.URL, pr.State); err != nil {
 		return err
+	}
+	if a.Untrusted != nil {
+		untrusted, err := untrustedColumn(a.Untrusted)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET untrusted = ? WHERE project = ? AND name = ?`, untrusted, a.Project, a.Name); err != nil {
+			return err
+		}
 	}
 	// Kept apart from archivedColumns, the insert's: reads take it with
 	// archivedSelect, for the session's own output (daemon/sessionoutput.go)
@@ -352,9 +365,13 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 	for rows.Next() {
 		var a ArchivedAgent
 		var created, archived int64
+		var untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted); err != nil {
+			return nil, err
+		}
+		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {
 			return nil, err
 		}
 		a.CreatedAt, a.ArchivedAt = time.Unix(created, 0), time.Unix(archived, 0)

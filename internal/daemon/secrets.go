@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
@@ -177,6 +178,9 @@ func (s *Server) listAgentSecrets(w http.ResponseWriter, r *http.Request) error 
 func (s *Server) setAgentSecret(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.secretsAgent(r)
 	if err != nil {
+		return err
+	}
+	if err := agent.RefuseUntrusted(a, "a secret"); err != nil {
 		return err
 	}
 	return s.setSecret(w, r, a.Project, a.Name)

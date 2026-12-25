@@ -35,6 +35,9 @@ func (s *Server) restoreArchived(w http.ResponseWriter, r *http.Request) error {
 	}
 	// What it is restored from is on this computer, wherever it ran.
 	req := api.CreateAgentRequest{Project: past.Project, RanOn: cmp.Or(past.Placement, state.PlaceLocal)}
+	if past.Untrusted != nil {
+		req.Fork = api.ForkRead{Done: true, Stranger: strangersPull(*past.Untrusted)}
+	}
 	if err := s.placeNew(r.Context(), &req, reachHere); err != nil {
 		return err
 	}
@@ -101,7 +104,8 @@ func (s *Server) restoreJob(past state.ArchivedAgent, req api.CreateAgentRequest
 		}
 		a, err := m.Create(ctx, past.Project, agent.CreateOptions{
 			Name: past.Name, Title: past.Title, AI: past.AI, Interface: past.Interface, Autonomous: true,
-			From: from, StartAt: pt.Commit, Placement: req.Placement, GitHubAccount: github, CopyEnv: true,
+			Untrusted: past.Untrusted,
+			From:      from, StartAt: pt.Commit, Placement: req.Placement, GitHubAccount: github, CopyEnv: true,
 			Restore: &agent.RestoreOptions{ID: past.ID, Branch: past.Branch, BaseCommit: past.BaseCommit, Tree: pt.Tree},
 			Added: func(ctx context.Context, a state.Agent) error {
 				making = s.beingMade(ctx, a.Ref())

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestAgentCantPlantWhatTheUsersGitReads(t *testing.T) {
 
 			devices := []gitGuardDevice{{gitDirDevice, []string{"source=" + repo.GitDir, "path=" + repo.GitDir}}}
 			if tc.guarded {
-				if devices, err = gitDirDevices(repo, wt); err != nil {
+				if devices, err = gitDirDevices(repo, wt, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -136,5 +137,71 @@ func TestAgentCantPlantWhatTheUsersGitReads(t *testing.T) {
 				t.Errorf("unguarded, the plant should have reached the user's git status (ran: %v):\n%s", ran, got)
 			}
 		})
+	}
+}
+
+// An untrusted agent writes nothing in the project's .git but its own folder,
+// and with that alone can still look at a pull request and try it.
+func TestAnUntrustedAgentsGitDirIsReadOnly(t *testing.T) {
+	testutil.GitEnv(t)
+	root := testutil.FixtureRepo(t, "hello-stack")
+	repo, err := gitrepo.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, root, "update-ref", "refs/agentbox/pulls/12", "main")
+	wt := filepath.Join(t.TempDir(), "wt")
+	if err := repo.AddWorktree(wt, "agentbox/review", "main", "test"); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := gitDirDevices(repo, wt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := repo.WorktreeAdminDir(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writable []string
+	for _, d := range devices {
+		if !slices.Contains(d.options, "readonly=true") {
+			writable = append(writable, strings.TrimPrefix(d.options[1], "path="))
+		}
+	}
+	if !slices.Equal(writable, []string{admin}) {
+		t.Errorf("it can write %v, want only %s", writable, admin)
+	}
+
+	if os.Getuid() == 0 {
+		t.Skip("root writes a read-only folder")
+	}
+	// The same, with permissions standing in for the mounts.
+	var dirs []string
+	_ = filepath.WalkDir(repo.GitDir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			if path == admin {
+				return filepath.SkipDir
+			}
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	for _, d := range dirs {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, d := range dirs {
+			_ = os.Chmod(d, 0o755)
+		}
+	})
+	testutil.Git(t, wt, "checkout", "-q", "--detach", "refs/agentbox/pulls/12")
+	testutil.Git(t, wt, "status")
+	testutil.Git(t, wt, "diff", "main...refs/agentbox/pulls/12")
+	for _, args := range [][]string{{"update-ref", "refs/heads/main", "HEAD~0", ""}, {"branch", "evil"}, {"commit", "--allow-empty", "-m", "evil"}} {
+		if out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput(); err == nil {
+			t.Errorf("git %v worked: %s", args, out)
+		}
 	}
 }

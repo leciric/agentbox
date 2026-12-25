@@ -310,7 +310,7 @@ func steerMessage(pr forge.WatchedPR, c forge.WatchedComment, text string) strin
 }
 
 // errUserOnly refuses a project's chat something only the user may change.
-var errUserOnly = errors.New("only the user changes who may steer agents from pull request comments, in the project's settings or their own terminal: ask them to")
+var errUserOnly = errors.New("only the user changes who may steer agents from pull request comments, and which pull requests from forks are allowed, in the project's settings or their own terminal: ask them to")
 
 // byUser refuses a handler to a project's chat, whose shell reaches the
 // daemon's socket as the user's own does (peer.go). An agent never reaches it.
@@ -401,6 +401,30 @@ func (s *Server) putPRSteering(w http.ResponseWriter, r *http.Request) error {
 // and the underscore a company's managed accounts have.
 var steerLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 
+// personNamed looks up a person's GitHub account by the username somebody
+// typed, for a list that keeps its number.
+func (s *Server) personNamed(ctx context.Context, p state.Project, name string) (github.Account, error) {
+	login := strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if !steerLogin.MatchString(login) {
+		return github.Account{}, fmt.Errorf("%q isn't a GitHub username", name)
+	}
+	client, _, err := s.steeringForge(p)
+	if err != nil {
+		return github.Account{}, err
+	}
+	account, err := client.Account(github.WithCaller(ctx, "accounts"), login)
+	if errors.Is(err, github.ErrNoAccess) {
+		return github.Account{}, fmt.Errorf("GitHub has no user called %s", login)
+	}
+	if err != nil {
+		return github.Account{}, err
+	}
+	if account.Type != "User" {
+		return github.Account{}, fmt.Errorf("%s isn't a person's GitHub account (%s): only people can be listed", account.Login, strings.ToLower(account.Type))
+	}
+	return account, nil
+}
+
 func (s *Server) addPRSteerUser(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.store.Project(r.Context(), r.PathValue("project"))
 	if err != nil {
@@ -410,23 +434,9 @@ func (s *Server) addPRSteerUser(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	login := strings.TrimPrefix(strings.TrimSpace(req.Login), "@")
-	if !steerLogin.MatchString(login) {
-		return fmt.Errorf("%q isn't a GitHub username", req.Login)
-	}
-	client, _, err := s.steeringForge(p)
+	account, err := s.personNamed(r.Context(), p, req.Login)
 	if err != nil {
 		return err
-	}
-	account, err := client.Account(github.WithCaller(r.Context(), "accounts"), login)
-	if errors.Is(err, github.ErrNoAccess) {
-		return fmt.Errorf("GitHub has no user called %s", login)
-	}
-	if err != nil {
-		return err
-	}
-	if account.Type != "User" {
-		return fmt.Errorf("%s isn't a person's GitHub account (%s): only people can steer", account.Login, strings.ToLower(account.Type))
 	}
 	own, err := s.ownGitHubAccounts()
 	if err != nil {

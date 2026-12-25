@@ -560,7 +560,7 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if makesAgent(r.Method, route) {
-		if err := s.checkMachinePlace(r.Context(), project, m.ID, m.Name); err != nil {
+		if err := s.checkSentCreate(r, project, m.ID, m.Name); err != nil {
 			return err
 		}
 	}

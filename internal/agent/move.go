@@ -108,6 +108,9 @@ func (m *Manager) CheckMove(ctx context.Context, a state.Agent, to string) (Move
 	if a.Status != state.AgentReady {
 		return res, fmt.Errorf("%s is %s: only an agent that has its machine can move", a.Ref(), a.Status)
 	}
+	if err := stayUntrusted(a); err != nil {
+		return res, err
+	}
 	target, err := pool.ParsePlacement(to)
 	if err != nil {
 		return res, err

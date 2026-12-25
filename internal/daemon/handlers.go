@@ -1332,6 +1332,7 @@ func toAPIAgent(st agent.Status) api.Agent {
 		GitHubAccount:    a.GitHubAccount,
 		Interface:        a.Interface,
 		Hold:             a.Hold,
+		Untrusted:        a.Untrusted,
 
 		State:     st.State,
 		IP:        st.IP,
@@ -1466,6 +1467,13 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 // byLead says the project's chat asked for the agent, so it is waiting to hear
 // how its task went (D87).
 func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest, byLead bool) error {
+	if p, err := s.store.Project(r.Context(), req.Project); err == nil && req.Placement == "" && req.Issue == 0 && p.Places.Default != state.PlaceLocal {
+		// Before it is sent to another computer, which may not ask, and so
+		// that a refusal says it is about a fork (checkCreate asks the rest).
+		if req, err = s.pullOf(r.Context(), p, req); err != nil {
+			return err
+		}
+	}
 	if err := s.placeNew(r.Context(), &req, s.reachFor(r.Context(), req, byLead, true)); err != nil {
 		return err
 	}
@@ -1529,12 +1537,15 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			return fail(err)
 		}
 	}
+	// Whether it is about a stranger's pull request (forkpulls.go), which
+	// says where it may run.
+	if req, err = s.pullOf(ctx, p, req); err != nil {
+		return fail(err)
+	}
 	// An agent named as where to start is its branch: the new agent is
 	// stacked on it, and opens its pull request against it (stack.go).
-	if req.From != "" {
-		if a, err := s.store.Agent(ctx, p.Name, req.From); err == nil && !a.IsLead() && a.Branch != "" {
-			req.From = a.Branch
-		}
+	if a, ok := s.agentStartedFrom(ctx, p, req); ok {
+		req.From = a.Branch
 	}
 	// Where the machine runs (places.go). "local" stays said, so that a
 	// creator reading "" as the project's default doesn't send it elsewhere.
@@ -1653,7 +1664,7 @@ func (s *Server) defaultTool(ctx context.Context, p state.Project, req api.Creat
 		req.AI = p.AgentTool
 	default:
 		d := s.manager(nil).LeadToolDefault(ctx, p)
-		req.AI, req.ToolNotice = d.AI, d.Fallback
+		req.AI, req.ToolNotice = d.AI, joinNotice(d.Fallback, req.ToolNotice)
 		req.ClaudeAccount, req.CodexAccount, req.CursorAccount, req.GeminiAccount, req.CopilotAccount = d.Logins.Claude, d.Logins.Codex, d.Logins.Cursor, d.Logins.Gemini, d.Logins.Copilot
 		if d.Fallback != "" {
 			s.logf("A new agent of %s: %s", p.Name, d.Fallback)
@@ -1678,25 +1689,40 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		req.Name = queued
 	}
 	task := strings.TrimSpace(req.Task)
-	// The project's check before finishing (finishcheck.go) is a check on
-	// every new agent's goal, as the project has it when the agent is made.
-	req.Goal = withFinishCheck(req.Goal, s.projectFinishCheck(s.background(), req.Project))
-	// An agent made with no task isn't sent one: the goal it has only for
-	// the check is kept (startGoal) for when it is given work, and told it
-	// when it is first sent back.
-	first := ""
-	if task != "" {
-		first = firstMessage(task, req.Goal)
-	}
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		began := time.Now()
+		var err error
 		if req.Placement == "" {
 			// Queued by a daemon from before places were always decided first.
-			if err := s.placeNew(ctx, &req, reachPools); err != nil {
-				return nil, err
+			err = s.placeNew(ctx, &req, reachPools)
+		}
+		var untrusted *api.UntrustedPull
+		if err == nil {
+			untrusted, err = s.distrustFor(ctx, req, log)
+		}
+		if untrusted != nil && req.Placement != state.PlaceLocal {
+			// It became one since it was asked for.
+			var p state.Project
+			if p, err = s.store.Project(ctx, req.Project); err == nil {
+				err = placeUntrusted(p, &req, strangersPull(*untrusted))
 			}
 		}
-		_, _ = fmt.Fprintln(log, placedLine(req))
+		if err == nil {
+			_, _ = fmt.Fprintln(log, placedLine(req))
+		}
+		// The project's check before finishing (finishcheck.go) is a check on
+		// every new agent's goal, as the project has it when the agent is made.
+		// AgentBox runs it, so not in a stranger's code.
+		if untrusted == nil {
+			req.Goal = withFinishCheck(req.Goal, s.projectFinishCheck(s.background(), req.Project))
+		}
+		// An agent made with no task isn't sent one: the goal it has only for
+		// the check is kept (startGoal) for when it is given work, and told it
+		// when it is first sent back.
+		first := ""
+		if task != "" {
+			first = firstMessage(task, req.Goal)
+		}
 		// A peer's slot held for it is given back as the job ends: the agent
 		// it made counts by its machine from then.
 		defer s.releaseShareSlot(req.ShareHold)
@@ -1715,7 +1741,14 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			ran = &tailWriter{max: catchUpTail}
 			log = io.MultiWriter(log, ran)
 		}
-		a, err := s.manager(log).Create(ctx, req.Project, agent.CreateOptions{
+		var a state.Agent
+		create := func(opts agent.CreateOptions) {
+			if err == nil {
+				a, err = s.manager(log).Create(ctx, req.Project, opts)
+			}
+		}
+		create(agent.CreateOptions{
+			Untrusted:     untrusted,
 			Name:          req.Name,
 			Branch:        req.Branch,
 			Title:         req.Title,

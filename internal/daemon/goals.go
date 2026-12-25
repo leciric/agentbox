@@ -468,7 +468,9 @@ func (s *Server) setGoalOn(ctx context.Context, a state.Agent, spec api.GoalSpec
 	}
 	// A goal set later keeps the project's check before finishing, which the
 	// agent's first goal had (finishcheck.go).
-	checked = withFinishCheck(checked, s.projectFinishCheck(ctx, a.Project))
+	if a.Untrusted == nil {
+		checked = withFinishCheck(checked, s.projectFinishCheck(ctx, a.Project))
+	}
 	changed := false
 	if cur, ok, err := s.store.AgentGoalOf(ctx, a.Project, a.Name); err != nil {
 		return api.GoalResult{}, err

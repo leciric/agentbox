@@ -12,6 +12,7 @@ import { mergeBlockReason } from '../lib/review';
 import { stackHead, stackOrder } from '../lib/stacks';
 import { cn, errorMessage, githubAccountLabel, githubErrorSentence, timeAgo } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ForkBadge } from './ForkPull';
 import { FilterChip } from './media/MediaParts';
 import { Badge, type BadgeVariant } from './ui/badge';
 import { Button } from './ui/button';
@@ -592,6 +593,7 @@ function PullRequestRow({
               </span>
             </Tip>
           )}
+          <ForkBadge pr={pr} />
           {pr.conflict && <Badge variant={checksVariants.failing}>{t('memory.pulls.conflicts')}</Badge>}
           {pr.review === 'changes_requested' && <Badge variant={checksVariants.pending}>{t('memory.pulls.changesRequested')}</Badge>}
         </div>

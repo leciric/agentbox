@@ -20,6 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 
+	"agentbox/internal/api"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/memory"
 	"agentbox/internal/naming"
@@ -2655,6 +2656,38 @@ var migrations = []string{
 	// (TimingRow.Parts), as JSON of milliseconds by part; '' in a row from
 	// before it.
 	`ALTER TABLE timing ADD COLUMN parts TEXT NOT NULL DEFAULT ''`,
+	// Pull requests from forks, whose code and text are a stranger's until the
+	// user says otherwise (daemon's forkpulls.go): every one AgentBox has read,
+	// and the commit the user allowed it at, "" for never. A person in
+	// fork_authors is always allowed, by GitHub's numeric account id.
+	`CREATE TABLE fork_pulls (
+		project     TEXT NOT NULL,
+		number      INTEGER NOT NULL,
+		title       TEXT NOT NULL,
+		url         TEXT NOT NULL,
+		author      TEXT NOT NULL,
+		author_id   INTEGER NOT NULL,
+		repo        TEXT NOT NULL,
+		owner_id    INTEGER NOT NULL,
+		head_branch TEXT NOT NULL,
+		head_sha    TEXT NOT NULL,
+		seen_at     INTEGER NOT NULL,
+		allowed_sha TEXT NOT NULL DEFAULT '',
+		allowed_at  INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (project, number)
+	)`,
+	`CREATE TABLE fork_authors (
+		project  TEXT NOT NULL,
+		user_id  INTEGER NOT NULL,
+		login    TEXT NOT NULL,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (project, user_id)
+	)`,
+	// The fork's pull request an agent was made for without the user having
+	// allowed it (Agent.Untrusted), a JSON object; "" for every other agent.
+	// It outlives the machine, for the agent that is restored or continued.
+	`ALTER TABLE agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3692,6 +3725,8 @@ var projectOwned = []string{
 	"pr_steering",
 	"pr_steer_users",
 	"pr_steers",
+	"fork_pulls",
+	"fork_authors",
 	"todos",
 	"quota_plans",
 	"agent_goals",
@@ -4397,6 +4432,12 @@ type Agent struct {
 	// (leadsessions.go). A session's own lead row has none: its session is in
 	// its name.
 	CreatedBySession string
+	// Untrusted is the pull request from a fork this agent was made for, when
+	// the user hadn't allowed it: a stranger's code and text. The agent gets no
+	// secrets, connectors, GitHub account or project memory, and can't write
+	// the project's .git. It is set once and never cleared: what already ran
+	// in the machine can't be taken back. nil for every other agent.
+	Untrusted *api.UntrustedPull
 }
 
 // GetsConnector reports whether a project connector of that name reaches the
@@ -4437,7 +4478,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars, untrusted`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -4461,6 +4502,10 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		}
 		hookVars = string(b)
 	}
+	untrusted, err := untrustedColumn(a.Untrusted)
+	if err != nil {
+		return err
+	}
 	// A name stays its agent's for good, archived or not: its chat, media
 	// and pull request are still filed under it.
 	var archived int
@@ -4471,9 +4516,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars, untrusted)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -4828,13 +4873,16 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		var a Agent
 		var created, pausedAt, stoppedAt, holdAt int64
 		var connectors sql.NullString
-		var opencode, hookVars string
+		var opencode, hookVars, untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &untrusted, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)
+		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {
+			return nil, fmt.Errorf("agent %s: %w", a.Ref(), err)
+		}
 		if hookVars != "" {
 			if err := json.Unmarshal([]byte(hookVars), &a.HookVars); err != nil {
 				return nil, fmt.Errorf("agent %s's hook variables: %w", a.Ref(), err)

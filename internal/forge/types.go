@@ -25,6 +25,8 @@ type PullRequest struct {
 	// or one since deleted): that branch is not one of this repository's, so
 	// nothing can stand on it.
 	Fork bool `json:"fork,omitempty"`
+	// Head is whose repository that is, read for a fork's.
+	Head ForkHead `json:"-"`
 	// HeadSHA is the commit its branch is at, which is what ties it to an
 	// agent: the branch it was pushed to can be called anything.
 	HeadSHA string `json:"headSha,omitempty"`
@@ -35,6 +37,20 @@ type PullRequest struct {
 	AuthorAvatar string `json:"authorAvatar,omitempty"`
 	// Labels are the labels on it, in the forge's order.
 	Labels []Label `json:"labels,omitempty"`
+}
+
+// ForkHead is whose code and words a pull request from a fork carries. The
+// account numbers are what tells people apart: a login can be renamed, and then
+// taken by somebody else.
+type ForkHead struct {
+	// Repo is the fork's owner/name, "" when it was deleted or the forge
+	// didn't name it.
+	Repo string
+	// OwnerID is the account the fork belongs to, and AuthorID the one that
+	// opened the pull request: 0 when the forge didn't say, or the account is
+	// gone.
+	OwnerID  int64
+	AuthorID int64
 }
 
 // Label is one of a repository's labels: its name, its colour as six hex
@@ -125,6 +141,7 @@ type WatchedPR struct {
 	HeadBranch string
 	BaseBranch string
 	Fork       bool // its head branch is in another repository
+	Head       ForkHead
 	UpdatedAt  time.Time
 	// Mergeable is the forge's word on whether it merges into its base
 	// cleanly: mergeable, conflicting, or unknown while it is still working it

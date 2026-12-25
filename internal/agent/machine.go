@@ -77,6 +77,10 @@ func (m *Manager) makeMachineFrom(ctx context.Context, a state.Agent, pl machine
 	steps := trace.NewSteps(ctx, a.Ref())
 	defer func() { steps.End(err) }()
 
+	// Again for a worktree that was there already (FinishCreate, Recreate).
+	if err := hideLoaded(a); err != nil {
+		return "worktree", err
+	}
 	// What the project knows about the task takes a second or more to search
 	// for in a big memory, and needs no machine.
 	reading, stopReading := context.WithCancel(ctx)
@@ -293,7 +297,7 @@ func (m *Manager) firstEdits(ctx context.Context, a state.Agent, repo gitrepo.Re
 		incus.AddDeviceEdit("worktree", "disk", "source="+a.Worktree, "path="+a.Worktree),
 	)
 	// .git read-only, with what git writes mounted again on top (gitguard.go).
-	gitDevices, err := gitDirDevices(repo, a.Worktree)
+	gitDevices, err := gitDirDevices(repo, a.Worktree, a.Untrusted != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +307,9 @@ func (m *Manager) firstEdits(ctx context.Context, a state.Agent, repo gitrepo.Re
 	// The shared package caches, so the AI tool's first install finds them. A
 	// directory that isn't there would keep the machine from starting: it is
 	// left to applyPackageCache, which only logs.
-	if m.PackageCacheDir != nil {
+	// Never an untrusted agent's: what a stranger's install left there, every
+	// other agent would run.
+	if m.PackageCacheDir != nil && a.Untrusted == nil {
 		if source := m.PackageCacheDir(ctx); source != "" {
 			device, has := copied.Devices[packageCacheDevice]
 			if _, err := os.Stat(source); err == nil && device["source"] != source {

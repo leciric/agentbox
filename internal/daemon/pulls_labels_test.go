@@ -42,7 +42,7 @@ func (g *labelGitHub) serve(t *testing.T) http.HandlerFunc {
 		defer g.mu.Unlock()
 		switch {
 		case r.URL.Path == "/repos/acme/hello-stack/pulls":
-			_, _ = w.Write([]byte(`[{"number":9,"title":"Reminders","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","updated_at":"2026-10-01T10:00:00Z","user":{"login":"octocat"},"base":{"ref":"main"},"head":{"ref":"feat/reminders","sha":"abc"},"labels":` + g.onPR() + `}]`))
+			_, _ = w.Write([]byte(`[{"number":9,"title":"Reminders","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","updated_at":"2026-10-01T10:00:00Z","user":{"login":"octocat"},"base":{"ref":"main","repo":{"full_name":"acme/hello-stack"}},"head":{"repo":{"full_name":"acme/hello-stack"},"ref":"feat/reminders","sha":"abc"},"labels":` + g.onPR() + `}]`))
 		case r.URL.Path == "/graphql":
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pr9":{"additions":1,"deletions":0,"comments":{"totalCount":0},"commits":{"nodes":[]}}}}}`))
 		case r.URL.Path == "/repos/acme/hello-stack/labels":

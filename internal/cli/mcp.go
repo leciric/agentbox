@@ -674,15 +674,16 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				startsOn + runsTool,
 			Schema: object(nil, merge(merge(merge(map[string]any{
 				"title": str("a short name for the sidebar, like \"Reminders page\"; required without issue"),
-				"task":  str("what to do, directly: usually a few lines; required without issue, added after it with one"),
+				"task":  str("what to do, directly: usually a few lines; required without issue, else added to it"),
 				"issue": map[string]any{"type": "integer", "description": "an open issue's number (list_resources issues)"},
+				"pull":  map[string]any{"type": "integer", "description": "the PR it is for"},
 				"branch": str("after the project's prefix: short kebab-case naming the work, like \"fix-login-redirect\", at most 48 " +
 					"characters. Pass one every time; a taken one gets -2 appended"),
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
 					"agent's branch); the project's branch by default"),
-				"research":       map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
-				"ignore_overlap": map[string]any{"type": "boolean", "description": "start even if a running agent is changing files its task names; else it queues behind that agent"},
-				"release":        str("instead: a queued agent's name, to let it start despite overlapping files"),
+				"research":       map[string]any{"type": "boolean", "description": "it only investigates: no branch"},
+				"ignore_overlap": map[string]any{"type": "boolean", "description": "don't queue behind a running agent that is changing files its task names"},
+				"release":        str("instead: a queued agent, to start despite overlapping files"),
 				"placement":      placementDoc,
 				"notify": choiceOf("\"off\" only records its finish instead of waking you (\"chat\", the default), for a job you needn't "+
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),
@@ -697,7 +698,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					GoalChecks                               []string `json:"goal_checks"`
 					GoalBudget                               int      `json:"goal_budget"`
 					Title, Task, From, AI, Branch, Placement string
-					Issue                                    int
+					Issue, Pull                              int
 					ClaudeAccount                            string            `json:"claude_account"`
 					CodexAccount                             string            `json:"codex_account"`
 					CursorAccount                            string            `json:"cursor_account"`
@@ -757,7 +758,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					}
 				}
 				job, err := onMachine(c, args).CreateProjectAgent(ctx, api.CreateAgentRequest{
-					Title: in.Title, Task: in.Task, Issue: in.Issue, From: in.From, AI: ai, Branch: in.Branch, Placement: in.Placement,
+					Title: in.Title, Task: in.Task, Issue: in.Issue, Pull: in.Pull, From: in.From, AI: ai, Branch: in.Branch, Placement: in.Placement,
 					Autonomous: &autonomous, Model: in.Model, Effort: in.Effort,
 					ContextWindow:    in.ContextWindow,
 					ClaudeAccount:    in.ClaudeAccount,

@@ -118,6 +118,20 @@ func TestRender(t *testing.T) {
 			Forge:    "GitLab",
 			AgentPRs: true,
 		},
+		// Made for a stranger's pull request: nothing it was given, why, and
+		// nothing that sends it to ask for it, commit or push.
+		"untrusted": {
+			Project:  "pawly",
+			Agent:    "agent-10",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-10",
+			Branch:   "agentbox/review-12",
+			BaseRef:  "main",
+			IP:       "10.239.149.30",
+			Untrusted: &brief.Untrusted{
+				Number: 12, URL: "https://github.com/acme/pawly/pull/12", From: "mallory/pawly, by @mallory",
+				Ref: "refs/agentbox/pulls/12", Main: "main",
+			},
+		},
 		// The user lets commits credit the AI tool: no line asking not to.
 		"credit-ai-tool": {
 			Project:        "pawly",

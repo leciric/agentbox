@@ -325,7 +325,7 @@ func (r Repo) SyncMoved(ctx context.Context, githubToken string, at time.Time, m
 // commit, for a worktree nobody has worked in yet: what it tracked that
 // changed is lost.
 func ResetWorktree(dir, commit string) error {
-	_, err := run(dir, "reset", "--hard", "--quiet", commit, "--")
+	_, err := run(dir, sparse(dir, "reset", "--hard", "--quiet", commit, "--")...)
 	return err
 }
 

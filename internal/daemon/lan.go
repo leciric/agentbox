@@ -1444,6 +1444,13 @@ var lanRefused = []struct {
 		"POST /v1/projects/{project}/pr-steering/users",
 		"DELETE /v1/projects/{project}/pr-steering/users/{user}",
 	}},
+	{"Which pull requests from forks are allowed, which only the computer's user says, from the computer", []string{
+		"PUT /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"DELETE /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"GET /v1/projects/{project}/fork-authors",
+		"POST /v1/projects/{project}/fork-authors",
+		"DELETE /v1/projects/{project}/fork-authors/{user}",
+	}},
 	{"When marked todos start by themselves on spare quota, which the user says on the computer", []string{
 		"GET /v1/projects/{project}/quota-plan",
 		"PATCH /v1/projects/{project}/quota-plan",
