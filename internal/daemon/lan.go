@@ -1459,6 +1459,9 @@ var lanRefused = []struct {
 		"GET /v1/projects/{project}/machines",
 		"GET /v1/places",
 	}},
+	{"What a pull request or issue link in a terminal is, for the desktop app's hover card: the phone shows no terminal", []string{
+		"GET /v1/projects/{project}/forge-link",
+	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
 	}},

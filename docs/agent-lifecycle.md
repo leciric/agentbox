@@ -214,6 +214,21 @@ install scripts. That code can read the login of the agent's AI tool and use the
 that already has the project's access isn't affected either: don't give it a fork's pull request to
 work on.
 
+## Links in an agent's terminal
+
+In the desktop app, rest the pointer on a link in an agent's terminal to see where it goes, and
+Ctrl+click it (⌘+click on a Mac) to open it. A plain click never opens anything.
+
+| Link | Opens |
+| --- | --- |
+| A web address, also one wrapped over several rows | your browser |
+| `http://localhost:5173`, `127.0.0.1` | the agent’s preview address (`http://5173.<agent>.<project>.localhost:7777`), never your own computer |
+| A GitHub or GitLab pull request or issue: its address, or `#123` in the project's own repository (`!123` for a GitLab merge request) | the app, for a pull request of one of your projects and for this project's open issues; else your browser |
+| A path with a line, `internal/chat/chat.go:572`, for a file the agent's worktree has | the file panel, at that line |
+
+A program can also give a link a text of its own (OSC 8). Its card shows the real address, and it
+opens only once that has been on screen for a moment. No other kind of address opens from a terminal.
+
 ## Jobs
 
 Anything this slow runs as a job (`internal/daemon/jobs.go`), so the caller isn't blocked and can

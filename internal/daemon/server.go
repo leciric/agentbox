@@ -207,6 +207,7 @@ type Server struct {
 	pulls        *pullsCache   // what GitHub said about each repository, served stale
 	pullFiles    pullFiles     // the files of the pull requests the app opened, for their diffs
 	pullDetails  pullDetails   // the pull requests the app opened, for a moment (pulldetail.go)
+	forgeLinks   forgeLinks    // the pull requests and issues links were pointed at (forgelink.go)
 	prWatch      *prWatcher    // the agents' pull requests being watched (prwatch.go)
 	presence     *viewLeases   // what the clients are looking at (presence.go)
 	agentSamples *agentSampler // watched agents' live resources (agentresources.go)
@@ -1687,6 +1688,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/projects/{project}/pr-steering/users", s.byUser(s.addPRSteerUser))
 	h("DELETE /v1/projects/{project}/pr-steering/users/{user}", s.byUser(s.removePRSteerUser))
 	h("GET /v1/projects/{project}/issues", s.projectIssues)
+	h("GET /v1/projects/{project}/forge-link", s.forgeLink)
 	h("GET /v1/projects/{project}/pulls/{number}", s.pullRequestDetail)
 	h("PUT /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.allowForkPull))
 	h("DELETE /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.disallowForkPull))

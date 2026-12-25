@@ -3090,6 +3090,19 @@ export interface PullRequestDetail {
   changedFiles: number;
 }
 
+export interface ForgeLink {
+  kind: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  checks?: string;
+  draft?: boolean;
+  author?: string;
+  url: string;
+  project?: string;
+}
+
 export interface PullCheck {
   name: string;
   status: string;

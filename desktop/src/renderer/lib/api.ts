@@ -782,6 +782,9 @@ export const api = {
   mergeWhenGreen: (project: string, number: number, req: T.MergeWhenGreenRequest) =>
     call<T.MergeWhenGreen>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`, req satisfies T.MergeWhenGreenRequest),
   cancelMergeWhenGreen: (project: string, number: number) => call<void>('DELETE', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`),
+  // forgeLink is the pull request or issue a terminal's link names: its
+  // address, or #123 in the project's own repository.
+  forgeLink: (project: string, ref: string) => call<T.ForgeLink>('GET', `/v1/projects/${encodeURIComponent(project)}/forge-link?ref=${encodeURIComponent(ref)}`),
   pullRequestDetail: (project: string, number: number) => call<T.PullRequestDetail>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}`),
   pullRequestFiles: (project: string, number: number) => call<T.PullRequestFiles>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/files`),
   pullFileDiff: (project: string, number: number, path: string) =>
