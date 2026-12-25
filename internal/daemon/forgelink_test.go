@@ -50,8 +50,8 @@ func TestForgeLinkAsksGitHubOncePerLink(t *testing.T) {
 	githubRepoStub(t, d, repo)
 	var lookups atomic.Int32
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/graphql":
+		switch r.URL.Path {
+		case "/graphql":
 			body, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(body), "issueOrPullRequest") {
 				_, _ = w.Write([]byte(`{"data":{}}`))
@@ -66,7 +66,7 @@ func TestForgeLinkAsksGitHubOncePerLink(t *testing.T) {
 			default:
 				_, _ = w.Write([]byte(`{"data":{"repository":{"issueOrPullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve"}]}`))
 			}
-		case r.URL.Path == "/repos/acme/hello-stack/issues":
+		case "/repos/acme/hello-stack/issues":
 			_, _ = w.Write([]byte(`[{"number":5,"title":"Listed","state":"open","html_url":"https://github.com/acme/hello-stack/issues/5"}]`))
 		default:
 			http.NotFound(w, r)
