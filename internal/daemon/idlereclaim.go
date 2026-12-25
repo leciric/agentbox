@@ -167,6 +167,9 @@ func (s *Server) stepIdleReclaim(ctx context.Context, now time.Time) {
 			if st.IsLead() || st.Status != state.AgentReady {
 				continue
 			}
+			if st.Unreachable {
+				continue // as it was: its State is only what it last was
+			}
 			if st.State != "running" {
 				s.forgetFrozen(st.Ref()) // stopped or paused by something else
 				continue
