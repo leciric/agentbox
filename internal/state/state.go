@@ -2651,6 +2651,10 @@ var migrations = []string{
 	`DROP TABLE pool_projects`,
 	// Where a past agent ran, which one that continues it goes back to.
 	`ALTER TABLE archived_agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	// What a turn's time went on beside the model, its tools and starting
+	// (TimingRow.Parts), as JSON of milliseconds by part; '' in a row from
+	// before it.
+	`ALTER TABLE timing ADD COLUMN parts TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote

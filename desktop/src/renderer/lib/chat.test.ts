@@ -62,7 +62,7 @@ const item = (over: Partial<T.ChatItem>): T.ChatItem =>
 
 const tool = (over: Partial<T.ChatTool>): T.ChatTool => ({ callId: 'c1', title: 'a tool', kind: 'other', status: 'completed', ...over }) as T.ChatTool;
 
-const thread = (items: T.ChatItem[]): T.ChatThread => ({ agent: 'p/agent-01', seq: items.length, session: {} as T.ChatSession, items }) as T.ChatThread;
+const thread = (items: T.ChatItem[], session: Partial<T.ChatSession> = {}): T.ChatThread => ({ agent: 'p/agent-01', seq: items.length, session: session as T.ChatSession, items }) as T.ChatThread;
 
 test('chatKey is a stable query key per agent ref', () => {
   assert.deepEqual(chatKey('p/agent-01'), ['chat', 'p/agent-01']);
@@ -1098,4 +1098,24 @@ test('a read that answers behind is followed by another, and by no more when tha
   c.word();
   await c.pass(5_000);
   assert.equal(stuck, 2);
+});
+
+test('a turn says what it waited for, and counts from when it began', () => {
+  const user = item({ kind: 'user', createdAt: '2026-12-23T06:00:00Z', result: {
+    state: 'completed', startedAt: '2026-12-23T06:50:00Z', endedAt: '2026-12-23T14:53:19Z',
+    waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'from a newer daemon', ms: 90_000 }, { part: 'silent', ms: 360_000 }, { part: 'other', ms: 60_000 }],
+  } });
+  user.turn = user.id;
+  const call = item({ kind: 'tool', turn: user.id, tool: { callId: 'c', title: 'ls', kind: 'execute', status: 'completed' } });
+  const rows = timelineRows(thread([user, call, item({ kind: 'assistant', turn: user.id })]), new Set());
+  const fold = rows.find((r) => r.type === 'fold') as Extract<(typeof rows)[number], { type: 'fold' }>;
+  assert.equal(fold.label, 'Worked for 8h 3m · 7h 57m waiting for your permission · 6m 0s with no answer from the model');
+});
+
+test('a running turn that waited behind another counts from when it began, and says it is quiet', () => {
+  const user = item({ kind: 'user', createdAt: '2026-12-23T06:00:00Z' });
+  user.turn = user.id;
+  const running = thread([user], { state: 'running', turnStartedAt: '2026-12-23T07:00:00Z', quietSince: '2026-12-23T07:05:00Z' });
+  const row = timelineRows(running, new Set()).find((r) => r.type === 'working');
+  assert.ok(row?.type === 'working' && row.since === '2026-12-23T07:00:00Z' && row.quietSince === '2026-12-23T07:05:00Z');
 });
