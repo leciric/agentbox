@@ -3170,6 +3170,89 @@ pub struct TimelinePage {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Replay {
+    pub start: String,
+    pub end: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub working: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub times: Vec<i64>,
+    #[serde(deserialize_with = "nullable")]
+    pub kinds: Vec<String>,
+    #[serde(rename = "pageSize")]
+    pub page_size: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub pages: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub marks: Vec<ReplayMark>,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub changes: Vec<ReplayChange>,
+    #[serde(deserialize_with = "nullable")]
+    pub media: Vec<MediaItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMark {
+    pub kind: String,
+    pub at: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayChange {
+    pub at: i64,
+    pub file: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub added: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub gone: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayPage {
+    pub page: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub moments: Vec<ReplayMoment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMoment {
+    pub item: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub command: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub output: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub paths: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub lines: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub took: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub subagent: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AddMediaRequest {
     pub path: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -10335,6 +10418,7 @@ pub const FEATURE_MENU_OPEN_TERMINAL: &str = "menu.agent.open_terminal";
 pub const FEATURE_MENU_INFO: &str = "menu.agent.info";
 pub const FEATURE_MENU_LIFECYCLE: &str = "menu.agent.lifecycle";
 pub const FEATURE_MENU_RETIRE: &str = "menu.agent.retire";
+pub const FEATURE_MENU_REPLAY: &str = "menu.agent.replay";
 pub const FEATURE_MENU_MOVE: &str = "menu.agent.move";
 pub const FEATURE_MENU_COPY_BRANCH: &str = "menu.agent.copy_branch";
 pub const FEATURE_MENU_OPEN_PULL_REQUEST: &str = "menu.agent.open_pr";

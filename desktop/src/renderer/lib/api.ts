@@ -927,7 +927,12 @@ export const api = {
   timeline: (ref: string) => call<T.Timeline>('GET', `${agent(ref)}/timeline`),
   // saveShare saves what the agent did as one page to send anyone, where the
   // user picks (a browser downloads it): where it went, or '' for nowhere.
-  saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // With replay, a page that plays the run.
+  saveShare: (ref: string, replay = false) => window.agentbox.saveShare(`${agent(ref)}/share${replay ? '?replay=1' : ''}`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}${replay ? '-replay' : ''}.html`),
+  // What an agent did, moment by moment (lib/replay.ts): the run's index, and
+  // a page of its moments; a past agent's too.
+  replay: (ref: string) => call<T.Replay>('GET', `${agent(ref)}/replay`),
+  replayPage: (ref: string, page: number) => call<T.ReplayPage>('GET', `${agent(ref)}/replay/moments?page=${page}`),
   // A recording's steps and idle stretches, worked out once by the daemon
   // (internal/daemon/media_steps.go).
   mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),

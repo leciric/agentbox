@@ -1859,6 +1859,55 @@ export interface TimelinePage {
   item: string;
 }
 
+export interface Replay {
+  start: string;
+  end: string;
+  working?: boolean;
+  times: number[];
+  kinds: string[];
+  pageSize: number;
+  pages: string[];
+  marks: ReplayMark[];
+  files: string[];
+  changes: ReplayChange[];
+  media: MediaItem[];
+}
+
+export interface ReplayMark {
+  kind: string;
+  at: number;
+  title: string;
+  text?: string;
+  ref?: string;
+  url?: string;
+}
+
+export interface ReplayChange {
+  at: number;
+  file: number;
+  added?: number;
+  removed?: number;
+  gone?: boolean;
+}
+
+export interface ReplayPage {
+  page: number;
+  moments: ReplayMoment[];
+}
+
+export interface ReplayMoment {
+  item: string;
+  kind: string;
+  text?: string;
+  command?: string;
+  output?: string;
+  paths?: string[];
+  lines?: string[];
+  status?: string;
+  took?: number;
+  subagent?: boolean;
+}
+
 export interface AddMediaRequest {
   path: string;
   kind?: string;
@@ -6358,6 +6407,7 @@ export const FeatureMenuOpenTerminal = "menu.agent.open_terminal";
 export const FeatureMenuInfo = "menu.agent.info";
 export const FeatureMenuLifecycle = "menu.agent.lifecycle";
 export const FeatureMenuRetire = "menu.agent.retire";
+export const FeatureMenuReplay = "menu.agent.replay";
 export const FeatureMenuMove = "menu.agent.move";
 export const FeatureMenuCopyBranch = "menu.agent.copy_branch";
 export const FeatureMenuOpenPullRequest = "menu.agent.open_pr";
