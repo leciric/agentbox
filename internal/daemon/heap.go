@@ -29,7 +29,7 @@ func (s *Server) socketHandler() http.Handler {
 	// Another Connect computer, whole (connectview.go): only the socket's,
 	// so nothing reaching routes() from elsewhere goes on from here.
 	mux.HandleFunc("/v1/connect/machines/{id}/api/{route...}", s.connectEnvironment)
-	mux.Handle("/", s.mountProxy(s.shareProxy(api)))
+	mux.Handle("/", offersOverview(s.mountProxy(s.shareProxy(api))))
 	return mux
 }
 

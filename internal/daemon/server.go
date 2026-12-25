@@ -456,7 +456,8 @@ type Server struct {
 	peerOutbox outbox
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
-	peerPost func(peerID string, ev peerEvent) error
+	peerPost         func(peerID string, ev peerEvent) error
+	overviewDeadline time.Duration // overviewWait when zero; tests shorten it
 	// watched is the use of every agent as watch last measured it (watch.go).
 	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
@@ -1491,6 +1492,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/graph", s.graph)
 
 	h("GET /v1/projects", s.listProjects)
+	h("GET /v1/overview", s.overview)
 	h("POST /v1/projects", s.addProject)
 	h("POST /v1/projects/clone", s.cloneProject)
 	// When each project last did anything, for the sidebar's order: polled.

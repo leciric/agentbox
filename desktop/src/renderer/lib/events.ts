@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { ConnectionState } from '../../preload';
 import * as T from '../../shared/api.ts';
-import { api, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
+import { api, overview, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
 import { agentReviewPrefix, questionsKey, withQuestion } from './inboxPages.ts';
 import { applyMediaEvent, setMediaUnseen } from './mediaPages.ts';
 import { pastAgentsKey } from './pastAgents.ts';
@@ -472,16 +472,27 @@ export function connectEvents(queryClient: QueryClient): void {
     }
   });
 
+  // A window that has just opened saw none of the events a stream resumed
+  // with is spared.
+  let wasConnected = false;
   const setConnection = (state: ConnectionState) => {
     const reconnected = state.state === 'connected' && connection.state !== 'connected';
     connection = state;
     notify();
     if (reconnected) {
-      // A restarted daemon numbers chat events from the start again.
-      resetChatEvents();
-      void queryClient.invalidateQueries();
+      if (state.resumed && wasConnected) {
+        // Every event since it broke is on its way here: what is shown will
+        // be right, but for what was asked for meanwhile and couldn't be had.
+        void queryClient.invalidateQueries({ predicate: ({ state: q }) => q.status === 'error' || q.fetchFailureCount > 0 || q.errorUpdatedAt > q.dataUpdatedAt });
+      } else {
+        // A restarted daemon numbers chat events from the start again.
+        resetChatEvents();
+        overview.forget();
+        void queryClient.invalidateQueries();
+      }
       loadHere();
     }
+    wasConnected ||= state.state === 'connected';
   };
   window.agentbox.onConnection(setConnection);
   void window.agentbox.connection().then(setConnection);

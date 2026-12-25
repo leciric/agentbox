@@ -244,6 +244,32 @@ type Project struct {
 	Remote *ProjectRemote `json:"remote,omitempty"`
 }
 
+// OverviewItem is one line of GET /v1/overview, which answers what the app asks
+// each project for as it starts, for all of them in one request. The query
+// names the projects under each part: ?lead=web&lead=api&fleet=web. Each part
+// of each project is a line of JSON of its own, sent as soon as it is known,
+// in whatever order: none waits for another's.
+type OverviewItem struct {
+	Project string `json:"project"`
+	Part    string `json:"part"` // OverviewLead and the rest
+	// Status and Body are what the part's own route answered: an error is
+	// this part's only.
+	Status int             `json:"status"`
+	Body   json.RawMessage `json:"body,omitempty"`
+	// Late is a part that wasn't ready in time, with no status or body: its
+	// own route has it. Every part asked for is a line, one way or the other.
+	Late bool `json:"late,omitempty"`
+}
+
+// The parts of an overview, each GET /v1/projects/{project}/<part>.
+const (
+	OverviewLead      = "lead"      // ProjectChat
+	OverviewSessions  = "sessions"  // []LeadSession, the open ones
+	OverviewQuestions = "questions" // []Question, the answered ones too
+	OverviewIcon      = "icon"      // ProjectIcon
+	OverviewFleet     = "fleet"     // Fleet
+)
+
 // ProjectActivity is when a project last did anything, and when the user
 // last wrote to it (GET /v1/project-activity), for ordering the sidebar.
 type ProjectActivity struct {
@@ -4194,7 +4220,21 @@ type Event struct {
 	Type string          `json:"type"` // job, job.log, agent, usage
 	Time time.Time       `json:"time"`
 	Data json.RawMessage `json:"data"`
+	// Seq is the event's place among the daemon's, 0 for one that has none.
+	// A stream gives it as the event's id (EventsResume), not in its data.
+	Seq uint64 `json:"-"`
 }
+
+// EventsResume is the query parameter, "1", with which a client of /v1/events
+// is told each event's id, and that it can ask for those after one: it sends
+// the last it saw in Last-Event-ID as it connects again. When the daemon still
+// has all of them the answer has the header EventsResumed, "1", and starts with
+// them. Without that header events may be missing, and the client reads again
+// what it shows.
+const (
+	EventsResume  = "resume"
+	EventsResumed = "AgentBox-Events-Resumed"
+)
 
 const (
 	EventJob     = "job"

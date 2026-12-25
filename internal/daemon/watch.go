@@ -196,11 +196,28 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	if err == nil {
 		s.publishAgentChanges(statuses)
 	}
-	events, unsubscribe := s.events.subscribe()
+	phone := fromPhone(r.Context())
+	// ?resume=1 is the desktop app's: it is told each event's id, and one that
+	// comes back is given what it missed (broker.resume). Not a phone's, whose
+	// stream leaves events out and says so nowhere.
+	resumes := !phone && r.URL.Query().Get(api.EventsResume) == "1"
+	var since []api.Event
+	var events <-chan api.Event
+	var at string
+	var resumed bool
+	var unsubscribe func()
+	if resumes {
+		since, events, at, resumed, unsubscribe = s.events.resume(r.Header.Get("Last-Event-ID"))
+	} else {
+		events, unsubscribe = s.events.subscribe()
+	}
 	defer unsubscribe()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	if resumed {
+		w.Header().Set(api.EventsResumed, "1")
+	}
 	w.WriteHeader(http.StatusOK)
 	// ?lean=1 is the phone app's: a chat event's item comes Lean, as its
 	// pages do, without the tool output a running agent updates many times
@@ -215,7 +232,6 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Query().Get("slim") == "1" {
 		slim = &sessionSlimmer{sent: map[string]sentSession{}}
 	}
-	phone := fromPhone(r.Context())
 	send := func(ev api.Event) {
 		if phone {
 			var ok bool
@@ -230,11 +246,22 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			ev = slim.event(ev)
 		}
 		data, _ := json.Marshal(ev)
+		if resumes && ev.Seq != 0 {
+			_, _ = fmt.Fprintf(w, "id: %s\n", s.events.eventID(ev.Seq))
+		}
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 		flusher.Flush()
 	}
 	_, _ = fmt.Fprint(w, ": connected\n\n")
-	if err == nil {
+	if resumes && !resumed {
+		// Where it is before its first event, for a stream that breaks by then.
+		_, _ = fmt.Fprintf(w, "id: %s\n\n", at)
+	}
+	for _, ev := range since {
+		send(ev)
+	}
+	// What a resumed stream missed says where each agent stands already.
+	if err == nil && !resumed {
 		for _, change := range s.agentStates() {
 			data, _ := json.Marshal(change)
 			send(api.Event{Type: api.EventAgent, Time: time.Now(), Data: data})
@@ -257,12 +284,13 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			flusher.Flush()
 		case ev := <-events:
 			send(ev)
-			// The app reads everything again when its stream comes back,
-			// and polls little of what events carry: so one that lost some
-			// of them ends. A phone's goes on, as a slow link would lose
-			// more by starting over each time.
+			// The app polls little of what events carry, so a stream that
+			// lost some of them ends: the app comes back for those it
+			// missed, or, without ?resume=1, reads everything again. A
+			// phone's goes on, as a slow link would lose more by starting
+			// over each time.
 			if !phone && s.events.missed(events) {
-				s.logf("events: a client fell behind and missed some; ending its stream, for it to read everything again")
+				s.logf("events: a client fell behind; ending its stream, for it to come back for what it missed")
 				return nil
 			}
 		}

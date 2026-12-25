@@ -1555,6 +1555,16 @@ func connectRefusal(method, route string, whole bool) string {
 	return fmt.Sprintf("another computer of this AgentBox Connect account reaches only its agents and chats here, not %s %s", method, route)
 }
 
+// connectPeerServeEnv serves a window switched to this computer from another
+// one of the account, overviews of what it may read included.
+func (s *Server) connectPeerServeEnv(w http.ResponseWriter, r *http.Request, route string) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path, r2.URL.RawPath = route, ""
+	offersOverview(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.connectPeerServeAPI(w, r, r.URL.Path, true)
+	})).ServeHTTP(w, r2)
+}
+
 // connectPeerServeAPI serves another computer of this account route, one
 // of the app's: one of connectAgentRoutes, or with whole any but
 // connectNever's.

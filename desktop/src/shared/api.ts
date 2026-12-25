@@ -161,6 +161,14 @@ export interface AddPRSteerUserRequest {
   login: string;
 }
 
+export interface OverviewItem {
+  project: string;
+  part: string;
+  status: number;
+  body?: unknown;
+  late?: boolean;
+}
+
 export interface ProjectActivity {
   project: string;
   lastActivity?: string;
@@ -6124,6 +6132,11 @@ export const AgentModelAuto = "auto";
 export const DefaultFinishCheck = "scripts/check.sh";
 export const ConsolidationModelCheap = "cheap";
 export const ConsolidationModelChat = "";
+export const OverviewLead = "lead";
+export const OverviewSessions = "sessions";
+export const OverviewQuestions = "questions";
+export const OverviewIcon = "icon";
+export const OverviewFleet = "fleet";
 export const EventGroup = "group";
 export const EventChat = "chat";
 export const EventChatCache = "chat.cache";

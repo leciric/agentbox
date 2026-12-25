@@ -447,7 +447,7 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 		return nil
 	case strings.HasPrefix(path, "/env/"):
 		// A window there switched to this computer.
-		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/env"), true)
+		s.connectPeerServeEnv(w, r, strings.TrimPrefix(path, "/env"))
 		return nil
 	case r.Method == http.MethodGet && path == "/stream":
 		s.connectPeerStream(w, r)
