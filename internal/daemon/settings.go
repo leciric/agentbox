@@ -225,6 +225,12 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.SlowHeavyWriters != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingSlowHeavyWriters, *req.SlowHeavyWriters); err != nil {
+			return err
+		}
+		s.diskCaps.off.Store(!*req.SlowHeavyWriters)
+	}
 	if req.CreditAITool != nil {
 		// Off until turned on, so a plain flag. Agents read it as they start.
 		if err := s.store.SetFlag(r.Context(), state.SettingCreditAITool, *req.CreditAITool); err != nil {
@@ -795,6 +801,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	slowHeavyWriters, err := s.store.FlagOn(r.Context(), state.SettingSlowHeavyWriters)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	creditAITool, err := s.store.Flag(r.Context(), state.SettingCreditAITool)
 	if err != nil {
 		return api.Settings{}, err
@@ -1005,6 +1015,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		ContinueAfterRestart:   continueAfterRestart,
 		CompactIdleChats:       compactIdleChats,
 		FewerWorkersForMemory:  fewerWorkers,
+		SlowHeavyWriters:       slowHeavyWriters,
 		CreditAITool:           creditAITool,
 		ForgeGitLab:            forgeGitLab,
 		BuiltWithBadge:         builtWithBadge,
