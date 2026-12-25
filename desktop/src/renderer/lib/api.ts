@@ -363,6 +363,9 @@ export const api = {
   allowForkPull: (name: string, number: number, headSha: string) =>
     call<T.PullFork>('PUT', `${project(name)}/pulls/${number}/fork-allowed`, { headSha } satisfies T.AllowForkPullRequest),
   disallowForkPull: (name: string, number: number) => call<T.PullFork>('DELETE', `${project(name)}/pulls/${number}/fork-allowed`),
+  // The gitignored files the project's new agents are given.
+  agentFiles: (name: string) => call<T.AgentFiles>('GET', `${project(name)}/agent-files`),
+  setSendAgentFiles: (name: string, send: boolean) => call<T.AgentFiles>('PUT', `${project(name)}/agent-files`, { send } satisfies T.AgentFilesRequest),
   // Who may steer the project's agents from comments on their pull requests.
   prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
   setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),

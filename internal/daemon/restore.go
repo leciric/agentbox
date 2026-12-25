@@ -105,7 +105,7 @@ func (s *Server) restoreJob(past state.ArchivedAgent, req api.CreateAgentRequest
 		a, err := m.Create(ctx, past.Project, agent.CreateOptions{
 			Name: past.Name, Title: past.Title, AI: past.AI, Interface: past.Interface, Autonomous: true,
 			Untrusted: past.Untrusted,
-			From:      from, StartAt: pt.Commit, Placement: req.Placement, GitHubAccount: github, CopyEnv: true,
+			From:      from, StartAt: pt.Commit, Placement: req.Placement, GitHubAccount: github, CopyEnv: !past.NoFiles,
 			Restore: &agent.RestoreOptions{ID: past.ID, Branch: past.Branch, BaseCommit: past.BaseCommit, Tree: pt.Tree},
 			Added: func(ctx context.Context, a state.Agent) error {
 				making = s.beingMade(ctx, a.Ref())

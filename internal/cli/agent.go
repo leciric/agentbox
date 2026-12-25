@@ -288,7 +288,7 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringArrayVar(&goalChecks, "goal-check", nil, "with --goal: a shell command that must exit 0 in its worktree; repeat it for several")
 	f.IntVar(&goalBudget, "goal-budget", 0, "with --goal: the most times the agent is sent back (default 10)")
 	f.StringArrayVar(&hookVars, "hook-var", nil, "a variable for the project's lifecycle hooks, as name=value, which they read as {{vars.<name>}}; repeat it for several")
-	f.BoolVar(&req.NoEnv, "no-env", false, "don't copy gitignored env files from the project")
+	f.BoolVar(&req.NoEnv, "no-env", false, "don't give it any of the project's gitignored files (.env and what .worktreeinclude adds)")
 	f.BoolVar(&req.Clean, "clean", false, "start from the base image even if the project has a saved base")
 	f.BoolVar(&req.CatchUp, "catch-up", false, "bring the machine up to the current base image's packages and agent tools before its task: how a project base is refreshed")
 	return cmd

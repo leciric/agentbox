@@ -303,7 +303,7 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 		baseRef:    baseRef,
 		baseCommit: head,
 		tree:       tree,
-		copyEnv:    src.Untrusted == nil,
+		copyEnv:    src.Untrusted == nil && !src.NoFiles,
 		connectors: src.Connectors, // a copy is given what its source was
 		untrusted:  src.Untrusted,
 	})
@@ -348,6 +348,7 @@ func (m *Manager) forkOnPool(ctx context.Context, src state.Agent, poolName stri
 		baseRef:       baseRef,
 		baseCommit:    head,
 		tree:          tree,
+		copyEnv:       !src.NoFiles,
 		connectors:    src.Connectors,
 	})
 }

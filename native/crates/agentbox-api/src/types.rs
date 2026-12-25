@@ -660,6 +660,39 @@ pub struct NotesRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AgentFiles {
+    #[serde(rename = "hasFile")]
+    pub has_file: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<AgentFile>,
+    #[serde(deserialize_with = "nullable")]
+    pub skipped: Vec<SkippedFile>,
+    pub send: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentFile {
+    pub path: String,
+    pub size: i64,
+    pub listed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkippedFile {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentFilesRequest {
+    pub send: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Instructions {
     pub text: String,
     #[serde(rename = "updatedAt", skip_serializing_if = "is_empty")]

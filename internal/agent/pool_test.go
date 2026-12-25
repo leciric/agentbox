@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -112,7 +113,18 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello"})
+	// A gitignored .env, which stays here until the project sends them.
+	for name, content := range map[string]string{".git/info/exclude": ".env.local\n.env.pool\n", ".env": "SECRET=1\n", ".env.local": "HERE=1\n", ".env.pool": "SECRET=2\n"} {
+		if err := os.WriteFile(filepath.Join(f.repo.Root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With nothing to be sent, what can't be read of them is no matter.
+	include := filepath.Join(f.repo.Root, ".worktreeinclude")
+	if err := os.WriteFile(include, []byte("*.pem\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello", CopyEnv: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +141,13 @@ func TestPoolAgent(t *testing.T) {
 	if err != nil || stored.PoolPlacement != a.PoolPlacement || stored.Placement != "pool:team" {
 		t.Fatalf("stored %+v, %v", stored, err)
 	}
+	if err := os.Remove(include); err != nil {
+		t.Fatal(err)
+	}
 	poolGetsSharedSecrets(ctx, t, f, filepath.Join(dir, "home", ".config", "agentbox", "secrets.env"))
+	if _, err := os.Lstat(filepath.Join(ws, ".env")); !os.IsNotExist(err) {
+		t.Fatalf(".env reached the pool without being turned on: %v", err)
+	}
 	// The starting commit went to the agent's temporary ref.
 	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)"); !strings.Contains(out, runnerapi.TempRefPrefix+a.Instance) {
 		t.Fatalf("refs on the remote: %s", out)
@@ -175,6 +193,11 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal("paused a pool machine")
 	}
 
+	// A file the branch has by the time it starts again is left as it is.
+	if err := os.WriteFile(filepath.Join(ws, ".env.local"), []byte("THEIRS=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, ws, "add", "-f", ".env.local")
 	if err := f.m.Stop(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +224,20 @@ func TestPoolAgent(t *testing.T) {
 	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.st.SetProjectSendFiles(ctx, "hello-stack", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.m.Start(ctx, a); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws2, ".env")); err != nil || string(b) != "SECRET=1\n" {
+		t.Fatalf(".env once the project sends it = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws2, ".env.local")); err != nil || string(b) != "THEIRS=1\n" {
+		t.Fatalf("the branch's own .env.local = %q, %v", b, err)
+	}
+	if given, known, err := f.st.AgentGivenFiles(ctx, "hello-stack", a.Name); err != nil || !known || !slices.Equal(given, []string{".env", ".env.pool"}) {
+		t.Fatalf("recorded as given %q, %v, %v", given, known, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
 		t.Fatalf("hello.txt after starting again = %q, %v", b, err)
@@ -216,6 +251,15 @@ func TestPoolAgent(t *testing.T) {
 	// it did so after the refs were deleted, the WIP ref would be back.
 	if err := os.WriteFile(filepath.Join(ws2, "later.txt"), []byte("later\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// .env.pool is ignored by this computer's info/exclude alone, which the clone
+	// hasn't: what it pushes of its work in progress must still leave it out.
+	wip, _, err := f.m.PoolWorkInProgress(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := testutil.Git(t, bare, "ls-tree", "-r", "--name-only", wip); !strings.Contains(files, "later.txt") || slices.Contains(strings.Fields(files), ".env.pool") {
+		t.Fatalf("its work in progress on GitHub holds:\n%s", files)
 	}
 	if err := f.m.Destroy(ctx, a, agent.DestroyOptions{Force: true, DeleteBranch: true}); err != nil {
 		t.Fatal(err)

@@ -18,6 +18,8 @@ import (
 // conversation stays in chat_items under its name, its media and token rows
 // under theirs, until the user deletes it (DeleteArchivedAgent).
 type ArchivedAgent struct {
+	// NoFiles is Agent's.
+	NoFiles       bool
 	Project, Name string
 	ID            string // the agent's ID, which its token_usage rows carry
 	Title         string
@@ -90,7 +92,7 @@ const archivedColumns = `project, name, id, title, task, ai, interface, branch, 
 // archivedSelect is what a read of the archive takes: archivedColumns, which
 // archiving writes, the changes measured later (SetArchivedChanges) and the
 // session that made the agent and where it ran.
-const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, placement, untrusted`
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session, placement, untrusted, no_files`
 
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
@@ -139,6 +141,12 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET untrusted = ? WHERE project = ? AND name = ?`, untrusted, a.Project, a.Name); err != nil {
+			return err
+		}
+	}
+	// So restoring or continuing it gives it none of the files either.
+	if a.NoFiles {
+		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET no_files = 1 WHERE project = ? AND name = ?`, a.Project, a.Name); err != nil {
 			return err
 		}
 	}
@@ -368,7 +376,7 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 		var untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted, &a.NoFiles); err != nil {
 			return nil, err
 		}
 		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {

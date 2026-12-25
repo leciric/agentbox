@@ -171,6 +171,7 @@ func (s *Server) continueArchived(w http.ResponseWriter, r *http.Request) error 
 		Project: a.Project, Title: a.Title, AI: cmp.Or(req.AI, a.AI), Interface: state.InterfaceChat,
 		Branch: strings.TrimPrefix(a.Branch, p.BranchPrefix), Continues: a.Untrusted,
 		RanOn: cmp.Or(a.Placement, state.PlaceLocal),
+		NoEnv: a.NoFiles,
 	}
 	start := ""
 	if repo, err := gitrepo.Open(p.Root); err == nil {

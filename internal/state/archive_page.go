@@ -143,7 +143,7 @@ func (s *Store) searchArchived(ctx context.Context, q ArchivedPageQuery, text st
 		var untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession, &a.Placement, &untrusted, &a.NoFiles); err != nil {
 			return nil, ArchivedCounts{}, err
 		}
 		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {

@@ -188,7 +188,7 @@ func (m *Manager) makeMachineFrom(ctx context.Context, a state.Agent, pl machine
 			}
 		}
 		m.logf("Configuring git, AI tool logins and the agent brief")
-		if err := m.configureKnowing(steps.Next("git, logins and brief"), a, inst.IPv4(), pl.envFiles, func() string {
+		if err := m.configureKnowing(steps.Next("git, logins and brief"), a, inst.IPv4(), m.filesThere(a, pl.envFiles), func() string {
 			<-read
 			return knowledge
 		}); err != nil {

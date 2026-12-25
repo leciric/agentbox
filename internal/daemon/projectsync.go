@@ -184,6 +184,8 @@ type syncAgent struct {
 	Interface    string `json:"interface,omitempty"`
 	Autonomous   bool   `json:"autonomous,omitempty"`
 	FinishNotice string `json:"finishNotice,omitempty"`
+	// NoFiles is state.Agent's: it stays without them wherever it goes.
+	NoFiles bool `json:"noFiles,omitempty"`
 	// ContinuedFrom is the computer it was taken on from, at ContinuedAt,
 	// starting from the commit Took; empty for the computer that made it.
 	ContinuedFrom string    `json:"continuedFrom,omitempty"`
@@ -1298,7 +1300,7 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 		say := says[a.ID]
 		sa := syncAgent{ID: a.ID, Name: a.Name, Title: a.Title, AI: a.AI, Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit,
 			Status: a.Status, Activity: s.syncActivity(ctx, a), Computer: self, WIP: s.syncWIPOf(a.ID), CreatedAt: a.CreatedAt,
-			Interface: a.Interface, Autonomous: a.Autonomous, FinishNotice: a.FinishNotice,
+			Interface: a.Interface, Autonomous: a.Autonomous, FinishNotice: a.FinishNotice, NoFiles: a.NoFiles,
 			ContinuedFrom: say.ContinuedFrom, ContinuedAt: say.Generation, Took: say.Took}
 		fp := strings.Join([]string{chatFP, sa.Title, sa.Branch, sa.Status, sa.Activity, sa.WIP, sa.ContinuedFrom, sa.Took}, "\x00")
 		add(syncKindAgent, a.ID, fp, func() ([]byte, error) {
