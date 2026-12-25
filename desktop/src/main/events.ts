@@ -18,6 +18,10 @@ export interface ConnectionState {
   // The daemon the app had is there but not answering in time (a VM short
   // of memory): still connecting, and not to be shown as starting.
   slow?: boolean;
+  // Connected again with every event since it broke: nothing was missed. It is
+  // told once, as it happens, and isn't in the state kept: a window that comes
+  // later saw none of them.
+  resumed?: boolean;
 }
 
 export class EventStream {
@@ -26,6 +30,9 @@ export class EventStream {
   private stopped = false;
   // Each connection has a generation, so a stream that was replaced can't retry.
   private generation = 0;
+  // The last event seen, to go on from. A daemon that can't, or doesn't know
+  // of it, says nothing, and everything is read again.
+  private last?: string;
 
   constructor(
     private readonly target: Target,
@@ -89,8 +96,8 @@ export class EventStream {
       off();
     }
     if (generation !== this.generation) return;
-    const { module, options } = requestOptions('/v1/events', this.target);
-    const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream' } }, (res) => {
+    const { module, options } = requestOptions('/v1/events?resume=1', this.target);
+    const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream', ...(this.last ? { 'Last-Event-ID': this.last } : {}) } }, (res) => {
       if (res.statusCode !== 200) {
         refused = true;
         let body = '';
@@ -108,19 +115,23 @@ export class EventStream {
         return;
       }
       failures = 0;
-      this.setState({ state: 'connected' });
+      const resumed = this.last !== undefined && res.headers['agentbox-events-resumed'] === '1';
+      if (!resumed) this.last = undefined;
+      this.state = { state: 'connected' };
+      this.onState(resumed ? { state: 'connected', resumed } : this.state);
       let buf = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
         if (generation !== this.generation) return;
-        const { data, rest } = parseEvents(buf + chunk);
+        const { events, rest } = parseEvents(buf + chunk);
         buf = rest;
-        for (const item of data) {
+        for (const { data, id } of events) {
           try {
-            this.onEvent(JSON.parse(item));
+            if (data !== undefined) this.onEvent(JSON.parse(data));
           } catch {
             // not an event we understand
           }
+          if (id) this.last = id;
         }
       });
       res.on('end', () => retry(new Error(t('web.main.eventStreamClosed'))));
