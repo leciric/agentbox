@@ -6074,6 +6074,7 @@ const (
 	FeatureMenuInfo            = "menu.agent.info"
 	FeatureMenuLifecycle       = "menu.agent.lifecycle"
 	FeatureMenuRetire          = "menu.agent.retire"
+	FeatureMenuReplay          = "menu.agent.replay"
 	FeatureMenuMove            = "menu.agent.move"
 	FeatureMenuCopyBranch      = "menu.agent.copy_branch"
 	FeatureMenuOpenPullRequest = "menu.agent.open_pr"
@@ -6131,7 +6132,7 @@ var AppFeatures = []string{
 	FeaturePullList, FeatureMemoryView, FeatureTokensView,
 	FeatureSettingsEnvironment, FeatureSettingsAccounts, FeatureSettingsLead, FeatureSettingsAgents,
 	FeatureSettingsGeneral, FeatureSettingsModels, FeatureSettingsResources, FeatureSettingsProject, FeatureSettingsSearch, FeatureSearchOpen,
-	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuMove,
+	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuReplay, FeatureMenuMove,
 	FeatureMenuCopyBranch, FeatureMenuOpenPullRequest, FeatureMenuDestroy,
 }
 

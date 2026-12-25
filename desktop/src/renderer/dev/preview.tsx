@@ -117,6 +117,8 @@
 //                           50ms batches (dev/stream.tsx), on "Stream a reply"
 //   ?chat=audio             a message sent with audio files, played in place by a
 //                           card (&wide=1 at 720px instead of a 340px panel)
+//   ?app=project&replay=1   an agent's run played back over it (dev/replay.ts);
+//                           &long=1 for one of 7,000 moments
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
 //   ?chat=continued         an agent's chat that sat idle past its prompt cache
@@ -515,6 +517,7 @@ import { mockMedia, NotificationsPreview, seedNotifications } from './notificati
 import { seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
 import { PipFinish, seedPip } from './pip';
 import { seedPick } from './pick';
+import { seedReplay } from './replay';
 import { seedTimelines } from './timeline';
 import { seedIssues } from './issues';
 import { setUiOffice } from '../lib/uiOffice';
@@ -1222,6 +1225,9 @@ if (tabsScenario === 'idle') queryClient.setQueryData(['pages', PROJECT], { conn
 // The fixture agents' timelines (dev/timeline.ts), for the right panel's
 // Timeline tab, the review's and Today.
 if (appView) seedTimelines();
+// &replay=1: agent-12's run played back (dev/replay.ts); &long=1, a run of
+// 7,000 moments.
+if (params.get('replay')) seedReplay(params.get('long') === '1');
 if (appView === 'issues') seedIssues(queryClient);
 // &office=1: the Office in the sidebar (lib/uiOffice.ts); ?app=office opens it.
 setUiOffice(params.get('office') === '1' || appView === 'office');
