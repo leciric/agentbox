@@ -2,14 +2,20 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/hubapi"
 	"agentbox/internal/api"
+	"agentbox/internal/credentials"
 	"agentbox/internal/state"
 )
 
@@ -90,6 +96,13 @@ func TestProfilePlaces(t *testing.T) {
 	if _, err := set(api.UpdateProfilePlaces{Default: ptrTo("gke")}); err == nil {
 		t.Error("a default that isn't allowed was saved")
 	}
+	// Refused in one part, a change makes none of it.
+	if _, err := d.client.UpdateAccountProfile(ctx, 1, api.UpdateAccountProfileRequest{Name: ptrTo("Work"), Places: &api.UpdateProfilePlaces{Default: ptrTo("gke")}}); err == nil {
+		t.Error("a rename with a refused default was saved")
+	}
+	if a, err := d.srv.store.AccountProfile(ctx, 1); err != nil || a.Name != "Default" {
+		t.Errorf("a refused change renamed the profile to %q, %v", a.Name, err)
+	}
 	a, err := set(api.UpdateProfilePlaces{Allowed: &[]string{"gke"}})
 	if err != nil || !a.Places.AllComputers || !slices.Equal(a.Places.Allowed, []string{"pool:gke"}) || a.Places.Default != "local" {
 		t.Fatalf("allowing gke = %+v, %v", a.Places, err)
@@ -99,7 +112,7 @@ func TestProfilePlaces(t *testing.T) {
 	if err != nil || p.Placement != "" || p.Places.Default != "local" || p.Places.OwnAllowed || p.Places.OwnDefault {
 		t.Errorf("the project = %q %+v, %v", p.Placement, p.Places, err)
 	}
-	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, "hello-stack"), "pool:gke", false); err != nil || got != "pool:gke" {
+	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, "hello-stack"), "pool:gke"); err != nil || got != "pool:gke" {
 		t.Errorf("one agent on an allowed pool = %q, %v", got, err)
 	}
 
@@ -143,7 +156,7 @@ func TestProjectPlaces(t *testing.T) {
 	if err != nil || !p.Places.OwnAllowed || !p.Places.OwnDefault || p.Placement != "pool:gke" {
 		t.Fatalf("own places = %+v, %v", p.Places, err)
 	}
-	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, "hello-stack"), "local", false); !errors.Is(err, state.ErrPlaceRefused) {
+	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, "hello-stack"), "local"); !errors.Is(err, state.ErrPlaceRefused) {
 		t.Errorf("this computer, left out = %v", err)
 	}
 	places, err := d.client.Places(ctx)
@@ -327,21 +340,14 @@ func TestPlacesOnAConnectComputer(t *testing.T) {
 	if job.Machine != "connect:mB" || !strings.Contains(job.Notice, "the computer Laptop") {
 		t.Errorf("the reply doesn't say where: %+v", job)
 	}
-	if err := m.laptop.client.FollowJobLog(ctx, job.ID, io.Discard); err != nil {
-		t.Fatal(err)
+	// The job answered is one here, for what follows it: ended, and saying so.
+	if j, err := m.desk.client.Job(ctx, job.ID); err != nil || j.Status != api.JobSucceeded {
+		t.Errorf("the job answered = %+v, %v", j, err)
 	}
-	if o, err := m.laptop.srv.store.PeerAgent(ctx, "hello-stack", "agent-01"); err != nil || o.OriginID != "connect:mA" {
-		t.Errorf("laptop's record of who made agent-01 = %+v, %v", o, err)
-	}
-	// What must run here says so instead of running here anyway.
-	if _, err := m.lead.ProjectFanOut(ctx, api.FanOutRequest{Title: "x", Task: "y", Variants: []api.FanOutVariant{{}, {}}}); err == nil || !strings.Contains(err.Error(), "another computer by default") {
-		t.Errorf("a group on another computer = %v", err)
-	}
-	for what, req := range map[string]api.CreateAgentRequest{"an issue": {Project: "hello-stack", Issue: 7}, "a base's refresh": {Project: "hello-stack", CatchUp: true}} {
-		if s := req; m.desk.srv.goesToDefaultMachine(ctx, &s) || s.Machine != "" {
-			t.Errorf("%s goes to another computer", what)
-		}
-	}
+	waitFor(t, "laptop to make desk's agent", func() bool {
+		o, err := m.laptop.srv.store.PeerAgent(ctx, "hello-stack", "agent-01")
+		return err == nil && o.OriginID == "connect:mA"
+	})
 	// One that names the computer is that computer's job too, and says so.
 	named := api.CreateAgentRequest{Project: "hello-stack", Machine: "connect:mB", Title: "Settings", Task: "add it"}
 	if j, err := m.desk.client.CreateAgent(ctx, named); err != nil || j.Machine != "connect:mB" || j.Notice != "" {
@@ -418,4 +424,285 @@ func TestChatProfilesWaitOnACardInTheirChat(t *testing.T) {
 			t.Errorf("%s: the profile = %+v, %v", project, got.Places, err)
 		}
 	}
+}
+
+// Every way an agent is made goes through placeNew: one that names no place
+// goes to its project's default when it can go that far, and else runs on this
+// computer. The answer and the job's log say where, and why not the default.
+func TestWhereEachCreateGoes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m := startConnectPair(t)
+	d := m.desk
+	repo := m.laptop.fixtureRepo(t, "hello-stack")
+	gitIn(t, repo, "remote", "add", "origin", helloStackRepo)
+	if _, err := m.laptop.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	leadReadyToChat(t, d, "hello-stack")
+	if err := d.srv.serveLeadAPI(state.HomeProject); err != nil {
+		t.Fatal(err)
+	}
+	home := api.NewClient(d.srv.leadSocketPath(state.HomeProject))
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: fakeHub(t, 200), Token: hubapi.PoolTokenPrefix + "x"}); err != nil {
+		t.Fatal(err)
+	}
+	// Any issue is open, and free.
+	githubTokenStub(t, d)
+	rest := issuesStub(t).Config.Handler
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/hello-stack/issues/"); ok {
+			if strings.HasSuffix(n, "/comments") {
+				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"number":%s,"title":"Issue %s","state":"open"}`, n, n)
+			return
+		}
+		rest.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gh.Close)
+	d.setGitHub(t, gh.URL)
+	peer, _, err := d.srv.store.AddSharePeer(ctx, "Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peer, err = d.srv.store.SetSharePeer(ctx, peer.ID, true, nil, 64); err != nil {
+		t.Fatal(err)
+	}
+
+	// What an agent can start from here: another agent, by its name, and a
+	// branch nobody pushed.
+	for _, branch := range []string{"agentbox/base-work", "unpushed"} {
+		gitIn(t, mustProject(t, d, "hello-stack").Root, "branch", branch)
+	}
+	if err := d.srv.store.AddAgent(ctx, state.Agent{Project: "hello-stack", Name: "base-agent", Instance: "base", AI: "claude", Status: state.AgentReady, CreatedAt: time.Now(), Branch: "agentbox/base-work"}); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := (credentials.Store{Dir: d.paths.Credentials()}).ClaudeAccounts()
+	if err != nil || len(accounts) == 0 {
+		t.Fatalf("Claude Code accounts = %v, %v", accounts, err)
+	}
+
+	n := 0
+	next := func(what string) string { n++; return fmt.Sprintf("%s %d", what, n) }
+	req := func() api.CreateAgentRequest {
+		return api.CreateAgentRequest{Project: "hello-stack", Title: next("Agent"), Task: "do it", AI: "claude"}
+	}
+	past := func(placement string) string {
+		t.Helper()
+		a := state.Agent{Project: "hello-stack", Name: fmt.Sprintf("past-%d", n), Instance: next("i"), AI: "claude", Status: state.AgentReady, CreatedAt: time.Now(), Placement: placement}
+		if err := d.srv.store.AddAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.srv.store.ArchiveAgent(ctx, a, "a task", state.ArchivedPR{}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return a.Ref()
+	}
+	// handled runs a create as the daemon's own handler answers it, with ctx
+	// saying who asks.
+	handled := func(ctx context.Context, req api.CreateAgentRequest, byLead bool) (api.Job, error) {
+		w := httptest.NewRecorder()
+		if err := d.srv.createAgentFrom(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/agents", nil), req, byLead); err != nil {
+			return api.Job{}, err
+		}
+		var j api.Job
+		return j, json.Unmarshal(w.Body.Bytes(), &j)
+	}
+	origin := func(id string) (api.Job, error) {
+		r := req()
+		r.OriginID, r.OriginName, r.OriginProject = id, "Other", "hello-stack"
+		return d.srv.createAgentJob(ctx, r, true)
+	}
+	fanOut := func(run func(context.Context, api.FanOutRequest) (api.FanOutResult, error)) (api.Job, error) {
+		out, err := run(ctx, api.FanOutRequest{Project: "hello-stack", Title: next("Group"), Task: "do it", Variants: []api.FanOutVariant{{AI: "claude"}, {AI: "claude"}}})
+		if err != nil {
+			return api.Job{}, err
+		}
+		j := out.Jobs[0]
+		j.Notice = strings.Join(out.Notices, " ")
+		return j, nil
+	}
+
+	const here, laptop, pool = "this computer", "the computer Laptop", "the pool gke"
+	// How far each may go, or for a past agent, where it ran.
+	paths := []struct {
+		name string
+		far  reach
+		at   string // always there, whatever the default
+		make func() (api.Job, error)
+	}{
+		{"the app, the command line and a phone", reachAll, "", func() (api.Job, error) { return d.client.CreateAgent(ctx, req()) }},
+		{"a project's chat", reachAll, "", func() (api.Job, error) { return m.lead.CreateProjectAgent(ctx, req()) }},
+		{"the Home chat", reachAll, "", func() (api.Job, error) { return home.CreateAgent(ctx, req()) }},
+		{"a chat stacking one on an agent", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.From = "base-agent"
+			return m.lead.CreateProjectAgent(ctx, r)
+		}},
+		{"the app starting from a branch here", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.From = "unpushed"
+			return d.client.CreateAgent(ctx, r)
+		}},
+		{"the app naming an account", reachPools, "", func() (api.Job, error) {
+			r := req()
+			r.ClaudeAccount = accounts[0].Name
+			return d.client.CreateAgent(ctx, r)
+		}},
+		{"an issue handed over", reachPools, "", func() (api.Job, error) {
+			n++
+			return d.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", Issue: 100 + n, AI: "claude"})
+		}},
+		{"an issue picked up", reachPools, "", func() (api.Job, error) {
+			n++
+			return d.srv.issueAgentJob(ctx, api.CreateAgentRequest{Project: "hello-stack", Issue: 100 + n, AI: "claude"}, false, true)
+		}},
+		{"a todo", reachPools, "", func() (api.Job, error) {
+			todo, err := d.client.AddTodo(ctx, "hello-stack", next("Todo"))
+			if err != nil {
+				return api.Job{}, err
+			}
+			out, err := d.client.StartTodo(ctx, "hello-stack", todo.ID, api.TodoStartRequest{AI: "claude"})
+			return out.Job, err
+		}},
+		{"a todo the quota planner starts", reachPools, "", func() (api.Job, error) {
+			todo, err := d.client.AddTodo(ctx, "hello-stack", next("Todo"))
+			if err != nil {
+				return api.Job{}, err
+			}
+			if _, err := d.client.UpdateTodo(ctx, "hello-stack", todo.ID, api.TodoRequest{Spare: new(true)}); err != nil {
+				return api.Job{}, err
+			}
+			marked, err := d.srv.store.TodoByID(ctx, "hello-stack", todo.ID)
+			if err != nil {
+				return api.Job{}, err
+			}
+			_, job, err := d.srv.handTodo(ctx, marked, api.CreateAgentRequest{AI: "claude"}, false, true, time.Now())
+			return job, err
+		}},
+		{"a schedule", reachPools, "", func() (api.Job, error) {
+			var run state.ScheduleRun
+			if err := d.srv.scheduleToAgent(ctx, state.Schedule{Project: "hello-stack", Title: next("Schedule"), Task: "do it"}, &run); err != nil {
+				return api.Job{}, err
+			}
+			return d.client.Job(ctx, run.Job)
+		}},
+		{"the app's compare group", reachPools, "", func() (api.Job, error) { return fanOut(d.client.FanOut) }},
+		{"a chat's compare group", reachPools, "", func() (api.Job, error) { return fanOut(m.lead.ProjectFanOut) }},
+		{"another computer's chat", reachPools, "", func() (api.Job, error) { return origin("connect:mC") }},
+		{"a paired AgentBox's chat, on its user's computer", reachHere, "", func() (api.Job, error) { return origin("share:remote") }},
+		{"a share peer", reachHere, "", func() (api.Job, error) { return handled(context.WithValue(ctx, sharePeerKey{}, peer), req(), false) }},
+		{"a chat a share peer wrote in", reachHere, "", func() (api.Job, error) {
+			lead := state.Agent{Project: "hello-stack", Name: state.LeadSessionName(state.MigratedSession), Role: state.RoleLead}
+			undo := d.srv.heardInChat(context.WithValue(ctx, sharePeerKey{}, peer), lead)
+			defer undo()
+			return m.lead.CreateProjectAgent(ctx, req())
+		}},
+		{"create --catch-up", reachHere, "", func() (api.Job, error) {
+			r := req()
+			r.CatchUp = true
+			return d.client.CreateAgent(ctx, r)
+		}},
+		{"a new base", reachHere, here, func() (api.Job, error) {
+			r := req()
+			r.Placement = "local"
+			return d.client.CreateAgent(ctx, r)
+		}},
+		{"continuing a past agent that ran here", reachPools, here, func() (api.Job, error) {
+			return d.client.ContinueArchived(ctx, past(""), api.ContinueArchivedRequest{Message: "go on"})
+		}},
+		{"continuing one that ran on a pool", reachPools, pool, func() (api.Job, error) {
+			return d.client.ContinueArchived(ctx, past("pool:gke"), api.ContinueArchivedRequest{Message: "go on"})
+		}},
+		{"continuing one whose pool isn't allowed", reachPools, here, func() (api.Job, error) {
+			return d.client.ContinueArchived(ctx, past("pool:old"), api.ContinueArchivedRequest{Message: "go on"})
+		}},
+		{"restoring a past agent", reachHere, here, func() (api.Job, error) { return d.client.RestoreArchived(ctx, past("pool:gke")) }},
+	}
+	places := func(all bool, allowed []string, def string) {
+		t.Helper()
+		if err := d.srv.store.SetAccountProfilePlaces(ctx, 1, state.PlacesChange{AllComputers: &all, Allowed: &allowed, Default: &def}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, def := range []struct {
+		name, id, called string
+		off              bool
+	}{
+		{"this computer", "local", here, false},
+		{"another computer", "machine:connect:mB", laptop, false},
+		{"a hub's pool", "pool:gke", pool, false},
+		{"a computer that is off", "machine:connect:mB", laptop, true},
+	} {
+		m.off.Store(def.off)
+		places(true, []string{"pool:gke"}, def.id)
+		for _, path := range paths {
+			want := path.at
+			if want == "" {
+				want = here
+				if def.called == pool && path.far >= reachPools || def.called == laptop && path.far == reachAll && !def.off {
+					want = def.called
+				}
+			}
+			j, err := path.make()
+			if err != nil {
+				t.Errorf("default %s, %s: %v", def.name, path.name, err)
+				continue
+			}
+			line := placedIn(t, d, j.ID)
+			if !strings.HasPrefix(line, "It runs on "+want) {
+				t.Errorf("default %s, %s: its job's log says %q, want %s", def.name, path.name, line, want)
+			}
+			if (j.Machine != "") != (want == laptop) {
+				t.Errorf("default %s, %s: machine %q, want %s", def.name, path.name, j.Machine, want)
+			}
+			fell := path.at == "" && want == here && def.called != here
+			// A schedule's card shows its job; another computer's chat chose
+			// this one.
+			told := path.name != "a schedule" && !strings.HasPrefix(path.name, "another computer's") && !strings.HasPrefix(path.name, "a paired AgentBox's")
+			if fell && (!strings.Contains(line, "not on "+def.called) || told && !strings.Contains(j.Notice, "not on "+def.called)) {
+				t.Errorf("default %s, %s: %q, log %q; want both to say why it isn't on %s", def.name, path.name, j.Notice, line, def.called)
+			}
+			if def.called == laptop && strings.HasPrefix(path.name, "a chat stacking") && !strings.Contains(j.Notice, "it starts from base-agent") {
+				t.Errorf("default %s, %s: %q doesn't say why", def.name, path.name, j.Notice)
+			}
+			if def.off && path.far == reachAll && !strings.Contains(j.Notice, "Laptop is off") {
+				t.Errorf("default %s, %s: %q doesn't say Laptop is off", def.name, path.name, j.Notice)
+			}
+		}
+	}
+
+	// With this computer left out, what can't go to the default is refused,
+	// and never goes to a pool instead.
+	places(false, []string{"machine:connect:mB", "pool:gke"}, "machine:connect:mB")
+	for _, path := range paths {
+		if path.at == pool {
+			continue
+		}
+		if j, err := path.make(); err == nil || !strings.Contains(err.Error(), "can't run on this computer") {
+			t.Errorf("nowhere left, %s = %+v, %v; want refused", path.name, j, err)
+		}
+	}
+}
+
+// placedIn is the line of a job's log that says where its agent is made.
+func placedIn(t *testing.T, d testDaemon, id string) string {
+	t.Helper()
+	var line string
+	waitFor(t, "job "+id+" to say where", func() bool {
+		log, err := d.client.JobLog(context.Background(), id)
+		if err != nil {
+			return false
+		}
+		for _, l := range strings.Split(log, "\n") {
+			if strings.HasPrefix(l, "It runs on ") {
+				line = l
+				return true
+			}
+		}
+		return false
+	})
+	return line
 }

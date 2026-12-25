@@ -73,6 +73,8 @@ RUN apt-get update -q \
 # group through useradd's GROUPS default, as system.sh's usermod does locally.
 # e2fsprogs (mkfs.ext4) and fuse-overlayfs are for Kata pods, where
 # /var/lib/docker is on virtio-fs: entrypoint.sh's prepare_docker_storage.
+# cryptsetup-bin (and mkfs.ext4) is for agentbox runner-disk, where the disk's
+# own filesystem has no fscrypt.
 ARG DOCKER_VERSION=5:29.10.1-1~debian.13~trixie
 ARG CONTAINERD_VERSION=2.4.2-4~debian.13~trixie
 ARG COMPOSE_VERSION=5.8.1-1~debian.13~trixie
@@ -85,7 +87,7 @@ RUN install -m 0755 -d /etc/apt/keyrings \
  && apt-get install -y -q --no-install-recommends \
       docker-ce="$DOCKER_VERSION" docker-ce-cli="$DOCKER_VERSION" containerd.io="$CONTAINERD_VERSION" \
       docker-compose-plugin="$COMPOSE_VERSION" docker-buildx-plugin="$BUILDX_VERSION" \
-      iptables e2fsprogs fuse-overlayfs \
+      iptables e2fsprogs fuse-overlayfs cryptsetup-bin \
  && rm -rf /var/lib/apt/lists/* \
  && getent group docker >/dev/null \
  && echo 'GROUPS=docker' >>/etc/default/useradd \

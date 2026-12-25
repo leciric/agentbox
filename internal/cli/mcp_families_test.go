@@ -2,6 +2,7 @@ package cli
 
 import (
 	"agentbox/internal/features"
+	"agentbox/internal/hooks"
 	"context"
 	"encoding/json"
 	"net"
@@ -179,20 +180,56 @@ func TestLeadToolsBudget(t *testing.T) {
 	// user's todo list. 1 KiB more for appearance, the app's look, whose
 	// fields come back from its show rather than sitting in its schema. Half a
 	// KiB more for placement on create_agent and fan_out. Half a KiB more for
-	// move_agent, which moves an agent between this machine and a pool. 4 KiB
-	// more for hooks, the agent lifecycle hooks, whose schema carries the
-	// placeholders a hook's arguments may use. Half a KiB more for hook_vars
+	// move_agent, which moves an agent between this machine and a pool. 3
+	// KiB more for hooks, the agent lifecycle hooks, whose list says the
+	// placeholders a hook's arguments may use, not its schema. Half a KiB more for hook_vars
 	// on create_agent and fan_out, and a hook's when. Half a KiB more for the
 	// agent queue: create_agent's ignore_overlap and release. 1 KiB more for
 	// secrets, which shares them between projects and changes their delivery.
 	// 2 KiB more for profiles, the accounts and places of account profiles.
-	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10 + 1<<9 + 1<<9 + 1<<10 + 2<<10
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 3<<10 + 1<<9 + 1<<9 + 1<<10 + 2<<10
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}
 	for name, tool := range tools {
 		if tool.Description == "" || strings.Contains(tool.Description, "  ") {
 			t.Errorf("%s's description is empty or has a double space: %q", name, tool.Description)
+		}
+	}
+}
+
+// The lead's brief leaves to the notes tool what a quote that matches no entry
+// does.
+func TestNotesToolSaysWhatAQuoteDoes(t *testing.T) {
+	tools, _ := leadToolsAgainst(t, api.Settings{})
+	raw, _ := json.Marshal(tools["notes"].Schema)
+	if want := "matches no entry or several changes nothing"; !strings.Contains(string(raw), want) {
+		t.Errorf("the notes tool doesn't say %q:\n%s", want, raw)
+	}
+}
+
+// The placeholders a hook's arguments may hold are in what list answers, which
+// the arguments' own description says, rather than in every request.
+func TestHooksListSaysThePlaceholders(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lead.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) })}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	hook := hooksTool(context.Background(), api.NewClient(socket), func(raw json.RawMessage, into any) error { return json.Unmarshal(raw, into) })
+	if raw, _ := json.Marshal(hook.Schema); !strings.Contains(string(raw), "list says every one") {
+		t.Errorf("the hooks tool doesn't say where its placeholders are:\n%s", raw)
+	}
+	out, err := hook.Run(json.RawMessage(`{"action":"list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range hooks.Variables {
+		if !strings.Contains(out, "{{"+v.Name+"}} "+v.About) {
+			t.Errorf("list doesn't say {{%s}}:\n%s", v.Name, out)
 		}
 	}
 }

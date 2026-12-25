@@ -123,8 +123,13 @@ setHooks({
 // when the window had to be made again for it.
 let trayTarget: TrayTarget | undefined;
 const tray = new AppTray({
-  call: (method, path, body) => callDaemon(method, path, body),
+  // Sharing what the windows on that computer just read, as they do.
+  call: (method, path, body) => {
+    const ask = () => callDaemon(method, path, body);
+    return frontLink()?.read(method, path, ask) ?? ask();
+  },
   connected: () => frontLink()?.events.state.state === 'connected',
+  computer: () => frontLink()?.key,
   showWindow,
   open: (target) => {
     const w = frontWindow();

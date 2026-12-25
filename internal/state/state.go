@@ -2571,6 +2571,61 @@ var migrations = []string{
 		at      INTEGER NOT NULL,
 		PRIMARY KEY (project, comment)
 	)`,
+	// The quota planner (daemon's quota.go). spare is a todo the user marked
+	// "run when there's quota to spare": any start uses the mark up, and
+	// spare_at is when the planner was the one that started it. quota_plans is
+	// what the user chose for a project; one without a row is off, on the
+	// defaults. limit_history is a Claude account's figures as they changed,
+	// one row per window and change, for how fast it is being used.
+	`ALTER TABLE todos ADD COLUMN spare INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE todos ADD COLUMN spare_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE quota_plans (
+		project      TEXT PRIMARY KEY,
+		enabled      INTEGER NOT NULL DEFAULT 0,
+		before_hours INTEGER NOT NULL,
+		stop_percent INTEGER NOT NULL,
+		quiet_from   TEXT NOT NULL DEFAULT '',
+		quiet_to     TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE limit_history (
+		account   TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		at        INTEGER NOT NULL,
+		used      REAL NOT NULL,
+		resets_at INTEGER NOT NULL,
+		PRIMARY KEY (account, name, at)
+	)`,
+	// A chat is read by its agent in the order of position: without this,
+	// SQLite sorted the whole chat in a temp B-tree, even for its last item
+	// (the primary key orders by id). chat_items_shown leaves held items out,
+	// so only a query that does too can use it.
+	`CREATE INDEX chat_items_by_position ON chat_items (project, agent, position)`,
+	// An agent's own events (AgentEventsOf), which the review and work lists
+	// read for each agent they show: by project alone, each of those reads
+	// went through all of its project's.
+	`CREATE INDEX agent_events_by_agent ON agent_events (project, agent, created_at)`,
+	// Every job ever run stays in jobs, with its log: the newest ones
+	// (Jobs), the last of a target (JobActivityFor, asked about each running
+	// agent every few minutes) and those running now were each a read of it all.
+	`CREATE INDEX jobs_by_time ON jobs (created_at)`,
+	`CREATE INDEX jobs_by_target ON jobs (target, created_at)`,
+	`CREATE INDEX jobs_running ON jobs (kind, target) WHERE status = 'running'`,
+	// What past agents spent, by their own ids (ArchivedTokens): every page of
+	// the archive summed the whole ledger to find its few.
+	`CREATE INDEX token_usage_by_agent_id ON token_usage (agent_id)`,
+	// What a paired AgentBox spent (SharePeerUsage): the messages its people
+	// wrote, which are few, and the ledger's rows of the turns they started.
+	// Asked of each peer several times a minute, it went through the whole
+	// ledger and looked up the message behind every row of it.
+	`CREATE INDEX chat_items_by_author ON chat_items (author, project, agent, id) WHERE author != ''`,
+	`CREATE INDEX token_usage_by_turn ON token_usage (turn) WHERE turn != ''`,
+	// The calls that published a page (PageCalls): a handful in a project's
+	// chats, which its artifacts list read whole to find them. The query
+	// repeats the WHERE verbatim, as for chat_items_user_created.
+	`CREATE INDEX chat_items_pages ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+			json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+			OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`,
 	// Places (places.go): where a profile's projects may run their agents.
 	// Every profile keeps every computer, later ones included, and this one
 	// as its default.
@@ -2594,6 +2649,8 @@ var migrations = []string{
 			WHERE p.account_profile = account_profiles.id AND u.place LIKE 'pool:%'
 			ORDER BY u.place)), '')`,
 	`DROP TABLE pool_projects`,
+	// Where a past agent ran, which one that continues it goes back to.
+	`ALTER TABLE archived_agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3632,6 +3689,7 @@ var projectOwned = []string{
 	"pr_steer_users",
 	"pr_steers",
 	"todos",
+	"quota_plans",
 	"agent_goals",
 	"agent_tasks",
 	// Which paired AgentBox made which agent (sharepeers.go).
@@ -3869,6 +3927,12 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 		return done, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE claude_limits SET account = ? WHERE account = ?`, name, old); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM limit_history WHERE account = ?`, name); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE limit_history SET account = ? WHERE account = ?`, name, old); err != nil {
 		return done, err
 	}
 	if move != nil {

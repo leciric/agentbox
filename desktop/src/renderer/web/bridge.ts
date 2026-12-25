@@ -16,6 +16,7 @@ import { maxErrorReportsPerRun } from '../../shared/errors.ts';
 import { t, type MessageKey } from '../../shared/i18n/index.ts';
 import { eventTypes } from './eventTypes.ts';
 import { reconnector } from './reconnect.ts';
+import { webRequests } from './requests.ts';
 import { webStreams } from './streams.ts';
 
 // lan says a daemon serves this page to a phone, not a hub.
@@ -85,7 +86,13 @@ function setConnection(next: ConnectionState) {
 // told apart from a quiet one. Each time it opens again, lib/events.ts reads
 // everything again, which is how nothing sent meanwhile is lost.
 const reconnect = reconnector({
-  follow: () => followEvents(),
+  follow: () => {
+    // What was asked over the connection that went is given up too: each hung
+    // read holds one of the browser's few connections, which the stream needs.
+    requests.abandon();
+    followEvents();
+  },
+  unopened: () => setConnection({ state: 'disconnected', error: unreachable() }),
   connected: () => connection.state === 'connected',
   // Only the phone's stream pings; the hub's relays the daemon's comments.
   silentAfter: () => (lan ? 45_000 : undefined),
@@ -111,10 +118,12 @@ function followEvents() {
     // Retried by EventSource itself while it is CONNECTING; once it has
     // given up (CLOSED), by us, a little later each time.
     if (es.readyState === EventSource.CLOSED) reconnect.failed();
+    else reconnect.retrying();
     if (lan) {
       // A phone that was unpaired meanwhile is sent back to pairing.
-      setConnection({ state: 'disconnected', error: t('web.phone.unreachable') });
-      void fetch(`${lanRoot}lan/session`, { credentials: 'same-origin' })
+      setConnection({ state: 'disconnected', error: unreachable() });
+      void requests
+        .send('GET', `${lanRoot}lan/session`)
         .then((res) => {
           if (res.status === 401) location.reload();
         })
@@ -122,7 +131,7 @@ function followEvents() {
       return;
     }
     // EventSource retries by itself; say why when the hub can tell.
-    setConnection({ state: 'disconnected', error: target.environmentName ? t('web.bridge.envUnreachable', { name: target.environmentName }) : t('web.bridge.theEnvUnreachable') });
+    setConnection({ state: 'disconnected', error: unreachable() });
     void hubCall<HubEnvironment[]>('GET', '/v1/environments')
       .then((envs) => {
         const env = envs.find((e) => e.id === target.environmentId);
@@ -154,6 +163,11 @@ const { stream, closeAll: closeStreams } = webStreams(
   (path) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${apiBase()}${path}`,
 );
 
+const unreachable = () =>
+  lan ? t('web.phone.unreachable') : target.environmentName ? t('web.bridge.envUnreachable', { name: target.environmentName }) : t('web.bridge.theEnvUnreachable');
+
+const requests = webRequests(unreachable);
+
 let errorReportsSent = 0;
 
 const unavailable = (message: MessageKey) => () => Promise.reject(new Error(t(message)));
@@ -169,15 +183,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   keepAwake: async () => {},
   // A browser has no tray.
   tray: { settings: async () => null, set: unavailable('web.bridge.tray'), reviewing: () => {}, onOpen: () => () => {} },
-  request: async (method: string, path: string, body?: unknown): Promise<ApiResponse> => {
-    const res = await fetch(apiBase() + path, {
-      method,
-      credentials: 'same-origin',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { status: res.status, body: await res.text(), contentType: res.headers.get('content-type') ?? '' };
-  },
+  request: (method: string, path: string, body?: unknown): Promise<ApiResponse> => requests.send(method, apiBase() + path, body),
   connection: () => Promise.resolve(connection),
   onConnection: (fn) => listen(connectionListeners, fn),
   onEvent: (fn) => listen(eventListeners, fn),

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/hubtest"
 	"agentbox/internal/pool"
+	"agentbox/internal/poolkey"
 	"agentbox/internal/state"
 )
 
@@ -139,13 +141,13 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	}
 	// An agent goes only to a place its project may use: the lead can't
 	// send one anywhere else.
-	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); !errors.Is(err, state.ErrPlaceRefused) || !strings.Contains(err.Error(), "the pool gke") {
+	if _, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke"); !errors.Is(err, state.ErrPlaceRefused) || !strings.Contains(err.Error(), "the pool gke") {
 		t.Errorf("an agent on a pool its project may not use: %v", err)
 	}
 	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke", false); err != nil || got != "pool:gke" {
+	if got, err := d.srv.checkAgentPlacement(mustProject(t, d, p.Name), "pool:gke"); err != nil || got != "pool:gke" {
 		t.Errorf("an agent on a pool its project may use: %q, %v", got, err)
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
@@ -275,5 +277,82 @@ func TestPoolsDiscover(t *testing.T) {
 	}
 	if pools, err := d.client.Pools(ctx); err != nil || len(pools) != 0 {
 		t.Errorf("discovering saved pools: %+v, %v", pools, err)
+	}
+}
+
+// TestPoolsEncryption connects a pool that is encrypted end to end: without its
+// key it is refused, saying what it needs; with it, it says so, and it is
+// never connected again without it; and its key doesn't change under agents
+// that hold machines there. The API never answers the key.
+func TestPoolsEncryption(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	hub := hubtest.New(t)
+	hub.SetPools([]hubapi.PoolInfo{{Name: "open"}, {Name: "safe", PoolDescriptor: hubapi.PoolDescriptor{Encrypted: true}}})
+	runner, err := poolkey.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFor := func(label string) string {
+		k, err := runner.ConnectKey(label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k.String()
+	}
+	key := keyFor("me")
+	connect := func(name, hubPool, key string) (api.Pool, error) {
+		return d.client.ConnectPool(ctx, name, api.PoolConnectRequest{Hub: hub.URL, Token: hub.PoolToken(), HubPool: hubPool, Key: key})
+	}
+
+	if p, err := connect("open", "open", ""); err != nil || p.Encryption == nil || p.Encryption.State != api.PoolInTheClear {
+		t.Fatalf("a pool in the clear = %+v, %v", p.Encryption, err)
+	}
+	if _, err := connect("safe", "safe", ""); err == nil || !strings.Contains(err.Error(), "connect key") {
+		t.Fatalf("an encrypted pool with no key = %v, want what it needs", err)
+	}
+	if _, err := connect("safe", "safe", runner.String()); err == nil || !strings.Contains(err.Error(), "machines only") {
+		t.Fatalf("the runner key given as a connect key = %v", err)
+	}
+	p, err := connect("safe", "safe", key)
+	if err != nil || p.Encryption == nil || p.Encryption.State != api.PoolEncrypted || p.Encryption.Fingerprint != runner.Fingerprint() {
+		t.Fatalf("an encrypted pool = %+v, %v", p.Encryption, err)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), poolkey.ConnectPrefix) {
+		t.Errorf("the API answers the key: %s", b)
+	}
+	// A hub that says otherwise later changes nothing.
+	hub.SetPools([]hubapi.PoolInfo{{Name: "open"}, {Name: "safe"}})
+	if _, err := connect("safe", "safe", ""); err == nil {
+		t.Error("an encrypted pool was connected again in the clear")
+	}
+	// A pool connected in the clear that its admin encrypted since says it
+	// needs a key.
+	hub.SetPools([]hubapi.PoolInfo{{Name: "open", PoolDescriptor: hubapi.PoolDescriptor{Encrypted: true}}, {Name: "safe"}})
+	d.srv.forgetPoolInfo()
+	pools, err := d.client.Pools(ctx)
+	if err != nil || len(pools) != 2 || pools[0].Encryption.State != api.PoolNeedsKey || pools[0].Encryption.Reason == "" || pools[1].Encryption.State != api.PoolEncrypted {
+		t.Fatalf("pools = %+v, %v", pools, err)
+	}
+
+	// An agent holds a machine there.
+	repo := d.fixtureRepo(t, "hello-stack")
+	proj, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := state.Agent{Project: proj.Name, Name: "agent-1", Placement: pool.PoolPrefix + "safe", PoolPlacement: "plc_1", Instance: "ab-1", Branch: "b", AI: "claude", Status: state.AgentReady}
+	if err := d.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.store.SetAgentPoolPlacement(ctx, a.Project, a.Name, a.PoolPlacement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connect("safe", "safe", keyFor("other")); err == nil || !strings.Contains(err.Error(), a.Ref()) {
+		t.Errorf("a new key under a running agent = %v, want it refused naming the agent", err)
+	}
+	if _, err := connect("safe", "safe", key); err != nil {
+		t.Errorf("connecting it again with the same key: %v", err)
 	}
 }

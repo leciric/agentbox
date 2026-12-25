@@ -886,6 +886,12 @@ type Settings struct {
 	// share of the cores alone. On unless it was turned off; it reaches each
 	// command as it starts.
 	FewerWorkersForMemory bool `json:"fewerWorkersForMemory"`
+	// SlowHeavyWriters says whether an agent that keeps writing a lot to the
+	// disk has its commands paused in turns to hold it to a steady rate
+	// ("Slow agents that keep writing to the disk"), so AgentBox and the
+	// others get their share. On unless it was turned off; it reaches every
+	// agent at once.
+	SlowHeavyWriters bool `json:"slowHeavyWriters"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
@@ -1203,6 +1209,9 @@ type UpdateSettingsRequest struct {
 	// FewerWorkersForMemory turns "Fewer build workers when memory is short"
 	// on or off.
 	FewerWorkersForMemory *bool `json:"fewerWorkersForMemory,omitempty"`
+	// SlowHeavyWriters turns "Slow agents that keep writing to the disk" on
+	// or off.
+	SlowHeavyWriters *bool `json:"slowHeavyWriters,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`
@@ -1428,7 +1437,7 @@ type Agent struct {
 	// (RequestChangesRequest), while it works on that: set from the request
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
-	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing or queued
+	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing, queued or unknown (Unreachable)
 	// QueuePosition is a queued agent's place in its project's queue, 1 for
 	// the next to start; 0 for any agent that isn't queued.
 	QueuePosition int `json:"queuePosition,omitempty"`
@@ -1452,6 +1461,10 @@ type Agent struct {
 	// runner took its placement; absent before, and for an agent on this
 	// machine.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is set for a pool agent whose hub can't be reached right
+	// now: State is what its machine last was, "unknown" when AgentBox
+	// hasn't heard since it started. The machine may well be running.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// CreateJob is the job making the agent, while one is: cancelling it
 	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
 	CreateJob string `json:"createJob,omitempty"`
@@ -1662,6 +1675,11 @@ type CreateAgentRequest struct {
 	// ToolNotice is the daemon's own, never sent: why an agent that named no
 	// AI tool runs Claude Code rather than its lead's (Job.Notice).
 	ToolNotice string `json:"-"`
+	// RanOn and PlaceNotice are the daemon's own too, never sent: where the
+	// past agent it continues ran, and where an agent that named no place is
+	// made and why (Job.Notice; internal/daemon/places.go).
+	RanOn       string `json:"-"`
+	PlaceNotice string `json:"-"`
 	// OriginID, OriginName and OriginProject are, for an agent another
 	// machine's lead asked for through the hub, that machine's environment
 	// and the project there, whose lead its notices go to. Only the daemon
@@ -1736,12 +1754,11 @@ type PressureStatus struct {
 }
 
 // AgentsMemory is every agent's machine together under the shared limit
-// they are placed in (agentbox.agents): what they use, the memory.high they
-// are throttled at and the memory.max past which the kernel kills in them
-// (0 for none), and the share of the last 10 seconds, in percent, some task
-// of theirs stalled on memory. The VM's cap less a small reserve, it is what
-// they may have of the VM; nothing waits for it, they slow and then are
-// killed at it.
+// they are placed in (agentbox.agents): what they use, its memory.high (none,
+// 0, since nothing waits for memory) and the memory.max past which the kernel
+// kills in them (0 for none), and the share of the last 10 seconds, in
+// percent, some task of theirs stalled on memory. The limit is the VM's
+// memory less what everything else in it holds and a margin.
 type AgentsMemory struct {
 	Used    int64   `json:"used"`
 	High    int64   `json:"high,omitempty"`
@@ -2090,14 +2107,17 @@ type Job struct {
 	// AI and Notice are on the reply that starts a create job only: the AI
 	// tool the agent runs, which a request naming none leaves to the
 	// project's lead, and why it runs Claude Code instead when the lead's
-	// tool can't run agents here.
+	// tool can't run agents here; and, for a request naming no place, where
+	// the agent runs and why.
 	AI     string `json:"ai,omitempty"`
 	Notice string `json:"notice,omitempty"`
 	// Machine is on that reply when the agent is made on another computer, the
 	// one the request named or, when it named none, the one its project's new
-	// agents go to by default: as CreateAgentRequest.Machine names it. The job
-	// is that computer's, so it can't be followed or cancelled here; the
-	// project's chat hears how it goes.
+	// agents go to by default: as CreateAgentRequest.Machine names it. It is
+	// made by a job of that computer's, which can't be followed or cancelled
+	// here; the project's chat hears how it goes. The job answered is that one
+	// when the request named the computer, and else one here that has already
+	// ended, whose log says where the agent went.
 	Machine string `json:"machine,omitempty"`
 }
 
@@ -4474,6 +4494,8 @@ type AgentChange struct {
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// PoolRunner is Agent.PoolRunner.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is Agent.Unreachable.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
@@ -5882,6 +5904,37 @@ type Pool struct {
 	// itself); InfoError says why, when it is an error.
 	Info      *HubPoolInfo `json:"info,omitempty"`
 	InfoError string       `json:"infoError,omitempty"`
+	// Encryption says whether what goes between this machine and the pool's
+	// is encrypted end to end, past the hub. Nil from a daemon older than
+	// that, whose pools are all in the clear.
+	Encryption *PoolEncryption `json:"encryption,omitempty"`
+}
+
+// What a pool's encryption is (PoolEncryption.State).
+const (
+	// PoolEncrypted: the pool was connected with its connect key, and its
+	// machines are reached only encrypted.
+	PoolEncrypted = "encrypted"
+	// PoolEncryptionFailing: it was, and a machine can't be reached that way:
+	// Reason says why. Nothing was sent to it in the clear.
+	PoolEncryptionFailing = "failing"
+	// PoolInTheClear: it was connected with no key. It works, and its hub, and
+	// any proxy that ends TLS on the way, can read what goes through.
+	PoolInTheClear = "clear"
+	// PoolNeedsKey: it was connected with no key, and its machines take only
+	// encrypted connections: agents can't run there until it is connected
+	// again with its connect key.
+	PoolNeedsKey = "needs-key"
+)
+
+// PoolEncryption is a pool's encryption (Pool.Encryption).
+type PoolEncryption struct {
+	State string `json:"state"`
+	// Reason is why, in words, when it is failing or needs a key.
+	Reason string `json:"reason,omitempty"`
+	// Fingerprint names the runner key the pool's machines must have, for
+	// comparing with what agentbox pool key new said; "" with no key.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // HubPoolsRequest is POST /v1/pools/discover: the pools a hub serves to a
@@ -5964,6 +6017,10 @@ type PoolConnectRequest struct {
 	// HubPool is the hub's pool to place on; "" is its default. The hub must
 	// serve it.
 	HubPool string `json:"hubPool,omitempty"`
+	// Key is the pool's connect key (abx_ck_…), for one that is encrypted end
+	// to end; "" connects it in the clear, which a pool connected with a key
+	// before refuses.
+	Key string `json:"key,omitempty"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.
@@ -6074,6 +6131,7 @@ const (
 	FeatureMenuInfo            = "menu.agent.info"
 	FeatureMenuLifecycle       = "menu.agent.lifecycle"
 	FeatureMenuRetire          = "menu.agent.retire"
+	FeatureMenuReplay          = "menu.agent.replay"
 	FeatureMenuMove            = "menu.agent.move"
 	FeatureMenuCopyBranch      = "menu.agent.copy_branch"
 	FeatureMenuOpenPullRequest = "menu.agent.open_pr"
@@ -6131,7 +6189,7 @@ var AppFeatures = []string{
 	FeaturePullList, FeatureMemoryView, FeatureTokensView,
 	FeatureSettingsEnvironment, FeatureSettingsAccounts, FeatureSettingsLead, FeatureSettingsAgents,
 	FeatureSettingsGeneral, FeatureSettingsModels, FeatureSettingsResources, FeatureSettingsProject, FeatureSettingsSearch, FeatureSearchOpen,
-	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuMove,
+	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuReplay, FeatureMenuMove,
 	FeatureMenuCopyBranch, FeatureMenuOpenPullRequest, FeatureMenuDestroy,
 }
 

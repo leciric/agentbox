@@ -17,6 +17,7 @@ import (
 
 	"agentbox/hubapi"
 	"agentbox/internal/claudesession"
+	"agentbox/internal/poolkey"
 	"agentbox/internal/runnerapi"
 )
 
@@ -27,6 +28,12 @@ import (
 // (a detached adapter answered a prompt, rpcWatch.ended), every PushEvery,
 // and as it stops, beside the work-in-progress push; the next runner of the
 // agent brings back the one its Setup names before the chat starts.
+//
+// The hub can't read them: they are sealed with the key in the Setup, which
+// the daemon gives each of the agent's runners and nobody else. A session that
+// doesn't open with it — one from before sealing, or that somebody made up or
+// changed — isn't brought back: what a chat resumes is the agent's memory of
+// what it was told.
 
 // sessionGap is the least time between two saves a turn's end starts: a
 // chat taking turns quickly sends its session once in a while, not on every
@@ -115,6 +122,11 @@ func (r *runner) saveSessions(ctx context.Context) error {
 	if k.off {
 		return nil
 	}
+	if len(s.SessionKey) == 0 {
+		r.logf("the daemon is older than encrypted sessions, and gave no key to keep them with: the agent's next runner starts a new one")
+		k.off = true
+		return nil
+	}
 	dir := r.sessionDir(*s)
 	found, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	var errs []error
@@ -132,6 +144,9 @@ func (r *runner) saveSessions(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("packing %s: %w", id, err))
 			continue
+		}
+		if data, err = poolkey.SealSession(s.SessionKey, id, data); err != nil {
+			return fmt.Errorf("sealing %s: %w", id, err)
 		}
 		code, _, err := r.hubSession(ctx, http.MethodPut, id, data)
 		switch {
@@ -159,7 +174,7 @@ func (r *runner) saveSessions(ctx context.Context) error {
 // workspace's session directory, answering whether it did. One the hub
 // doesn't have is no error: the chat starts a new one.
 func (r *runner) restoreSession(ctx context.Context, s runnerapi.Setup) (bool, error) {
-	if s.Session == "" {
+	if s.Session == "" || len(s.SessionKey) == 0 {
 		return false, nil
 	}
 	if !claudesession.ValidID(s.Session) {
@@ -173,6 +188,9 @@ func (r *runner) restoreSession(ctx context.Context, s runnerapi.Setup) (bool, e
 		return false, nil
 	case code != http.StatusOK:
 		return false, fmt.Errorf("the hub answered %d", code)
+	}
+	if data, err = poolkey.OpenSession(s.SessionKey, s.Session, data); err != nil {
+		return false, err
 	}
 	dir := r.sessionDir(s)
 	if err := claudesession.Unpack(data, s.Session, dir, r.cfg.Workspace, func(p string) {
@@ -204,7 +222,7 @@ func (r *runner) hubSession(ctx context.Context, method, id string, body []byte)
 	}
 	req.Header.Set("Authorization", "Bearer "+r.claim.RunnerToken)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/gzip")
+		req.Header.Set("Content-Type", "application/octet-stream")
 	}
 	resp, err := r.cfg.HTTP.Do(req)
 	if err != nil {

@@ -324,7 +324,12 @@ func (n *startingNote) say(what string) {
 
 func (n *startingNote) write() {
 	_ = os.MkdirAll(filepath.Dir(n.file), 0o700)
-	_ = os.WriteFile(n.file, []byte(n.what), 0o600)
+	// Renamed into place, so a reader never finds it half written. The pid
+	// keeps two daemons starting at once off each other's file.
+	tmp := n.file + "." + strconv.Itoa(os.Getpid())
+	if os.WriteFile(tmp, []byte(n.what), 0o600) == nil {
+		_ = os.Rename(tmp, n.file)
+	}
 }
 
 // done removes the file, if anything was said.

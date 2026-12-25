@@ -162,20 +162,7 @@ func (p Places) checkDefault(name string) error {
 // SetAccountProfilePlaces changes a profile's places, refusing a default they
 // (as changed) leave out.
 func (s *Store) SetAccountProfilePlaces(ctx context.Context, id int64, change PlacesChange) error {
-	a, err := s.AccountProfile(ctx, id)
-	if err != nil {
-		return err
-	}
-	places, err := a.Places.with(change)
-	if err != nil {
-		return err
-	}
-	if err := places.checkDefault("the profile " + a.Name); err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `UPDATE account_profiles SET all_computers = ?, places = ?, default_place = ? WHERE id = ?`,
-		places.AllComputers, strings.Join(places.Allowed, ","), places.Default, id)
-	return err
+	return s.ChangeAccountProfile(ctx, id, ProfileChange{Places: &change})
 }
 
 // ProjectPlacesChange is a change to a project's places. Changing which are
@@ -317,9 +304,9 @@ func (p *Project) usePlaces(a AccountProfile, own Places) {
 }
 
 // ForgetPlace takes a place out of every profile's and project's list, once
-// it is gone or stands for something else. A default that was it stays, and
-// is refused until another is chosen (Project.PlaceProblem): no agent goes
-// anywhere nobody chose.
+// it is gone or stands for something else. A default that was it stays until
+// another is chosen (Project.PlaceProblem), and takes no agent: they are made
+// on this computer meanwhile, when that is allowed (daemon.placeNew).
 func (s *Store) ForgetPlace(ctx context.Context, id string) error {
 	tx, err := trace.BeginTx(ctx, s.db)
 	if err != nil {

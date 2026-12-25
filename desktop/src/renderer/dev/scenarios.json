@@ -2855,6 +2855,50 @@
     "height": 900
   },
   {
+    "id": "replay-dark",
+    "description": "an agent's run played back: the picture, what it said and did, its files and marks — dark",
+    "query": "app=project&replay=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-light",
+    "description": "the same — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-long",
+    "description": "a run of 7,000 moments, with no pictures — dark",
+    "query": "app=project&replay=1&long=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-small",
+    "description": "a replay in a small window — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 800,
+    "height": 600
+  },
+  {
     "id": "image-wait-dark",
     "description": "An agent asked for while the first base image downloads: its rail row and chat say it waits for the image, with the download's progress — dark",
     "query": "chat=imagewait&open=agent-100&theme=dark",
@@ -3829,6 +3873,20 @@
     "id": "pool-agent-list-dark",
     "description": "The project's page: its agents list with agent-110 in its pool's queue and agent-111 waiting for a machine in the cluster — dark",
     "query": "app=project&pool=1&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-unreachable-dark",
+    "description": "agent-112's pool can't be reached: the list and its panel say so, and it stays among the working — dark",
+    "query": "app=agent-112&pool=away&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "sidebar-agents-failing-dark",
+    "description": "The agents can't be listed: every project still shows, none under Idle, and the sidebar says what isn't known — dark",
+    "query": "app=project&agents=fail&theme=dark",
     "width": 1440,
     "height": 900
   },

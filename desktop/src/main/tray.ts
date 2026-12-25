@@ -6,9 +6,9 @@
 // makes too, or the VM's power, as the top bar asks it (vmpower.ts). Where
 // an entry points is the window's to open, sent as tray:open.
 //
-// It reads again when the event stream says something it shows moved, a
-// second after the last such event, and every minute besides, as the inbox
-// does. With keepRunning (tray.json in userData, Settings → General) closing
+// It reads a list again when the event stream says it moved, a second after
+// the last such event, and all of them every minute besides, as the inbox does.
+// With keepRunning (tray.json in userData, Settings → General) closing
 // the window hides it instead, and AgentBox carries on in the tray until
 // Quit; the window keeps running hidden, so its toasts and OS notifications
 // still come.
@@ -20,7 +20,8 @@ import { t } from '../shared/i18n/index.ts';
 import type { ApiResponse } from './daemon';
 import { isSafeExternalUrl } from './externalurl';
 import { badgeText, trayIcon, type TrayIconSpec, type TrayTone } from './trayicon';
-import { macTitle, movesTray, offline, summary, trayMenu, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayStatus, type TrayTarget } from './traymodel';
+import { TrayLists } from './traylists';
+import { macTitle, offline, summary, trayMenu, trayParts, trayStatus, type TrayAction, type TrayData, type TrayEntry, type TrayItemKind, type TrayPart, type TrayStatus, type TrayTarget } from './traymodel';
 import { actOnVM, vmPower } from './vmpower';
 
 const onMac = process.platform === 'darwin';
@@ -49,11 +50,12 @@ function load(): Saved {
 
 const pollEvery = 60_000;
 const settleFor = 1_000;
-const pageSize = '50';
 
 export interface TrayHost {
   call: (method: string, path: string, body?: unknown) => Promise<ApiResponse>;
   connected: () => boolean;
+  // Which computer call asks: the window in front's.
+  computer: () => string | undefined;
   // showWindow brings the window forward, making it again if it's gone.
   showWindow: () => void;
   // open hands a target to the window, after showing it.
@@ -73,6 +75,15 @@ export class AppTray {
   // every event.
   private vmAsked = 0;
   private again = false;
+  private readonly lists = new TrayLists({
+    get: async <V>(path: string): Promise<V> => {
+      const res = await this.host.call('GET', path);
+      if (res.status < 200 || res.status >= 300) throw new Error(`${path}: HTTP ${res.status}`);
+      return JSON.parse(res.body) as V;
+    },
+    computer: () => this.host.computer(),
+    reviewing: () => this.saved.reviewing,
+  });
   private icons = new Map<string, NativeImage>();
 
   constructor(private readonly host: TrayHost) {
@@ -115,7 +126,7 @@ export class AppTray {
   }
 
   onEvent(event: unknown): void {
-    if (movesTray(event)) this.refreshSoon();
+    if (this.lists.onEvent(event)) this.refreshSoon(settleFor, []);
   }
 
   onConnection(): void {
@@ -136,7 +147,8 @@ export class AppTray {
     this.draw();
   }
 
-  private refreshSoon(delay = settleFor): void {
+  private refreshSoon(delay = settleFor, parts: readonly TrayPart[] = trayParts): void {
+    this.lists.stale(parts);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.refresh(), delay);
   }
@@ -161,30 +173,16 @@ export class AppTray {
     this.draw();
     if (this.again) {
       this.again = false;
-      this.refreshSoon();
+      this.refreshSoon(settleFor, []);
     }
   }
 
   private async read(): Promise<TrayData | undefined> {
-    if (!this.host.connected()) return undefined;
-    const get = async <V>(path: string): Promise<V> => {
-      const res = await this.host.call('GET', path);
-      if (res.status < 200 || res.status >= 300) throw new Error(`${path}: HTTP ${res.status}`);
-      return JSON.parse(res.body) as V;
-    };
-    const unseen = new URLSearchParams({ limit: pageSize, unseen: '1' });
-    try {
-      const [agents, projects, questions, review] = await Promise.all([
-        get<T.Agent[]>('/v1/agents'),
-        get<T.Project[]>('/v1/projects'),
-        get<T.NotificationPage>(`/v1/notifications?${unseen}`),
-        this.saved.reviewing ? get<T.ReviewPage>(`/v1/review?limit=${pageSize}`) : Promise.resolve(undefined),
-      ]);
-      return { agents, projects, questions, review };
-    } catch (err) {
-      console.error('tray:', err instanceof Error ? err.message : err);
+    if (!this.host.connected()) {
+      this.lists.forget();
       return undefined;
     }
+    return this.lists.read();
   }
 
   private icon(tone: TrayTone, waiting: number, working: number): NativeImage {

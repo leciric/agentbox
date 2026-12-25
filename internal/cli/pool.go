@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -26,7 +27,7 @@ until you allow it: agentbox profile places <profile> --allow pool:<name>. The
 profile's projects can then put an agent there with agentbox create --placement
 pool:<name>, or all of their new ones with it as the default place.`,
 	}
-	var token, hubPool string
+	var token, hubPool, key, keyFile string
 	var tokenStdin bool
 	connect := &cobra.Command{
 		Use:   "connect <name> <hub URL>",
@@ -34,7 +35,11 @@ pool:<name>, or all of their new ones with it as the default place.`,
 		Long: `Connect one of a hub's pools under a name of your own. A hub may serve
 several pools (Kata or runc, x86 or arm, Spot or not): without --hub-pool, the
 command lists them and connects none when there is more than one. Connect each
-you want under its own name, with --hub-pool.`,
+you want under its own name, with --hub-pool.
+
+With the pool's connect key (abx_ck_…, from whoever runs the pool), everything
+between this computer and the pool's machines is encrypted end to end, and never
+goes any other way: the hub can't read or change it. Without it the hub can.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tokenStdin {
@@ -46,6 +51,17 @@ you want under its own name, with --hub-pool.`,
 			}
 			if strings.TrimSpace(token) == "" {
 				return errors.New("a pool needs its token: --token abx_k_…, or --token-stdin")
+			}
+			if keyFile != "" {
+				b, err := os.ReadFile(keyFile)
+				if err != nil {
+					return err
+				}
+				if key = strings.TrimSpace(string(b)); key == "" {
+					return fmt.Errorf("%s is empty: it should hold the pool's connect key", keyFile)
+				}
+			} else if cmd.Flags().Changed("key") && strings.TrimSpace(key) == "" {
+				return errors.New("--key is empty: leave it out to connect without encryption")
 			}
 			c, err := a.client(cmd)
 			if err != nil {
@@ -71,16 +87,24 @@ you want under its own name, with --hub-pool.`,
 					hubPool = found.Pools[0].Name
 				}
 			}
-			p, err := c.ConnectPool(cmd.Context(), args[0], api.PoolConnectRequest{Hub: args[1], Token: token, HubPool: hubPool})
+			p, err := c.ConnectPool(cmd.Context(), args[0], api.PoolConnectRequest{Hub: args[1], Token: token, HubPool: hubPool, Key: key})
 			if err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. No profile may use it yet: agentbox profile places <profile> --allow %s%s.\n", p.Name, p.Hub, pool.PoolPrefix, p.Name)
+			if e := p.Encryption; e != nil && e.State == api.PoolEncrypted {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "It is encrypted end to end, with the machines of runner key %s.\n", e.Fingerprint)
+			} else {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "It isn't encrypted end to end: its hub can read what goes to its agents. Connect it with --key to change that.")
+			}
 			return nil
 		},
 	}
 	connect.Flags().StringVar(&token, "token", "", "the pool's token, abx_k_…")
 	connect.Flags().BoolVar(&tokenStdin, "token-stdin", false, "read the token from stdin")
+	connect.Flags().StringVar(&key, "key", "", "the pool's connect key, abx_ck_…, which encrypts it end to end")
+	connect.Flags().StringVar(&keyFile, "key-file", "", "a file that holds the connect key")
+	connect.MarkFlagsMutuallyExclusive("key", "key-file")
 	connect.Flags().StringVar(&hubPool, "hub-pool", "", "which of the hub's pools; the hub's only one when left out")
 
 	list := &cobra.Command{
@@ -106,7 +130,7 @@ you want under its own name, with --hub-pool.`,
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tHUB POOL\tWHAT\tSERVES\tPLACED")
+			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tHUB POOL\tENCRYPTION\tWHAT\tSERVES\tPLACED")
 			for _, p := range pools {
 				var used []string
 				for _, pr := range projects {
@@ -118,9 +142,17 @@ you want under its own name, with --hub-pool.`,
 				if p.InfoError != "" {
 					what = "(the hub didn't answer)"
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(p.HubPool, "(default)"), what, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(p.HubPool, "(default)"), poolEncryption(p.Encryption), what, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			for _, p := range pools {
+				if p.Encryption != nil && p.Encryption.Reason != "" {
+					_, _ = fmt.Fprintf(out, "%s: %s\n", p.Name, p.Encryption.Reason)
+				}
+			}
+			return nil
 		},
 	}
 
@@ -194,6 +226,22 @@ nothing new is placed there.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(connect, list, disconnect, projects, newPoolExecCmd(a), newPoolBenchCmd(a))
+	cmd.AddCommand(connect, list, disconnect, projects, newPoolKeyCmd(), newPoolExecCmd(a), newPoolBenchCmd(a))
 	return cmd
+}
+
+// poolEncryption says a pool's encryption in a word or two.
+func poolEncryption(e *api.PoolEncryption) string {
+	if e == nil {
+		return "none: the hub can read it"
+	}
+	switch e.State {
+	case api.PoolEncrypted:
+		return "end to end"
+	case api.PoolEncryptionFailing:
+		return "FAILING (see below)"
+	case api.PoolNeedsKey:
+		return "NEEDS ITS KEY (see below)"
+	}
+	return "none: the hub can read it"
 }

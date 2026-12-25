@@ -21,16 +21,14 @@ import (
 // Places (state/places.go, api/places.go): where agents can run, which of
 // them each account profile lets its projects use, and one list of them all.
 //
-//   - What a project may use is checked where agents are made: by the agent
-//     manager for this computer and pools (placementFor, CheckMove, Fork,
-//     Arrive), by checkCreate before a job starts, and by leadOnMachine for
-//     another computer. A paired AgentBox isn't a place: whether its computer
-//     takes a project's agents is said where the project is shared with it.
-//   - A project whose default is another computer has its new agents sent
-//     there as the lead's machine parameter does (createAgentFrom). What
-//     needs the agent here, like a group or a schedule, says it can't.
+//   - Where an agent is made is decided in one place, placeNew, which every
+//     create goes through before a job starts. The agent manager checks this
+//     computer and pools again as it makes, moves, forks or takes in an agent
+//     (placementFor, CheckMove, Fork, CheckArrive), and leadOnMachine another
+//     computer. A paired AgentBox isn't a place: whether its computer takes a
+//     project's agents is said where the project is shared with it.
 //   - A computer that makes an agent for another's lead makes it on itself or
-//     its own pool, never on a third (checkCreate), so two computers that are
+//     its own pool, never on a third (reachPools), so two computers that are
 //     each other's default don't pass it back and forth.
 
 // placesTimeout is how long each other computer and hub is given to answer
@@ -180,20 +178,17 @@ func (s *Server) placesFixed() error {
 	return s.notOnServer(api.ServerFeaturePlacement, "Choosing where agents run", "")
 }
 
-// updateProfilePlaces applies UpdateAccountProfileRequest.Places.
-func (s *Server) updateProfilePlaces(ctx context.Context, id int64, req api.UpdateProfilePlaces) error {
+// profilePlacesChange checks UpdateAccountProfileRequest.Places, and is what it
+// changes.
+func (s *Server) profilePlacesChange(ctx context.Context, id int64, req api.UpdateProfilePlaces) (state.PlacesChange, error) {
 	if err := s.placesFixed(); err != nil {
-		return err
+		return state.PlacesChange{}, err
 	}
 	a, err := s.store.AccountProfile(ctx, id)
 	if err != nil {
-		return err
+		return state.PlacesChange{}, err
 	}
-	change, err := s.placesChange(ctx, a.Places, req.AllComputers, req.Allowed, req.Default)
-	if err != nil {
-		return err
-	}
-	return s.store.SetAccountProfilePlaces(ctx, id, change)
+	return s.placesChange(ctx, a.Places, req.AllComputers, req.Allowed, req.Default)
 }
 
 // updateProjectPlaces applies UpdateProjectRequest.Places.
@@ -244,21 +239,176 @@ func defaultMachine(p state.Project) string {
 	return ""
 }
 
-// goesToDefaultMachine reports whether req, which names no place, is for the
-// computer its project's new agents go to by default. An issue's agent isn't:
-// which agent has an issue is kept on the computer that made it, and handed
-// over there it would look free here. Nor is one that refreshes the project's
-// base, which is this computer's. checkCreate then asks for a place.
-func (s *Server) goesToDefaultMachine(ctx context.Context, req *api.CreateAgentRequest) bool {
-	if req.Placement != "" || req.Machine != "" || req.OriginID != "" || req.Issue != 0 || req.CatchUp || s.onServer() {
-		return false
+// reach is how far a create that names no place may go.
+type reach int
+
+const (
+	// reachHere is this computer only: what a paired AgentBox asks for, which
+	// counts against its slots here, and what refreshes a project's base,
+	// which is this computer's.
+	reachHere reach = iota
+	// reachPools adds the pools: what started the agent follows it from this
+	// computer, as a todo, an issue, a schedule or a group does, or it names
+	// something of this computer's (namesOfHere).
+	reachPools
+	// reachAll adds the user's other computers.
+	reachAll
+)
+
+// reachFor is how far req may go. leaves says its caller can send it to
+// another computer (createAgentFrom).
+func (s *Server) reachFor(ctx context.Context, req api.CreateAgentRequest, byLead, leaves bool) reach {
+	switch {
+	case req.CatchUp || strings.HasPrefix(req.OriginID, shareOriginPrefix) || s.shareCreator(ctx, req.Project, req.LeadSession, byLead) != "":
+		return reachHere
+	case !leaves || req.Issue != 0 || req.OriginID != "" || namesOfHere(req) != "":
+		return reachPools
 	}
+	return reachAll
+}
+
+// namesOfHere is what req names that only this computer can tell apart, in
+// words, "" for nothing: an agent or a branch to start from, which another
+// computer hasn't or has another of by that name, and its accounts and
+// connectors.
+func namesOfHere(req api.CreateAgentRequest) string {
+	switch {
+	case req.From != "":
+		return "it starts from " + req.From + " as it is on this computer"
+	case cmp.Or(req.ClaudeAccount, req.CodexAccount, req.CursorAccount, req.GeminiAccount, req.CopilotAccount, req.GitHubAccount) != "" || len(req.OpenCodeAccounts) > 0:
+		return "it names an account of this computer"
+	case req.Connectors != nil && len(*req.Connectors) > 0:
+		return "it names connectors of this computer"
+	}
+	return ""
+}
+
+// placeNew decides where the agent req asks for is made, for every create: it
+// fills in Placement, or Machine for another computer.
+//
+// One that names a place goes there or is refused. One that names none goes to
+// its project's default place, or where the past agent it continues ran, when
+// that can take it: within its reach, allowed, connected and, for another
+// computer, on and with the project. Otherwise it is made on this computer,
+// when the project's places allow it, and is refused only when they don't. It
+// never goes to a pool nobody chose. PlaceNotice says where it went and why.
+func (s *Server) placeNew(ctx context.Context, req *api.CreateAgentRequest, r reach) error {
 	p, err := s.store.Project(ctx, req.Project)
 	if err != nil {
-		return false // checkCreate says so
+		return err
 	}
-	req.Machine = defaultMachine(p)
-	return req.Machine != ""
+	if s.onServer() {
+		req.Placement, err = s.serverCheckPlacement(cmp.Or(req.Placement, s.serverPlacement()))
+		return err
+	}
+	if req.Placement != "" {
+		req.Placement, err = s.checkAgentPlacement(p, req.Placement)
+		return err
+	}
+	here := state.PlaceWords(state.PlaceLocal)
+	want, whose := p.Places.Default, "this project's default place"
+	if req.RanOn != "" {
+		want, whose = req.RanOn, "where the past agent ran"
+	}
+	if want != state.PlaceLocal {
+		called := s.placeCalled(ctx, want)
+		why := s.cantTake(ctx, p, want, r, *req)
+		if why == nil {
+			if machine, ok := strings.CutPrefix(want, state.PlaceMachinePrefix); ok {
+				req.Machine = machine
+			} else {
+				req.Placement = want
+			}
+			req.PlaceNotice = fmt.Sprintf("It runs on %s, %s.", called, whose)
+			return nil
+		}
+		if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+			return fmt.Errorf("it can't go to %s, %s (%w), and %w", called, whose, why, err)
+		}
+		req.PlaceNotice = fmt.Sprintf("It runs on %s, not on %s, %s: %v.", here, called, whose, why)
+	} else if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+		return err
+	} else {
+		req.PlaceNotice = "It runs on " + here + "."
+	}
+	req.Placement = state.PlaceLocal
+	return nil
+}
+
+// placedLine is what a create's job log says of where the agent is made.
+func placedLine(req api.CreateAgentRequest) string {
+	return cmp.Or(req.PlaceNotice, "It runs on "+state.PlaceWords(req.Placement)+".")
+}
+
+// cantTake is why the place id can't take an agent of p's that nobody named it
+// for, nil when it can.
+func (s *Server) cantTake(ctx context.Context, p state.Project, id string, r reach, req api.CreateAgentRequest) error {
+	if r == reachHere {
+		return errors.New("this kind of agent always runs on this computer")
+	}
+	if !p.Places.Allows(id) {
+		return errors.New("the project's places don't allow it any more")
+	}
+	machine, ok := strings.CutPrefix(id, state.PlaceMachinePrefix)
+	if !ok {
+		if _, err := s.checkAgentPlacement(p, id); err != nil {
+			return err
+		}
+		if p.Nesting {
+			return errors.New("a pool's machines can't run Incus, which this project's agents need")
+		}
+		return nil
+	}
+	if r != reachAll {
+		if names := namesOfHere(req); names != "" {
+			return errors.New(names)
+		}
+		return errors.New("what started it follows it from here")
+	}
+	return s.machineTakes(ctx, p.Name, machine)
+}
+
+// machineTakesFor is how long another computer is given to say whether it can
+// take an agent.
+const machineTakesFor = 10 * time.Second
+
+// machineTakes asks another computer (api.Machine.ID) whether it can take an
+// agent of project, before anything is sent to it: once a create is, one that
+// fails may have been made there all the same.
+func (s *Server) machineTakes(ctx context.Context, project, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, machineTakesFor)
+	defer cancel()
+	repo, err := s.projectRepo(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(id, connectOriginPrefix) {
+		_, m, err := s.findMachine(ctx, id)
+		if err != nil && m.Name != "" {
+			return fmt.Errorf("%s is offline", m.Name)
+		}
+		return err
+	}
+	c, linked, err := s.findConnectMachine(ctx, id)
+	if !linked {
+		return errConnectNotLinked
+	}
+	if err != nil {
+		return err
+	}
+	h := http.Header{}
+	h.Set(headerPeerRepo, repo)
+	var found peerProjectAnswer
+	err = s.connectCall(ctx, c, http.MethodGet, connectPeerPath+"/project", h, nil, &found)
+	switch {
+	case errors.As(err, new(errConnectOff)):
+		return fmt.Errorf("%s is off, or AgentBox isn't running there", c.Name)
+	case err != nil:
+		return err
+	case !found.Has:
+		return fmt.Errorf("%s doesn't have this project: add it there from the same repository", c.Name)
+	}
+	return nil
 }
 
 // checkMachinePlace refuses a create sent to another computer that project's

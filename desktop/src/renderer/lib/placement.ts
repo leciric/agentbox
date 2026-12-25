@@ -186,13 +186,14 @@ export interface RunsOn {
   node?: string;
 }
 
-export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRunner' | 'state'>): RunsOn {
+export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRunner' | 'state' | 'unreachable'>): RunsOn {
   const pool = poolOf(agent.placement);
   if (!pool) return { kind: 'local', state: 'local', label: t('agent.runsOn.local') };
   const q = agent.poolQueue;
   if (q) return { kind: 'pool', pool, state: q.waiting ? 'waiting' : 'queued', label: poolQueueLabel(agent)! };
   const r = agent.poolRunner;
   const at = (state: RunsOn['state'], label: string, withPod = true): RunsOn => ({ kind: 'pool', pool, state, label, ...(withPod && r ? { pod: r.pod, node: r.node || undefined } : {}) });
+  if (agent.unreachable) return at('other', t('agent.runsOn.unreachable'));
   switch (agent.state) {
     case 'running':
       // A daemon that just started knows the pod once it asks the hub.

@@ -295,7 +295,11 @@ func newCreateCmd(a *app) *cobra.Command {
 // the project's chat.
 func finishAgentJob(cmd *cobra.Command, c *api.Client, j api.Job, start time.Time) error {
 	if j.Machine != "" {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Creating it on %s (job %s there). The project's chat hears how it goes.%s\n", j.Machine, j.ID, toolNotice(j.Notice))
+		where := fmt.Sprintf("Creating it on %s (job %s there).", j.Machine, j.ID)
+		if j.Done() {
+			where = "Creating it. " + strings.TrimSpace(j.Notice) // the project's default place
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s The project's chat hears how it goes.\n", where)
 		return nil
 	}
 	j, err := waitJob(cmd, c, j)
@@ -385,7 +389,7 @@ func newListCmd(a *app) *cobra.Command {
 			var goals []string
 			for _, ag := range agents {
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					ag.Ref, describeAI(ag.AI, ag.Autonomous), ag.State, ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
+					ag.Ref, describeAI(ag.AI, ag.Autonomous), machineState(ag), ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
 				if g := ag.Goal; g != nil && g.Status != api.GoalCleared {
 					goals = append(goals, fmt.Sprintf("  %s: %s", ag.Ref, g.Objective))
 				}

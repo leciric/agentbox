@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/testutil"
@@ -208,5 +210,69 @@ func TestFetchWithGitHubTokenIgnoresTheUsersHelper(t *testing.T) {
 	}
 	if b, err := os.ReadFile(config); err != nil || !strings.Contains(string(b), missing) || strings.Contains(string(b), token) {
 		t.Errorf("the user's gitconfig changed: %q, %v", b, err)
+	}
+}
+
+// Moved asks the remote where a branch is without fetching anything, and
+// SyncMoved then fetches only that branch: what a create that is waiting does
+// in place of SyncBase.
+func TestMovedThenSyncMoved(t *testing.T) {
+	repo, newTip := staleClone(t)
+	ctx := context.Background()
+	_, up, _ := repo.BaseBranch()
+	remote := testutil.Git(t, repo.Root, "config", "remote.origin.url")
+	testutil.Git(t, remote, "branch", "another", newTip)
+	before := testutil.Git(t, repo.Root, "for-each-ref")
+
+	at := time.Now()
+	moved, err := repo.Moved(ctx, "", up, up)
+	if err != nil || !slices.Equal(moved, []gitrepo.Upstream{up}) {
+		t.Fatalf("Moved() = %+v, %v; want %+v", moved, err, up)
+	}
+	if after := testutil.Git(t, repo.Root, "for-each-ref"); after != before {
+		t.Errorf("Moved() changed the repository's refs:\n%s\nwere\n%s", after, before)
+	}
+	if !repo.SyncedAt().IsZero() {
+		t.Error("SyncedAt() is set before anything synced")
+	}
+
+	synced, err := repo.SyncMoved(ctx, "", at, moved)
+	if err != nil || !synced.Moved || synced.Branch != "main" {
+		t.Fatalf("SyncMoved() = %+v, %v; want main fast-forwarded", synced, err)
+	}
+	if got, _ := repo.ResolveCommit("main"); got != newTip {
+		t.Errorf("main = %s, want %s", got, newTip)
+	}
+	if _, err := repo.ResolveRef("refs/remotes/origin/another"); err == nil {
+		t.Error("SyncMoved() fetched a branch nobody asked about")
+	}
+	if !repo.SyncedAt().Equal(at) {
+		t.Errorf("SyncedAt() = %v, want when the remote was asked, %v", repo.SyncedAt(), at)
+	}
+
+	if moved, err := repo.Moved(ctx, "", up); err != nil || len(moved) != 0 {
+		t.Errorf("Moved() once synced = %+v, %v; want none", moved, err)
+	}
+	// A branch the remote doesn't have has nothing to fetch.
+	if moved, err := repo.Moved(ctx, "", gitrepo.Upstream{Remote: "origin", Ref: "refs/remotes/origin/unpushed"}); err != nil || len(moved) != 0 {
+		t.Errorf("Moved() of an unpushed branch = %+v, %v; want none", moved, err)
+	}
+	testutil.Git(t, repo.Root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	if _, err := repo.Moved(ctx, "", up); err == nil {
+		t.Error("Moved() of a remote that isn't there succeeded")
+	}
+}
+
+// A main left behind what was fetched already is fast-forwarded with nothing
+// to fetch, as SyncBase does.
+func TestSyncMovedFastForwardsWhatWasFetched(t *testing.T) {
+	repo, newTip := staleClone(t)
+	testutil.Git(t, repo.Root, "fetch", "--quiet", "origin")
+	synced, err := repo.SyncMoved(context.Background(), "", time.Now(), nil)
+	if err != nil || !synced.Moved {
+		t.Fatalf("SyncMoved() = %+v, %v; want main fast-forwarded", synced, err)
+	}
+	if got, _ := repo.ResolveCommit("main"); got != newTip {
+		t.Errorf("main = %s, want %s", got, newTip)
 	}
 }

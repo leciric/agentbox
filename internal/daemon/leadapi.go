@@ -263,6 +263,7 @@ func (s *Server) registerLead(handle func(pattern string, fn func(http.ResponseW
 	handle("POST /v1/project/schedules/nothing-to-report", s.nothingToReport)
 	// The project's todo list (todos.go): the lead's todos tool.
 	s.todoRoutes("/v1/project", true, handle)
+	handle("GET /v1/project/quota-plan", s.getQuotaPlan)
 	// Agent lifecycle hooks (hooks.go): the lead's hooks tool.
 	s.hookRoutes("/v1/project", "lead", handle)
 	handle("GET /v1/project/questions", s.leadQuestions)
@@ -416,6 +417,7 @@ func (s *Server) leadAccountRows(ctx context.Context, p state.Project) ([]api.Le
 		row := api.LeadAccount{Name: a.Name, Default: a.Default, Project: a.Name == projectAccount, Agents: agentsOn[a.Name]}
 		if reading, ok := byAccount[a.Name]; ok {
 			if limit, ok := toClaudeLimit(reading, a.Default); ok {
+				s.forecast(ctx, &limit, time.Now())
 				row.Limit = &limit
 			}
 		}
