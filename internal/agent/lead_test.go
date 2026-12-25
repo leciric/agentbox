@@ -619,15 +619,20 @@ func leadEnv(t *testing.T, f fixture, a state.Agent) map[string]string {
 	return env
 }
 
-// The lead's chat reports our own entrypoint, as agents' do.
+// The lead's chat reports our own entrypoint and leaves out Claude's Artifact
+// tools, as agents' do.
 func TestLeadChatReportsTheAgentboxEntrypoint(t *testing.T) {
 	f := leadFixture(t)
 	a, err := f.m.EnsureLead(context.Background(), "hello-stack")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := leadEnv(t, f, a)["CLAUDE_CODE_ENTRYPOINT"]; got != "agentbox" {
+	env := leadEnv(t, f, a)
+	if got := env["CLAUDE_CODE_ENTRYPOINT"]; got != "agentbox" {
 		t.Errorf("the lead's CLAUDE_CODE_ENTRYPOINT is %q", got)
+	}
+	if got := env["CLAUDE_CODE_ARTIFACT"]; got != "0" {
+		t.Errorf("the lead's CLAUDE_CODE_ARTIFACT is %q", got)
 	}
 }
 

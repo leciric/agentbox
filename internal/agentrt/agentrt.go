@@ -41,7 +41,9 @@ type Lifecycle interface {
 	// and, while it runs, what it uses. Config and Devices are filled in only
 	// by a runtime with Devices.
 	Instance(ctx context.Context, name string) (incus.Instance, error)
-	// Instances is every machine this runtime has, agents' or not.
+	// Instances is every machine this runtime has, agents' or not. One it
+	// has but can't ask about now is there too, as last known and marked
+	// Unreachable.
 	Instances(ctx context.Context) ([]incus.Instance, error)
 	// Statuses is each machine's status, by name, which is cheaper to ask
 	// than Instances.
@@ -169,6 +171,13 @@ type Storage interface {
 // ErrNotFound is what a runtime answers, wrapped, about a machine it doesn't
 // have. It is incus.ErrNotFound, so either matches with errors.Is.
 var ErrNotFound = incus.ErrNotFound
+
+// ErrUnreachable is what a runtime whose machines are somewhere else answers,
+// wrapped, when it can't be asked about one now: the network or the hub in
+// between is down. The machine may well be running, so nothing may stop,
+// replace or remove an agent over it. A list has such machines marked
+// incus.Instance.Unreachable instead.
+var ErrUnreachable = errors.New("it can't be reached right now")
 
 // ErrUnsupported matches, with errors.Is, what a runtime answers when its
 // machines lack a capability (Unsupported), as the stand-ins from DevicesOf,

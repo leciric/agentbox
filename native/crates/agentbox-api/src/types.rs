@@ -703,6 +703,8 @@ pub struct Settings {
     pub compact_idle_chats: bool,
     #[serde(rename = "fewerWorkersForMemory")]
     pub fewer_workers_for_memory: bool,
+    #[serde(rename = "slowHeavyWriters")]
+    pub slow_heavy_writers: bool,
     #[serde(rename = "creditAITool")]
     pub credit_ai_tool: bool,
     #[serde(rename = "builtWithBadge")]
@@ -961,6 +963,8 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub fewer_workers_for_memory: Option<bool>,
+    #[serde(rename = "slowHeavyWriters", skip_serializing_if = "Option::is_none")]
+    pub slow_heavy_writers: Option<bool>,
     #[serde(rename = "creditAITool", skip_serializing_if = "Option::is_none")]
     pub credit_ai_tool: Option<bool>,
     #[serde(rename = "builtWithBadge", skip_serializing_if = "Option::is_none")]
@@ -1184,6 +1188,8 @@ pub struct Agent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2549,6 +2555,8 @@ pub struct AgentChange {
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
     #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub hold: String,
@@ -3162,6 +3170,89 @@ pub struct TimelinePage {
     pub id: String,
     pub title: String,
     pub item: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Replay {
+    pub start: String,
+    pub end: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub working: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub times: Vec<i64>,
+    #[serde(deserialize_with = "nullable")]
+    pub kinds: Vec<String>,
+    #[serde(rename = "pageSize")]
+    pub page_size: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub pages: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub marks: Vec<ReplayMark>,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub changes: Vec<ReplayChange>,
+    #[serde(deserialize_with = "nullable")]
+    pub media: Vec<MediaItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMark {
+    pub kind: String,
+    pub at: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayChange {
+    pub at: i64,
+    pub file: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub added: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub gone: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayPage {
+    pub page: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub moments: Vec<ReplayMoment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMoment {
+    pub item: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub command: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub output: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub paths: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub lines: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub took: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub subagent: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5124,6 +5215,8 @@ pub struct FleetAgent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6136,6 +6229,8 @@ pub struct PoolInfo {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
     pub running: i64,
     pub queued: i64,
 }
@@ -6154,6 +6249,8 @@ pub struct PoolDescriptor {
     pub node_size: String,
     #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
     pub max_runners: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6169,6 +6266,18 @@ pub struct Pool {
     pub info: Option<PoolInfo>,
     #[serde(rename = "infoError", skip_serializing_if = "is_empty")]
     pub info_error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<PoolEncryption>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolEncryption {
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reason: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6194,6 +6303,8 @@ pub struct PoolConnectRequest {
     pub token: String,
     #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
     pub hub_pool: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7881,6 +7992,10 @@ pub struct Todo {
     pub job: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub spare: bool,
+    #[serde(rename = "spareAt", skip_serializing_if = "Option::is_none")]
+    pub spare_at: Option<String>,
     #[serde(rename = "createdBy")]
     pub created_by: String,
     #[serde(rename = "createdAt")]
@@ -7898,6 +8013,8 @@ pub struct TodoRequest {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spare: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7938,6 +8055,76 @@ pub struct TodoCounts {
 #[serde(default)]
 pub struct TodoChange {
     pub project: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlan {
+    pub project: String,
+    pub settings: QuotaPlanSettings,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ClaudeLimit>,
+    pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub window: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub detail: String,
+    #[serde(rename = "beginsAt", skip_serializing_if = "Option::is_none")]
+    pub begins_at: Option<String>,
+    #[serde(rename = "resetsAt", skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    pub running: i64,
+    #[serde(rename = "maxRunning")]
+    pub max_running: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub todos: Vec<QuotaTodo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlanSettings {
+    pub on: bool,
+    #[serde(rename = "beforeHours")]
+    pub before_hours: i64,
+    #[serde(rename = "stopPercent")]
+    pub stop_percent: i64,
+    #[serde(rename = "quietFrom", skip_serializing_if = "is_empty")]
+    pub quiet_from: String,
+    #[serde(rename = "quietTo", skip_serializing_if = "is_empty")]
+    pub quiet_to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaTodo {
+    pub id: String,
+    pub text: String,
+    pub position: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "waitsForAgent", skip_serializing_if = "is_empty")]
+    pub waits_for_agent: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub behind: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuotaPlanRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    #[serde(rename = "beforeHours", skip_serializing_if = "Option::is_none")]
+    pub before_hours: Option<i64>,
+    #[serde(rename = "stopPercent", skip_serializing_if = "Option::is_none")]
+    pub stop_percent: Option<i64>,
+    #[serde(rename = "quietFrom", skip_serializing_if = "Option::is_none")]
+    pub quiet_from: Option<String>,
+    #[serde(rename = "quietTo", skip_serializing_if = "Option::is_none")]
+    pub quiet_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -9052,6 +9239,10 @@ pub struct ClaudeLimitWindow {
     pub utilization: f64,
     #[serde(rename = "resetsAt")]
     pub resets_at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub old: bool,
+    #[serde(rename = "leftAtReset", skip_serializing_if = "Option::is_none")]
+    pub left_at_reset: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -10293,6 +10484,7 @@ pub const FEATURE_MENU_OPEN_TERMINAL: &str = "menu.agent.open_terminal";
 pub const FEATURE_MENU_INFO: &str = "menu.agent.info";
 pub const FEATURE_MENU_LIFECYCLE: &str = "menu.agent.lifecycle";
 pub const FEATURE_MENU_RETIRE: &str = "menu.agent.retire";
+pub const FEATURE_MENU_REPLAY: &str = "menu.agent.replay";
 pub const FEATURE_MENU_MOVE: &str = "menu.agent.move";
 pub const FEATURE_MENU_COPY_BRANCH: &str = "menu.agent.copy_branch";
 pub const FEATURE_MENU_OPEN_PULL_REQUEST: &str = "menu.agent.open_pr";

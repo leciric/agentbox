@@ -397,6 +397,7 @@ export interface Settings {
   continueAfterRestart: boolean;
   compactIdleChats: boolean;
   fewerWorkersForMemory: boolean;
+  slowHeavyWriters: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
@@ -526,6 +527,7 @@ export interface UpdateSettingsRequest {
   continueAfterRestart?: boolean;
   compactIdleChats?: boolean;
   fewerWorkersForMemory?: boolean;
+  slowHeavyWriters?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
@@ -627,6 +629,7 @@ export interface Agent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -1473,6 +1476,7 @@ export interface AgentChange {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   reclaimed?: string;
   hold?: string;
   queuePosition?: number;
@@ -1855,6 +1859,55 @@ export interface TimelinePage {
   id?: string;
   title: string;
   item: string;
+}
+
+export interface Replay {
+  start: string;
+  end: string;
+  working?: boolean;
+  times: number[];
+  kinds: string[];
+  pageSize: number;
+  pages: string[];
+  marks: ReplayMark[];
+  files: string[];
+  changes: ReplayChange[];
+  media: MediaItem[];
+}
+
+export interface ReplayMark {
+  kind: string;
+  at: number;
+  title: string;
+  text?: string;
+  ref?: string;
+  url?: string;
+}
+
+export interface ReplayChange {
+  at: number;
+  file: number;
+  added?: number;
+  removed?: number;
+  gone?: boolean;
+}
+
+export interface ReplayPage {
+  page: number;
+  moments: ReplayMoment[];
+}
+
+export interface ReplayMoment {
+  item: string;
+  kind: string;
+  text?: string;
+  command?: string;
+  output?: string;
+  paths?: string[];
+  lines?: string[];
+  status?: string;
+  took?: number;
+  subagent?: boolean;
 }
 
 export interface AddMediaRequest {
@@ -3054,6 +3107,7 @@ export interface FleetAgent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -3667,6 +3721,7 @@ export interface PoolInfo {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
   running: number;
   queued: number;
 }
@@ -3678,6 +3733,7 @@ export interface PoolDescriptor {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
 }
 
 export interface Pool {
@@ -3687,6 +3743,13 @@ export interface Pool {
   hubPool?: string;
   info?: PoolInfo;
   infoError?: string;
+  encryption?: PoolEncryption;
+}
+
+export interface PoolEncryption {
+  state: string;
+  reason?: string;
+  fingerprint?: string;
 }
 
 export interface HubPoolsRequest {
@@ -3703,6 +3766,7 @@ export interface PoolConnectRequest {
   hub: string;
   token: string;
   hubPool?: string;
+  key?: string;
 }
 
 export interface PoolQueue {
@@ -4732,6 +4796,8 @@ export interface Todo {
   position: number;
   job?: string;
   agent?: string;
+  spare?: boolean;
+  spareAt?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -4741,6 +4807,7 @@ export interface Todo {
 export interface TodoRequest {
   text?: string;
   done?: boolean;
+  spare?: boolean;
 }
 
 export interface TodoOrder {
@@ -4765,6 +4832,47 @@ export interface TodoCounts {
 
 export interface TodoChange {
   project: string;
+}
+
+export interface QuotaPlan {
+  project: string;
+  settings: QuotaPlanSettings;
+  account?: string;
+  limit?: ClaudeLimit;
+  why: string;
+  until?: string;
+  window?: string;
+  detail?: string;
+  beginsAt?: string;
+  resetsAt?: string;
+  running: number;
+  maxRunning: number;
+  todos: QuotaTodo[];
+}
+
+export interface QuotaPlanSettings {
+  on: boolean;
+  beforeHours: number;
+  stopPercent: number;
+  quietFrom?: string;
+  quietTo?: string;
+}
+
+export interface QuotaTodo {
+  id: string;
+  text: string;
+  position: number;
+  at?: string;
+  waitsForAgent?: boolean;
+  behind?: string;
+}
+
+export interface QuotaPlanRequest {
+  on?: boolean;
+  beforeHours?: number;
+  stopPercent?: number;
+  quietFrom?: string;
+  quietTo?: string;
 }
 
 export interface ChatAgentPermission {
@@ -5444,6 +5552,8 @@ export interface ClaudeLimitWindow {
   label: string;
   utilization: number;
   resetsAt: string;
+  old?: boolean;
+  leftAtReset?: number;
 }
 
 export interface Recap {
@@ -6334,6 +6444,7 @@ export const FeatureMenuOpenTerminal = "menu.agent.open_terminal";
 export const FeatureMenuInfo = "menu.agent.info";
 export const FeatureMenuLifecycle = "menu.agent.lifecycle";
 export const FeatureMenuRetire = "menu.agent.retire";
+export const FeatureMenuReplay = "menu.agent.replay";
 export const FeatureMenuMove = "menu.agent.move";
 export const FeatureMenuCopyBranch = "menu.agent.copy_branch";
 export const FeatureMenuOpenPullRequest = "menu.agent.open_pr";

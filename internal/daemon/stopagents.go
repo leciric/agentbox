@@ -69,7 +69,9 @@ func (s *Server) stopTargets(ctx context.Context, m *agent.Manager, refs []strin
 		if len(refs) > 0 && !slices.Contains(refs, st.Ref()) {
 			continue
 		}
-		if st.State == "running" || st.State == "paused" {
+		// One that can't be reached is tried, and reported when it fails,
+		// rather than passed over as if it were stopped.
+		if st.State == "running" || st.State == "paused" || st.Unreachable {
 			out = append(out, st)
 		}
 	}

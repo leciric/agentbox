@@ -61,6 +61,7 @@ export const serverSettings: ReadonlySet<string> = new Set([
   // disk and caches, and the VM itself; a pool's pods have their own limits.
   'agent-memory',
   'fewer-workers',
+  'slow-writers',
   'docker-prune',
   'disk-usage',
   'disk-floor',
