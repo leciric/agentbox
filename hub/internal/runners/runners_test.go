@@ -297,21 +297,40 @@ func TestChecksTheDiskBeforeEachRunner(t *testing.T) {
 	}
 }
 
-// A disk that is mounted a little after the hub starts costs no queued agent.
+// A disk that is mounted a little after the hub starts costs no agent, queued
+// or new; one that doesn't come is told.
 func TestWaitsForALateDisk(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, 1)
-	f.docker.disk = ""
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); f.Run(ctx) }()
-	for end := time.Now().Add(5 * time.Second); f.Refused() == "" && time.Now().Before(end); {
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	<-done
-	if !strings.Contains(f.Refused(), "isn't there") || len(f.failed) != 0 {
-		t.Fatalf("refused %q, ended the queue with %q", f.Refused(), f.failed)
+	for name, late := range map[string]bool{"within the grace": true, "past it": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, 1)
+			f.docker.disk = ""
+			if !late {
+				f.grace = 0
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); f.Run(ctx) }()
+			looked := func() bool {
+				f.docker.mu.Lock()
+				defer f.docker.mu.Unlock()
+				return slices.ContainsFunc(f.docker.calls, func(c string) bool { return strings.Contains(c, "runner-disk check") })
+			}
+			for end := time.Now().Add(5 * time.Second); !looked() && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond) // what it makes of it
+			refused := f.Refused()
+			cancel()
+			<-done
+			if late && (refused != "" || len(f.failed) != 0) {
+				t.Errorf("refused %q and ended the queue with %q", refused, f.failed)
+			}
+			if !late && (!strings.Contains(refused, "isn't there") || len(f.failed) != 1) {
+				t.Errorf("refused %q and ended the queue with %q; want the reason", refused, f.failed)
+			}
+		})
 	}
 }
 

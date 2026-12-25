@@ -54,10 +54,10 @@ const (
 	// stopTimeout is how long a runner told to stop has to push its work.
 	stopTimeout = 120
 	// recheckEvery is how often a disk that failed its check is looked at
-	// again, and mountGrace how long one may take to be mounted after the hub
-	// started before queued agents are told.
+	// again, and startGrace how long a machine may take to be ready after the
+	// hub started before agents are told that it isn't.
 	recheckEvery = 15 * time.Second
-	mountGrace   = time.Minute
+	startGrace   = time.Minute
 )
 
 // Config is how the hub runs runners on its machine.
@@ -94,8 +94,9 @@ type Config struct {
 // Runners is the machine's runners.
 type Runners struct {
 	cfg   Config
-	image string // the prepared one
-	disk  string // the filesystem Data was on at the first check
+	grace time.Duration // startGrace
+	image string        // the prepared one
+	disk  string        // the filesystem Data was on at the first check
 
 	mu      sync.Mutex
 	refused string // why no runner can start here; "" when they can
@@ -130,7 +131,7 @@ func New(cfg Config) (*Runners, error) {
 	if cfg.Docker == nil {
 		cfg.Docker = dockerCommand
 	}
-	return &Runners{cfg: cfg, claimed: map[string]bool{}, reaping: map[string]bool{}}, nil
+	return &Runners{cfg: cfg, grace: startGrace, claimed: map[string]bool{}, reaping: map[string]bool{}}, nil
 }
 
 func (r *Runners) logf(format string, args ...any) {
@@ -179,10 +180,14 @@ func (r *Runners) Run(ctx context.Context) {
 			break
 		}
 		r.logf("starting none on this machine: %v (trying again in %s)", err, wait)
-		// A disk may be mounted a little after the hub starts, and an agent
-		// queued since before waits that long.
+		// Docker may still be starting, and a disk be mounted a little later
+		// than the hub starts: agents wait that long. A disk that is there
+		// and can't encrypt won't change.
 		var bad diskError
-		r.refuse(ctx, err, errors.As(err, &bad) && (!bad.missing || time.Since(started) > mountGrace))
+		isDisk := errors.As(err, &bad)
+		if (isDisk && !bad.missing) || time.Since(started) > r.grace {
+			r.refuse(ctx, err, isDisk)
+		}
 		if !sleep(ctx, wait) {
 			return
 		}

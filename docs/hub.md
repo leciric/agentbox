@@ -290,7 +290,8 @@ sudo -u agentbox-hub agentbox-hub --db sqlite:/var/lib/agentbox-hub/hub.db pool 
   Docker uses containerd's image store).
 - **If the data disk goes away**, no agent starts on the wrong one: before each runner the hub looks at whether
   the directory is still there, on the same disk, and can still be encrypted. If not, the agents that wait
-  and new ones fail with the reason, until it is right again.
+  and new ones fail with the reason, until it is right again. In the hub's first minute they wait instead, for
+  a disk that is mounted late.
 - **To update**, take the newer hub out of its image and install it again with the same flags.
   Agents at work go on, new ones get the new runner image, and the old one is removed once nothing uses it
   and the hub starts again.
