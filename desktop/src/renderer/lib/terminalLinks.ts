@@ -271,6 +271,9 @@ export class TerminalLinks {
   serve(context: LinkContext, open: (target: LinkTarget) => void): () => void {
     this.context = context;
     this.open = open;
+    // What the pointer's row was said to hold may be another answer now.
+    this.asked = '';
+    this.drawn = true;
     return () => {
       if (this.open === open) this.open = undefined;
     };
