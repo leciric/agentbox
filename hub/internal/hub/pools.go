@@ -154,6 +154,27 @@ func (s *Server) hubPool(name string) (HubPool, error) {
 	return HubPool{}, httpError{http.StatusBadRequest, fmt.Sprintf("this hub has no pool %q: it serves %s", maxLen(name, 60), strings.Join(names, ", "))}
 }
 
+// EncryptPool marks the pool named ("" is the default one) as encrypted end to
+// end (hubapi.PoolDescriptor.Encrypted), its runners having a runner key.
+// Before the hub serves.
+func (s *Server) EncryptPool(name string) {
+	if len(s.Pools) == 0 {
+		s.Pools = []HubPool{{Name: hubapi.PoolDefault}}
+	}
+	for i, p := range s.Pools {
+		if s.SamePool(p.Name, name) {
+			s.Pools[i].Encrypted = true
+		}
+	}
+}
+
+// SamePool is whether two names are the same pool's, "" being the default one.
+func (s *Server) SamePool(a, b string) bool {
+	x, xerr := s.hubPool(a)
+	y, yerr := s.hubPool(b)
+	return xerr == nil && yerr == nil && x.Name == y.Name
+}
+
 // moveLegacyQueue moves what waits in the queue called hubapi.PoolDefault
 // to the default pool when this hub doesn't serve one by that name: a hub
 // upgraded from one pool to several keeps, under that name, the placements

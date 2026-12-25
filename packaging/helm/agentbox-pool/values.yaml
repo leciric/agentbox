@@ -442,6 +442,29 @@ runner:
   shm:
     sizeLimit: 1Gi
 
+  # Encrypts everything a runner pod writes to its node's disk (the workspace,
+  # home, /tmp, Docker's data, the container's own layer) with a key made in the
+  # pod for that one agent, kept only in the node kernel's memory. Off by
+  # default. It is required once on: a pod on a node that can't do it ends
+  # before it claims an agent, saying why in its log, and never runs in the
+  # clear. It does not protect a running node's memory. Not `encryption`, above, which is
+  # about what goes over the network.
+  #
+  # With fscrypt when the node's disk is ext4 or f2fs with it turned on, else
+  # with dm-crypt on a sparse file in the pod's emptyDir, which needs the node's
+  # kernel to have dm-crypt and loop devices (most distributions' do, as
+  # modules). Small files read about 4 times slower from a cold disk with
+  # dm-crypt.
+  #
+  # RISK: it makes the runner pods PRIVILEGED, as runner.docker does: read that
+  # below. On nodes with swap on disk, pods must be kept off it (the kubelet's
+  # default), or they end too.
+  diskEncryption:
+    enabled: false
+    # The disk of one agent, instead of runner.workspace.sizeLimit and
+    # runner.docker.sizeLimit; "" is no limit.
+    sizeLimit: ""
+
   # Docker in the runner pod, so the agent can `docker run` and `docker compose
   # up` as on a local machine. Off by default.
   #

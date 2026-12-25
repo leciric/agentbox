@@ -196,6 +196,18 @@ credentials. The agent runs code a model wrote, with sudo. Only turn it on with
 tainted so nothing else is scheduled there, and a namespace whose Pod Security
 level allows privileged pods. See `ci/runner-docker.yaml`.
 
+## Encrypted runner disks
+
+`runner.diskEncryption.enabled` (off by default) encrypts everything a runner pod
+writes to its node's disk with a key made in the pod for that one agent, which
+only the node kernel's memory holds: with fscrypt when the node's disk has it,
+else with dm-crypt on a file in the pod's `emptyDir`. A pod on a node that can
+do neither ends before it claims an agent, with the reason in its log; it never
+runs in the clear. It also makes the runner pods **privileged**: the same
+advice as for Docker applies. See `runner.diskEncryption` in `values.yaml`,
+`ci/runner-disk-encryption.yaml`, and "Encrypted disks" in docs/hub.md for what it
+doesn't protect.
+
 ## Several runner pools
 
 `runner.pools` makes one KEDA ScaledJob per entry, each with its own node
