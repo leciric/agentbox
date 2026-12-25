@@ -1398,6 +1398,13 @@ type Agent struct {
 	// (ChatSession.StalledSince): its chat still says running, but nothing
 	// has come of it since then.
 	StalledSince *time.Time `json:"stalledSince,omitempty"`
+	// Context is how full its chat's context window is; absent when the AI
+	// tool hasn't said, and for an agent without a chat.
+	Context *AgentContext `json:"context,omitempty"`
+	// Stuck is the git operation its worktree was left in the middle of,
+	// while the agent sits idle. Absent while it works, and for a pool agent,
+	// whose worktree is in its pod.
+	Stuck *AgentStuck `json:"stuck,omitempty"`
 	// Background is what its chat left running when its last turn ended — a
 	// background command, a monitor — by description (ChatSession.Background).
 	// While any runs, an agent whose chat is ready is awaiting, not idle: the
@@ -1474,6 +1481,28 @@ type Agent struct {
 	// Connect session (connectview.go), and its name here is "<name>@<id>".
 	Computer *OnComputer `json:"computer,omitempty"`
 }
+
+// AgentContext is how full an agent's context window is.
+type AgentContext struct {
+	// Percent is of the window it compacts at (ChatSession.ContextSize), at
+	// most 100: what the app's context ring shows.
+	Percent int `json:"percent"`
+	// At is when the AI tool said so; absent when that isn't known.
+	At *time.Time `json:"at,omitempty"`
+}
+
+// AgentStuck is a git operation left unfinished in an agent's worktree.
+type AgentStuck struct {
+	Git   string    `json:"git"` // GitRebase, GitMerge or GitCherryPick
+	Since time.Time `json:"since"`
+}
+
+// The git operations an AgentStuck names.
+const (
+	GitRebase     = "rebase"
+	GitMerge      = "merge"
+	GitCherryPick = "cherry-pick"
+)
 
 // OnComputer is the other AgentBox Connect computer an agent or a session of
 // a project's chat is on, shown in this computer's project as its own are.

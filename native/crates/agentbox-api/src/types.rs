@@ -1161,6 +1161,10 @@ pub struct Agent {
     pub lead_session: String,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<AgentContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<AgentStuck>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -2566,6 +2570,21 @@ pub struct FileOverlap {
     pub agent: String,
     #[serde(deserialize_with = "nullable")]
     pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentContext {
+    pub percent: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentStuck {
+    pub git: String,
+    pub since: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5101,6 +5120,10 @@ pub struct FleetAgent {
     pub lead_session: String,
     #[serde(rename = "stalledSince", skip_serializing_if = "Option::is_none")]
     pub stalled_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<AgentContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<AgentStuck>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub background: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]

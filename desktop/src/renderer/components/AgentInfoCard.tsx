@@ -113,6 +113,7 @@ export function AgentInfoCard({ agent, pr }: { agent: T.Agent; pr?: T.PullReques
         {!server && <Row label={t('agent.info.worktreeDisk')} value={diskSize(disk.data?.worktree, disk.isPending)} />}
         <Row label={t('agent.info.tokens')} value={mine ? `${humanTokens(mine.total)} · ${usd(mine.costUSD)}` : '0'} />
         {pr && <Row label={t('agent.info.pullRequest')} value={prSummary(pr)} />}
+        {agent.stuck && <Row label={t('agent.info.git')} value={<span className="text-amber-300">{`${t('agent.stuck', { op: agent.stuck.git })} · ${timeAgo(agent.stuck.since)}`}</span>} />}
       </div>
     </div>
   );

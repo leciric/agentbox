@@ -1832,7 +1832,9 @@ type conversation struct {
 	// session reads as ready, and the next turn resumes it (idle.go).
 	// idleTimer is the wait before that, idleGen names it, and activeAt is
 	// when the session last changed, which the wait is counted from.
-	asleep    bool
+	asleep bool
+	// contextAt is when the AI tool said session.ContextUsed (ContextFill.At).
+	contextAt time.Time
 	sleptOn   string // the account the adapter that slept ran on (runsOn)
 	idleTimer Timer
 	idleGen   int64
@@ -3365,6 +3367,11 @@ func (h handler) Notify(method string, params json.RawMessage) {
 		c.markSession()
 		return
 	case "usage_update":
+		if !h.ad.replaying {
+			c.contextAt = c.m.now()
+		} else if u.Used != c.session.ContextUsed {
+			c.contextAt = time.Time{} // said some time ago
+		}
 		c.session.ContextUsed, c.session.ContextSize = u.Used, c.contextSize(h.ad, u)
 		if model := optionValueOf(c.session.Options, "model"); c.agent.AI == "claude" && u.Cost != nil && !h.ad.replaying && u.Size > 0 && model != "" && h.ad.sizeOf != model+"="+strconv.FormatInt(u.Size, 10) {
 			// The account's own answer to how long this model's window is,

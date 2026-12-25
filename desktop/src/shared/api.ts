@@ -615,6 +615,8 @@ export interface Agent {
   chat?: string;
   leadSession?: string;
   stalledSince?: string;
+  context?: AgentContext;
+  stuck?: AgentStuck;
   background?: string[];
   outcome?: string;
   outcomeNote?: string;
@@ -1483,6 +1485,16 @@ export interface AgentChange {
 export interface FileOverlap {
   agent: string;
   files: string[];
+}
+
+export interface AgentContext {
+  percent: number;
+  at?: string;
+}
+
+export interface AgentStuck {
+  git: string;
+  since: string;
 }
 
 export interface QueuedAgentRequest {
@@ -3042,6 +3054,8 @@ export interface FleetAgent {
   chat?: string;
   leadSession?: string;
   stalledSince?: string;
+  context?: AgentContext;
+  stuck?: AgentStuck;
   background?: string[];
   outcome?: string;
   outcomeNote?: string;

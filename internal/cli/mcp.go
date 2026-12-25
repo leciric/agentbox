@@ -634,7 +634,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		{
 			Name: "list_agents",
 			Description: "This project's agents: what each is for and doing, its changes, media and pull request, and whether it " +
-				"finished and still holds a machine. Queued ones show their place. With archived, past agents instead, which read_agent still reads.",
+				"finished but holds a machine. With archived, past ones, for read_agent. " +
+				"Over about 80% context, prefer a new agent for new work.",
 			Schema: object(nil, merge(map[string]any{"machine": machine}, archivedParams)),
 			Run: func(args json.RawMessage) (string, error) {
 				var in archivedArgs
@@ -1232,6 +1233,15 @@ func describeFleet(fleet api.Fleet) string {
 		}
 		if f.Idle {
 			b.WriteString(" (finished, still holding its machine)")
+		}
+		if c := f.Context; c != nil {
+			fmt.Fprintf(&b, "\n  context: %d%% full", c.Percent)
+			if c.At != nil {
+				fmt.Fprintf(&b, ", as of %s", ago(*c.At))
+			}
+		}
+		if s := f.Stuck; s != nil {
+			fmt.Fprintf(&b, "\n  stuck: idle in the middle of a %s since %s", s.Git, ago(s.Since))
 		}
 		if f.SessionTopic != "" {
 			fmt.Fprintf(&b, "\n  session: %s", f.SessionTopic)
