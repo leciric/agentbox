@@ -41,6 +41,9 @@ import (
 // agent isn't going to bring one (its machine couldn't be made, say).
 const quotaSettle = 15 * time.Minute
 
+// quotaRetry is how long a project waits after a start that failed.
+const quotaRetry = 15 * time.Minute
+
 // planQuota starts what each project's plan lets start now, at most one todo
 // per project and per account.
 func (s *Server) planQuota(ctx context.Context, now time.Time) {
@@ -59,6 +62,9 @@ func (s *Server) planQuota(ctx context.Context, now time.Time) {
 }
 
 func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time) error {
+	if _, held := s.quotaHeld(project, now); held {
+		return nil
+	}
 	p, err := s.store.Project(ctx, project)
 	if err != nil {
 		return err
@@ -69,32 +75,66 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 	}
 	// Claude Code on the very account the figures are of, whatever the
 	// project's default tool: it is that account's allowance that is spare.
+	// It is the user's start, not the lead's: the lead isn't waiting for it,
+	// and a create that failed would wake it for a turn.
 	create := api.CreateAgentRequest{AI: "claude", ClaudeAccount: plan.Account}
-	t, job, err := s.handTodo(ctx, *next, create, true, true, now)
+	t, job, err := s.handTodo(ctx, *next, create, false, true, now)
 	if errors.Is(err, state.ErrExists) {
 		return nil // somebody started or changed it meanwhile
 	}
 	if err != nil {
-		// Nothing started. It is tried again on the next look, so it is
-		// logged when it changes rather than each minute; the preview says it.
-		if was, _ := s.quotaFailed.Swap(project, err.Error()); was != err.Error() {
-			return fmt.Errorf("starting todo %s: %w", next.ID, err)
-		}
+		s.quotaRefused(ctx, *next, err.Error(), now)
 		return nil
 	}
-	s.quotaFailed.Delete(project)
 	s.logf("quota planner: started todo %s of %s on account %s", t.ID, project, plan.Account)
 	s.sayInChat(ctx, project, quotaNotice(t, plan, s.userLocation(ctx)))
 	go func() {
 		ctx := s.background()
 		s.nameTodoAgent(ctx, project, job.ID)
-		if j, ok := s.jobs.get(job.ID); ok {
-			if info := j.snapshot(); info.Status == api.JobFailed {
-				s.sayInChat(ctx, project, fmt.Sprintf("The agent for the todo “%s”, started with quota to spare, couldn't be created: %s. It isn't tried again unless you mark the todo again.", titleFrom(t.Text), info.Error))
+		j, ok := s.jobs.get(job.ID)
+		if !ok {
+			return
+		}
+		switch info := j.snapshot(); info.Status {
+		case api.JobSucceeded:
+			s.quotaFailed.Delete(project)
+		case api.JobFailed:
+			// Nothing was spent, so the todo gets its mark back.
+			if err := s.store.ReleaseTodo(ctx, *next, job.ID); err != nil {
+				s.logf("quota planner: giving back todo %s of %s: %v", next.ID, project, err)
 			}
+			s.quotaRefused(ctx, *next, info.Error, now)
 		}
 	}()
 	return nil
+}
+
+// quotaFailure is why a project's last start failed, and when.
+type quotaFailure struct {
+	why string
+	at  time.Time
+}
+
+// quotaRefused holds a project's planner back for a while after a start of t
+// failed. It is nearly always the machine's trouble (no room on the disk, no
+// base image), which every other todo would meet too. The chat is told once
+// for the same trouble, however often it is met.
+func (s *Server) quotaRefused(ctx context.Context, t state.Todo, why string, now time.Time) {
+	was, _ := s.quotaFailed.Swap(t.Project, quotaFailure{why: why, at: now})
+	s.events.publish(api.EventTodo, api.TodoChange{Project: t.Project})
+	if f, ok := was.(quotaFailure); ok && f.why == why {
+		return
+	}
+	s.logf("quota planner: starting todo %s of %s: %s", t.ID, t.Project, why)
+	s.sayInChat(ctx, t.Project, fmt.Sprintf("The todo “%s” couldn't be started with quota to spare: %s\nIt keeps its mark, and AgentBox tries again every %d minutes until the weekly reset.",
+		titleFrom(t.Text), why, int(quotaRetry.Minutes())))
+}
+
+// quotaHeld is the failure project's planner is held back by at now, if any.
+func (s *Server) quotaHeld(project string, now time.Time) (quotaFailure, bool) {
+	was, _ := s.quotaFailed.Load(project)
+	f, ok := was.(quotaFailure)
+	return f, ok && now.Sub(f.at) < quotaRetry
 }
 
 // quotaNotice is what the project's chat shows of a start.
@@ -173,9 +213,21 @@ func (s *Server) quotaPlanOf(ctx context.Context, p state.Project, now time.Time
 		return out, nil, nil
 	}
 
+	if out.MaxRunning, err = s.store.EffectiveMaxRunning(ctx, p.Name); err != nil {
+		return fail(err)
+	}
 	load, err := s.loadOf(ctx, p.Name)
 	if err != nil {
-		return fail(err)
+		if !preview {
+			return fail(err)
+		}
+		// The plan still shows, and can be turned off, when the machines
+		// can't be listed.
+		previewTodos(&out, todos, nil, now, s.userLocation(ctx))
+		if out.Why == api.QuotaReady || out.Why == api.QuotaAgents {
+			out.Why, out.Detail = api.QuotaMachines, err.Error()
+		}
+		return out, nil, nil
 	}
 	queued, err := s.store.Queue(ctx, p.Name)
 	if err != nil {
@@ -185,10 +237,6 @@ func (s *Server) quotaPlanOf(ctx context.Context, p state.Project, now time.Time
 	// loadOf's doesn't: nobody is watching these start. An agent queued for a
 	// place has it before a todo does.
 	out.Running = load.taken + len(queued)
-	if out.MaxRunning, err = s.store.EffectiveMaxRunning(ctx, p.Name); err != nil {
-		return fail(err)
-	}
-
 	next := previewTodos(&out, todos, load.running, now, s.userLocation(ctx))
 	return out, next, nil
 }
@@ -407,9 +455,9 @@ func (s *Server) writeQuotaPlan(w http.ResponseWriter, ctx context.Context, p st
 	if err != nil {
 		return err
 	}
-	if failed, ok := s.quotaFailed.Load(p.Name); ok && out.Settings.On && out.Why == api.QuotaReady {
-		out.Why = api.QuotaFailed
-		out.Detail, _ = failed.(string)
+	if f, held := s.quotaHeld(p.Name, time.Now()); held && out.Settings.On && (out.Why == api.QuotaReady || out.Why == api.QuotaMachines) {
+		until := f.at.Add(quotaRetry)
+		out.Why, out.Detail, out.Until = api.QuotaFailed, f.why, &until
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

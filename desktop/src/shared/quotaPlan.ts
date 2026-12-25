@@ -17,6 +17,7 @@ const whys: Record<string, MessageKey> = {
   agents: 'quota.why.agents',
   files: 'quota.why.files',
   noTime: 'quota.why.noTime',
+  machines: 'quota.why.machines',
   failed: 'quota.why.failed',
 };
 

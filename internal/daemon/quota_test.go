@@ -179,6 +179,40 @@ func TestSpareTodosStartInOrderAsTheWeekEnds(t *testing.T) {
 	}
 }
 
+// A start that fails gives the todo its mark back and holds the planner off
+// a while, so trouble on the machine doesn't use the whole list up.
+func TestAFailedStartKeepsTheMarkAndWaits(t *testing.T) {
+	t.Parallel()
+	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true)})
+	b.mark("Tidy the README", "Raise coverage")
+	b.figures(quotaNow, 0.5, quotaNow.Add(5*time.Hour), 0.1, quotaNow.Add(time.Hour))
+	ctx := context.Background()
+	list, _ := b.srv.store.Todos(ctx, "web")
+	b.srv.quotaRefused(ctx, list[0], "no room on the disk", quotaNow)
+	b.srv.quotaRefused(ctx, list[0], "no room on the disk", quotaNow)
+	if got := b.look(quotaNow.Add(14 * time.Minute)); got != "" {
+		t.Fatalf("started %q while held back", got)
+	}
+	lead, err := b.srv.manager(nil).Lead(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := b.srv.chat.Thread(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := 0
+	for _, it := range th.Items {
+		if strings.Contains(it.Text, "no room on the disk") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Fatalf("the chat was told %d times, want once", said)
+	}
+	b.wants(quotaNow.Add(15*time.Minute), "Tidy the README", api.QuotaFigure)
+}
+
 func TestNothingStartsLateOrPastTheLevel(t *testing.T) {
 	t.Parallel()
 	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true), StopPercent: new(80)})

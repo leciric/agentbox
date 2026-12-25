@@ -462,8 +462,8 @@ type Server struct {
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
-	// quotaFailed is, by project, why the quota planner's last start was
-	// refused (quota.go).
+	// quotaFailed is, by project, the quota planner's last start that failed
+	// (quota.go).
 	quotaFailed sync.Map
 	// quietRuns are the runs that may end without a word (schedules.go) this
 	// daemon started and hasn't heard the end of, by ID.

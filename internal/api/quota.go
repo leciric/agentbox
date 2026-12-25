@@ -68,7 +68,11 @@ const (
 	// QuotaNoTime is no moment left before the reset outside quiet hours and
 	// the 5-hour limit.
 	QuotaNoTime = "noTime"
-	// QuotaFailed is a start that was refused; Detail says why.
+	// QuotaMachines is a project whose machines can't be listed, so nobody
+	// knows how many agents run; Detail says why.
+	QuotaMachines = "machines"
+	// QuotaFailed is a start that failed; Detail says why, and Until when it
+	// is tried again.
 	QuotaFailed = "failed"
 )
 

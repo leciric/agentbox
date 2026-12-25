@@ -137,7 +137,8 @@ func describeQuota(p api.QuotaPlan, now time.Time) string {
 		api.QuotaAgents:    fmt.Sprintf("%d of %d agents are running: the next todo starts when one finishes.", p.Running, p.MaxRunning),
 		api.QuotaFiles:     "The marked todos name files that running agents are changing: they wait for them.",
 		api.QuotaNoTime:    "There is no time left before the reset, with the quiet hours and the 5-hour limit: nothing starts.",
-		api.QuotaFailed:    "The last start was refused, and is tried again: " + p.Detail,
+		api.QuotaFailed:    "The last start failed, and is tried again on " + until + ": " + p.Detail,
+		api.QuotaMachines:  "The project's machines can't be listed, so nothing starts: " + p.Detail,
 	}[p.Why]
 	if !p.Settings.On {
 		return "It is off, so nothing starts by itself. If it were on: " + why
