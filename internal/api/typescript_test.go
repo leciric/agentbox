@@ -68,7 +68,7 @@ var tsTypes = []any{
 	Artifact{}, Artifacts{}, ArtifactPreview{}, PublishRenderRequest{}, PublishRenderResult{},
 	FanOutRequest{}, FanOutVariant{}, FanOutResult{}, Group{}, GroupMember{}, KeepRequest{}, RecommendRequest{}, GroupChange{},
 	Graph{}, GraphNode{}, GraphEdge{},
-	TraceSpan{}, SpanStats{}, DiagnosticsSpans{}, DiagnosticsStalls{}, VMResourceSample{}, AgentResourceSample{}, AgentResources{}, DiagnosticsResources{}, PresenceRequest{}, PresenceView{}, HostPower{}, PresenceResponse{}, PresenceState{}, PresenceLease{}, AgentResourcePoint{}, AgentResourceHistory{}, AgentResourcesEvent{}, PackageCachePart{}, DiagnosticsPackageCache{}, ClientSpansRequest{},
+	TraceSpan{}, SpanStats{}, DiagnosticsSpans{}, DiagnosticsStalls{}, DiagnosticsCreates{}, AgentCreate{}, CreateStep{}, VMResourceSample{}, AgentResourceSample{}, AgentResources{}, DiagnosticsResources{}, PresenceRequest{}, PresenceView{}, HostPower{}, PresenceResponse{}, PresenceState{}, PresenceLease{}, AgentResourcePoint{}, AgentResourceHistory{}, AgentResourcesEvent{}, PackageCachePart{}, DiagnosticsPackageCache{}, ClientSpansRequest{},
 	ShareReport{}, FileCount{}, DiagnosticsFiles{},
 	DoctorCheck{}, DoctorReport{}, DoctorFixRequest{}, DoctorFix{}, DoctorFixResult{}, DoctorHomeRequest{}, DoctorHomeResult{},
 }

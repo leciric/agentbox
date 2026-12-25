@@ -1549,6 +1549,7 @@ var lanRefused = []struct {
 		"PUT /v1/host/load",
 		"GET /v1/diagnostics/spans",
 		"GET /v1/diagnostics/stalls",
+		"GET /v1/diagnostics/creates",
 		"GET /v1/diagnostics/resources",
 		"GET /v1/diagnostics/package-cache",
 		"POST /v1/diagnostics/client-spans",

@@ -5821,6 +5821,30 @@ export interface DiagnosticsStalls {
   stalls: TraceSpan[];
 }
 
+export interface DiagnosticsCreates {
+  since: string;
+  creates: AgentCreate[];
+}
+
+export interface AgentCreate {
+  agent?: string;
+  project?: string;
+  start: string;
+  durationMs: number;
+  error?: string;
+  steps: CreateStep[];
+  untracedMs: number;
+}
+
+export interface CreateStep {
+  name: string;
+  startMs: number;
+  durationMs: number;
+  error?: string;
+  after?: boolean;
+  calls?: CreateStep[];
+}
+
 export interface VMResourceSample {
   at: string;
   cpu: number;

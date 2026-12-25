@@ -35,3 +35,7 @@ func (m *Manager) KeepNodeModules(a state.Agent) {
 func (m *Manager) NodeModulesSources(ctx context.Context, a state.Agent) {
 	m.nodeModulesSources(ctx, a)
 }
+
+// SetReadingMemory has fn called as an agent's brief starts to search the
+// project's memory.
+func (m *Manager) SetReadingMemory(fn func()) { m.readingMemory = fn }

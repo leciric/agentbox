@@ -1382,6 +1382,23 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		PoolRemote:          s.poolRemote,
 		PoolOnly:            s.cfg.PoolOnly,
 		LeadSandbox:         s.cfg.LeadSandbox,
+		Later:               s.finishAgent,
+		BaseMoved:           s.tellBaseMoved,
+	}
+}
+
+// finishAgent runs what is left of making an agent beside its first turn
+// (agent.Manager.Later). It logs to the daemon's log, since the create's job,
+// and its log, end once the agent has begun.
+func (s *Server) finishAgent(rest func(context.Context, *agent.Manager)) {
+	s.bgChecks.Go(func() { rest(s.background(), s.manager(s.cfg.Log)) })
+}
+
+// tellBaseMoved tells an agent at work on its first task that its base branch
+// had moved when it began (agent.Manager.BaseMoved).
+func (s *Server) tellBaseMoved(_ context.Context, a state.Agent, note string) {
+	if _, err := s.chat.Send(a, note); err != nil {
+		s.logf("telling %s that its base branch moved: %v", a.Ref(), err)
 	}
 }
 
@@ -1681,6 +1698,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/host/load", s.putHostLoad)
 	h("GET /v1/diagnostics/spans", s.diagnosticsSpans)
 	h("GET /v1/diagnostics/stalls", s.diagnosticsStalls)
+	h("GET /v1/diagnostics/creates", s.diagnosticsCreates)
 	h("GET /v1/diagnostics/resources", s.diagnosticsResources)
 	h("GET /v1/here", s.getHere)
 	h("PUT /v1/here", s.putHere)

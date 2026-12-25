@@ -50,19 +50,37 @@ func withRemote(t *testing.T, f fixture) string {
 	return testutil.Git(t, other, "rev-parse", "HEAD")
 }
 
-// With the project keeping main up to date, creating an agent fetches first
-// and fast-forwards the user's clean main, and the agent starts there.
-func TestCreateSyncsAStaleMainFirst(t *testing.T) {
-	f := setup(t, fakeIncus(t, reportBranch))
-	t.Setenv("ROOT", f.repo.Root)
-	t.Setenv("SLUG", "synced")
+// With the project keeping main up to date, creating an agent asks the remote
+// while its machine is made, fast-forwards the user's clean main, and the
+// agent begins there.
+func TestCreateSyncsAStaleMain(t *testing.T) {
+	inc, _ := loggingIncus(t, createScript)
+	f := setup(t, inc)
 	newTip := withRemote(t, f)
 
-	if at := startsAt(t, f, "synced"); at != newTip {
+	a, err := f.m.Create(context.Background(), "hello-stack", agent.CreateOptions{AI: "none", Branch: "synced"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.st.Agent(context.Background(), a.Project, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.BaseCommit != newTip || stored.BaseCommit != newTip {
+		t.Errorf("the agent's base is %s, stored as %s; want origin's main, %s", a.BaseCommit, stored.BaseCommit, newTip)
+	}
+	if at := testutil.Git(t, a.Worktree, "rev-parse", "HEAD"); at != newTip {
 		t.Errorf("the agent started at %s, want origin's main, %s", at, newTip)
+	}
+	if dirty := testutil.Git(t, a.Worktree, "status", "--porcelain"); dirty != "" {
+		t.Errorf("the worktree isn't clean:\n%s", dirty)
 	}
 	if main, _ := f.repo.ResolveCommit("main"); main != newTip {
 		t.Errorf("main = %s, want it fast-forwarded to %s", main, newTip)
+	}
+	// Its first snapshot is of the tree it began with.
+	if at := testutil.Git(t, f.repo.Root, "rev-parse", "refs/agentbox/snapshots/"+a.Name+"/initial^"); at != newTip {
+		t.Errorf("the first snapshot is on %s, want %s", at, newTip)
 	}
 }
 
