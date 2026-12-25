@@ -1184,6 +1184,8 @@ pub struct Agent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2548,6 +2550,8 @@ pub struct AgentChange {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -5124,6 +5128,8 @@ pub struct FleetAgent {
     pub pool_queue: Option<PoolQueue>,
     #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
     pub pool_runner: Option<PoolRunner>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unreachable: bool,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]

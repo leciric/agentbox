@@ -1420,7 +1420,7 @@ type Agent struct {
 	// (RequestChangesRequest), while it works on that: set from the request
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
-	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing or queued
+	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing, queued or unknown (Unreachable)
 	// QueuePosition is a queued agent's place in its project's queue, 1 for
 	// the next to start; 0 for any agent that isn't queued.
 	QueuePosition int `json:"queuePosition,omitempty"`
@@ -1444,6 +1444,10 @@ type Agent struct {
 	// runner took its placement; absent before, and for an agent on this
 	// machine.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is set for a pool agent whose hub can't be reached right
+	// now: State is what its machine last was, "unknown" when AgentBox
+	// hasn't heard since it started. The machine may well be running.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// CreateJob is the job making the agent, while one is: cancelling it
 	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
 	CreateJob string `json:"createJob,omitempty"`
@@ -4460,6 +4464,8 @@ type AgentChange struct {
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// PoolRunner is Agent.PoolRunner.
 	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Unreachable is Agent.Unreachable.
+	Unreachable bool `json:"unreachable,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
