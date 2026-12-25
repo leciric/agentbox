@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,9 +61,30 @@ func todoText(p *string) (string, error) {
 // lanBodies.
 func spareAllowed(ctx context.Context, req api.TodoRequest) error {
 	if _, peer := sharePeerFrom(ctx); peer && req.Spare != nil && *req.Spare {
-		return errors.New("only the owner marks a todo to run when there's quota to spare: start it instead")
+		return shareRefused{what: "mark a todo to run when there's quota to spare, which only the owner does: start it instead"}
 	}
 	return nil
+}
+
+// keepsMarked says whoever ctx is from may not change what a todo marked to
+// run starts, its text or its being open (state.TodoPatch.KeepRun): that
+// decides an agent nobody asks for then. A paired AgentBox may not, as its
+// slots wouldn't count the agent, nor may a phone that can't start agents.
+// The owner and their chat may.
+func (s *Server) keepsMarked(ctx context.Context) (bool, error) {
+	if _, peer := sharePeerFrom(ctx); peer {
+		return true, nil
+	}
+	if !fromPhone(ctx) {
+		return false, nil
+	}
+	phones, err := s.store.Phones(ctx)
+	if err != nil {
+		return false, err
+	}
+	id, _ := ctx.Value(lanPhoneKey{}).(string)
+	may := slices.ContainsFunc(phones, func(p state.Phone) bool { return p.ID == id && p.Can(state.PhoneScopeAgents) })
+	return !may, nil
 }
 
 // todoChanged tells the app the project's list changed, and records what
@@ -146,7 +168,12 @@ func (s *Server) updateTodo(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	patch := state.TodoPatch{Done: req.Done, Spare: req.Spare}
+	keep, err := s.keepsMarked(r.Context())
+	if err != nil {
+		return err
+	}
+	starting, _ := s.quotaCreating.Load(r.PathValue("project"))
+	patch := state.TodoPatch{Done: req.Done, Spare: req.Spare, KeepRun: keep, MarkPending: starting == r.PathValue("id")}
 	if req.Text != nil {
 		text, err := todoText(req.Text)
 		if err != nil {
@@ -156,6 +183,12 @@ func (s *Server) updateTodo(w http.ResponseWriter, r *http.Request) error {
 	}
 	t, flipped, err := s.store.PatchTodo(r.Context(), r.PathValue("project"), r.PathValue("id"), patch, nowMilli())
 	if err != nil {
+		if errors.Is(err, state.ErrTodoMarked) {
+			if _, peer := sharePeerFrom(r.Context()); peer {
+				return shareRefused{what: "change the text of, or reopen, a todo marked to run when there's quota to spare"}
+			}
+			return fmt.Errorf("%w. Do it on your computer, or let this phone start agents under Phone in AgentBox's settings", err)
+		}
 		return err
 	}
 	event := ""
