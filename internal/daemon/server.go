@@ -465,6 +465,10 @@ type Server struct {
 	// quotaFailed is, by project, the quota planner's last start that failed
 	// (quota.go).
 	quotaFailed sync.Map
+	// quotaCreating has the projects whose planner's last start is still
+	// making its agent, and quotaClock is a test's clock (quotaNow).
+	quotaCreating sync.Map
+	quotaClock    func() time.Time
 	// quietRuns are the runs that may end without a word (schedules.go) this
 	// daemon started and hasn't heard the end of, by ID.
 	quietRuns sync.Map

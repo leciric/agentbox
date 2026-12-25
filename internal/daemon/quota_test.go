@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,15 +21,32 @@ var quotaNow = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC) // a Wednesday
 
 type quotaBed struct {
 	testDaemon
+	// clock is what the daemon reads as the time a create ended.
+	clock   *atomic.Int64
 	t       *testing.T
 	account string
 }
 
-func newQuotaBed(t *testing.T, req api.QuotaPlanRequest) quotaBed {
+// newQuotaBed is a project whose creates work, two at the most, or do as env
+// tells fakeIncus.
+func newQuotaBed(t *testing.T, req api.QuotaPlanRequest, env map[string]string) quotaBed {
 	t.Helper()
-	d, _ := oneProject(t)
+	clock := new(atomic.Int64)
+	clock.Store(quotaNow.UnixMilli())
+	incus := fakeIncus
+	if env == nil {
+		incus = strings.ReplaceAll(readyTwoAgentsIncus, "ab-hello-stack-", "ab-web-")
+	}
+	d := startTestDaemon(t, t.TempDir(), incus, testConfig{env: env, setup: func(s *Server) {
+		s.quotaClock = func() time.Time { return time.UnixMilli(clock.Load()) }
+	}})
 	ctx := context.Background()
-	b := quotaBed{testDaemon: d, t: t}
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack"), Name: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	leadReadyToChat(t, d, "web")
+	d.srv.chat.Launch = (&hangTool{}).launch
+	b := quotaBed{testDaemon: d, t: t, clock: clock}
 	p, err := d.srv.store.Project(ctx, "web")
 	if err != nil {
 		t.Fatal(err)
@@ -91,10 +109,16 @@ func (b quotaBed) plan(now time.Time) api.QuotaPlan {
 	return out
 }
 
-// look is the planner's pass at now, and which todos it has started so far.
+// look is the planner's pass at now, with any create it starts over, and
+// which todos it has started so far.
 func (b quotaBed) look(now time.Time) string {
 	b.t.Helper()
+	b.clock.Store(now.UnixMilli())
 	b.srv.planQuota(context.Background(), now)
+	waitFor(b.t, "the start's create to be over", func() bool {
+		_, creating := b.srv.quotaCreating.Load("web")
+		return !creating
+	})
 	list, err := b.client.Todos(context.Background(), "web")
 	if err != nil {
 		b.t.Fatal(err)
@@ -120,7 +144,7 @@ func (b quotaBed) wants(now time.Time, started, why string) {
 
 func TestSpareTodosStartInOrderAsTheWeekEnds(t *testing.T) {
 	t.Parallel()
-	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true), BeforeHours: new(12)})
+	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true), BeforeHours: new(12)}, nil)
 	resets := quotaNow.Add(24 * time.Hour)
 	begins := resets.Add(-12 * time.Hour)
 	five := begins.Add(4 * time.Hour)
@@ -148,16 +172,14 @@ func TestSpareTodosStartInOrderAsTheWeekEnds(t *testing.T) {
 	b.wants(begins.Add(5*time.Minute), "Tidy the README, Raise coverage", api.QuotaAgents)
 
 	// Its agent is Claude Code, on the account the figures are of.
-	var made state.Agent
-	waitFor(t, "the todo's agent", func() bool {
-		agents, _ := b.srv.store.Agents(context.Background(), "web")
-		for _, a := range agents {
-			if a.Title == "Tidy the README" {
-				made = a
-			}
-		}
-		return made.Name != ""
-	})
+	list, err := b.client.Todos(context.Background(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := b.srv.store.Agent(context.Background(), "web", list[0].Agent)
+	if err != nil {
+		t.Fatalf("the todo's agent: %v (%+v)", err, list[0])
+	}
 	if made.AI != "claude" || made.ClaudeAccount != b.account {
 		t.Fatalf("agent on %s, account %q; want claude on %q", made.AI, made.ClaudeAccount, b.account)
 	}
@@ -180,42 +202,87 @@ func TestSpareTodosStartInOrderAsTheWeekEnds(t *testing.T) {
 }
 
 // A start that fails gives the todo its mark back and holds the planner off
-// a while, so trouble on the machine doesn't use the whole list up.
+// for a while from when it failed, however long the create took; the chat
+// hears of it once, though each retry's error names another agent.
 func TestAFailedStartKeepsTheMarkAndWaits(t *testing.T) {
 	t.Parallel()
-	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true)})
+	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true)}, map[string]string{"COPY_FAILS": "1", "COPY_DELAY": "0.3"})
 	b.mark("Tidy the README", "Raise coverage")
-	b.figures(quotaNow, 0.5, quotaNow.Add(5*time.Hour), 0.1, quotaNow.Add(time.Hour))
+	b.figures(quotaNow, 0.5, quotaNow.Add(8*time.Hour), 0.1, quotaNow.Add(time.Hour))
 	ctx := context.Background()
-	list, _ := b.srv.store.Todos(ctx, "web")
-	b.srv.quotaRefused(ctx, list[0], "no room on the disk", quotaNow)
-	b.srv.quotaRefused(ctx, list[0], "no room on the disk", quotaNow)
-	if got := b.look(quotaNow.Add(14 * time.Minute)); got != "" {
-		t.Fatalf("started %q while held back", got)
+	creates := func() (errs []string) {
+		jobs, err := b.client.Jobs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, j := range jobs {
+			if j.Kind == "create" {
+				errs = append(errs, j.Error)
+			}
+		}
+		return errs
 	}
+	// fails looks at at, and waits for the start it makes to have failed, took
+	// later.
+	fails := func(at time.Time, took time.Duration, nth int) {
+		t.Helper()
+		b.clock.Store(at.Add(took).UnixMilli())
+		b.srv.planQuota(ctx, at)
+		if got := creates(); len(got) != nth {
+			t.Fatalf("at %s: creates %q, want %d", at, got, nth)
+		}
+		// Not another while it is being made, past the wait for its figure.
+		b.srv.planQuota(ctx, at.Add(quotaSettle+time.Minute))
+		if got := creates(); len(got) != nth {
+			t.Fatalf("a second start while the first was being made: %q", got)
+		}
+		waitFor(t, "the start to have failed", func() bool {
+			_, creating := b.srv.quotaCreating.Load("web")
+			return !creating
+		})
+		if got := b.look(at.Add(took + 14*time.Minute)); got != "" || len(creates()) != nth {
+			t.Fatalf("started %q, creates %q, while held back", got, creates())
+		}
+		if list, _ := b.client.Todos(ctx, "web"); !list[0].Spare || list[0].Job != "" || !list[1].Spare {
+			t.Fatalf("the marks weren't kept: %+v", list)
+		}
+	}
+	fails(quotaNow, 40*time.Minute, 1)
+	fails(quotaNow.Add(55*time.Minute), time.Minute, 2)
+	if errs := creates(); errs[0] == errs[1] {
+		t.Fatalf("both creates failed with %q: the test needs them to differ, as they really do", errs[0])
+	}
+
 	lead, err := b.srv.manager(nil).Lead(ctx, "web")
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := b.srv.chat.Thread(lead)
-	if err != nil {
-		t.Fatal(err)
-	}
-	said := 0
-	for _, it := range th.Items {
-		if strings.Contains(it.Text, "no room on the disk") {
-			said++
+	said := func(what string) (n int) {
+		th, err := b.srv.chat.Thread(lead)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for _, it := range th.Items {
+			if strings.Contains(it.Text, what) {
+				n++
+			}
+		}
+		return n
 	}
-	if said != 1 {
-		t.Fatalf("the chat was told %d times, want once", said)
+	if started, failed := said("Started the todo"), said("couldn't be started"); started != 1 || failed != 1 {
+		t.Fatalf("the chat heard of %d starts and %d failures, want one of each", started, failed)
 	}
-	b.wants(quotaNow.Add(15*time.Minute), "Tidy the README", api.QuotaFigure)
+	// The next week, it is news again.
+	b.figures(quotaNow.Add(7*24*time.Hour), 0.5, quotaNow.Add(7*24*time.Hour+8*time.Hour), 0.1, quotaNow.Add(7*24*time.Hour+time.Hour))
+	fails(quotaNow.Add(7*24*time.Hour), time.Minute, 3)
+	if failed := said("couldn't be started"); failed != 2 {
+		t.Fatalf("the chat heard of %d failures over two weeks, want 2", failed)
+	}
 }
 
 func TestNothingStartsLateOrPastTheLevel(t *testing.T) {
 	t.Parallel()
-	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true), StopPercent: new(80)})
+	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true), StopPercent: new(80)}, nil)
 	b.mark("Tidy the README")
 	resets := quotaNow.Add(6 * time.Hour)
 	five := quotaNow.Add(2 * time.Hour)
@@ -236,7 +303,7 @@ func TestNothingStartsLateOrPastTheLevel(t *testing.T) {
 
 func TestAnOldFigureStartsNothing(t *testing.T) {
 	t.Parallel()
-	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true)})
+	b := newQuotaBed(t, api.QuotaPlanRequest{On: new(true)}, nil)
 	b.mark("Tidy the README")
 	b.figures(quotaNow.Add(-13*time.Hour), 0.5, quotaNow.Add(5*time.Hour), 0.1, quotaNow.Add(-10*time.Hour))
 	b.wants(quotaNow, "", api.QuotaUnknown)
@@ -247,7 +314,7 @@ func TestAnOldFigureStartsNothing(t *testing.T) {
 
 func TestQuietHoursAndOff(t *testing.T) {
 	t.Parallel()
-	b := newQuotaBed(t, api.QuotaPlanRequest{QuietFrom: str("22:00"), QuietTo: str("13:30")})
+	b := newQuotaBed(t, api.QuotaPlanRequest{QuietFrom: str("22:00"), QuietTo: str("13:30")}, nil)
 	b.mark("Tidy the README")
 	resets := quotaNow.Add(5 * time.Hour)
 	b.figures(quotaNow, 0.5, resets, 0.1, quotaNow.Add(time.Hour))

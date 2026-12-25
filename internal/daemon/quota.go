@@ -37,8 +37,8 @@ import (
 // chat's answer, and several starts on the same one would all go ahead on
 // allowance the first may have spent.
 
-// quotaSettle is how long a start is waited on for its figure: past it, its
-// agent isn't going to bring one (its machine couldn't be made, say).
+// quotaSettle is how long an agent, once made, is waited on for its figure:
+// past it, it isn't going to bring one (its chat can't sign in, say).
 const quotaSettle = 15 * time.Minute
 
 // quotaRetry is how long a project waits after a start that failed.
@@ -65,6 +65,9 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 	if _, held := s.quotaHeld(project, now); held {
 		return nil
 	}
+	if _, creating := s.quotaCreating.Load(project); creating {
+		return nil // however long it takes: an image may be downloading
+	}
 	p, err := s.store.Project(ctx, project)
 	if err != nil {
 		return err
@@ -82,13 +85,22 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 	if errors.Is(err, state.ErrExists) {
 		return nil // somebody started or changed it meanwhile
 	}
+	week := *plan.ResetsAt
 	if err != nil {
-		s.quotaRefused(ctx, *next, err.Error(), now)
+		s.quotaRefused(ctx, *next, err.Error(), week)
 		return nil
 	}
 	s.logf("quota planner: started todo %s of %s on account %s", t.ID, project, plan.Account)
-	s.sayInChat(ctx, project, quotaNotice(t, plan, s.userLocation(ctx)))
+	notice := quotaNotice(t, plan, s.userLocation(ctx))
+	// A retry is said once it has worked: until then the chat has heard that
+	// starting fails, and that AgentBox keeps trying.
+	retry := s.quotaTold(project, week)
+	if !retry {
+		s.sayInChat(ctx, project, notice)
+	}
+	s.quotaCreating.Store(project, true)
 	go func() {
+		defer s.quotaCreating.Delete(project)
 		ctx := s.background()
 		s.nameTodoAgent(ctx, project, job.ID)
 		j, ok := s.jobs.get(job.ID)
@@ -98,36 +110,68 @@ func (s *Server) planQuotaOf(ctx context.Context, project string, now time.Time)
 		switch info := j.snapshot(); info.Status {
 		case api.JobSucceeded:
 			s.quotaFailed.Delete(project)
+			// Its figure is waited for from here, now that it has a chat to
+			// bring one.
+			if err := s.store.SetSpareAt(ctx, project, job.ID, s.quotaNow()); err != nil {
+				s.logf("quota planner: todo %s of %s: %v", next.ID, project, err)
+			}
+			if retry {
+				s.sayInChat(ctx, project, notice)
+			}
 		case api.JobFailed:
-			// Nothing was spent, so the todo gets its mark back.
+			// Nothing was spent, so the todo gets its mark back, once the
+			// project is held back.
+			s.quotaRefused(ctx, *next, info.Error, week)
 			if err := s.store.ReleaseTodo(ctx, *next, job.ID); err != nil {
 				s.logf("quota planner: giving back todo %s of %s: %v", next.ID, project, err)
 			}
-			s.quotaRefused(ctx, *next, info.Error, now)
+			s.events.publish(api.EventTodo, api.TodoChange{Project: project})
 		}
 	}()
 	return nil
 }
 
-// quotaFailure is why a project's last start failed, and when.
-type quotaFailure struct {
-	why string
-	at  time.Time
+// quotaNow is when a start's create ended, which may be long after the look
+// that began it. Tests that give the planner a clock set quotaClock to it.
+func (s *Server) quotaNow() time.Time {
+	if s.quotaClock != nil {
+		return s.quotaClock()
+	}
+	return time.Now()
 }
 
-// quotaRefused holds a project's planner back for a while after a start of t
-// failed. It is nearly always the machine's trouble (no room on the disk, no
-// base image), which every other todo would meet too. The chat is told once
-// for the same trouble, however often it is met.
-func (s *Server) quotaRefused(ctx context.Context, t state.Todo, why string, now time.Time) {
-	was, _ := s.quotaFailed.Swap(t.Project, quotaFailure{why: why, at: now})
-	s.events.publish(api.EventTodo, api.TodoChange{Project: t.Project})
-	if f, ok := was.(quotaFailure); ok && f.why == why {
+// quotaFailure is why a project's last start failed, when it did, and the
+// weekly reset it was for.
+type quotaFailure struct {
+	why  string
+	at   time.Time
+	week time.Time
+}
+
+// quotaRefused holds a project's planner back for a while, from now, after a
+// start of t failed. It is nearly always the machine's trouble (no room on the
+// disk, no base image), which every other todo would meet too.
+//
+// The chat is told the first time only, until a start works, the plan changes
+// or the week is over. The error doesn't say whether it is the same trouble:
+// it names the agent, which is another each time.
+func (s *Server) quotaRefused(ctx context.Context, t state.Todo, why string, week time.Time) {
+	told := s.quotaTold(t.Project, week)
+	s.quotaFailed.Store(t.Project, quotaFailure{why: why, at: s.quotaNow(), week: week})
+	s.logf("quota planner: starting todo %s of %s: %s", t.ID, t.Project, why)
+	if told {
 		return
 	}
-	s.logf("quota planner: starting todo %s of %s: %s", t.ID, t.Project, why)
 	s.sayInChat(ctx, t.Project, fmt.Sprintf("The todo “%s” couldn't be started with quota to spare: %s. It keeps its mark, and AgentBox tries again every %d minutes until the weekly reset.",
 		titleFrom(t.Text), strings.TrimRight(why, ". \n"), int(quotaRetry.Minutes())))
+}
+
+// quotaTold reports whether project's chat has heard that starts fail in the
+// week that ends at week, whose reset can read a little differently each time.
+func (s *Server) quotaTold(project string, week time.Time) bool {
+	was, _ := s.quotaFailed.Load(project)
+	f, ok := was.(quotaFailure)
+	return ok && f.week.Sub(week).Abs() < time.Hour
 }
 
 // quotaHeld is the failure project's planner is held back by at now, if any.
@@ -454,6 +498,9 @@ func (s *Server) writeQuotaPlan(w http.ResponseWriter, ctx context.Context, p st
 	out, _, err := s.quotaPlanOf(ctx, p, time.Now(), true)
 	if err != nil {
 		return err
+	}
+	if _, creating := s.quotaCreating.Load(p.Name); creating && out.Why == api.QuotaReady {
+		out.Why = api.QuotaFigure
 	}
 	if f, held := s.quotaHeld(p.Name, time.Now()); held && out.Settings.On && (out.Why == api.QuotaReady || out.Why == api.QuotaMachines) {
 		until := f.at.Add(quotaRetry)

@@ -115,7 +115,8 @@ start is said in the project's chat and on the todo, and takes the todo's mark o
 - It starts nothing on an unknown weekly figure: a chat on the account brings a new one.
 - Agents already running aren't stopped at the level you set, so the week can end above it.
 - If AgentBox was off until after the reset, nothing starts late.
-- A start that fails gives the todo its mark back and is tried again after 15 minutes.
+- A start that fails gives the todo its mark back and is tried again 15 minutes after it failed. The
+  chat is told the first time only, until a start works, you change the plan or the week resets.
 
 GitHub accounts are the parallel mechanism for `gh`/PR access — stored the same way
 (`<account>.token` plus a `<account>.login` file, under `~/.local/share/agentbox/github/`) and

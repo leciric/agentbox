@@ -85,6 +85,13 @@ func (s *Store) SpareStarts(ctx context.Context) (map[string]time.Time, error) {
 	return out, rows.Err()
 }
 
+// SetSpareAt moves when the planner started the todo that job is making an
+// agent for to when the agent was made.
+func (s *Store) SetSpareAt(ctx context.Context, project, job string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE todos SET spare_at = ? WHERE project = ? AND job = ? AND spare_at > 0`, at.UnixMilli(), project, job)
+	return err
+}
+
 // LimitPoint is one of a Claude account's limits as it was from At on, until
 // the next point: how much of the window that ends at ResetsAt was used.
 type LimitPoint struct {
