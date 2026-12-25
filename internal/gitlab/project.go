@@ -190,6 +190,25 @@ func (c Client) AddComment(ctx context.Context, repo forge.Repo, number int, bod
 	return n.comment(""), err
 }
 
+// Lookup reads a merge request, with its pipeline, or an issue: GitLab numbers
+// the two apart, and isPull says which one is meant.
+func (c Client) Lookup(ctx context.Context, repo forge.Repo, number int, isPull bool) (forge.Reference, error) {
+	if isPull {
+		raw, err := c.mr(ctx, repo, number)
+		if err != nil {
+			return forge.Reference{}, err
+		}
+		pr := raw.pullRequest()
+		return forge.Reference{IsPull: true, Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, Draft: pr.Draft, URL: pr.URL, Author: pr.Author}, nil
+	}
+	var raw rawIssue
+	if err := c.get(ctx, fmt.Sprintf("%s/issues/%d", project(repo), number), &raw); err != nil {
+		return forge.Reference{}, err
+	}
+	is := raw.issue()
+	return forge.Reference{Number: is.Number, Title: is.Title, State: is.State, URL: is.URL, Author: is.Author}, nil
+}
+
 type rawIssue struct {
 	IID            int       `json:"iid"`
 	Title          string    `json:"title"`

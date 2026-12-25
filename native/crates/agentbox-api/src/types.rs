@@ -5154,6 +5154,25 @@ pub struct PullRequestDetail {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ForgeLink {
+    pub kind: String,
+    pub repo: String,
+    pub number: i64,
+    pub title: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub checks: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub draft: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PullCheck {
     pub name: String,
     pub status: String,

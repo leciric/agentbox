@@ -185,7 +185,7 @@ func TestTerminalCommandOfAPoolAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.Join(shell[1:], " "); !strings.HasPrefix(got, "pool exec --pools-file ") ||
-		!strings.Contains(got, " --pool gke --placement pl-1 --user ") || !strings.Contains(got, " --tty -- tmux new-session -A -s ") ||
+		!strings.Contains(got, " --pool gke --placement pl-1 --user ") || !strings.Contains(got, " --tty -- tmux -T hyperlinks new-session -A -s ") ||
 		!strings.HasSuffix(got, " -c '/workspace/app'") {
 		t.Errorf("shell = %q", shell)
 	}
