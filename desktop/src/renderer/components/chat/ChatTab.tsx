@@ -31,6 +31,7 @@ import { FileLinksProvider } from '../files/FilePanel';
 import { hasFiles, requestFind } from '../../lib/files';
 import { openPanelOn } from '../../lib/rightPanel';
 import { useChatWindow, useRevealItem, type ChatOpenAt } from './reveal';
+import { useReadMarker } from './useReadMarker';
 import { Timeline } from './Timeline';
 import { ImageWait } from '../ImageWait';
 import { isNotOnServer } from '../../lib/server';
@@ -186,12 +187,50 @@ export function ChatTab({
   const touch = () => {
     touched.current = Date.now();
   };
+  // Where a finger went down, to tell which way it drags.
+  const fingerY = useRef(0);
   const [atEnd, setAtEnd] = useState(true);
   const [composerHeight, setComposerHeight] = useState(120);
+
+  // Where you stopped reading, while Settings.chatReadMarker is on: the chat
+  // opens there, and its position moves on with what is on screen.
+  const root = useRef<HTMLDivElement>(null);
+  const unfollow = () => {
+    following.current = false;
+    setAtEnd(false);
+  };
+  const marker = useReadMarker({
+    chatRef: agent.ref,
+    past,
+    openAt: !!openAt,
+    live: thread.data,
+    win,
+    root,
+    scroller,
+    covered: composerHeight,
+    following,
+    touched,
+    jump: unfollow,
+    toEnd: () => {
+      following.current = true;
+      setAtEnd(true);
+      const box = scroller.current;
+      if (box) box.scrollTop = box.scrollHeight;
+    },
+  });
+  // Dragging or wheeling on down with the end already in view scrolls
+  // nothing, and follows it: opening at the line didn't.
+  const pullDown = () => {
+    const box = scroller.current;
+    if (!box || win || !marker.pinned() || box.scrollHeight - box.scrollTop - box.clientHeight >= 48) return;
+    following.current = true;
+    marker.ended();
+  };
 
   const scrollToEnd = () => {
     following.current = true;
     setAtEnd(true);
+    marker.ended();
     // Out of a window, the chat's end replaces it, and is followed as it lays out.
     if (win) return dropWindow(queryClient, agent.ref);
     const box = scroller.current;
@@ -216,6 +255,7 @@ export function ChatTab({
     if (box && !win && following.current) box.scrollTop = box.scrollHeight;
   }, [win]);
 
+  const { hold } = marker;
   useLayoutEffect(() => {
     const box = scroller.current;
     const inner = content.current;
@@ -223,6 +263,7 @@ export function ChatTab({
     if (!box || !inner || !bottom) return;
     const follow = () => {
       if (following.current) box.scrollTop = box.scrollHeight;
+      hold();
     };
     // The pages stack sits above the composer, out of its flow: its room is
     // added, and a stack arriving or leaving measures again.
@@ -244,7 +285,7 @@ export function ChatTab({
       observer.disconnect();
       stackWatch.disconnect();
     };
-  }, []);
+  }, [hold]);
 
   // A banner on the composer, like a permission request, takes room at the end: keep the end in view.
   useLayoutEffect(() => {
@@ -306,7 +347,6 @@ export function ChatTab({
 
   // Ctrl+F (⌘F) finds in the chat on screen. Every chat open in the app
   // listens, and only one is visible.
-  const root = useRef<HTMLDivElement>(null);
   const [finding, setFinding] = useState(false);
   const [findFocus, setFindFocus] = useState(0);
   const [findStart, setFindStart] = useState<ChatOpenAt>();
@@ -342,8 +382,8 @@ export function ChatTab({
   }, [files, agent.ref]);
 
   const jumped = () => {
-    following.current = false;
-    setAtEnd(false);
+    unfollow();
+    marker.jumped();
   };
   const { reveal } = useRevealItem(agent.ref, thread.data, scroller, jumped);
   useEffect(() => {
@@ -381,8 +421,17 @@ export function ChatTab({
       <div
         ref={scroller}
         className="chat-scroller min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
-        onWheel={touch}
-        onTouchMove={touch}
+        onWheel={(event) => {
+          touch();
+          if (event.deltaY > 0) pullDown();
+        }}
+        onTouchStart={(event) => {
+          fingerY.current = event.touches[0].clientY;
+        }}
+        onTouchMove={(event) => {
+          touch();
+          if (event.touches[0].clientY < fingerY.current - 8) pullDown();
+        }}
         onKeyDown={touch}
         onPointerDown={touch}
         onScroll={(event) => {
@@ -391,7 +440,9 @@ export function ChatTab({
           // Scrolling up stops following, and getting back to the end follows again.
           // A smooth scroll down to the end passes the middle, which doesn't count.
           // A window's end isn't the chat's: it reads on instead.
-          if (end && !win) following.current = true;
+          // Nor is the end that opening at the "New messages" line put in view.
+          marker.scrolled(Math.abs(box.scrollTop - lastTop.current) > 1);
+          if (end && !win && !marker.pinned()) following.current = true;
           else if (box.scrollTop < lastTop.current - 1 && Date.now() - touched.current < 1500) following.current = false;
           lastTop.current = box.scrollTop;
           setAtEnd(!win && (end || following.current));
@@ -400,7 +451,7 @@ export function ChatTab({
         }}
       >
         <div ref={content} className="mx-auto w-full max-w-4xl px-4 pt-6 md:px-6" style={{ paddingBottom: composerHeight + 28 }}>
-          {thread.isPending ? (
+          {thread.isPending || marker.waiting ? (
             <div className="grid gap-3 pt-2" aria-label={t('chat.tab.loading')}>
               <div className="skeleton ml-auto h-10 w-2/5 rounded-2xl" />
               <div className="skeleton h-4 w-3/4 rounded-md" />
@@ -419,7 +470,7 @@ export function ChatTab({
                   {loadingOlder ? t('chat.tab.loadingOlder') : ''}
                 </div>
               )}
-              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} />
+              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} newFrom={marker.divider} />
               {view.newer && (
                 <div className="flex h-8 items-center justify-center gap-1.5 pt-4 text-caption text-subtle" data-chat-newer>
                   {loadingNewer && <LoaderCircle className="size-3.5 animate-spin" />}
@@ -442,7 +493,7 @@ export function ChatTab({
           data-chat-to-end={win ? 'latest' : 'end'}
         >
           <ArrowDown className="size-3.5" />
-          {t(win ? 'chat.tab.jumpToLatest' : 'chat.tab.scrollToEnd')}
+          {marker.below > 0 ? <span data-chat-new-below={marker.below}>{t('chat.tab.newBelow', { count: marker.below })}</span> : t(win ? 'chat.tab.jumpToLatest' : 'chat.tab.scrollToEnd')}
         </button>
       )}
 
@@ -497,7 +548,10 @@ export function ChatTab({
                 thread={thread.data}
                 disabled={!takesMessages(agent)}
                 asleep={sleeping ? { state: sleeping, starting, onStart } : undefined}
-                onSent={scrollToEnd}
+                onSent={() => {
+                  scrollToEnd();
+                  marker.sent();
+                }}
               />
             </>
           )}

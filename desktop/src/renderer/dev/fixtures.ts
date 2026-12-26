@@ -2320,6 +2320,7 @@ let defaultsSettings = {
   blockFullSuite: false,
   cockpitMode: false,
   quietLead: false,
+  chatReadMarker: false,
   adversarialReview: false,
   adversarialReviewRoute: 'lead',
   adversarialReviewModel: '',
@@ -2411,6 +2412,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.firstRunDone) next.firstRun = false;
   if (req.cockpitMode !== undefined) next.cockpitMode = req.cockpitMode;
   if (req.quietLead !== undefined) next.quietLead = req.quietLead;
+  if (req.chatReadMarker !== undefined) next.chatReadMarker = req.chatReadMarker;
   if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
   if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
   if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;

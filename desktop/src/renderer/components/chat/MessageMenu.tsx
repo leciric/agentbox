@@ -1,16 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Copy, GitFork } from 'lucide-react';
+import { Copy, GitFork, MailOpen } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ownWords } from '../../../shared/chatWords.ts';
 import type * as T from '../../../shared/api';
 import { api, sessionOfRef } from '../../lib/api';
 import { forgetThread } from '../../lib/chat';
+import { applyChatRead } from '../../lib/chatRead';
 import { useT } from '../../lib/i18n';
 import { requestSessionFocus } from '../../lib/newTask';
 import { chooseSession, withSession } from '../../lib/sessions';
 import { errorMessage } from '../../lib/utils';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
+import { useChatReadMarker } from './useReadMarker';
 
 // useForkSession forks the session chatRef is into a new one at a message
 // of its conversation (NewLeadSessionRequest.forkFrom), and shows the new
@@ -33,21 +35,31 @@ export function useForkSession(chatRef: string) {
   });
 }
 
-// MessageMenu is a message's right-click menu in a chat with sessions (a
-// project's or the Home chat's): copy it, or fork a new session from it. In
-// any other chat, and for a message not saved yet, it is the message alone.
+// MessageMenu is a message's right-click menu, a long press on a phone: copy
+// it, fork a new session from it in a chat with sessions (a project's or the
+// Home chat's), and mark the chat unread from it while the app keeps where you
+// stopped reading (useReadMarker). With neither of these, and for a message
+// not saved yet, it is the message alone.
 export function MessageMenu({ chatRef, item, children }: { chatRef: string; item: T.ChatItem; children: ReactNode }) {
-  if (sessionOfRef(chatRef) === undefined || item.streaming) return children;
+  const canMark = useChatReadMarker(chatRef);
+  const canFork = sessionOfRef(chatRef) !== undefined;
+  if ((!canFork && !canMark) || item.streaming) return children;
   return (
-    <SessionMessageMenu chatRef={chatRef} item={item}>
+    <ItemMessageMenu chatRef={chatRef} item={item} canFork={canFork} canMark={canMark}>
       {children}
-    </SessionMessageMenu>
+    </ItemMessageMenu>
   );
 }
 
-function SessionMessageMenu({ chatRef, item, children }: { chatRef: string; item: T.ChatItem; children: ReactNode }) {
+function ItemMessageMenu({ chatRef, item, canFork, canMark, children }: { chatRef: string; item: T.ChatItem; canFork: boolean; canMark: boolean; children: ReactNode }) {
   const t = useT();
+  const queryClient = useQueryClient();
   const fork = useForkSession(chatRef);
+  const unread = useMutation({
+    mutationFn: () => api.unreadChat(chatRef, item.id),
+    onSuccess: (read) => read.on && applyChatRead(queryClient, read),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const copy = () => {
     // What is selected in it, or the whole message.
     const picked = window.getSelection()?.toString();
@@ -60,10 +72,19 @@ function SessionMessageMenu({ chatRef, item, children }: { chatRef: string; item
         <ContextMenuItem icon={Copy} onSelect={copy}>
           {t('chat.message.copy')}
         </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem icon={GitFork} disabled={fork.isPending} onSelect={() => fork.mutate(item.id)} data-message-fork>
-          {t('chat.message.fork')}
-        </ContextMenuItem>
+        {canMark && (
+          <ContextMenuItem icon={MailOpen} disabled={unread.isPending} onSelect={() => unread.mutate()} data-message-unread>
+            {t('chat.message.markUnread')}
+          </ContextMenuItem>
+        )}
+        {canFork && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem icon={GitFork} disabled={fork.isPending} onSelect={() => fork.mutate(item.id)} data-message-fork>
+              {t('chat.message.fork')}
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

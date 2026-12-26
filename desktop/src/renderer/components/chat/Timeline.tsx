@@ -52,6 +52,7 @@ export function Timeline({
   onOpenAgent,
   onReveal,
   onOpenWork,
+  newFrom,
 }: {
   agent: T.Agent;
   thread: T.ChatThread;
@@ -61,6 +62,8 @@ export function Timeline({
   // onOpenWork is told as a quiet lead's work is about to open or close, for
   // the chat to stay on the line clicked instead of following its end.
   onOpenWork?: () => void;
+  // newFrom is the item the "New messages" line goes above (useReadMarker).
+  newFrom?: string;
 }) {
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
@@ -101,15 +104,28 @@ export function Timeline({
   return (
     <ChatRefContext value={agent.ref}>
       <div className="flex flex-col" data-chat-timeline>
-        {rows.map((row) =>
+        {rows.map((row) => [
+          newFrom !== undefined && row.key === newFrom && <NewMessages key="new-messages" />,
           row.type === 'turn' ? (
             <TurnMarker key={row.key} agent={agent} checkpoint={row.checkpoint} latest={row.checkpoint.number === latest} onOpenAgent={onOpenAgent} />
           ) : (
             <TimelineRow key={row.key} row={row} chatRef={agent.ref} ai={agent.ai} root={agent.worktree} finishes={finishes} starting={row.type === 'thinking' ? starting : undefined} onToggleTurn={toggleTurn} onRevealItem={revealItem} />
           ),
-        )}
+        ])}
       </div>
     </ChatRefContext>
+  );
+}
+
+// NewMessages is the line above the first message you haven't read.
+function NewMessages() {
+  const t = useT();
+  return (
+    <div role="separator" className="mb-3 mt-1 flex items-center gap-2 text-caption font-medium text-brand-300" data-chat-new-divider>
+      <span className="h-px min-w-4 flex-1 bg-brand-400/50" />
+      {t('chat.timeline.newMessages')}
+      <span className="h-px min-w-4 flex-1 bg-brand-400/50" />
+    </div>
   );
 }
 

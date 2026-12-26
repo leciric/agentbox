@@ -1386,6 +1386,14 @@ function InstalledSettings({
               modified: changed((s) => s.quietLead),
               render: () => <QuietLeadSetting />,
             },
+            {
+              id: "chat-read-marker",
+              description: t("settings.chatReadMarker.description"),
+              label: t("settings.entry.chat-read-marker.label"),
+              keywords: t("settings.entry.chat-read-marker.keywords"),
+              modified: changed((s) => s.chatReadMarker),
+              render: () => <ChatReadMarkerSetting />,
+            },
           ],
         },
         {
@@ -2931,6 +2939,38 @@ export function CockpitModeSetting() {
           aria-label={t("settings.entry.cockpit-mode.label")}
           disabled={save.isPending || settings.data === undefined}
           checked={settings.data?.cockpitMode ?? false}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// ChatReadMarkerSetting has chats open where you stopped reading
+// (components/chat/useReadMarker.ts). Experimental, off unless turned on; the
+// daemon keeps it, so the phone follows.
+export function ChatReadMarkerSetting() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (chatReadMarker: boolean) => api.updateSettings({ chatReadMarker }),
+    onSuccess: (next) => queryClient.setQueryData(["settings"], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <SettingRow
+      label={t("settings.entry.chat-read-marker.label")}
+      htmlFor="chat-read-marker"
+      description={t("settings.chatReadMarker.description")}
+      details={t("settings.chatReadMarker.details")}
+      control={
+        <Switch
+          id="chat-read-marker"
+          data-chat-read-marker
+          aria-label={t("settings.entry.chat-read-marker.label")}
+          disabled={save.isPending || settings.data === undefined}
+          checked={settings.data?.chatReadMarker ?? false}
           onCheckedChange={(next) => save.mutate(next)}
         />
       }

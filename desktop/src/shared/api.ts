@@ -460,6 +460,7 @@ export interface Settings {
   blockFullSuite: boolean;
   cockpitMode: boolean;
   quietLead: boolean;
+  chatReadMarker: boolean;
   adversarialReview: boolean;
   adversarialReviewRoute: string;
   adversarialReviewModel: string;
@@ -596,6 +597,7 @@ export interface UpdateSettingsRequest {
   blockFullSuite?: boolean;
   cockpitMode?: boolean;
   quietLead?: boolean;
+  chatReadMarker?: boolean;
   adversarialReview?: boolean;
   adversarialReviewRoute?: string;
   adversarialReviewModel?: string;
@@ -4793,6 +4795,32 @@ export interface ChatStatus {
   sentItem?: string;
 }
 
+export interface ChatRead {
+  agent: string;
+  on: boolean;
+  known: boolean;
+  item: string;
+  position: number;
+  epoch: number;
+  marked?: string;
+  first?: string;
+  unread: number;
+  end?: string;
+}
+
+export interface ReadChatRequest {
+  item: string;
+  epoch: number;
+}
+
+export interface UnreadChatRequest {
+  item: string;
+}
+
+export interface ChatsUnread {
+  marked: string[];
+}
+
 export interface AgentGoal {
   objective: string;
   source: string;
@@ -6463,6 +6491,7 @@ export const ConsolidationModelChat = "";
 export const EventGroup = "group";
 export const EventChat = "chat";
 export const EventChatCache = "chat.cache";
+export const EventChatRead = "chat.read";
 export const EventLeadSessions = "lead.sessions";
 export const EventSessionsSettled = "lead.sessions.settled";
 export const EventLeadSessionStatus = "lead.session.status";
