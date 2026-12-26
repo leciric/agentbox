@@ -91,7 +91,7 @@ func (s *Store) ForgetChatReads(ctx context.Context) error {
 // next is unread. Neither makes one for a chat that has none.
 const (
 	clearChatReadSQL = `UPDATE chat_reads SET item = '', position = -1, epoch = epoch + 1, marked = '' WHERE project = ? AND agent = ?`
-	// The arguments are keep, project, agent and keep.
+	// The arguments are keep, project and agent.
 	truncateChatReadSQL = `UPDATE chat_reads SET epoch = epoch + 1, marked = '', position = min(position, ?1 - 1),
 		item = CASE WHEN position < ?1 THEN item
 			ELSE coalesce((SELECT id FROM chat_items c WHERE c.project = ?2 AND c.agent = ?3 AND c.position = ?1 - 1), '') END

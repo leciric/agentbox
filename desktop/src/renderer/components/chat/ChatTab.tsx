@@ -31,6 +31,7 @@ import { FileLinksProvider } from '../files/FilePanel';
 import { hasFiles, requestFind } from '../../lib/files';
 import { openPanelOn } from '../../lib/rightPanel';
 import { useChatWindow, useRevealItem, type ChatOpenAt } from './reveal';
+import { ReadOnlyChatContext } from './chatRef';
 import { useReadMarker } from './useReadMarker';
 import { Timeline } from './Timeline';
 import { ImageWait } from '../ImageWait';
@@ -470,7 +471,9 @@ export function ChatTab({
                   {loadingOlder ? t('chat.tab.loadingOlder') : ''}
                 </div>
               )}
-              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} newFrom={marker.divider} />
+              <ReadOnlyChatContext value={past}>
+                <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} newFrom={marker.divider} />
+              </ReadOnlyChatContext>
               {view.newer && (
                 <div className="flex h-8 items-center justify-center gap-1.5 pt-4 text-caption text-subtle" data-chat-newer>
                   {loadingNewer && <LoaderCircle className="size-3.5 animate-spin" />}

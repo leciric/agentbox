@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, GitFork, MailOpen } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { use, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ownWords } from '../../../shared/chatWords.ts';
 import type * as T from '../../../shared/api';
@@ -12,6 +12,7 @@ import { requestSessionFocus } from '../../lib/newTask';
 import { chooseSession, withSession } from '../../lib/sessions';
 import { errorMessage } from '../../lib/utils';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
+import { ReadOnlyChatContext } from './chatRef';
 import { useChatReadMarker } from './useReadMarker';
 
 // useForkSession forks the session chatRef is into a new one at a message
@@ -41,7 +42,9 @@ export function useForkSession(chatRef: string) {
 // stopped reading (useReadMarker). With neither of these, and for a message
 // not saved yet, it is the message alone.
 export function MessageMenu({ chatRef, item, children }: { chatRef: string; item: T.ChatItem; children: ReactNode }) {
-  const canMark = useChatReadMarker(chatRef);
+  // A chat only looked back at keeps no position to move.
+  const readOnly = use(ReadOnlyChatContext);
+  const canMark = useChatReadMarker(chatRef) && !readOnly;
   const canFork = sessionOfRef(chatRef) !== undefined;
   if ((!canFork && !canMark) || item.streaming) return children;
   return (
