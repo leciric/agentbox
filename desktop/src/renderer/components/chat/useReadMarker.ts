@@ -173,7 +173,13 @@ export function useReadMarker(chat: Chat): ReadMarker {
   const lookSoon = useCallback(() => {
     if (now.current.read) looking.current ??= setTimeout(() => ((looking.current = undefined), look()), lookEvery);
   }, [look]);
-  useEffect(() => () => clearTimeout(looking.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(looking.current);
+      looking.current = undefined;
+    },
+    [],
+  );
   // Whatever changed what the chat shows, or how far it is read.
   useEffect(lookSoon, [lookSoon, live, win, read, divider, covered]);
 
