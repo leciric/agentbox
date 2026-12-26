@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,12 @@ import (
 // questions the lead passed on to the user (escalated; a credential or a
 // connector request is one from the start). A question the lead is still
 // deciding about is the lead's, not the user's.
+//
+// The apps tell the user that a session finished when it goes from working to
+// idle. So a scheduled run that may end without a word (chat/quietrun.go)
+// leaves its session idle while it isn't in the chat; and when such a run ends
+// in the chat after all, the session is published as working and then idle,
+// for the user to hear of it like any other turn's end.
 
 // sessionStatusDelay gathers a burst of events, a turn's start and its first
 // messages, into one read of the list.
@@ -39,6 +46,7 @@ type sessionStatusWatch struct {
 	mu         sync.Mutex
 	dirty      map[string]bool
 	last       map[string]string
+	runs       map[string]int // chat.Attention.RunsShown as last read, by session ref
 	publishing sync.Mutex
 }
 
@@ -52,6 +60,8 @@ func sessionStanding(att chat.Attention, questions int) (status string, needsYou
 	switch {
 	case att.State == api.ChatError || att.Stalled:
 		return api.SessionFailed, 0
+	case att.Held:
+		return api.SessionIdle, 0
 	case att.State == api.ChatRunning || att.State == api.ChatStarting || att.State == api.ChatWaiting:
 		return api.SessionWorking, 0
 	}
@@ -216,6 +226,9 @@ func (s *Server) publishSessionStatus() {
 		if err != nil {
 			continue // the store is closing, or the project went
 		}
+		// Read after the list: a run that ends in between is told now or next
+		// time, and once.
+		worked := s.runsSurfaced(list)
 		mark := standingMark(list)
 		w.mu.Lock()
 		same := w.last[project] == mark
@@ -226,13 +239,42 @@ func (s *Server) publishSessionStatus() {
 			w.last[project] = mark
 		}
 		w.mu.Unlock()
-		if !same {
+		if worked != nil {
+			s.events.publish(api.EventLeadSessionStatus, api.LeadSessionStatusChange{Project: project, Sessions: append(worked, s.mountedSessions(context.Background(), project)...)})
+		}
+		if !same || worked != nil {
 			// The whole open list, the other computers' sessions in it too
 			// (connectview.go): the app takes it for the list.
 			list = append(list, s.mountedSessions(context.Background(), project)...)
 			s.events.publish(api.EventLeadSessionStatus, api.LeadSessionStatusChange{Project: project, Sessions: list})
 		}
 	}
+}
+
+// runsSurfaced is list with the idle sessions at work in which a scheduled run
+// that was held back has ended in the chat since this was last asked, or nil
+// when there is none.
+func (s *Server) runsSurfaced(list []api.LeadSession) []api.LeadSession {
+	w := &s.sessionStatus
+	var out []api.LeadSession
+	for i, ls := range list {
+		n := s.chat.Attention(ls.Ref).RunsShown
+		w.mu.Lock()
+		more := n > w.runs[ls.Ref]
+		if w.runs == nil {
+			w.runs = map[string]int{}
+		}
+		w.runs[ls.Ref] = n
+		w.mu.Unlock()
+		if !more || ls.Status != api.SessionIdle {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(list)
+		}
+		out[i].Status = api.SessionWorking
+	}
+	return out
 }
 
 // standingMark is what of a list's sessions a client must hear about when it

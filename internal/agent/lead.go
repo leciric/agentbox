@@ -580,6 +580,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	if err != nil {
 		return err
 	}
+	quiet := m.leadQuiet(a)
 	text, err := brief.RenderLead(brief.LeadData{
 		Session:                  session,
 		OtherSessions:            others,
@@ -609,6 +610,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		CopilotReady:             m.CopilotReady(),
 		ClaudeAccounts:           accountNames,
 		CanSpawn:                 socket != "",
+		Quiet:                    quiet,
 		AgentPRs:                 p.AgentPRs,
 		NoRemote:                 gitrepo.NoRemote(p.Root),
 		Instructions:             instructions,
@@ -629,8 +631,18 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	if err != nil {
 		return err
 	}
-	if err := m.writeLeadHome(home, a.Worktree, text, socket, nil, connectors, m.leadGitConfig(p), version); err != nil {
+	if quiet {
+		if err := markQuiet(home, true); err != nil {
+			return err
+		}
+	}
+	if err := m.writeLeadHome(home, a.Worktree, text, socket, quietEnv(quiet), connectors, m.leadGitConfig(p), version); err != nil {
 		return err
+	}
+	if !quiet {
+		if err := markQuiet(home, false); err != nil {
+			return err
+		}
 	}
 	return m.WriteSkills(ctx, a)
 }
@@ -680,16 +692,7 @@ func (m *Manager) writeLeadHome(home, worktree, text, socket string, mcpEnv map[
 		"projects":               map[string]any{worktree: map[string]any{"hasTrustDialogAccepted": true}},
 	}
 	if socket != "" && m.Binary != "" {
-		env := m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"})
-		for k, v := range mcpEnv {
-			env[k] = v
-		}
-		servers := m.leadMCPServers(socket, connectors)
-		servers["agentbox"] = map[string]any{
-			"type": "stdio", "command": m.Binary, "args": []string{"mcp"},
-			"env": env,
-		}
-		claude["mcpServers"] = servers
+		claude["mcpServers"] = m.leadMCPServers(socket, connectors, mcpEnv)
 	}
 	claudeState, err := json.Marshal(claude)
 	if err != nil {

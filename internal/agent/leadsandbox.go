@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/leadsandbox"
 	"agentbox/internal/shim"
@@ -24,13 +25,22 @@ func (m *Manager) LeadCommand(cmd *exec.Cmd) *exec.Cmd {
 	return cmd
 }
 
+// forChat marks a command the daemon runs for a's chat, for the daemon not to
+// take what it asks for as the user's (internal/daemon/peer.go).
+func forChat(a state.Agent) string { return api.ForChatEnv + "=" + a.Ref() }
+
 // LeadShellCommand is LeadCommand for a shell command the lead wrote, such as
 // a schedule's precheck, run as lead a's. In the leads' sandbox it gets the
 // environment the lead's own shell has, set out here rather than the hub's:
 // the lead's HOME, the daemon's PATH, the way to the daemon and the project's
-// GitHub account (for gh). Elsewhere it runs as before, in the daemon's.
+// GitHub account (for gh). Elsewhere it runs in the daemon's, which is the
+// user's own, marked as run for a chat.
 func (m *Manager) LeadShellCommand(ctx context.Context, a state.Agent, cmd *exec.Cmd) (*exec.Cmd, error) {
 	if m.LeadSandbox == "" {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, forChat(a))
 		return cmd, nil
 	}
 	if cmd.Env == nil {
@@ -57,7 +67,7 @@ func (m *Manager) leadShellEnv(ctx context.Context, a state.Agent) ([]string, er
 			env = append(env, name+"="+v)
 		}
 	}
-	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1")
+	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1", api.LeadEnv+"="+a.Ref())
 	if m.PoolOnly != "" {
 		env = append(env, "AGENTBOX_FRONT_END=host")
 	}

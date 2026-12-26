@@ -28,7 +28,9 @@ Windows included. A new push cancels the run it supersedes.
 - **Go on macOS** (cgo for both arches, signed, the unit tests of `internal/hostvm/...`,
   `internal/paths`, `internal/api` and `internal/iossim`, the signed vz test) isn't CI's: at 10x it cost
   more than all of CI's other jobs together. It runs in every nightly ([nightly.yml](workflows/nightly.yml))
-  and release ([release.yml](workflows/release.yml)), and their Publish waits for it. A change to the
+  and release ([release.yml](workflows/release.yml)), and their Publish waits for it. It and both Mac app
+  jobs run on `macos-15-intel`, since GitHub is short of Apple silicon runners: they build and sign arm64
+  but can only run amd64. A change to the
   Mac front end is checked for darwin by the cross builds only, until the next nightly.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 

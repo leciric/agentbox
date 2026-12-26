@@ -97,7 +97,9 @@ func (m *Manager) UpTo(a state.Agent, turn string) ([]api.ChatItem, error) {
 	}
 	out := make([]api.ChatItem, 0, end)
 	for _, it := range c.items[:end] {
-		out = append(out, clone(*it))
+		if !it.Held { // a scheduled run that isn't in the chat
+			out = append(out, clone(*it))
+		}
 	}
 	return out, nil
 }
@@ -118,7 +120,7 @@ func (m *Manager) Through(a state.Agent, id string) ([]api.ChatItem, error) {
 	}
 	out := make([]api.ChatItem, 0, end+1)
 	for _, it := range c.items[:end+1] {
-		if it.Permission != nil && it.Permission.Outcome == "" {
+		if it.Held || it.Permission != nil && it.Permission.Outcome == "" {
 			continue
 		}
 		cp := clone(*it)
@@ -181,6 +183,18 @@ func (m *Manager) Rewind(a state.Agent, turn, intro, notice string) error {
 		return err
 	}
 	c.stopAdapter()
+	// What is still to be stored goes first, so nothing written after the cut
+	// puts back what it dropped. The store is cut before the conversation:
+	// refused, it leaves both whole.
+	c.queueUnsaved()
+	err = c.writeBehind(c.agent)
+	c.saveDone(err)
+	if err != nil {
+		return err
+	}
+	if err := m.Store.TruncateChatItems(context.Background(), a.Project, a.Name, int64(end)); err != nil {
+		return err
+	}
 	for _, it := range c.items[end:] {
 		delete(c.byID, it.ID)
 		delete(c.dirty, it.ID)
@@ -194,15 +208,6 @@ func (m *Manager) Rewind(a state.Agent, turn, intro, notice string) error {
 		}
 	}
 	c.appends = kept
-	// What is still to be stored of the items kept goes first, so nothing
-	// written after the cut puts back what it dropped.
-	c.queueUnsaved()
-	if err := c.writeBehind(c.agent); err != nil {
-		return err
-	}
-	if err := m.Store.TruncateChatItems(context.Background(), a.Project, a.Name, int64(end)); err != nil {
-		return err
-	}
 	c.emit(api.ChatEvent{After: c.items[end-1].ID})
 	if _, err := c.handOff(Handoff(c.items, intro), notice, turn); err != nil {
 		return err
@@ -324,6 +329,15 @@ func Handoff(items []*api.ChatItem, intro string) string {
 	return HandoffWithin(items, intro, handoffBudget)
 }
 
+// speaker names who wrote a message, for a session that wasn't there: a
+// comment on the agent's pull request (api.ChatItem.Steer) isn't the user's.
+func speaker(it *api.ChatItem) string {
+	if it.Steer != nil {
+		return "@" + it.Steer.Login + ", not the user"
+	}
+	return "User"
+}
+
 // HandoffWithin is Handoff spending at most budget bytes (a token is about
 // four, memory.EstimateTokens). Messages AgentBox wrote the lead (Hidden)
 // are told as AgentBox's, and what the user told an agent from the composer
@@ -354,13 +368,13 @@ func HandoffWithin(items []*api.ChatItem, intro string, budget int) string {
 		t := turns[len(turns)-1]
 		switch {
 		case it.Kind == "notice" && it.To != "" && strings.TrimSpace(it.Text) != "":
-			t.asides = append(t.asides, "(to "+it.To+") "+it.Text)
+			t.asides = append(t.asides, "User, while you worked: (to "+it.To+") "+it.Text)
 		case it.Parent != "":
 			t.subwork++
 		case it.Kind == "aside" && it.Delivery == api.ChatAsideWithdrawn:
 			// Taken back before the tool had it: never part of the conversation.
 		case it.Kind == "aside":
-			t.asides = append(t.asides, it.Text)
+			t.asides = append(t.asides, speaker(it)+", while you worked: "+it.Text)
 		case it.Kind == "tool":
 			t.work = append(t.work, it)
 		case it.Kind == "assistant" && strings.TrimSpace(it.Text) != "":
@@ -376,10 +390,10 @@ func HandoffWithin(items []*api.ChatItem, intro string, budget int) string {
 		} else if t.user.Hidden {
 			fmt.Fprintf(&b, "### Turn %d\n\nAgentBox, not the user: %s\n", i+1, headText(strings.TrimSpace(t.user.Text), 2000))
 		} else {
-			fmt.Fprintf(&b, "### Turn %d\n\nUser: %s\n", i+1, headText(strings.TrimSpace(t.user.Text), 4000))
+			fmt.Fprintf(&b, "### Turn %d\n\n%s: %s\n", i+1, speaker(t.user), headText(strings.TrimSpace(t.user.Text), 4000))
 		}
 		for _, aside := range t.asides {
-			fmt.Fprintf(&b, "\nUser, while you worked: %s\n", headText(strings.TrimSpace(aside), 2000))
+			fmt.Fprintf(&b, "\n%s\n", headText(strings.TrimSpace(aside), 2000))
 		}
 		if did := Activity(t.work); did != "" {
 			fmt.Fprintf(&b, "\nYou %s.\n", lowerFirst(did))

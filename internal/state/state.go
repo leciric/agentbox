@@ -13,11 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"testing"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 
+	"agentbox/internal/api"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/memory"
 	"agentbox/internal/naming"
@@ -43,6 +46,8 @@ func (e settledError) Error() string        { return string(e) }
 func (e settledError) Is(target error) bool { return target == ErrSettled }
 
 // migrations run in order and are tracked with PRAGMA user_version. Append only.
+// Before one that does more than add a table, a column or an index, the
+// database is copied (changesData): add its number to TestMigrationsThatCopy.
 var migrations = []string{
 	`CREATE TABLE projects (
 		name       TEXT PRIMARY KEY,
@@ -1933,7 +1938,7 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN pool_placement TEXT NOT NULL DEFAULT ''`,
-	// The projects each pool serves (pool_projects.go): a pool allows none
+	// The projects each pool serves (until places.go): a pool allows none
 	// until some are chosen, so the projects and agents already placed on one
 	// keep it.
 	`CREATE TABLE pool_projects (
@@ -2482,6 +2487,217 @@ var migrations = []string{
 		PRIMARY KEY (peer, name)
 	)`,
 	`CREATE INDEX secret_shares_by_source ON secret_shares (project, name)`,
+	// A connector that runs a command on the user's computer has it here
+	// instead of a url (ConnectorCommand, JSON), and its variables' values
+	// sealed beside it.
+	`ALTER TABLE connectors ADD COLUMN command TEXT`,
+	`ALTER TABLE connectors ADD COLUMN command_env BLOB`,
+	// What each such command's MCP server last listed: its tools, for a chat
+	// that starts while it can't run.
+	`CREATE TABLE connector_listings (
+		connector  TEXT PRIMARY KEY,
+		command_id TEXT NOT NULL,
+		listing    TEXT NOT NULL
+	)`,
+
+	// Past agents' tool calls and thoughts, compressed many together
+	// (chatpack.go). A chat_items row whose heavy parts are in a pack names
+	// it, and its data is a stub: the same item, valid JSON, without them. No
+	// migration packs anything: the daemon does, a little at a time.
+	`CREATE TABLE chat_packs (
+		id   INTEGER PRIMARY KEY AUTOINCREMENT,
+		data BLOB NOT NULL
+	)`,
+	`ALTER TABLE chat_items ADD COLUMN pack INTEGER`,
+	`CREATE INDEX chat_items_pack ON chat_items (pack) WHERE pack IS NOT NULL`,
+	// The past agents packed, each by when it was archived: one restored and
+	// archived again is packed again.
+	`CREATE TABLE chat_packed (
+		project     TEXT NOT NULL,
+		agent       TEXT NOT NULL,
+		archived_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	// A packed row that anyone gives other data isn't packed any more. The
+	// code clears pack itself: this is for an older AgentBox on this
+	// database, which has never heard of packs, as are the next two.
+	`CREATE TRIGGER chat_items_unpacked AFTER UPDATE OF data ON chat_items
+		WHEN new.pack IS NOT NULL AND new.pack IS old.pack AND new.data IS NOT old.data BEGIN
+		UPDATE chat_items SET pack = NULL WHERE rowid = new.rowid;
+	END`,
+	// A pack goes with the last row that is in it.
+	`CREATE TRIGGER chat_items_pack_deleted AFTER DELETE ON chat_items WHEN old.pack IS NOT NULL BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
+	`CREATE TRIGGER chat_items_pack_left AFTER UPDATE OF pack ON chat_items
+		WHEN old.pack IS NOT NULL AND new.pack IS NOT old.pack BEGIN
+		DELETE FROM chat_packs WHERE id = old.pack AND NOT EXISTS (SELECT 1 FROM chat_items WHERE pack = old.pack);
+	END`,
+	// Whether a schedule's run that wakes the lead may end without a trace in
+	// its chat (Schedule.QuietIfNothing).
+	`ALTER TABLE schedules ADD COLUMN quiet_if_nothing INTEGER NOT NULL DEFAULT 0`,
+	// What is in the chats, without the scheduled runs that had nothing to
+	// report (api.ChatItem.Held), which are no activity: a chat's newest item
+	// (leadSessionActivity) and a project's (ProjectsActivity) are one lookup
+	// each, however many quiet runs came after. The queries repeat the WHERE
+	// verbatim, as for chat_items_user_created. chat_items_created, whose place
+	// the second takes, stays: dropping it would have the database copied.
+	`CREATE INDEX chat_items_shown ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
+	`CREATE INDEX chat_items_shown_created ON chat_items (project,
+		julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END))
+		WHERE json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`,
+	// The commit a watched pull request's checks were last seen failing on:
+	// passing there since makes them flaky (PRWatch.FailedSHA).
+	`ALTER TABLE pr_watches ADD COLUMN failed_sha TEXT NOT NULL DEFAULT ''`,
+	// Who may steer a project's agents with a comment on their pull request
+	// (daemon's prsteer.go). A row in pr_steering is the setting being on, and
+	// since when: a comment older than that never counts. A person is GitHub's
+	// numeric account id; login is only what to call them. pr_steers is every
+	// steering comment already judged, whatever came of it: each is judged once.
+	`CREATE TABLE pr_steering (
+		project TEXT PRIMARY KEY,
+		since   INTEGER NOT NULL
+	)`,
+	`CREATE TABLE pr_steer_users (
+		project  TEXT NOT NULL,
+		user_id  INTEGER NOT NULL,
+		login    TEXT NOT NULL,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (project, user_id)
+	)`,
+	`CREATE TABLE pr_steers (
+		project TEXT NOT NULL,
+		comment TEXT NOT NULL,
+		at      INTEGER NOT NULL,
+		PRIMARY KEY (project, comment)
+	)`,
+	// The quota planner (daemon's quota.go). spare is a todo the user marked
+	// "run when there's quota to spare": any start uses the mark up, and
+	// spare_at is when the planner was the one that started it. quota_plans is
+	// what the user chose for a project; one without a row is off, on the
+	// defaults. limit_history is a Claude account's figures as they changed,
+	// one row per window and change, for how fast it is being used.
+	`ALTER TABLE todos ADD COLUMN spare INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE todos ADD COLUMN spare_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE quota_plans (
+		project      TEXT PRIMARY KEY,
+		enabled      INTEGER NOT NULL DEFAULT 0,
+		before_hours INTEGER NOT NULL,
+		stop_percent INTEGER NOT NULL,
+		quiet_from   TEXT NOT NULL DEFAULT '',
+		quiet_to     TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE limit_history (
+		account   TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		at        INTEGER NOT NULL,
+		used      REAL NOT NULL,
+		resets_at INTEGER NOT NULL,
+		PRIMARY KEY (account, name, at)
+	)`,
+	// A chat is read by its agent in the order of position: without this,
+	// SQLite sorted the whole chat in a temp B-tree, even for its last item
+	// (the primary key orders by id). chat_items_shown leaves held items out,
+	// so only a query that does too can use it.
+	`CREATE INDEX chat_items_by_position ON chat_items (project, agent, position)`,
+	// An agent's own events (AgentEventsOf), which the review and work lists
+	// read for each agent they show: by project alone, each of those reads
+	// went through all of its project's.
+	`CREATE INDEX agent_events_by_agent ON agent_events (project, agent, created_at)`,
+	// Every job ever run stays in jobs, with its log: the newest ones
+	// (Jobs), the last of a target (JobActivityFor, asked about each running
+	// agent every few minutes) and those running now were each a read of it all.
+	`CREATE INDEX jobs_by_time ON jobs (created_at)`,
+	`CREATE INDEX jobs_by_target ON jobs (target, created_at)`,
+	`CREATE INDEX jobs_running ON jobs (kind, target) WHERE status = 'running'`,
+	// What past agents spent, by their own ids (ArchivedTokens): every page of
+	// the archive summed the whole ledger to find its few.
+	`CREATE INDEX token_usage_by_agent_id ON token_usage (agent_id)`,
+	// What a paired AgentBox spent (SharePeerUsage): the messages its people
+	// wrote, which are few, and the ledger's rows of the turns they started.
+	// Asked of each peer several times a minute, it went through the whole
+	// ledger and looked up the message behind every row of it.
+	`CREATE INDEX chat_items_by_author ON chat_items (author, project, agent, id) WHERE author != ''`,
+	`CREATE INDEX token_usage_by_turn ON token_usage (turn) WHERE turn != ''`,
+	// The calls that published a page (PageCalls): a handful in a project's
+	// chats, which its artifacts list read whole to find them. The query
+	// repeats the WHERE verbatim, as for chat_items_user_created.
+	`CREATE INDEX chat_items_pages ON chat_items (project, agent, position)
+		WHERE json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+			json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+			OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`,
+	// Places (places.go): where a profile's projects may run their agents.
+	// Every profile keeps every computer, later ones included, and this one
+	// as its default.
+	`ALTER TABLE account_profiles ADD COLUMN all_computers INTEGER NOT NULL DEFAULT 1`,
+	`ALTER TABLE account_profiles ADD COLUMN places TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE account_profiles ADD COLUMN default_place TEXT NOT NULL DEFAULT 'local'`,
+	// What a project overrides: which places are allowed while own_places is
+	// set, and its default, which is its placement as before ('' now follows
+	// its profile's, which is this computer for every profile here).
+	`ALTER TABLE projects ADD COLUMN own_places INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE projects ADD COLUMN all_computers INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE projects ADD COLUMN places TEXT NOT NULL DEFAULT ''`,
+	// A pool goes only to the profiles whose projects use it now: whose
+	// default it is, which stays theirs, or with an agent on it. Not those
+	// pool_projects still let onto one they left, or never used.
+	`UPDATE account_profiles SET places = COALESCE((SELECT group_concat(place, ',') FROM (
+			SELECT DISTINCT u.place FROM (
+				SELECT name AS project, placement AS place FROM projects
+				UNION SELECT project, placement FROM agents) u
+			JOIN projects p ON p.name = u.project
+			WHERE p.account_profile = account_profiles.id AND u.place LIKE 'pool:%'
+			ORDER BY u.place)), '')`,
+	`DROP TABLE pool_projects`,
+	// Where a past agent ran, which one that continues it goes back to.
+	`ALTER TABLE archived_agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	// What a turn's time went on beside the model, its tools and starting
+	// (TimingRow.Parts), as JSON of milliseconds by part; '' in a row from
+	// before it.
+	`ALTER TABLE timing ADD COLUMN parts TEXT NOT NULL DEFAULT ''`,
+	// Pull requests from forks, whose code and text are a stranger's until the
+	// user says otherwise (daemon's forkpulls.go): every one AgentBox has read,
+	// and the commit the user allowed it at, "" for never. A person in
+	// fork_authors is always allowed, by GitHub's numeric account id.
+	`CREATE TABLE fork_pulls (
+		project     TEXT NOT NULL,
+		number      INTEGER NOT NULL,
+		title       TEXT NOT NULL,
+		url         TEXT NOT NULL,
+		author      TEXT NOT NULL,
+		author_id   INTEGER NOT NULL,
+		repo        TEXT NOT NULL,
+		owner_id    INTEGER NOT NULL,
+		head_branch TEXT NOT NULL,
+		head_sha    TEXT NOT NULL,
+		seen_at     INTEGER NOT NULL,
+		allowed_sha TEXT NOT NULL DEFAULT '',
+		allowed_at  INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (project, number)
+	)`,
+	`CREATE TABLE fork_authors (
+		project  TEXT NOT NULL,
+		user_id  INTEGER NOT NULL,
+		login    TEXT NOT NULL,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (project, user_id)
+	)`,
+	// The fork's pull request an agent was made for without the user having
+	// allowed it (Agent.Untrusted), a JSON object; "" for every other agent.
+	// It outlives the machine, for the agent that is restored or continued.
+	`ALTER TABLE agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN untrusted TEXT NOT NULL DEFAULT ''`,
+	// What a project's agents are given of its gitignored files
+	// (agentfiles.go), and the agents made to have none (--no-env).
+	`CREATE TABLE project_files (
+		project TEXT PRIMARY KEY REFERENCES projects(name),
+		send    INTEGER NOT NULL DEFAULT 0,
+		seen    TEXT NOT NULL DEFAULT ''
+	)`,
+	`ALTER TABLE agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE agents ADD COLUMN given_files TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -2508,9 +2724,57 @@ type Store struct {
 	stopped   chan struct{}
 	closeOnce sync.Once
 	timing    timingBuffer
+	path      string
+	// freeSpace measures the disk's free space, which tests replace.
+	freeSpace  func(dir string) (int64, error)
+	reclaiming atomic.Bool // Reclaim is running
 }
 
+// Options is how OpenWith tells of a migration as it goes, and whether it
+// copies the database first.
+type Options struct {
+	// Logf logs what a migration is doing; nil logs nothing. SetLog is for
+	// what the open store logs.
+	Logf func(format string, args ...any)
+	// Starting is told what a migration that may take a while is doing, for
+	// whoever waits for the daemon to start; nil tells nobody.
+	Starting func(what string)
+	// NoCopy migrates without copying the database first (copy.go).
+	NoCopy bool
+
+	// free measures the free space, for tests; nil is freeSpace.
+	free func(dir string) (int64, error)
+}
+
+func (o Options) logf(format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	}
+}
+
+func (o Options) starting(what string) {
+	if o.Starting != nil {
+		o.Starting(what)
+	}
+}
+
+func (o Options) freeSpace(dir string) (int64, error) {
+	if o.free != nil {
+		return o.free(dir)
+	}
+	return freeSpace(dir)
+}
+
+// Open is OpenWith with nobody told, and in tests no copy: they open
+// databases at old versions by the hundred.
 func Open(path string) (*Store, error) {
+	return OpenWith(path, Options{NoCopy: testing.Testing()})
+}
+
+// OpenWith opens the database at path, making it if it isn't there and
+// migrating it to the current version, after copying it when that changes
+// what's in it (copy.go).
+func OpenWith(path string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -2538,6 +2802,9 @@ func Open(path string) (*Store, error) {
 	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)" +
 		fmt.Sprintf("&_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()) +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=journal_size_limit(67108864)"
+	if err := makeAutoVacuum(path); err != nil {
+		return nil, err
+	}
 	registered, err := sql.Open("sqlite", "")
 	if err != nil {
 		return nil, err
@@ -2546,14 +2813,44 @@ func Open(path string) (*Store, error) {
 	_ = registered.Close()
 	gate := newWriteGate()
 	db := sql.OpenDB(&gatedConnector{dsn: dsn, drv: drv, gate: gate})
-	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
-	if err := s.migrate(context.Background()); err != nil {
+	db.SetMaxIdleConns(idleConns)
+	db.SetConnMaxIdleTime(idleConnsFor)
+	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{}), path: path, freeSpace: opts.freeSpace}
+	if err := s.migrate(context.Background(), path, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	go s.checkpoints()
 	return s, nil
 }
+
+// makeAutoVacuum makes the database at path, when there is none there yet, as
+// one whose freed pages can be given back a few at a time (GiveBackSpace).
+// That is settled as its first page is written: Reclaim converts one made
+// before this. It isn't a pragma of every connection because it takes the
+// write lock each time, behind the gate's back.
+func makeAutoVacuum(path string) error {
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+fmt.Sprintf("?_pragma=busy_timeout(%d)", busyTimeout.Milliseconds())+
+		"&_pragma=auto_vacuum(incremental)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	return db.Ping()
+}
+
+// idleConns is how many connections stay open between queries, and
+// idleConnsFor how long an unused one does. database/sql keeps 2: with a dozen
+// requests reading at once, the others were closed after each query and opened
+// for the next, the schema read and every pragma set again, and that was 30% of
+// a busy daemon's CPU. Each open one holds up to 2 MB of pages.
+const (
+	idleConns    = 16
+	idleConnsFor = 5 * time.Minute
+)
 
 // SetLog sends the store's own log lines — a write that held the lock past
 // SlowWrite, a writer that gave up waiting for it — to logf.
@@ -2577,7 +2874,7 @@ func (s *Store) checkpoints() {
 		case <-t.C:
 			start := time.Now()
 			var busy, logPages, done int
-			if err := s.db.QueryRow(`PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
+			if err := s.db.QueryRow(checkpointPragma+`(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
 				s.gate.log("sqlite: checkpointing the WAL: %v", err)
 			} else if took := time.Since(start); took > 5*time.Second {
 				s.gate.log("sqlite: checkpointing %d pages of the WAL took %s", done, took.Round(time.Millisecond))
@@ -2592,7 +2889,7 @@ func (s *Store) Close() error {
 		close(s.stop)
 		<-s.stopped
 		var a, b, c int
-		_ = s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&a, &b, &c)
+		_ = s.db.QueryRow(checkpointPragma+`(TRUNCATE)`).Scan(&a, &b, &c)
 	})
 	return s.db.Close()
 }
@@ -2609,7 +2906,7 @@ func (s *Store) DB() *sql.DB { return s.db }
 // It is also what an upgrade should be: one that fails part of the way through
 // rolls back whole, leaving the database at the version it was, not between
 // two. SQLite's schema changes are transactional, user_version included.
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, path string, opts Options) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -2617,7 +2914,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version >= len(migrations) {
 		return nil
 	}
-	tx, err := trace.BeginTx(ctx, s.db)
+	tx, err := s.beginMigration(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -2627,9 +2924,26 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
+	if version >= len(migrations) {
+		return nil
+	}
+	needsCopy := version > 0 && !opts.NoCopy && slices.ContainsFunc(migrations[version:], changesData)
+	var uncopied error
+	if needsCopy {
+		uncopied = s.copyFirst(ctx, tx, path, version, opts)
+	}
+	if version > 0 {
+		opts.starting("Updating AgentBox's database")
+		opts.logf("state.db: updating it from schema version %d to %d", version, len(migrations))
+	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+	}
+	if needsCopy {
+		if err := noteCopy(ctx, tx, uncopied); err != nil {
+			return err
 		}
 	}
 	// Version 0 is a database made just now: only it gets the fresh-install
@@ -2818,9 +3132,16 @@ type Project struct {
 	// DefaultReviewRounds, -1 for never, as stored (zero is a new project's
 	// default). RoundsOfReview reads it.
 	ReviewRounds int
-	// Placement is where the project's new agents run: "" for this machine,
-	// or "pool:<name>" (pool.ParsePlacement).
+	// Placement is Places.Default when that is a pool, "pool:<name>"
+	// (pool.ParsePlacement), and "" when it is a computer. AddProject stores
+	// it as the project's own default.
 	Placement string
+	// Places is where the project's agents may run, and go by default: its
+	// profile's (places.go), but for which are allowed when OwnPlaces, and
+	// the default when OwnDefaultPlace.
+	Places          Places
+	OwnPlaces       bool
+	OwnDefaultPlace bool
 	// CommitName and CommitEmail are who the project's commits are by, its
 	// agents', its chat's and its pool runners' alike; either empty follows
 	// the GitHub account they push with (agent.Manager.GitIdentity).
@@ -3309,7 +3630,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides, p.own_places, p.all_computers, p.places
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3319,12 +3640,13 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created int64
-		var allowed, opencode, ports, overrides string
+		var allowed, opencode, ports, overrides, places string
+		var own Places
 		if err := rows.Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides, &p.OwnPlaces, &own.AllComputers, &places); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3333,6 +3655,8 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
 		p.useProfile(profiles[p.AccountProfile], overrides)
+		own.Allowed = splitPlaces(places)
+		p.usePlaces(profiles[p.AccountProfile], own)
 		projects = append(projects, p)
 	}
 	return projects, rows.Err()
@@ -3374,6 +3698,13 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
+	// A project added again under this name is a new one, so it isn't left out
+	// of automatic approval (SettingAutoApproveExcluded).
+	if _, err := tx.ExecContext(ctx, `UPDATE settings
+		SET value = (SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?)
+		WHERE key = ? AND json_valid(value)`, name, SettingAutoApproveExcluded); err != nil {
+		return err
+	}
 	// The hole it left in its list is closed up, so positions stay 1..n (D79).
 	if err := renumber(ctx, tx); err != nil {
 		return err
@@ -3388,12 +3719,12 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 // table keyed by project must be listed here or in projectKept
 // (TestEveryProjectTableIsRemovedOrKept).
 var projectOwned = []string{
+	"project_files",
 	// Whether it is synced with the user's other computers; its records go
 	// with the sync (RemoveSyncProject).
 	"sync_projects",
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
-	"pool_projects",
 	"pool_chats",
 	// Which agents arrived from a paired AgentBox: of no use once the project is gone.
 	"agent_arrivals",
@@ -3402,7 +3733,13 @@ var projectOwned = []string{
 	"agent_groups",
 	"pr_watches",
 	"pr_merge_when_green",
+	"pr_steering",
+	"pr_steer_users",
+	"pr_steers",
+	"fork_pulls",
+	"fork_authors",
 	"todos",
+	"quota_plans",
 	"agent_goals",
 	"agent_tasks",
 	// Which paired AgentBox made which agent (sharepeers.go).
@@ -3439,8 +3776,9 @@ var projectOwned = []string{
 	"timing",
 	// What its tools' workers take: learned again if it comes back.
 	"worker_memory",
-	"chat_items",
+	"chat_items", // and its packs, by trigger
 	"chats",
+	"chat_packed",
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",
@@ -3639,6 +3977,12 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 		return done, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE claude_limits SET account = ? WHERE account = ?`, name, old); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM limit_history WHERE account = ?`, name); err != nil {
+		return done, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE limit_history SET account = ? WHERE account = ?`, name, old); err != nil {
 		return done, err
 	}
 	if move != nil {
@@ -3969,13 +4313,14 @@ func (s *Store) SetProjectConsolidationModel(ctx context.Context, name, model st
 func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Project, error) {
 	var p Project
 	var created int64
-	var allowed, opencode, ports, overrides string
-	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, `+projectCommit+`, account_profile, account_overrides FROM projects WHERE `+where, arg).
+	var allowed, opencode, ports, overrides, places string
+	var own Places
+	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, `+projectCommit+`, account_profile, account_overrides, own_places, all_computers, places FROM projects WHERE `+where, arg).
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides, &p.OwnPlaces, &own.AllComputers, &places)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -3992,6 +4337,8 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		return p, err
 	}
 	p.useProfile(profile, overrides)
+	own.Allowed = splitPlaces(places)
+	p.usePlaces(profile, own)
 	return p, nil
 }
 
@@ -4050,6 +4397,9 @@ type Agent struct {
 	// HookVars are what its creator gave its lifecycle hooks, which their
 	// templates read as {{vars.<name>}} (internal/hooks); nil for none.
 	HookVars map[string]string
+	// NoFiles is an agent made to be given none of the project's gitignored
+	// files (--no-env), which holds for it wherever it goes.
+	NoFiles bool
 	// Interface is how you work with the agent's AI tool: in the app's chat
 	// (InterfaceChat), or on its own command line in the terminal (InterfaceCLI).
 	Interface string
@@ -4096,6 +4446,12 @@ type Agent struct {
 	// (leadsessions.go). A session's own lead row has none: its session is in
 	// its name.
 	CreatedBySession string
+	// Untrusted is the pull request from a fork this agent was made for, when
+	// the user hadn't allowed it: a stranger's code and text. The agent gets no
+	// secrets, connectors, GitHub account or project memory, and can't write
+	// the project's .git. It is set once and never cleared: what already ran
+	// in the machine can't be taken back. nil for every other agent.
+	Untrusted *api.UntrustedPull
 }
 
 // GetsConnector reports whether a project connector of that name reaches the
@@ -4136,7 +4492,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars, untrusted, no_files`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -4160,6 +4516,10 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		}
 		hookVars = string(b)
 	}
+	untrusted, err := untrustedColumn(a.Untrusted)
+	if err != nil {
+		return err
+	}
 	// A name stays its agent's for good, archived or not: its chat, media
 	// and pull request are still filed under it.
 	var archived int
@@ -4170,9 +4530,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars, untrusted, a.NoFiles)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -4278,34 +4638,6 @@ func (s *Store) SetProjectReviewer(ctx context.Context, name, model string, roun
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return nil
-}
-
-// SetProjectPlacement sets where a project's new agents run: "" for this
-// machine, or "pool:<name>". The caller has checked it. Choosing a pool is
-// also what lets the project's agents onto it (pool_projects.go), in the same
-// transaction, so the project's settings are the one place a pool is given to
-// a project. Moving the project off a pool leaves that access alone: its
-// agents already there must still start again, and rows granted before this
-// rule keep theirs.
-func (s *Store) SetProjectPlacement(ctx context.Context, name, placement string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("project %q: %w", name, ErrNotFound)
-	}
-	if pool, ok := strings.CutPrefix(placement, "pool:"); ok && pool != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pool_projects (pool, project) VALUES (?, ?)`, pool, name); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 func (s *Store) SetAgentTitle(ctx context.Context, project, name, title string) error {
@@ -4555,13 +4887,16 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		var a Agent
 		var created, pausedAt, stoppedAt, holdAt int64
 		var connectors sql.NullString
-		var opencode, hookVars string
+		var opencode, hookVars, untrusted string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &untrusted, &a.NoFiles, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)
+		if a.Untrusted, err = parseUntrusted(untrusted); err != nil {
+			return nil, fmt.Errorf("agent %s: %w", a.Ref(), err)
+		}
 		if hookVars != "" {
 			if err := json.Unmarshal([]byte(hookVars), &a.HookVars); err != nil {
 				return nil, fmt.Errorf("agent %s's hook variables: %w", a.Ref(), err)

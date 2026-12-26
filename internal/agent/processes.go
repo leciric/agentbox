@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -737,7 +736,7 @@ func readPSS(proc string, pids []int) map[int]int64 {
 	defer cancel()
 	// -H names the file on each line, so a process that ended meanwhile
 	// costs only its own line.
-	b, _ := exec.CommandContext(ctx, "sudo", append([]string{"-n", "grep", "-sH", "^Pss:"}, denied...)...).Output()
+	b, _ := hostos.Sudo(ctx, append([]string{"grep", "-sH", "^Pss:"}, denied...)...).Output()
 	for pid, n := range parsePSSLines(proc, string(b)) {
 		out[pid] = n
 	}

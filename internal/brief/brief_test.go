@@ -118,6 +118,20 @@ func TestRender(t *testing.T) {
 			Forge:    "GitLab",
 			AgentPRs: true,
 		},
+		// Made for a stranger's pull request: nothing it was given, why, and
+		// nothing that sends it to ask for it, commit or push.
+		"untrusted": {
+			Project:  "pawly",
+			Agent:    "agent-10",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-10",
+			Branch:   "agentbox/review-12",
+			BaseRef:  "main",
+			IP:       "10.239.149.30",
+			Untrusted: &brief.Untrusted{
+				Number: 12, URL: "https://github.com/acme/pawly/pull/12", From: "mallory/pawly, by @mallory",
+				Ref: "refs/agentbox/pulls/12", Main: "main",
+			},
+		},
 		// The user lets commits credit the AI tool: no line asking not to.
 		"credit-ai-tool": {
 			Project:        "pawly",
@@ -278,6 +292,34 @@ func TestRenderLeadGolden(t *testing.T) {
 				t.Errorf("RenderLead() mismatch (run with -update to accept)\n--- got ---\n%s\n--- want ---\n%s", got, want)
 			}
 		})
+	}
+}
+
+// A quiet lead's brief is the same brief with one more section, which says
+// how its words reach the user: nothing of it is there for any other lead.
+func TestRenderLeadQuiet(t *testing.T) {
+	d := brief.LeadData{Project: "pawly", Root: "/r", Worktree: "/w", BaseRef: "main", Autonomy: "ask", CanSpawn: true}
+	plain, err := brief.RenderLead(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Quiet = true
+	quiet, err := brief.RenderLead(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"message_user", "folded away"} {
+		if strings.Contains(plain, word) {
+			t.Errorf("a lead that isn't quiet reads %q", word)
+		}
+	}
+	const start, end = "\n**`message_user` is the only way your words reach the user.**", "whatever it was.\n"
+	i, j := strings.Index(quiet, start), strings.Index(quiet, end)
+	if i < 0 || j < i {
+		t.Fatalf("a quiet lead isn't told how to write to the user:\n%s", quiet)
+	}
+	if rest := quiet[:i] + quiet[j+len(end):]; rest != plain {
+		t.Errorf("the rest of a quiet lead's brief isn't every lead's:\n%s", rest)
 	}
 }
 
@@ -683,9 +725,10 @@ func TestRenderLeadNotes(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Project notes", "- 2026-09-18: the e2e tests need a Postgres on 5432.", "`notes` appends", "reads them as they are now",
-		// It can change one entry, and only because it was asked to (D82).
-		"`edit` and `remove` change one entry", "**when the user asks you to**",
-		"matches nothing, or more than one, changes nothing",
+		// It can change an entry only because it was asked to (D82). What a
+		// quote that matches nothing does is in the tool's own description
+		// (TestNotesToolSaysWhatAQuoteDoes in internal/cli).
+		"`edit` and `remove` are for **when the user asks you to**",
 		// Which store a fact belongs in, and that the user is told which.
 		"### Notes or memory", "pasted into **every** agent's brief", "When in doubt, `remember`",
 		"**Say which of the two you used, and why, in a sentence.**",

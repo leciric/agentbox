@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
@@ -618,15 +619,20 @@ func leadEnv(t *testing.T, f fixture, a state.Agent) map[string]string {
 	return env
 }
 
-// The lead's chat reports our own entrypoint, as agents' do.
+// The lead's chat reports our own entrypoint and leaves out Claude's Artifact
+// tools, as agents' do.
 func TestLeadChatReportsTheAgentboxEntrypoint(t *testing.T) {
 	f := leadFixture(t)
 	a, err := f.m.EnsureLead(context.Background(), "hello-stack")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := leadEnv(t, f, a)["CLAUDE_CODE_ENTRYPOINT"]; got != "agentbox" {
+	env := leadEnv(t, f, a)
+	if got := env["CLAUDE_CODE_ENTRYPOINT"]; got != "agentbox" {
 		t.Errorf("the lead's CLAUDE_CODE_ENTRYPOINT is %q", got)
+	}
+	if got := env["CLAUDE_CODE_ARTIFACT"]; got != "0" {
+		t.Errorf("the lead's CLAUDE_CODE_ARTIFACT is %q", got)
 	}
 }
 
@@ -690,6 +696,9 @@ func TestLeadsShellReachesTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := leadEnv(t, f, a)
+	if env[api.LeadEnv] != a.Ref() {
+		t.Errorf("the lead's chat has %s=%q, want %q: the daemon can't tell its commands from the user's", api.LeadEnv, env[api.LeadEnv], a.Ref())
+	}
 	if env["AGENTBOX_SOCKET"] != f.m.Paths.Socket() || env["AGENTBOX_NO_AUTOSTART"] != "1" {
 		t.Errorf("the lead's chat has AGENTBOX_SOCKET=%q, AGENTBOX_NO_AUTOSTART=%q; want %q and 1",
 			env["AGENTBOX_SOCKET"], env["AGENTBOX_NO_AUTOSTART"], f.m.Paths.Socket())
@@ -942,8 +951,8 @@ func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
 
 // A shell command a lead wrote (a schedule's precheck) runs, in the leads'
 // sandbox, with the lead's own environment: its HOME and the project's GitHub
-// account, not the hub's, nor only PATH and LANG. Without a sandbox it is
-// left as it was.
+// account, not the hub's, nor only PATH and LANG. Without a sandbox it has
+// the daemon's, and the mark that it isn't the user's.
 func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	ctx := context.Background()
 	f := leadFixture(t)
@@ -959,7 +968,7 @@ func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	}
 	t.Setenv("AGENTBOX_HUB_SECRET_TEST", "hub")
 	cmd, err := f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", "true"))
-	if err != nil || cmd.Path == f.m.Binary || cmd.Env != nil {
+	if err != nil || cmd.Path == f.m.Binary || !slices.Equal(cmd.Env, append(os.Environ(), api.ForChatEnv+"="+a.Ref())) {
 		t.Fatalf("without a sandbox: %v, %v, %v", cmd.Args, cmd.Env, err)
 	}
 	f.m.Binary, f.m.LeadSandbox = "/usr/local/bin/agentbox", "/run/agentbox-leads/sandbox.sock"
@@ -977,6 +986,9 @@ func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
 	}
 	if env["HOME"] != f.m.Paths.LeadHome("hello-stack") || env["GH_TOKEN"] != "gho_work" || env["PATH"] == "" || env["AGENTBOX_SOCKET"] == "" {
 		t.Errorf("env = %v", cmd.Env)
+	}
+	if env[api.LeadEnv] != a.Ref() {
+		t.Errorf("the command isn't marked as the lead's: %s=%q, want %q", api.LeadEnv, env[api.LeadEnv], a.Ref())
 	}
 	if _, ok := env["AGENTBOX_HUB_SECRET_TEST"]; ok {
 		t.Error("the hub's environment was passed on")

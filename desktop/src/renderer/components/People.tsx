@@ -5,6 +5,7 @@ import { useT } from '../lib/i18n';
 import { initials, personColor } from '../lib/people';
 import { cn } from '../lib/utils';
 import { Tip } from './ui/tooltip';
+import { Shine } from './Shine';
 
 // The people of a shared project (lib/here.ts): who else is in it, where,
 // and who is typing. Desktops and terminals stay shared: being there is only
@@ -80,7 +81,7 @@ export function TypingLine({ people, className }: { people: T.PersonHere[]; clas
   return (
     <div className={cn('flex min-w-0 items-center gap-1.5 text-caption text-subtle', className)} role="status" data-typing={typing.map((p) => p.id).join(' ')}>
       <Avatars people={typing} size="xs" />
-      <span className="chat-shine min-w-0 truncate">{text}</span>
+      <Shine className="min-w-0 truncate">{text}</Shine>
     </div>
   );
 }
@@ -134,7 +135,7 @@ export function ChatPeople({ chatRef }: { chatRef: string }) {
   // any); an agent's page only the agent.
   const here = session ? all.filter((p) => (p.session ? p.session === session : !p.agent && session === 'main')) : all.filter((p) => !p.session && p.agent === name && (p.tab || 'chat') === 'chat');
   return (
-    <div className="mb-1.5 grid min-w-0 gap-1 px-2" data-chat-people>
+    <div className="grid min-w-0 gap-1 px-2 empty:hidden" data-chat-people>
       <TypingLine people={here} />
       <PresenceLine people={all.filter((p) => !p.typing || !here.includes(p))} />
     </div>

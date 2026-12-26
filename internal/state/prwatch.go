@@ -18,6 +18,9 @@ type PRWatch struct {
 	Conflict bool
 	// Checks is passing, failing, pending, or "" for none.
 	Checks string
+	// FailedSHA is the commit its checks were last seen failing on: when that
+	// is HeadSHA and they don't fail now, they are flaky.
+	FailedSHA string
 	// Review is GitHub's review decision: approved, changes_requested,
 	// review_required, or "".
 	Review    string
@@ -26,7 +29,7 @@ type PRWatch struct {
 
 // PRWatches is every pull request the daemon is watching in a project.
 func (s *Store) PRWatches(ctx context.Context, project string) ([]PRWatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project, number, agent, agent_id, head_sha, conflict, checks, review, updated_at
+	rows, err := s.db.QueryContext(ctx, `SELECT project, number, agent, agent_id, head_sha, conflict, checks, review, failed_sha, updated_at
 		FROM pr_watches WHERE project = ? ORDER BY number`, project)
 	if err != nil {
 		return nil, err
@@ -36,7 +39,7 @@ func (s *Store) PRWatches(ctx context.Context, project string) ([]PRWatch, error
 	for rows.Next() {
 		var w PRWatch
 		var updated int64
-		if err := rows.Scan(&w.Project, &w.Number, &w.Agent, &w.AgentID, &w.HeadSHA, &w.Conflict, &w.Checks, &w.Review, &updated); err != nil {
+		if err := rows.Scan(&w.Project, &w.Number, &w.Agent, &w.AgentID, &w.HeadSHA, &w.Conflict, &w.Checks, &w.Review, &w.FailedSHA, &updated); err != nil {
 			return nil, err
 		}
 		w.UpdatedAt = time.Unix(updated, 0)
@@ -47,12 +50,12 @@ func (s *Store) PRWatches(ctx context.Context, project string) ([]PRWatch, error
 
 // SavePRWatch stores what the daemon now sees of a pull request.
 func (s *Store) SavePRWatch(ctx context.Context, w PRWatch) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO pr_watches (project, number, agent, agent_id, head_sha, conflict, checks, review, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO pr_watches (project, number, agent, agent_id, head_sha, conflict, checks, review, failed_sha, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project, number) DO UPDATE SET agent = excluded.agent, agent_id = excluded.agent_id,
 			head_sha = excluded.head_sha, conflict = excluded.conflict, checks = excluded.checks,
-			review = excluded.review, updated_at = excluded.updated_at`,
-		w.Project, w.Number, w.Agent, w.AgentID, w.HeadSHA, w.Conflict, w.Checks, w.Review, w.UpdatedAt.Unix())
+			review = excluded.review, failed_sha = excluded.failed_sha, updated_at = excluded.updated_at`,
+		w.Project, w.Number, w.Agent, w.AgentID, w.HeadSHA, w.Conflict, w.Checks, w.Review, w.FailedSHA, w.UpdatedAt.Unix())
 	return err
 }
 

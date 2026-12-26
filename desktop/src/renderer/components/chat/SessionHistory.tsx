@@ -62,10 +62,14 @@ export function SessionHistory({
   onReopened,
   onContinued,
   reading: initial,
+  phone,
 }: {
   project: string;
   // reading is a closed session to open on rather than the list.
   reading?: string;
+  // phone is a paired phone's history: nothing is deleted from it, and with
+  // no manage (its "chat" scope) it is only read (internal/daemon/lan.go).
+  phone?: { manage: boolean };
   onBack: () => void;
   onReopened: (s: T.LeadSession) => void;
   onContinued: (s: T.LeadSession) => void;
@@ -100,6 +104,7 @@ export function SessionHistory({
     onError: (err) => toast.error(errorMessage(err)),
   });
 
+  const manage = !phone || phone.manage;
   const header = shown ? (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
       <Button size="sm" variant="ghost" onClick={() => setReading(undefined)} data-history-back>
@@ -147,13 +152,13 @@ export function SessionHistory({
             offlineNote={offline(shown) ? t('chat.computerOffline', { computer: shown.computer!.name || shown.computer!.id }) : undefined}
             readOnly={
               shown.computer
-                ? { note: t('sessions.closedHereNote', { computer: shown.computer.name || shown.computer.id }), onReopen: () => reopen.mutate(shown.id) }
+                ? { note: t('sessions.closedHereNote', { computer: shown.computer.name || shown.computer.id }), onReopen: manage ? () => reopen.mutate(shown.id) : undefined }
                 : {
                     note: t('sessions.readOnly'),
                     continueLabel: t('sessions.continue'),
-                    onContinue: () => continueFrom.mutate(shown.id),
-                    onReopen: () => reopen.mutate(shown.id),
-                    onDelete: () => setDeleting(shown),
+                    onContinue: manage ? () => continueFrom.mutate(shown.id) : undefined,
+                    onReopen: manage ? () => reopen.mutate(shown.id) : undefined,
+                    onDelete: phone ? undefined : () => setDeleting(shown),
                   }
             }
           />

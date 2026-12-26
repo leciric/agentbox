@@ -27,6 +27,14 @@ import (
 // whole disk. Not io.max either: a ceiling on the agents' writes made btrfs
 // commits wait on their throttled writeback and froze the host (legacy.go),
 // and io.latency isn't in Debian's kernel.
+//
+// BFQ's slice_idle is 0: by default it leaves the disk idle up to 8 ms for the
+// next read of the process it's serving, which on the VM's disks, the host's
+// cache and SSD behind them, held up everyone else's. On a VM with twelve
+// agents working (22 Dec 2026), alternating the two every 30 s, 0 doubled the
+// reads a second, and agents and leads both waited for the disk less. The
+// weights still count, but for less: with nothing held back for a group
+// between its requests, its share shows only while it has some waiting.
 
 // AgentIOWeight is an agent's machine's io.weight and io.bfq.weight, against
 // the default 100 of the daemon's and Incus's cgroups: four agents writing
@@ -78,7 +86,7 @@ func defaultWeight(file string) int {
 
 // UseBFQ puts every virtio disk of AgentBox's VM on the BFQ scheduler,
 // loading it first when the kernel has it as a module, so the agents' io
-// weight counts. It reports what it changed, "" when nothing needed to.
+// weight counts, and has it not idle between requests. It reports what it changed, "" when nothing needed to.
 func UseBFQ() (string, error) {
 	return useBFQ("/", writeCgroup, sudoRun)
 }
@@ -89,7 +97,7 @@ func useBFQ(root string, write func(path, value string) error, run func(name str
 		return "", err
 	}
 	loaded := false
-	var did []string
+	var did, unidled []string
 	var errs []error
 	for _, file := range files {
 		dev := filepath.Base(filepath.Dir(filepath.Dir(file)))
@@ -98,23 +106,39 @@ func useBFQ(root string, write func(path, value string) error, run func(name str
 			errs = append(errs, err)
 			continue
 		}
-		if strings.Contains(string(have), "[bfq]") {
-			continue
-		}
-		if !strings.Contains(string(have), "bfq") && !loaded {
-			loaded = true
-			if err := run("modprobe", "bfq"); err != nil {
-				return "", fmt.Errorf("the VM's kernel has no BFQ: %w", err)
+		if !strings.Contains(string(have), "[bfq]") {
+			if !strings.Contains(string(have), "bfq") && !loaded {
+				loaded = true
+				if err := run("modprobe", "bfq"); err != nil {
+					return "", fmt.Errorf("the VM's kernel has no BFQ: %w", err)
+				}
 			}
+			if err := write(file, "bfq"); err != nil {
+				errs = append(errs, fmt.Errorf("putting /dev/%s on BFQ: %w", dev, err))
+				continue
+			}
+			did = append(did, dev)
 		}
-		if err := write(file, "bfq"); err != nil {
-			errs = append(errs, fmt.Errorf("putting /dev/%s on BFQ: %w", dev, err))
+		// Read after the switch: the file is BFQ's own.
+		idle := filepath.Join(filepath.Dir(file), "iosched/slice_idle")
+		if have, err := os.ReadFile(idle); err != nil {
+			errs = append(errs, err)
+			continue
+		} else if strings.TrimSpace(string(have)) == "0" {
 			continue
 		}
-		did = append(did, dev)
+		if err := write(idle, "0"); err != nil {
+			errs = append(errs, fmt.Errorf("turning off BFQ's idling on /dev/%s: %w", dev, err))
+			continue
+		}
+		unidled = append(unidled, dev)
 	}
-	if len(did) == 0 {
-		return "", errors.Join(errs...)
+	var said []string
+	if len(did) > 0 {
+		said = append(said, "BFQ on "+strings.Join(did, ", "))
 	}
-	return "BFQ on " + strings.Join(did, ", "), errors.Join(errs...)
+	if len(unidled) > 0 {
+		said = append(said, "no idling on "+strings.Join(unidled, ", "))
+	}
+	return strings.Join(said, "; "), errors.Join(errs...)
 }

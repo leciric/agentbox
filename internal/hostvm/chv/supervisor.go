@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostcmd"
 	"agentbox/internal/hostos"
 	"agentbox/internal/lan"
 	"agentbox/internal/paths"
@@ -71,6 +72,9 @@ type supervisor struct {
 	boot api.VMBoot
 	// shedding says an agent is being stopped for the host (shedAgent).
 	shedding atomic.Bool
+	// commands runs the connectors' commands the user approved, on this
+	// computer (commands.go).
+	commands *hostcmd.Host
 	// runScript, when set, runs what ssh would in the VM: for tests.
 	runScript func(ctx context.Context, script string) (string, error)
 }
@@ -106,6 +110,7 @@ func Supervise(ctx context.Context, c Config, l Layout, p paths.Paths) error {
 		return err
 	}
 	s.mem.Requested = c.MemoryMin
+	s.commands = s.newCommandHost()
 	// Below the desktop, before it starts anything (priority_linux.go).
 	if failed := lowerPriority(); len(failed) > 0 {
 		s.logf("running the VM at the desktop's priority, as lowering it failed: %s", strings.Join(failed, "; "))
@@ -226,11 +231,17 @@ func (s *supervisor) run(ctx context.Context) error {
 	lanDone := make(chan struct{})
 	go func() {
 		defer close(lanDone)
-		dial := func(ctx context.Context) (net.Conn, error) { return dialVsock(ctx, s.l.VsockSocket(), PortDaemon) }
+		dial := func(ctx context.Context) (net.Conn, error) {
+			return dialVsockQueued(ctx, s.l.VsockSocket(), PortDaemon)
+		}
 		f := lan.NewForward(dial, s.logf)
 		f.Open = func() bool { return s.getState() != api.VMPaused }
 		f.Run(loops)
 	}()
+	commandsDone := make(chan struct{})
+	go func() { defer close(commandsDone); s.commandLoop(loops) }()
+	// However the VM ends, what ran for it here has ended with it.
+	defer func() { stopLoops(); <-commandsDone }()
 	// Phones' port closes with the other forwards, before the VM stops.
 	defer func() { stopLoops(); <-lanDone }()
 	go s.memoryLoop(loops)
@@ -294,7 +305,7 @@ func (s *supervisor) run(ctx context.Context) error {
 func (s *supervisor) forwards(ctx context.Context, daemonLn net.Listener) []*forward {
 	open := func() bool { return s.getState() != api.VMPaused }
 	dial := func(port uint32) func(context.Context) (net.Conn, error) {
-		return func(ctx context.Context) (net.Conn, error) { return dialVsock(ctx, s.l.VsockSocket(), port) }
+		return func(ctx context.Context) (net.Conn, error) { return dialVsockQueued(ctx, s.l.VsockSocket(), port) }
 	}
 	fs := []*forward{{name: "daemon socket", ln: daemonLn, dial: dial(PortDaemon), open: open, logf: s.logf}}
 	if previewLn, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", PortPreview)); err != nil {
@@ -509,7 +520,7 @@ func (s *supervisor) memoryLoop(ctx context.Context) {
 		if !movable && s.m.balloon() == 0 {
 			movable = s.ensureMovable(ctx, sample)
 		}
-		sample.Resident, _ = s.m.resident()
+		sample.Resident = s.m.resident()
 		if r, ok := s.m.(interface{ diskRead() (uint64, bool) }); ok {
 			sample.DiskRead, sample.DiskReadKnown = r.diskRead()
 		}

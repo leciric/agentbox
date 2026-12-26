@@ -42,6 +42,12 @@ export const personColors: Record<PersonColor, string> = {
 };
 export const onBright = '#09090b';
 
+// folderColor is a sidebar folder's colour: a session hue, or one of the
+// names from before those, which the desktop's styles.css reads as the
+// nearest; undefined for none.
+const olderHues: Record<string, PersonColor> = { teal: 'sky', lemon: 'peach', lime: 'mint' };
+export const folderColor = (name: string): string | undefined => (personColors as Record<string, string | undefined>)[olderHues[name] ?? name];
+
 export const toneText: Record<StatusTone, string> = {
   urgent: colors.amber,
   error: colors.rose,

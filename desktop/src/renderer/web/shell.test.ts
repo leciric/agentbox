@@ -6,7 +6,7 @@ const scope = 'https://chat.example.com/';
 const get = (path: string, mode = 'cors') => ({ url: new URL(path, scope).href, method: 'GET', mode });
 
 test('strategyOf never keeps what the daemon answers', () => {
-  for (const path of ['/api/v1/projects', '/api/v1/events?ping=1', '/lan/session', '/lan/pair', '/lan', '/v1/me', '/sw.js']) {
+  for (const path of ['/api/v1/projects', '/api/v1/projects/app/artifacts/Q3/page', '/api/v1/events?ping=1', '/lan/session', '/lan/pair', '/lan', '/v1/me', '/sw.js']) {
     assert.equal(strategyOf(get(path), scope), 'pass', path);
     assert.equal(strategyOf(get(path, 'navigate'), scope), 'pass', `${path}, navigated to`);
   }

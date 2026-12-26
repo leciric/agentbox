@@ -23,8 +23,11 @@ func newTimingCmd(a *app) *cobra.Command {
 		Short: "Show where agents' time went: the model, tools and heavy commands",
 		Long: `Shows where agents' chat turns spent their time: waiting on the model (from each
 request to its last token, and the wait for its first), running tools, and the
-rest; then the slowest tools, tool calls and heavy commands (tests and builds,
-with the worker count each was given and how it exited).
+rest by name: waiting for you to answer a permission request or a question, a
+model that didn't answer, subagents, a paused machine. Every moment counts once.
+What nothing accounts for is Other. Then the slowest tools, tool calls and heavy
+commands (tests and builds, with the worker count each was given and how it
+exited), and the longest waits.
 
 A turn's tool time counts calls run in parallel once, and a subagent's own
 calls are inside its Agent call. Heavy commands run inside tool calls or a
@@ -81,7 +84,7 @@ func renderTiming(w io.Writer, r api.TimingReport) {
 	if r.Since != nil {
 		span = "since " + r.Since.Local().Format("Jan 2 15:04")
 	}
-	if r.Turns == 0 && r.Commands == 0 {
+	if r.Turns == 0 && r.Commands == 0 && r.LimitWaits == 0 {
 		_, _ = fmt.Fprintf(w, "Nothing timed %s.\n", span)
 		return
 	}
@@ -92,18 +95,25 @@ func renderTiming(w io.Writer, r api.TimingReport) {
 	if r.Commands > 0 {
 		parts = append(parts, countOf(r.Commands, "heavy command")+" over "+humanMS(r.CommandMS))
 	}
+	if len(parts) == 0 {
+		parts = append(parts, "no chat turn")
+	}
 	_, _ = fmt.Fprintf(w, "%s: %s.\n\n", capitalize(span), strings.Join(parts, ", "))
 
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	if r.Turns > 0 {
-		other := max(r.TurnMS-r.ModelMS-r.ToolMS-r.StartMS, 0)
 		_, _ = fmt.Fprintln(tw, "IN THE TURNS\tTIME\tSHARE\t")
 		_, _ = fmt.Fprintf(tw, "Model\t%s\t%s\t%s\n", humanMS(r.ModelMS), shareOf(r.ModelMS, r.TurnMS), modelNote(r.TimingTotals))
 		_, _ = fmt.Fprintf(tw, "Tools\t%s\t%s\t%s\n", humanMS(r.ToolMS), shareOf(r.ToolMS, r.TurnMS), countOf(r.ToolCalls, "call"))
 		if r.StartMS > 0 {
 			_, _ = fmt.Fprintf(tw, "Starting\t%s\t%s\tthe AI tool starting before the prompt reached it\n", humanMS(r.StartMS), shareOf(r.StartMS, r.TurnMS))
 		}
-		_, _ = fmt.Fprintf(tw, "Other\t%s\t%s\tpermissions, the adapter, and what nothing timed\n", humanMS(other), shareOf(other, r.TurnMS))
+		for _, p := range r.Parts {
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", partName(p.Part), humanMS(p.MS), shareOf(p.MS, r.TurnMS), partNotes[p.Part].note)
+		}
+	}
+	if r.LimitWaits > 0 {
+		_, _ = fmt.Fprintf(tw, "Usage limit\t%s\t\t%s for it to reset, between turns\n", humanMS(r.LimitMS), countOf(r.LimitWaits, "wait"))
 	}
 	if r.Commands > 0 {
 		note := countOf(r.Commands, "run")
@@ -117,14 +127,22 @@ func renderTiming(w io.Writer, r api.TimingReport) {
 	if len(r.Agents) > 1 || (len(r.Agents) == 1 && r.Agents[0].Commands > 0 && r.Agents[0].Turns > 0) {
 		_, _ = fmt.Fprintln(w)
 		tw = tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "AGENT\tTURNS\tWALL\tMODEL\tTOOLS\tCOMMANDS\tLAST")
+		_, _ = fmt.Fprintln(tw, "AGENT\tTURNS\tWALL\tMODEL\tTOOLS\tWAITS\tOTHER\tCOMMANDS\tLAST")
 		for _, a := range r.Agents {
+			var waited, other int64
+			for _, p := range a.Parts {
+				if p.Part == api.PartOther {
+					other = p.MS
+				} else {
+					waited += p.MS
+				}
+			}
 			commands := "-"
 			if a.Commands > 0 {
 				commands = fmt.Sprintf("%s (%d)", humanMS(a.CommandMS), a.Commands)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", a.Ref, a.Turns, humanMS(a.TurnMS), humanMS(a.ModelMS),
-				humanMS(a.ToolMS), commands, a.LastAt.Local().Format("Jan 2 15:04"))
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Ref, a.Turns, humanMS(a.TurnMS), humanMS(a.ModelMS),
+				humanMS(a.ToolMS), humanMS(waited), humanMS(other), commands, a.LastAt.Local().Format("Jan 2 15:04"))
 		}
 		_ = tw.Flush()
 	}
@@ -154,6 +172,20 @@ func renderTiming(w io.Writer, r api.TimingReport) {
 		_ = tw.Flush()
 	}
 
+	if len(r.LongWaits) > 0 {
+		_, _ = fmt.Fprintln(w)
+		tw = tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "LONGEST WAITS\tFOR\tAGENT\tAT")
+		for _, x := range r.LongWaits {
+			what := partName(x.Part)
+			if x.For != "" && x.Part != api.PartLimit {
+				what += " (" + cutLine(x.For, 50) + ")"
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", humanMS(x.MS), what, x.Agent, x.At.Local().Format("Jan 2 15:04"))
+		}
+		_ = tw.Flush()
+	}
+
 	if len(r.SlowCommands) > 0 {
 		_, _ = fmt.Fprintln(w)
 		tw = tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
@@ -170,6 +202,31 @@ func renderTiming(w io.Writer, r api.TimingReport) {
 		}
 		_ = tw.Flush()
 	}
+}
+
+// partNotes is what `agentbox timing` calls each part of a turn's time that
+// isn't the model, tools or starting, and what it says of it.
+var partNotes = map[string]struct{ name, note string }{
+	api.PartPermission: {"Permission", "waiting for you to answer a permission request"},
+	api.PartQuestion:   {"Question", "waiting for the answer to a question of the agent's"},
+	api.PartCredential: {"Secret request", "waiting for you to give a secret, an account or a connector"},
+	api.PartSilent:     {"Silent model", "the model was asked, and nothing came for 5 minutes or more"},
+	api.PartSubagents:  {"Subagents", "the agent was done and its subagents weren't"},
+	api.PartBackground: {"Background", "the agent was done and commands it left weren't"},
+	api.PartCompaction: {"Compaction", "compacting the conversation"},
+	api.PartPaused:     {"Paused", "the agent's machine was paused"},
+	api.PartAsleep:     {"Asleep", "this computer or AgentBox's VM slept or was stopped"},
+	api.PartAway:       {"AgentBox closed", "a pool agent worked on without it"},
+	api.PartEnding:     {"Ending", "from the model's last word to the AI tool ending the turn"},
+	api.PartOther:      {"Other", "nothing accounts for it"},
+	api.PartLimit:      {"Usage limit", ""},
+}
+
+func partName(part string) string {
+	if n := partNotes[part].name; n != "" {
+		return n
+	}
+	return part // a newer daemon's
 }
 
 // modelNote says how many requests the model answered and how long it took

@@ -39,10 +39,12 @@ func (s *Server) idleOf(ctx context.Context, st agent.Status, changes api.AgentC
 
 	// Idle means: finished, and still holding a running machine. An agent that
 	// is already stopped holds only disk, which the fleet doesn't nag about.
-	idle = !busy && st.State == "running"
+	idle = !busy && st.State == "running" && !st.Unreachable
 	switch {
 	case busy:
 		advice.Reason = s.busyReason(st.Ref())
+	case st.Unreachable:
+		advice.Reason = "its pool can't be reached right now"
 	case st.State != "running":
 		advice.Reason = "its machine is already " + st.State
 	}
@@ -87,6 +89,9 @@ func (s *Server) busyReason(ref string) string {
 func skipReason(req api.RetireRequest, st agent.Status, busy bool, last *time.Time, advice api.RetireAdvice, idleFor time.Duration) string {
 	named := len(req.Agents) > 0
 	switch {
+	case st.Unreachable:
+		// Named or not: it may be working, and hold work it hasn't pushed.
+		return "its pool can't be reached right now"
 	// A sweep never interrupts an agent that is working. Stopping one that is
 	// takes naming it and meaning it.
 	case busy && (!named || !req.Force):

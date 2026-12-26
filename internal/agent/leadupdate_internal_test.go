@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"agentbox/internal/image"
@@ -169,6 +170,7 @@ func fakeClaudeInstaller(t *testing.T) (url, bad string) {
 	bad = filepath.Join(t.TempDir(), "bad")
 	script := `set -e
 v=$1
+echo "$v" >>"$HOME/installs"
 d="$HOME/.local/share/claude/versions"
 mkdir -p "$d" "$HOME/.local/bin"
 if [ -e ` + bad + ` ]; then says=0.0.0; else says=$v; fi
@@ -179,6 +181,29 @@ ln -sfn "$d/$v" "$HOME/.local/bin/claude"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(script)) }))
 	t.Cleanup(srv.Close)
 	return srv.URL, bad
+}
+
+// Chats starting together run the installer once: it runs what it downloads
+// from a path named after the version, which a second one would write over.
+func TestChatsStartingTogetherInstallClaudeCodeOnce(t *testing.T) {
+	t.Parallel()
+	m := &Manager{Paths: paths.Paths{Data: t.TempDir()}, Store: openInternalStore(t)}
+	m.claudeInstaller, _ = fakeClaudeInstaller(t)
+	setToolVersions(t, m.Store, map[string]string{"claude": "99.1.0"})
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := m.ensureClaude(context.Background(), func(string) {}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	ran, err := os.ReadFile(filepath.Join(m.toolsHome(), "installs"))
+	if err != nil || string(ran) != "99.1.0\n" {
+		t.Errorf("the installer ran for %q (%v), want once", ran, err)
+	}
 }
 
 // A lead's Claude Code, which its adapter runs in place of the SDK's own, is

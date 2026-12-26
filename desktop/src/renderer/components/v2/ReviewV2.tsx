@@ -43,7 +43,8 @@ export const useOpenWork = () => useContext(OpenWorkContext);
 const projectReviewKey = (project: string) => ['review', 'project', project];
 const readyFor = (project?: string) => api.readyToReviewPage(new URLSearchParams({ limit: '200' }), project);
 
-// useProjectReview is the agents of a project waiting for review.
+// useProjectReview is the agents of a project waiting for review, in the
+// order the user chose.
 export function useProjectReview(project: string, enabled = true) {
   return useQuery({ queryKey: projectReviewKey(project), queryFn: () => readyFor(project), refetchInterval: 60_000, enabled });
 }
@@ -67,8 +68,9 @@ export function useAgentReview(ref: string, enabled = true) {
   return useQuery({ ...agentReviewQuery(ref), enabled });
 }
 
-// agentReviewQuery is the same query as options, for useQueries over several agents.
-export const agentReviewQuery = (ref: string) => ({ queryKey: agentReviewKey(ref), queryFn: () => agentReview(ref) });
+// agentReviewQuery is the same query as options, for useQueries over several
+// agents. The poll notices an agent that went back to work, which no event says.
+export const agentReviewQuery = (ref: string) => ({ queryKey: agentReviewKey(ref), queryFn: () => agentReview(ref), refetchInterval: 60_000 });
 
 // useAgentPr is an agent's pull request, one answer for its header's pill,
 // its review card and its row in the panel, which had each read their own
@@ -106,11 +108,10 @@ export function ReviewV2({ children, onSelect, onOpenChat }: { children: ReactNo
   );
 }
 
-// dock is how the review card and the banner sit on the composer: a tab
-// joined to its top edge, opaque, so neither floats over the chat as a card
-// of its own would, hiding the end of the conversation behind it (UX test,
-// finding 8). The chat leaves room for it as it does for the composer.
-const dock = 'mx-3 rounded-t-xl border border-b-0 border-line-strong bg-composer';
+// card is the review card's and the banner's surface: opaque, unlike the
+// composer's own notices. They take no margin, so whatever they sit in spaces
+// them.
+const card = 'rounded-2xl border border-line-strong bg-composer';
 
 // AgentReviewCard sits above a finished agent's composer: what it made, its
 // pull request, and Review changes, which opens the carousel on it. While the
@@ -145,7 +146,7 @@ export function AgentReviewCard({ agent, wake }: { agent: T.Agent; wake?: Wake }
   ].filter((x) => x !== null);
   const prTone = !pr ? '' : pr.state === 'merged' ? 'text-violet-300' : pr.checks === 'failing' || pr.conflict ? 'text-rose-300' : 'text-secondary';
   return (
-    <div className={cn(dock, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2')} data-review-card={agent.ref}>
+    <div className={cn(card, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2')} data-review-card={agent.ref}>
       <span className="flex min-w-0 items-center gap-2">
         {asked ? <LoaderCircle className="size-4 shrink-0 animate-spin text-subtle" /> : <CircleCheck className="size-4 shrink-0 text-subtle" />}
         <span className="shrink-0 text-ui font-medium text-title">
@@ -158,7 +159,7 @@ export function AgentReviewCard({ agent, wake }: { agent: T.Agent; wake?: Wake }
           </span>
         )}
       </span>
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-subtle">
+      <span className="flex min-w-0 flex-[1_1_9rem] flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-subtle">
         {made.map(({ icon: Icon, text }) => (
           <span key={text} className="inline-flex items-center gap-1">
             <Icon className="size-3.5 text-faint" />
@@ -229,7 +230,7 @@ export function ReviewCount({ project, variant }: { project: string; variant: 'b
     );
   }
   return (
-    <div className={cn(dock, 'flex items-center gap-2 px-3 py-1.5 text-ui')} data-v2-review-banner={project}>
+    <div className={cn(card, 'flex items-center gap-2 px-3 py-1.5 text-ui')} data-v2-review-banner={project}>
       <span className="size-1.5 shrink-0 rounded-full ring-1 ring-inset ring-secondary" aria-hidden />
       <span className="min-w-0 flex-1 truncate text-secondary">{t('v2.review.readyBanner', { count })}</span>
       <button type="button" onClick={open} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-medium text-title hover:bg-surface-strong" data-v2-review-banner-open>

@@ -49,7 +49,7 @@ func TestARateLimitKeepsTheListAndSaysWhenItEnds(t *testing.T) {
 		w.Header().Set("X-RateLimit-Used", "1000")
 		switch r.URL.Path {
 		case "/repos/acme/hello-stack/pulls":
-			_, _ = w.Write([]byte(`[{"number":9,"title":"Reminders","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","updated_at":"2026-10-01T10:00:00Z","base":{"ref":"main"},"head":{"ref":"feat/reminders","sha":"abc"}}]`))
+			_, _ = w.Write([]byte(`[{"number":9,"title":"Reminders","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","updated_at":"2026-10-01T10:00:00Z","base":{"ref":"main","repo":{"full_name":"acme/hello-stack"}},"head":{"ref":"feat/reminders","sha":"abc","repo":{"full_name":"acme/hello-stack"}}}]`))
 		case "/graphql":
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pr9":{"additions":1,"deletions":0,"comments":{"totalCount":0},"commits":{"nodes":[]}}}}}`))
 		case "/repos/acme/hello-stack":

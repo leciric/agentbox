@@ -161,8 +161,14 @@ build_mac_cli() {
     (cd "$root" && CGO_ENABLED=1 GOOS=darwin GOARCH=$a go build -trimpath -ldflags "$ldflags" -o "$out/agentbox-$version-darwin-$a" ./cmd/agentbox)
   done
   "$root/scripts/mac-sign.sh" ${MAC_SIGN_IDENTITY:+--identity "$MAC_SIGN_IDENTITY"} "$out"/agentbox-"$version"-darwin-*
-  # A Mac on Apple silicon runs the Intel binary too, through Rosetta.
+  # A Mac on Apple silicon runs the Intel binary too, through Rosetta. An
+  # Intel Mac, as the workflows' runners are, can't run the arm64 one: when
+  # that's all it built, look for the version inside it.
   here=$(uname -m); [ "$here" = x86_64 ] && here=amd64
+  if [ "$here" = amd64 ] && [ "$arch" = arm64 ]; then
+    grep -qaF "$version" "$out/agentbox-$version-darwin-arm64" || { echo "the binary isn't version $version" >&2; exit 1; }
+    return
+  fi
   [ -e "$out/agentbox-$version-darwin-$here" ] || here=$arch
   "$out/agentbox-$version-darwin-$here" --version | grep -qx "agentbox version $version" || { echo "the binary isn't version $version" >&2; exit 1; }
 }

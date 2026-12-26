@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -888,10 +889,17 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 			Confirmed bool `json:"confirmed"`
 		}
 		if err != nil || json.Unmarshal(body, &req) != nil || !req.Confirmed {
-			writeLANError(w, http.StatusPreconditionRequired, "confirm the merge on the phone first")
+			writeLANError(w, http.StatusPreconditionRequired, "confirm it on the phone first")
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	if why, err := lanScreenRefusal(r, path); err != nil {
+		writeLANError(w, http.StatusBadRequest, err.Error())
+		return
+	} else if why != "" {
+		writeLANError(w, http.StatusForbidden, why)
+		return
 	}
 	if lanDiffRoute.MatchString(path) {
 		if why := lanDiffRefusal(r.URL.Query()); why != "" {
@@ -907,6 +915,19 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 			return
 		}
 		if why := lanRetireRefusal(req); why != "" {
+			writeLANError(w, http.StatusForbidden, why)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	if f := lanFieldsOf(r.Method, path); f != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		var sent map[string]json.RawMessage
+		if err != nil || json.Unmarshal(body, &sent) != nil {
+			writeLANError(w, http.StatusBadRequest, f.what+" from a phone is a JSON object of at most 64 KB")
+			return
+		}
+		if why := f.refusal(sent); why != "" {
 			writeLANError(w, http.StatusForbidden, why)
 			return
 		}
@@ -1044,6 +1065,58 @@ func lanGoalRefusal(spec api.GoalSpec, have *api.AgentGoal) string {
 	return ""
 }
 
+// lanFields is all a phone may say in the body of a request that creates an
+// agent or changes a schedule: what its sheets ask for. Everything else those
+// requests take (accounts, connectors, where it runs, its permissions, what
+// it starts from) is chosen on the computer, and one added later is refused
+// until it is listed here.
+type lanFields struct {
+	what   string
+	re     *regexp.Regexp // matched against "METHOD /path"
+	fields []string
+}
+
+var lanBodies = []lanFields{
+	{"a new agent", regexp.MustCompile(`^POST /v1/agents$`), []string{"project", "task", "title", "model"}},
+	// Not spare: a marked todo starts an agent by itself, which is more than
+	// the todos scope gives.
+	{"a todo", regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PATCH /v1/projects/[^/]+/todos/[^/]+)$`), []string{"text", "done"}},
+	{"starting a todo", regexp.MustCompile(`^POST /v1/projects/[^/]+/todos/[^/]+/start$`), []string{"task", "model"}},
+	{"continuing a past agent", regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), []string{"message"}},
+	// Not precheck: it is a shell command the daemon runs in the project's
+	// checkout, a terminal's power, as a goal's command check is
+	// (lanGoalRefusal). An edit that leaves it out keeps the one it has.
+	{"a schedule", regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules|PATCH /v1/projects/[^/]+/schedules/[^/]+)$`), []string{
+		"title", "task", "at", "every", "cron", "on", "label", "timezone", "target", "session", "model", "effort", "graceMinutes", "quietIfNothing", "paused",
+	}},
+}
+
+// lanFieldsOf is what a request's body may say, or nil when it isn't held to
+// a list.
+func lanFieldsOf(method, path string) *lanFields {
+	for i := range lanBodies {
+		if lanBodies[i].re.MatchString(method + " " + path) {
+			return &lanBodies[i]
+		}
+	}
+	return nil
+}
+
+// refusal says why a phone may not send a body with these fields, or "" when
+// it may. Names are matched exactly: the API would read "ClaudeAccount" as
+// claudeAccount.
+func (f lanFields) refusal(sent map[string]json.RawMessage) string {
+	for _, name := range slices.Sorted(maps.Keys(sent)) {
+		if name == "precheck" {
+			return "a phone can't give a schedule a command to run: set its precheck in the app on your computer"
+		}
+		if !slices.Contains(f.fields, name) {
+			return fmt.Sprintf("a phone can't set %q on %s: that works in the app on your computer", name, f.what)
+		}
+	}
+	return ""
+}
+
 // lanPhoneKey is in the context of a request a phone made: what it is
 // given leaves out what only the computer can use, such as paths on disk.
 type lanPhoneKey struct{}
@@ -1145,8 +1218,10 @@ var lanNever = []struct {
 	{"pairing and the phone, share, remote, Connect and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share|connect)(/|$)`)},
 	// Retiring one agent (POST /v1/projects/{project}/retire) isn't here: a
 	// phone may stop one named agent that way (lanRetireRefusal), which keeps
-	// its worktree and branch. Destroying one is here.
-	{"creating or removing projects and agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|POST /v1/agents|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
+	// its worktree and branch. Destroying one is here. Nor is creating one
+	// (POST /v1/agents): "agents" lets a phone, from the few fields its sheet
+	// has (lanBodies).
+	{"creating or removing projects, or forking, recreating or destroying agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
 	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
 	{"job logs", regexp.MustCompile(`^\S+ /v1/jobs/[^/]+/log(/|$)`)},
 }
@@ -1208,8 +1283,8 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|items/[^/]+|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
 	// An agent's turns (each chat turn's marker) and its media, which the
 	// card of its finished work shows; a project's media and the counts on
-	// its filters, which the phone app's Media screen browses (read only:
-	// deleting, starring, recording and exporting stay the app's); and an
+	// its filters, which the phone app's Media screen browses (starring and
+	// deleting one are lanWrites; recording and exporting stay the app's); and an
 	// item's file, with range requests so a video seeks, and a recording's
 	// steps.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
@@ -1230,9 +1305,18 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^/v1/tokens(/turns)?$`),
 	regexp.MustCompile(`^/v1/limits$`),
 	regexp.MustCompile(`^/v1/usage/(memory|cpu)$`),
+	// Past agents of a project, and one (its chat is an agent's chat, above);
+	// a page an agent made, sandboxed as phonePagePolicy says; the project's
+	// open issues; a search of what a phone's screens show; and what waits for
+	// Resume all after a crash. lanScreenLimits narrows what each takes.
+	regexp.MustCompile(`^/v1/archived-agents(/[^/]+/[^/]+)?$`),
+	regexp.MustCompile(`^/v1/projects/[^/]+/artifacts/[^/]+(/page)?$`),
+	regexp.MustCompile(`^/v1/projects/[^/]+/issues$`),
+	regexp.MustCompile(`^/v1/search$`),
+	regexp.MustCompile(`^/v1/restart-hold$`),
 	// The phone's notification list and a project's schedules with their
-	// recent runs, read only: marking seen, and changing or running a
-	// schedule, stay the app's.
+	// recent runs: marking seen is the phone's too, and changing or running a
+	// schedule is "agents" (both lanWrites).
 	regexp.MustCompile(`^/v1/notifications$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/schedules(/runs)?$`),
 	// Whether dictation and read aloud are ready, and with what: the phone's
@@ -1257,9 +1341,18 @@ var lanWrites = []struct {
 	// Editing or withdrawing a message still waiting for the AI tool.
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/cache$`), "", false},
-	// Opening a session of a project's chat is chatting; renaming or deleting
-	// one is the app's.
+	// Opening a session of a project's chat is chatting, and so is keeping its
+	// tabs in order, as the ⋯ on the phone's session does: renaming, pinning
+	// and grouping one (all a session's PATCH takes, api.LeadSessionPatch),
+	// ordering them, making a tab group of some, snoozing, closing and
+	// reopening. Each can be undone from the phone. Deleting a session, or
+	// clearing its chat, can't, and is the app's, as is a tab group's own name,
+	// colour, folding and order (lanRefused).
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PATCH /v1/projects/[^/]+/sessions/[^/]+$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/projects/[^/]+/sessions/order$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/(close|reopen|snooze)$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/session-groups$`), "", false},
 	// Controlling one agent: starting and resuming it, pausing and stopping
 	// it, setting, changing or clearing its goal (which sends it to work
 	// towards it), and retiring it, which a phone may do only as stopping
@@ -1271,6 +1364,18 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/queue$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), "", false},
+	// Bringing a past agent back, and resuming what a crash cut short: agents
+	// the user already had. Carrying a past one's work on makes a new agent,
+	// which takes PhoneScopeAgents, below. Deleting one stays the app's.
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/restore$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/restart-hold/resume$`), "", false},
+	// Starring a media item, which keeps it, and deleting one, which the
+	// phone's page confirms.
+	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/media/[^/]+$`), "", false},
+	// Declining an agent's work closes its pull request on GitHub and deletes
+	// the agent with its worktree and branch: the scope that changes pull
+	// requests, confirmed on the phone as a merge is.
+	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/decline$`), "", true},
 	// Choosing what a chat runs on, from its composer's picker: a lead's AI
 	// tool and account, or an agent's account of its own tool, among those
 	// already signed in on the computer (the daemon refuses any other).
@@ -1287,6 +1392,8 @@ var lanWrites = []struct {
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), "", false},
+	// The order what waits for that is listed in, which every client shares.
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/review/order$`), "", false},
 	// Marking a claim of its case right or wrong is the same answer, a
 	// claim at a time (L5).
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), "", false},
@@ -1298,9 +1405,16 @@ var lanWrites = []struct {
 	{state.PhoneScopeMerge, regexp.MustCompile(`^DELETE /v1/projects/[^/]+/pulls/[0-9]+/merge-when-green$`), "", false},
 	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/labels$`), "", false},
 	// A project's todo list: adding, changing (its text, checking it off),
-	// ordering and deleting todos. Starting one creates an agent, which
-	// stays the computer's (lanRefused).
+	// ordering and deleting todos. Starting one creates an agent, which is
+	// "agents", below.
 	{state.PhoneScopeTodos, regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PUT /v1/projects/[^/]+/todos/order|(PATCH|DELETE) /v1/projects/[^/]+/todos/[^/]+)$`), "", false},
+	// Creating an agent, from a task or a todo, and making, changing, running
+	// and deleting schedules, whose runs create agents: each only with the
+	// fields the phone's sheets have (lanBodies).
+	{state.PhoneScopeAgents, regexp.MustCompile(`^POST /v1/(agents|projects/[^/]+/todos/[^/]+/start)$`), "", false},
+	// Continuing a past agent, which starts a new one on its branch.
+	{state.PhoneScopeAgents, regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), "", false},
+	{state.PhoneScopeAgents, regexp.MustCompile(`^(POST /v1/projects/[^/]+/schedules(/[^/]+/run)?|(PATCH|DELETE) /v1/projects/[^/]+/schedules/[^/]+)$`), "", false},
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), "", false},
 	// Dictating into the composer and hearing a message read aloud: the
 	// phone records or plays, the daemon transcribes or speaks (speech.go).
@@ -1308,6 +1422,8 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/speech/(transcribe|synthesize)$`), "", false},
 	// A session shown on the phone is read there, which is reading.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), "", false},
+	// So is the list of questions, once opened there.
+	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/notifications/seen$`), "", false},
 	// So is work back from a Send back, once its review is opened there.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/round/seen$`), "", false},
 }
@@ -1322,11 +1438,33 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
-	{"Declining an agent's work closes its pull request and stops it: the phone's review sends it back or approves, and Decline is the computer's", []string{
-		"POST /v1/agents/{project}/{agent}/decline",
+	{"The gitignored files agents are given, and whether these secrets leave the computer, which its user says there", []string{
+		"GET /v1/projects/{project}/agent-files",
+		"PUT /v1/projects/{project}/agent-files",
+	}},
+	{"Who may steer agents from pull request comments, which only the computer's user says, from the computer", []string{
+		"GET /v1/projects/{project}/pr-steering",
+		"PUT /v1/projects/{project}/pr-steering",
+		"POST /v1/projects/{project}/pr-steering/users",
+		"DELETE /v1/projects/{project}/pr-steering/users/{user}",
+	}},
+	{"Which pull requests from forks are allowed, which only the computer's user says, from the computer", []string{
+		"PUT /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"DELETE /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"GET /v1/projects/{project}/fork-authors",
+		"POST /v1/projects/{project}/fork-authors",
+		"DELETE /v1/projects/{project}/fork-authors/{user}",
+	}},
+	{"When marked todos start by themselves on spare quota, which the user says on the computer", []string{
+		"GET /v1/projects/{project}/quota-plan",
+		"PATCH /v1/projects/{project}/quota-plan",
 	}},
 	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
 		"GET /v1/projects/{project}/machines",
+		"GET /v1/places",
+	}},
+	{"What a pull request or issue link in a terminal is, for the desktop app's hover card: the phone shows no terminal", []string{
+		"GET /v1/projects/{project}/forge-link",
 	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
@@ -1383,7 +1521,7 @@ var lanRefused = []struct {
 		"PATCH /v1/customization",
 		"DELETE /v1/customization",
 	}},
-	{"Changing the app's settings, theme, sidebar and sections (the phone reads the sections and the sidebar's hidden projects, lanReads), and what only the app on the computer reads: who is looking and marking notifications seen", []string{
+	{"Changing the app's settings, theme, sidebar and sections (the phone reads the sections and the sidebar's hidden projects, lanReads), and what only the app on the computer reads: who is looking", []string{
 		"PATCH /v1/theme",
 		"PATCH /v1/settings",
 		"GET /v1/instructions",
@@ -1398,7 +1536,6 @@ var lanRefused = []struct {
 		"GET /v1/presence",
 		"PUT /v1/presence",
 		"DELETE /v1/presence/{client}",
-		"POST /v1/notifications/seen",
 	}},
 	{"Speech settings, models and cloud keys: chosen and downloaded in the app's Settings → Speech; the phone dictates and reads aloud with them (lanReads, lanWrites)", []string{
 		"PATCH /v1/speech",
@@ -1416,16 +1553,14 @@ var lanRefused = []struct {
 		"GET /v1/usage",
 		"GET /v1/usage/disk",
 		"POST /v1/usage/disk/trim",
+		"GET /v1/usage/disk/database",
+		"POST /v1/usage/disk/database/reclaim",
 		"GET /v1/usage/disk/reclaim",
 		"POST /v1/usage/disk/reclaim",
 		"GET /v1/disk",
 		"GET /v1/usage/host",
 		"GET /v1/usage-stats/pending",
 		"POST /v1/usage-events/setup",
-	}},
-	{"What AgentBox held for you after it stopped unexpectedly, and Resume all (restart.go): the phone's app doesn't show it, and resuming every agent is for the computer the VM runs on, where its memory is", []string{
-		"GET /v1/restart-hold",
-		"POST /v1/restart-hold/resume",
 	}},
 	{"Diagnostics, setup, updates, reports, jobs and what the computer and its VM report to the daemon", []string{
 		"GET /v1/home-host",
@@ -1436,6 +1571,7 @@ var lanRefused = []struct {
 		"PUT /v1/host/load",
 		"GET /v1/diagnostics/spans",
 		"GET /v1/diagnostics/stalls",
+		"GET /v1/diagnostics/creates",
 		"GET /v1/diagnostics/resources",
 		"GET /v1/diagnostics/package-cache",
 		"POST /v1/diagnostics/client-spans",
@@ -1522,31 +1658,23 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/restore",
 		"POST /v1/agents/{project}/{agent}/rollback",
 		"GET /v1/agents/{project}/{agent}/timeline",
+		"GET /v1/agents/{project}/{agent}/replay",
+		"GET /v1/agents/{project}/{agent}/replay/moments",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
 		"GET /v1/agents/{project}/{agent}/snapshots",
 		"POST /v1/agents/{project}/{agent}/snapshots",
 		"DELETE /v1/agents/{project}/{agent}/snapshots/{name}",
 	}},
-	{"Past agents", []string{
-		"GET /v1/archived-agents",
+	{"Deleting past agents, whose chats go for good", []string{
 		"POST /v1/archived-agents/delete",
-		"GET /v1/archived-agents/{project}/{agent}",
 		"DELETE /v1/archived-agents/{project}/{agent}",
-		"POST /v1/archived-agents/{project}/{agent}/continue",
-		"POST /v1/archived-agents/{project}/{agent}/restore",
 	}},
-	{"Managing a project chat's sessions and a chat itself: renaming, ordering, grouping, closing, clearing and publishing", []string{
-		"PATCH /v1/projects/{project}/sessions/{session}",
-		"PUT /v1/projects/{project}/sessions/order",
-		"POST /v1/projects/{project}/session-groups",
+	{"A project chat's tab groups themselves, deleting a session, and a chat itself: clearing, rolling over and publishing (the phone renames, orders, groups, snoozes, closes and reopens sessions, lanWrites)", []string{
 		"PUT /v1/projects/{project}/session-groups/order",
 		"PATCH /v1/projects/{project}/session-groups/{group}",
 		"DELETE /v1/projects/{project}/session-groups/{group}",
 		"DELETE /v1/projects/{project}/sessions/{session}",
-		"POST /v1/projects/{project}/sessions/{session}/close",
-		"POST /v1/projects/{project}/sessions/{session}/reopen",
-		"POST /v1/projects/{project}/sessions/{session}/snooze",
 		"DELETE /v1/projects/{project}/chat",
 		"DELETE /v1/projects/{project}/sessions/{session}/chat",
 		"POST /v1/projects/{project}/chat/rollover",
@@ -1558,7 +1686,7 @@ var lanRefused = []struct {
 		"DELETE /v1/agents/{project}/{agent}/chat",
 		"POST /v1/agents/{project}/{agent}/chat/publish",
 	}},
-	{"Managing projects: their settings, base, notes, schedules, issues, pages, terminals and desktops, and groups of agents; and starting a to-do, which creates an agent (the phone keeps the list, lanWrites)", []string{
+	{"Managing projects: their settings, base, notes, terminals and desktops, and groups of agents", []string{
 		"POST /v1/projects/clone",
 		"GET /v1/projects/{project}",
 		"PATCH /v1/projects/{project}",
@@ -1569,24 +1697,16 @@ var lanRefused = []struct {
 		"PUT /v1/projects/{project}/icon",
 		"DELETE /v1/projects/{project}/icon",
 		"GET /v1/projects/{project}/brief",
-		"POST /v1/projects/{project}/schedules",
-		"PATCH /v1/projects/{project}/schedules/{id}",
-		"DELETE /v1/projects/{project}/schedules/{id}",
-		"POST /v1/projects/{project}/schedules/{id}/run",
 		"GET /v1/projects/{project}/hooks",
 		"POST /v1/projects/{project}/hooks",
 		"PATCH /v1/projects/{project}/hooks/{id}",
 		"DELETE /v1/projects/{project}/hooks/{id}",
 		"POST /v1/projects/{project}/hooks/{id}/test",
-		"POST /v1/projects/{project}/todos/{id}/start",
 		"GET /v1/projects/{project}/notes",
 		"PUT /v1/projects/{project}/notes",
-		"GET /v1/projects/{project}/artifacts/{id}",
-		"GET /v1/projects/{project}/artifacts/{id}/page",
 		"GET /v1/projects/{project}/desktops",
 		"GET /v1/projects/{project}/agent-events",
 		"GET /v1/projects/{project}/work",
-		"GET /v1/projects/{project}/issues",
 		"GET /v1/projects/{project}/base",
 		"POST /v1/projects/{project}/base",
 		"DELETE /v1/projects/{project}/base",
@@ -1597,7 +1717,7 @@ var lanRefused = []struct {
 		"POST /v1/groups/{id}/close",
 		"POST /v1/groups/{id}/judge",
 	}},
-	{"Changing the media library, and snaps: the phone reads a project's media and an agent's (lanReads), but deletes, stars, records and exports nothing; the all-projects library and one item's record are the app's", []string{
+	{"Changing the media library, and snaps: the phone reads a project's media and an agent's (lanReads), and stars or deletes one item (lanWrites), but never many at once, and records and exports nothing; the all-projects library and one item's record are the app's", []string{
 		"POST /v1/projects/{project}/media/delete",
 		"GET /v1/agents/{project}/{agent}/media/counts",
 		"POST /v1/agents/{project}/{agent}/media/screenshot",
@@ -1610,8 +1730,6 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/media/export",
 		"POST /v1/agents/{project}/{agent}/media/delete",
 		"GET /v1/media/{id}",
-		"DELETE /v1/media/{id}",
-		"PATCH /v1/media/{id}",
 		"GET /v1/media",
 		"GET /v1/media/counts",
 		"POST /v1/snaps",
@@ -1643,8 +1761,7 @@ var lanRefused = []struct {
 		"DELETE /v1/skills/{name}",
 		"PUT /v1/projects/{project}/skills/{name}",
 	}},
-	{"Search, the work list and the projects' activity", []string{
-		"GET /v1/search",
+	{"The work list and the projects' activity", []string{
 		"GET /v1/graph",
 		"GET /v1/project-activity",
 		"GET /v1/work",
@@ -1657,7 +1774,8 @@ var lanScopeVerb = map[string]string{
 	state.PhoneScopeChat:   "chat",
 	state.PhoneScopeAnswer: "answer agents' questions and permission requests, mark their work reviewed and ask them for changes",
 	state.PhoneScopeTodos:  "change the projects' todo lists",
-	state.PhoneScopeMerge:  "merge pull requests, or have them merged when green, and change their labels",
+	state.PhoneScopeMerge:  "merge pull requests, or have them merged when green, change their labels and decline agents' work",
+	state.PhoneScopeAgents: "create agents or change schedules",
 }
 
 func lanRouteOf(method, path string) lanRoute {

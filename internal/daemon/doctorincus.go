@@ -75,6 +75,9 @@ func (s *Server) startIncusHostFix() (string, error) {
 	if j := s.runningDoctorFix(incusHostFix); j != "" {
 		return j, nil
 	}
+	if err := s.refuseGuest("setting up Incus"); err != nil {
+		return "", err
+	}
 	j, err := s.launchJob("doctor-fix", incusHostFix, func(ctx context.Context, log io.Writer) (any, error) {
 		if err := hostincus.Ensure(ctx, s.cfg.Incus, log); err != nil {
 			return nil, err

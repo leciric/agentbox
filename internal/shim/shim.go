@@ -96,15 +96,16 @@ func Look(name string) string {
 	return ""
 }
 
-// findMise is the mise that answers for a shim: the PATH's, else the one the
-// shim links to. A desktop launcher can start a process with the shims on its
-// PATH but not mise itself, and mise's shims are symlinks to it.
+// findMise is the mise that answers for a shim: the one the shim links to,
+// which made it, else the PATH's. A machine can have two (a distribution's and
+// the user's own), each with tools of its own, and a desktop launcher can start
+// a process with the shims on its PATH but not mise itself.
 func findMise(shim string) string {
-	if mise, err := exec.LookPath("mise"); err == nil {
-		return mise
-	}
 	if real, err := filepath.EvalSymlinks(shim); err == nil && strings.TrimSuffix(filepath.Base(real), ".exe") == "mise" && usable(real) {
 		return real
+	}
+	if mise, err := exec.LookPath("mise"); err == nil {
+		return mise
 	}
 	return ""
 }

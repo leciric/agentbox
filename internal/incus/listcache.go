@@ -100,6 +100,20 @@ func cachedListing(ctx context.Context, key listKey, fetch func(context.Context)
 	}
 }
 
+// storedListing is the listing kept for key, if it is still good to give.
+func storedListing(ctx context.Context, key listKey) (any, bool) {
+	if ctx.Value(freshKey{}) != nil {
+		return nil, false
+	}
+	listCache.Lock()
+	defer listCache.Unlock()
+	e := listCache.entries[key]
+	if e == nil || e.val == nil || time.Since(e.at) >= listTTL {
+		return nil, false
+	}
+	return e.val, true
+}
+
 // mutates reports whether the incus arguments change something an instance
 // listing shows (state, config, devices, existence), as opposed to reading.
 func mutates(args []string) bool {
@@ -134,3 +148,10 @@ type freshKey struct{}
 // Fresh marks ctx so listings made with it skip the cache: for what measures
 // change between two listings (CPU use), which needs each one to be new.
 func Fresh(ctx context.Context) context.Context { return context.WithValue(ctx, freshKey{}, true) }
+
+type lightKey struct{}
+
+// Light marks ctx so Instances made with it has only each instance's name,
+// status and when it was last started: Incus gathers no state for it, which is
+// most of what a listing costs. For what asks only what runs.
+func Light(ctx context.Context) context.Context { return context.WithValue(ctx, lightKey{}, true) }

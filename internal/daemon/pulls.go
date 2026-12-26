@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,8 +105,9 @@ func (h agentHead) claimsHead(branch, sha string) bool {
 }
 
 // agentHeads reads each worker agent's commits from the project's repository,
-// a git process or two per branch, a few at a time: one head per branch, each
-// agent's first branch first.
+// a few at a time: one head per branch, each agent's first branch first. Every
+// poll of a project's fleet and reviews asks, so a branch costs a git process
+// only when it, or what it's compared with, has moved (ownCommits).
 func agentHeads(root string, agents []state.Agent) []agentHead {
 	type job struct {
 		a      state.Agent
@@ -125,11 +127,18 @@ func agentHeads(root string, agents []state.Agent) []agentHead {
 		}
 	}
 	out := make([]agentHead, len(jobs))
+	if len(jobs) == 0 {
+		return out
+	}
+	refs, err := gitrepo.ReadRefs(root)
+	if err != nil || refs.Rewritten(root) {
+		refs = nil // each branch is asked for by name
+	}
 	var g errgroup.Group
 	g.SetLimit(changesConcurrency)
 	for i, j := range jobs {
 		g.Go(func() error {
-			out[i] = agentHeadOf(root, j.a, j.branch)
+			out[i] = agentHeadOf(root, j.a, j.branch, refs)
 			out[i].failed = out[i].failed || j.failed
 			return nil
 		})
@@ -157,8 +166,63 @@ func agentBranches(a state.Agent, agents []state.Agent) ([]string, error) {
 	return out, err
 }
 
-// agentHeadOf reads one of a's branches.
-func agentHeadOf(root string, a state.Agent, branch string) agentHead {
+// ownCommits is the last answer for each branch, by its repository, name and
+// the commit its agent started from.
+var ownCommits sync.Map // ownCommitsKey → ownCommitsRead
+
+type ownCommitsKey struct{ root, branch, base string }
+
+type ownCommitsRead struct {
+	of  string // the commits it was worked out from, which settle it
+	own []string
+	// byName is a branch git has to be asked for by name: one of the commits
+	// isn't in the repository.
+	byName bool
+}
+
+// branchCommits is gitrepo.BranchCommits for a's branch, not a git process
+// when nothing it depends on has moved since the last.
+func branchCommits(root string, a state.Agent, branch string, refs gitrepo.Refs, not []string) (tip string, own []string, err error) {
+	if refs == nil || !refs.Current(root, branch) {
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	if tip = refs["refs/heads/"+branch]; tip == "" {
+		return "", nil, nil // the branch is gone
+	}
+	var hashes []string
+	if a.BaseCommit != "" {
+		hashes = append(hashes, a.BaseCommit)
+	}
+	if a.BaseRef != "" && a.BaseRef != branch {
+		base := refs.Resolve(a.BaseRef)
+		if base == "" {
+			tip = "" // git may know it by more than these refs
+		}
+		hashes = append(append(hashes, base), refs.OnRemotes(a.BaseRef)...)
+	}
+	if tip == "" {
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	key, of := ownCommitsKey{root, branch, a.BaseCommit}, tip+" "+strings.Join(hashes, " ")
+	if last, ok := ownCommits.Load(key); ok && last.(ownCommitsRead).of == of {
+		if last := last.(ownCommitsRead); !last.byName {
+			return tip, last.own, nil
+		}
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	if own, err = gitrepo.CommitsNotOn(root, tip, agentCommitsLimit, hashes...); err != nil {
+		// The commit it started from may not be here, and come later: by name,
+		// git leaves it out, and the answer isn't kept.
+		ownCommits.Store(key, ownCommitsRead{of: of, byName: true})
+		return gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	}
+	ownCommits.Store(key, ownCommitsRead{of: of, own: own})
+	return tip, own, nil
+}
+
+// agentHeadOf reads one of a's branches, refs being the repository's, or nil
+// to ask git for this branch alone.
+func agentHeadOf(root string, a state.Agent, branch string, refs gitrepo.Refs) agentHead {
 	h := agentHead{agent: a.Name, branch: branch}
 	var not []string
 	if a.BaseCommit != "" {
@@ -176,7 +240,7 @@ func agentHeadOf(root string, a state.Agent, branch string) agentHead {
 			not = append(not, "--glob=refs/remotes/*/"+a.BaseRef)
 		}
 	}
-	tip, own, err := gitrepo.BranchCommits(root, branch, agentCommitsLimit, not...)
+	tip, own, err := branchCommits(root, a, branch, refs, not)
 	if err != nil {
 		h.failed = true
 		return h
@@ -406,6 +470,13 @@ func (c *pullsCache) reposOf(project string) []string {
 		}
 	}
 	return out
+}
+
+// projectsOf is the projects a repository was read for.
+func (c *pullsCache) projectsOf(key string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.projects[key])
 }
 
 // editing locks a repository's label edits; the caller unlocks.
@@ -643,7 +714,10 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 	// Something moved — a pull request opened, pushed to, its checks — so
 	// the watch looks now rather than when it next meant to.
 	s.prWatch.poke(project)
-	s.events.publish(api.EventPulls, api.PullsChange{Project: project, GitHub: key, FetchedAt: entry.at})
+	// Every project of the repository, as the app reads again only the ones named.
+	for _, name := range s.pulls.projectsOf(key) {
+		s.events.publish(api.EventPulls, api.PullsChange{Project: name, GitHub: key, FetchedAt: entry.at})
+	}
 }
 
 // pullsMoved says a project's pull requests have probably moved on GitHub —
@@ -858,6 +932,13 @@ func (s *Server) projectPullRequests(w http.ResponseWriter, r *http.Request) err
 	// Each one waiting to be merged when green says so, as the review's
 	// items do (markItem).
 	marks := s.mergeMarks(ctx, project)
+	if client, _, err := s.forgeFor(p); err == nil {
+		forks := make([]*api.PullRequest, len(out.PullRequests))
+		for i := range out.PullRequests {
+			forks[i] = &out.PullRequests[i]
+		}
+		s.markForks(ctx, p, client.Kind(), forks...)
+	}
 	for i := range out.PullRequests {
 		pr := &out.PullRequests[i]
 		s.prWatch.overlay(project, pr)
@@ -895,7 +976,7 @@ func toAPIPullRequests(prs []github.PullRequest) []api.PullRequest {
 		out[i] = api.PullRequest{
 			Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, URL: pr.URL,
 			Draft: pr.Draft, Additions: pr.Additions, Deletions: pr.Deletions, Comments: pr.Comments,
-			UpdatedAt: pr.UpdatedAt, BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, Fork: pr.Fork, HeadSHA: pr.HeadSHA,
+			UpdatedAt: pr.UpdatedAt, BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, Fork: pr.Fork, From: pullFork(pr.Fork, pr.Head), HeadSHA: pr.HeadSHA,
 			Author: pr.Author, AuthorAvatar: pr.AuthorAvatar, Labels: toAPILabels(pr.Labels),
 		}
 	}

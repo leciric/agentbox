@@ -53,6 +53,10 @@ const queueInterval = 30 * time.Second
 type queuedRequest struct {
 	Request api.CreateAgentRequest `json:"request"`
 	ByLead  bool                   `json:"byLead,omitempty"`
+	// Placed is the request's PlaceNotice, which its own JSON leaves out.
+	Placed string `json:"placed,omitempty"`
+	// Continues is the request's, which nothing sent may set.
+	Continues *api.UntrustedPull `json:"continues,omitempty"`
 }
 
 // runQueue is the queue's state that lives only as long as the daemon.
@@ -152,13 +156,13 @@ func (s *Server) startingIn(project string, delta int) {
 
 // holdsPlace reports whether st counts against its project's number: a
 // worker whose machine is up (running, or paused by the disk guard, which
-// resumes it) and that hasn't finished and is waiting for review. An agent
+// resumes it), or can't be told to be down, and that hasn't finished and is waiting for review. An agent
 // being created is counted by its create instead (runQueue.starting).
 func (s *Server) holdsPlace(ctx context.Context, st agent.Status) bool {
 	if st.IsLead() || st.Status != state.AgentReady {
 		return false
 	}
-	if st.State != "running" && st.State != "paused" {
+	if st.State != "running" && st.State != "paused" && !st.Unreachable {
 		return false
 	}
 	_, finished := s.finishOf(ctx, st.Agent)
@@ -311,6 +315,8 @@ func (s *Server) startQueuedAgent(ctx context.Context, q state.QueuedAgent, req 
 	if err != nil {
 		return err
 	}
+	req.Request.PlaceNotice = req.Placed
+	req.Request.Continues = req.Continues
 	create := s.createJob(req.Request, req.ByLead, q.Name)
 	s.startingIn(q.Project, 1)
 	if _, err := s.jobs.start("create", q.Project, func(ctx context.Context, log io.Writer) (any, error) {
@@ -417,7 +423,7 @@ func (s *Server) allBlockedByFiles(queued []state.QueuedAgent) bool {
 // already done so, so every caller waits for a queued agent the way it waits
 // for any other: the job's result is the agent, in state "queued".
 func (s *Server) enqueueAgent(ctx context.Context, req api.CreateAgentRequest, byLead bool, why string) (api.Job, error) {
-	request, err := json.Marshal(queuedRequest{Request: req, ByLead: byLead})
+	request, err := json.Marshal(queuedRequest{Request: req, ByLead: byLead, Placed: req.PlaceNotice, Continues: req.Continues})
 	if err != nil {
 		return api.Job{}, err
 	}
@@ -456,7 +462,8 @@ func (s *Server) enqueueAgent(ctx context.Context, req api.CreateAgentRequest, b
 	if err != nil {
 		return api.Job{}, err
 	}
-	j, err := s.jobs.start("queue", req.Project, func(context.Context, io.Writer) (any, error) {
+	j, err := s.jobs.start("queue", req.Project, func(_ context.Context, log io.Writer) (any, error) {
+		_, _ = fmt.Fprintln(log, placedLine(req))
 		return info, nil
 	})
 	if err != nil {

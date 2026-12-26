@@ -257,6 +257,19 @@ spec:
             # container below, not this one (package leadsandbox).
             - name: AGENTBOX_LEAD_SANDBOX
               value: /run/agentbox-leads/sandbox.sock
+            {{- if include "agentbox-pool.encrypted" . }}
+            # Its own connect key for the pool's runners: never the runner key.
+            - name: AGENTBOX_POOL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.encryption.server.existingSecret }}
+                  key: {{ .Values.encryption.server.key }}
+            {{- else }}
+            # Said outright: a server whose pool was encrypted doesn't take a
+            # key that went missing for encryption turned off.
+            - name: AGENTBOX_POOL_KEY
+              value: none
+            {{- end }}
             {{- end }}
             {{- with .Values.hub.extraEnv }}
             {{- toYaml . | nindent 12 }}

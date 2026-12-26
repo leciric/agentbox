@@ -62,6 +62,10 @@
  "usageStats": true,
  "agentGPU": false,
  "blockFullSuite": false,
+ "autoApproveBypass": false,
+ "autoApproveAgents": true,
+ "autoApproveLeads": false,
+ "autoApproveExcluded": [],
  "vmGPU": {
   "kind": "render",
   "node": "/dev/dri/renderD128",

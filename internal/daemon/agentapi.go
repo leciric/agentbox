@@ -135,7 +135,7 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	// The Mac's iOS Simulator, which it drives as the app's view does.
 	handle("GET /v1/self/ios", s.ios("status", self))
 	for _, action := range iosActions {
-		handle("POST /v1/self/ios/"+action, s.ios(action, self))
+		handle("POST /v1/self/ios/"+action, s.trustedOnly(instance, "the Mac's iOS Simulator", s.ios(action, self)))
 	}
 	// Its own media: it can add and delete items, but not export them.
 	for _, route := range mediaRoutes {
@@ -157,10 +157,17 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	handle("POST /v1/self/review-notes/{id}/answer", s.answerNote(self))
 	// Its project's memory: it reads all of it, and appends what it found,
 	// what it produced and how its task went. Writing a memory down and
-	// saying what the project is doing now are not an agent's to do.
+	// saying what the project is doing now are not an agent's to do. One on a
+	// stranger's pull request only files its report: the rest would tell the
+	// stranger what the project knows, and what they wrote would reach every
+	// agent after it.
 	for _, route := range memoryRoutes {
 		if route.inAgent {
-			handle(route.method+" /v1/self/memory"+route.path, s.memoryHandler(route.action, s.agentMemoryScope(instance)))
+			h := s.memoryHandler(route.action, s.agentMemoryScope(instance))
+			if route.action != "add-report" {
+				h = s.trustedOnly(instance, "the project's memory", h)
+			}
+			handle(route.method+" /v1/self/memory"+route.path, h)
 		}
 	}
 	// Its connectors: what it is given, and the relay to each, which adds

@@ -107,7 +107,7 @@ func (m *Manager) Item(a state.Agent, id string) (api.ChatItem, error) {
 	defer c.mu.Unlock()
 	c.flush(false)
 	it := c.byID[id]
-	if it == nil {
+	if it == nil || it.Held {
 		return api.ChatItem{}, fmt.Errorf("%s has no chat item %q: %w", a.Ref(), id, state.ErrNotFound)
 	}
 	return clone(*it), nil
@@ -116,13 +116,16 @@ func (m *Manager) Item(a state.Agent, id string) (api.ChatItem, error) {
 func (c *conversation) leanPage(start, end int) api.ChatThread {
 	items := make([]api.ChatItem, 0, end-start)
 	for _, it := range c.items[start:end] {
-		items = append(items, Lean(clone(*it)))
+		if !it.Held {
+			items = append(items, Lean(clone(*it)))
+		}
 	}
 	return api.ChatThread{Agent: c.agent.Ref(), Seq: c.seq, Session: c.view(), Items: items, Older: start > 0, Newer: start < end && end < len(c.items)}
 }
 
 // leanPageOf is where LeanPage's page lies in items: back from before until
-// it holds limit messages or leanItems items, whichever comes first.
+// it holds limit messages or leanItems items, whichever comes first. A
+// scheduled run that isn't in the chat takes no place in it.
 func leanPageOf(items []*api.ChatItem, before string, limit int) (start, end int) {
 	end = len(items)
 	if before != "" {
@@ -135,8 +138,11 @@ func leanPageOf(items []*api.ChatItem, before string, limit int) (start, end int
 		limit = end
 	}
 	start = end
-	for n := 0; start > 0 && n < limit && end-start < leanItems; {
+	for n, shown := 0, 0; start > 0 && n < limit && shown < leanItems; {
 		start--
+		if !items[start].Held {
+			shown++
+		}
 		if isMessage(*items[start]) {
 			n++
 		}

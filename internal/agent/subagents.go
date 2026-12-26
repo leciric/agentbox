@@ -37,8 +37,7 @@ var desktopAgentPrompt string
 const desktopAgentDescription = "Drives this machine's display and browser — the real mouse and keyboard, screenshots, " +
 	"and Playwright for a page's DOM — and reports back in words. Use it for everything on the display: testing a web " +
 	"page or an app, native windows and dialogs, the terminal, a recording with the real cursor, or reading what a page " +
-	"says. Give it an exact goal and say what to report. Its screenshots and page snapshots stay in its own context. " +
-	`It runs on Haiku; pass model "sonnet" when what it has to judge is subtle.`
+	"says. Give it an exact goal and say what to report."
 
 // Playwright is the subagent's too. While the agent had it and the desktop
 // tools were a subagent away, agents reached for Playwright to test and to

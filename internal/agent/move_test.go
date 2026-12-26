@@ -126,12 +126,12 @@ exit 0`))
 		t.Fatal(err)
 	}
 
-	// Not to where it is, nor to a pool that doesn't serve its project.
+	// Not to where it is, nor to a pool its project's places don't allow.
 	if _, err := f.m.Move(ctx, a, "local"); !errors.Is(err, agent.ErrSamePlace) {
 		t.Fatalf("moving to where it is = %v", err)
 	}
-	if _, err := f.m.Move(ctx, a, "pool:team"); err == nil || !strings.Contains(err.Error(), "doesn't serve project") {
-		t.Fatalf("moving to a pool that doesn't serve the project = %v", err)
+	if _, err := f.m.Move(ctx, a, "pool:team"); !errors.Is(err, state.ErrPlaceRefused) {
+		t.Fatalf("moving to a pool the project's places don't allow = %v", err)
 	}
 	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
 		t.Fatal(err)

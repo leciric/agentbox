@@ -18,3 +18,13 @@ test('plurals work on an engine without Intl.PluralRules', () => {
   assert.equal(t('mobile.home.questions', { count: 2 }), '2 perguntas');
   setLanguage('en-US');
 });
+
+// Nor has it Intl.ListFormat, which a schedule's days are joined with, or
+// Array.prototype.toSorted, which the Schedules screen crashed on.
+test('a schedule says its days on an engine without Intl.ListFormat and toSorted', async () => {
+  delete (Intl as { ListFormat?: unknown }).ListFormat;
+  delete (Array.prototype as { toSorted?: unknown }).toSorted;
+  const { whenLabel } = await import('./schedules.ts');
+  setLanguage('en-US');
+  assert.equal(whenLabel({ kind: 'cron', cron: '0 9 * * 1,3', timezone: 'UTC' }, t), 'Mon, Wed at 9:00 AM');
+});

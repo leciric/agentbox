@@ -669,6 +669,37 @@ export function FewerWorkersForMemory() {
   );
 }
 
+// SlowHeavyWriters decides whether an agent that keeps writing a lot to the
+// disk is held to a steady rate (internal/daemon/diskcap.go), so AgentBox and
+// the other agents get their share. Off, only the disk's weights do.
+export function SlowHeavyWriters() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (slowHeavyWriters: boolean) => api.updateSettings({ slowHeavyWriters }),
+    onSuccess: (next) => queryClient.setQueryData(['settings'], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  return (
+    <SettingRow
+      label={t('defaults.newAgent.slowWritersLabel')}
+      description={t('defaults.newAgent.slowWritersDescription')}
+      details={t('defaults.newAgent.slowWritersDetails')}
+      control={
+        <Switch
+          data-slow-heavy-writers
+          aria-label={t('defaults.newAgent.slowWritersLabel')}
+          disabled={settings.data === undefined}
+          checked={save.isPending ? save.variables : (settings.data?.slowHeavyWriters ?? true)}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
 // CompactIdleChats decides whether a Claude Code chat left idle past its
 // prompt cache's lifetime carries on from a summary in a fresh session, rather
 // than re-sending its whole context uncached with the next message

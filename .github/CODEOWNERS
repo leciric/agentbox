@@ -1,4 +1,2 @@
-# Only these files need a code owner's review (the "Protect main" ruleset asks for it):
-# they are what release-please's release PR changes, so a release waits for @leciric.
-/CHANGELOG.md                   @leciric
-/.release-please-manifest.json  @leciric
+# Every change needs a review from @leciric: the "Protect main" ruleset requires a code owner's.
+* @leciric

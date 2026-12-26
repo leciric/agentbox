@@ -18,6 +18,7 @@ import (
 // continueTurns to carry on — rather than left looking as if it ran.
 func TestPoolChatsAfterARestart(t *testing.T) {
 	reattachWait = 10 * time.Millisecond
+	reattachUnreachable = 50 * time.Millisecond
 	d, _, _ := newPoolLostTest(t)
 	ctx := context.Background()
 	working := state.Agent{

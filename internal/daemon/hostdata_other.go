@@ -10,3 +10,6 @@ func diskSpace(string) (free, total int64, id string, ok bool) { return 0, 0, ""
 
 // isMountpoint is false off Linux, where no daemon runs.
 func isMountpoint(string) bool { return false }
+
+// dirOwner is unknown off Linux, where no daemon runs.
+func dirOwner(string) int { return -1 }

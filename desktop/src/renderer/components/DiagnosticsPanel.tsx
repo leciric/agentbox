@@ -18,6 +18,7 @@ import {
 import { formatNumber, useT } from '../lib/i18n';
 import { cn, errorMessage, humanBytes, timeAgo } from '../lib/utils';
 import { useVMPower } from '../lib/vm';
+import { CreateTimelines } from './CreateTimelines';
 import { HostFootprint } from './ResourceControls';
 import { Button } from './ui/button';
 import { Notice, Panel } from './ui/card';
@@ -88,6 +89,8 @@ export function DiagnosticsPanel({ version }: { version?: string }) {
           tone={stallList.length > 0 ? 'warning' : undefined}
         />
       </Panel>
+
+      <CreateTimelines period={period} />
 
       <Section title={t('diagnostics.slowest.title')} description={t('diagnostics.slowest.description')}>
         <SpanTable spans={spans.data?.slowest} loading={spans.isPending} empty={t('diagnostics.slowest.empty')} version={version} />

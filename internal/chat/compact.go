@@ -145,11 +145,11 @@ func (c *conversation) watchCompacted(ad *adapter, t *turn, wait time.Duration) 
 			c.watchCompacted(ad, t, left)
 			return
 		}
-		if len(c.pending) > 0 || runningTool(c.tools) != nil || subagentsRunning(ad) || t.carries >= compactCarries {
+		if len(c.pending) > 0 || c.callRunning() != nil || subagentsRunning(ad) || t.carries >= compactCarries {
 			return
 		}
 		c.m.logf("chat %s: its turn has said nothing for %s since its conversation was compacted; stopping it and carrying it on", c.agent.Ref(), c.m.compactStuckAfter())
-		t.carryOn = true
+		t.carryOn = &carryOn{prompt: carryOnPrompt, notice: carryOnNotice, count: t.carries + 1}
 		c.cancelTurn()
 	})
 }
@@ -162,25 +162,4 @@ func subagentsRunning(ad *adapter) bool {
 		}
 	}
 	return false
-}
-
-// carryOnCompacted starts the turn that goes on with t, which was stopped for going
-// silent after a compaction. Messages that waited on t are given to it
-// instead. The conversation is locked and no turn runs.
-func (c *conversation) carryOnCompacted(t *turn) {
-	if c.gone || c.turn != nil || c.rolling || c.compaction != nil {
-		return
-	}
-	c.add("notice", t.id).Text = carryOnNotice
-	user := c.add("user", "")
-	user.Turn, user.Text, user.Hidden = user.ID, carryOnPrompt, true
-	c.beginTurn(user, carryOnPrompt, attached{})
-	if next := c.turn; next != nil {
-		next.carries = t.carries + 1
-		for _, o := range c.outbox {
-			if o.turn == t {
-				o.turn = next
-			}
-		}
-	}
 }

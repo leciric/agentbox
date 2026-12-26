@@ -24,7 +24,7 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
   const [draft, setDraft] = useState<string | null>(null);
   const [late, setLate] = useState(false);
   const open = canChangeWaiting(item);
-  const editable = open && item.delivery !== 'queued';
+  const editable = open && item.delivery !== 'queued' && !item.steer; // somebody else's words can only be withdrawn
   const refused = (err: unknown) => {
     if (err instanceof ApiError && err.status === 409) {
       setDraft(null);

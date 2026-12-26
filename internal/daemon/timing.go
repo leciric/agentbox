@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,13 +106,18 @@ func (s *Server) timingReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, buildTimingReport(f, now, sums, tools, calls, commands))
+	waits, err := s.store.SlowestTimings(ctx, state.TimingWait, f, top)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, buildTimingReport(f, now, sums, tools, calls, commands, waits))
 }
 
 // buildTimingReport makes the report from what the store added up.
-func buildTimingReport(f state.TimingFilter, now time.Time, sums []state.TimingSum, tools []state.ToolTimeSum, calls, commands []state.TimingRow) api.TimingReport {
+func buildTimingReport(f state.TimingFilter, now time.Time, sums []state.TimingSum, tools []state.ToolTimeSum, calls, commands, waits []state.TimingRow) api.TimingReport {
 	report := api.TimingReport{Until: now, Agents: []api.AgentTiming{}, Tools: []api.ToolTiming{},
-		SlowCalls: []api.TimedCall{}, SlowCommands: []api.TimedCommand{}}
+		SlowCalls: []api.TimedCall{}, SlowCommands: []api.TimedCommand{}, LongWaits: []api.TimedWait{}}
+	report.Parts = []api.TimingPart{}
 	if !f.Since.IsZero() {
 		since := f.Since
 		report.Since = &since
@@ -124,7 +130,14 @@ func buildTimingReport(f state.TimingFilter, now time.Time, sums []state.TimingS
 			FirstTokenMS: t.FirstToken.Milliseconds(), TTFTMS: t.TTFT.Milliseconds(),
 			ToolMS: t.Tools.Milliseconds(), ToolCalls: t.ToolCalls,
 			Commands: t.Commands, CommandMS: t.CommandTime.Milliseconds(), FailedCommands: t.FailedCommands,
+			Parts: []api.TimingPart{}, LimitMS: t.Limited.Milliseconds(), LimitWaits: t.Limits,
 		}
+		for part, long := range t.Parts {
+			if long > 0 {
+				totals.Parts = append(totals.Parts, api.TimingPart{Part: part, MS: long.Milliseconds()})
+			}
+		}
+		api.SortTimingParts(totals.Parts)
 		report.Agents = append(report.Agents, api.AgentTiming{Ref: t.Project + "/" + t.Agent, TimingTotals: totals, LastAt: t.LastAt})
 		addTimingTotals(&report.TimingTotals, totals)
 	}
@@ -140,6 +153,10 @@ func buildTimingReport(f state.TimingFilter, now time.Time, sums []state.TimingS
 		report.SlowCommands = append(report.SlowCommands, api.TimedCommand{Agent: c.Project + "/" + c.Agent, Command: c.Detail,
 			Jobs: c.Jobs, ExitCode: c.ExitCode, At: c.At, MS: c.Wall.Milliseconds()})
 	}
+	for _, w := range waits {
+		report.LongWaits = append(report.LongWaits, api.TimedWait{Agent: w.Project + "/" + w.Agent, Turn: w.Turn, Part: w.Name,
+			For: w.Detail, At: w.At, MS: w.Wall.Milliseconds()})
+	}
 	return report
 }
 
@@ -148,6 +165,17 @@ func addTimingTotals(to *api.TimingTotals, t api.TimingTotals) {
 	to.Answered += t.Answered
 	to.TurnMS += t.TurnMS
 	to.StartMS += t.StartMS
+	to.LimitMS += t.LimitMS
+	to.LimitWaits += t.LimitWaits
+	for _, p := range t.Parts {
+		i := slices.IndexFunc(to.Parts, func(had api.TimingPart) bool { return had.Part == p.Part })
+		if i < 0 {
+			to.Parts = append(to.Parts, p)
+			continue
+		}
+		to.Parts[i].MS += p.MS
+	}
+	api.SortTimingParts(to.Parts)
 	to.ModelMS += t.ModelMS
 	to.ModelCalls += t.ModelCalls
 	to.FirstTokenMS += t.FirstTokenMS

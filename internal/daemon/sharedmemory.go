@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,9 +18,10 @@ import (
 
 // The shared ceilings (agent/sharedmemory.go): every agent's machine in
 // agentbox.agents and every lead chat in agentbox.leads, each parent with a
-// memory.max from the VM's size, written by watchMemory on every look so they
-// follow the VM as it grows or shrinks: the agents' from what the VM has now,
-// the leads' from what it can reach. A kill under either names the limit
+// memory.max from the VM's memory, written again and again so they follow the
+// VM: the agents' from what the VM has now and what everything else in it
+// holds (runAgentsLimit), the leads' from what it can reach (watchMemory). A
+// kill under either names the limit
 // it was for: an agent is told every agent together reached theirs (rather
 // than that the VM ran out), and a lead chat's turn fails with "killed: out
 // of memory" and the leads' limit, its whole process tree killed, the next
@@ -33,12 +37,13 @@ const sharedHitFor = 10 * time.Second
 // a test's, and what the watch has seen, under mu.
 type sharedCgroups struct {
 	on        func() bool
-	setAgents func(total int64) error
+	setAgents func(m agent.VMMemory) error
 	setLeads  func(total int64) error
 	events    func(dir string) (agent.MemoryCounts, bool)
 	use       func(dir string) (api.AgentsMemory, bool)
 	place     func(ref string, pid int) (string, error)
 	kills     func(dir string) (int64, bool)
+	thrash    func() (agent.ThrashSample, bool)
 	kill      func(dir string) error
 	remove    func(dir string, wait time.Duration) error
 	agentsDir string
@@ -87,6 +92,7 @@ func newSharedCgroups() *sharedCgroups {
 		use:       agent.GroupUse,
 		place:     agent.PlaceLeadChat,
 		kills:     agent.LeadChatKills,
+		thrash:    agent.ThrashAgents,
 		kill:      agent.KillCgroup,
 		remove:    agent.RemoveLeadChat,
 		agentsDir: agent.AgentsDir,
@@ -95,18 +101,47 @@ func newSharedCgroups() *sharedCgroups {
 	}
 }
 
-// watchShared writes the agents' parent's limits for a VM with has bytes
-// now and the leads' for one that can reach reachable bytes, notes when
-// either reached its memory.max, and kills a lead chat the kernel killed a
-// process of. It reports whether the agents' parent reached its limit lately,
-// and that limit, for the agents' notices.
-func (s *Server) watchShared(has, reachable int64) (agentsHit bool, agentsLimit int64) {
+// agentsLimitEvery is how often the agents' shared limit is worked out
+// again: the daemon, Incus or the chats taking more memory, and the host
+// taking some back, have to be less than its margin (agent.AgentsLimits)
+// between two looks.
+const agentsLimitEvery = time.Second
+
+// runAgentsLimit keeps the agents' shared limit where the VM's memory puts
+// it, on a loop of its own that waits on neither the database nor Incus nor,
+// once its file is the daemon's user's, sudo. It was written by watchMemory,
+// after its query of the agents and beside up to six writes for each, so a
+// disk that held the database up for 15 s (24 Dec 2026) held the limit too.
+func (s *Server) runAgentsLimit(ctx context.Context) {
+	if !s.shared.on() {
+		return
+	}
+	ticker := time.NewTicker(agentsLimitEvery)
+	defer ticker.Stop()
+	for {
+		s.setAgentsLimit()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) setAgentsLimit() {
+	if err := s.shared.setAgents(s.vmMemoryNow()); err != nil {
+		s.logOnce("agentbox.agents", fmt.Sprintf("memory: the agents' shared limit: %v", err))
+	}
+}
+
+// watchShared writes the leads' parent's limits for a VM that can reach
+// reachable bytes, notes when either parent reached its memory.max, and kills
+// a lead chat the kernel killed a process of. It reports whether the agents'
+// parent reached its limit lately, and that limit, for the agents' notices.
+func (s *Server) watchShared(reachable int64) (agentsHit bool, agentsLimit int64) {
 	sc := s.shared
 	if !sc.on() {
 		return false, 0
-	}
-	if err := sc.setAgents(has); err != nil {
-		s.logOnce("agentbox.agents", fmt.Sprintf("memory: the agents' shared limit: %v", err))
 	}
 	if err := sc.setLeads(reachable); err != nil {
 		s.logOnce("agentbox.leads", fmt.Sprintf("memory: the lead chats' shared limit: %v", err))
@@ -158,6 +193,54 @@ func (s *Server) watchShared(has, reachable int64) (agentsHit bool, agentsLimit 
 	}
 	return agentsHit, agents.Limit
 }
+
+// watchSharedThrash is watchThrash for the agents together: when what they
+// hold that can't be given back is all they may share, and they have spent
+// thrashFor reading their programs back from the disk more than running
+// them, the largest process of the agent holding the most is killed and that
+// agent told. The kernel's OOM killer would do it, but long after
+// (agent/thrash.go), and nothing waits for memory. agents are those ready.
+func (s *Server) watchSharedThrash(ctx context.Context, agents []state.Agent) {
+	sc := s.shared
+	if !sc.on() {
+		return
+	}
+	now, ok := sc.thrash()
+	act, _ := s.thrashedFor(sc.agentsDir, now, ok)
+	if !act {
+		return
+	}
+	type holder struct {
+		a    state.Agent
+		held int64
+	}
+	var holders []holder
+	for _, a := range agents {
+		if t, ok := s.thrash(a.Instance); ok {
+			holders = append(holders, holder{a, t.Held})
+		}
+	}
+	slices.SortFunc(holders, func(a, b holder) int { return cmp.Compare(b.held, a.held) })
+	for _, h := range holders {
+		k, err := s.killLargest(h.a.Instance, sharedThrashVictim)
+		if err != nil {
+			s.logf("memory: the agents are thrashing at the limit they share: %s: %v", h.a.Ref(), err)
+			continue
+		}
+		if k.Killed == nil {
+			continue
+		}
+		s.tellThrashKilled(ctx, h.a, *k.Killed, now.Limit, false, fmt.Sprintf(
+			"every agent's machine together had held %s that can't be given back, all of the %s they share, for %s, and yours held the most, %s,",
+			agent.HumanBytes(now.Held), agent.HumanBytes(now.Limit), thrashFor, agent.HumanBytes(h.held)))
+		return
+	}
+	s.logf("memory: the agents are thrashing at the limit they share, %s, and no process AgentBox may kill holds %s", agent.HumanBytes(now.Limit), agent.HumanBytes(sharedThrashVictim))
+}
+
+// sharedThrashVictim is the least a process must hold to be killed for the
+// agents together thrashing.
+const sharedThrashVictim = int64(256) << 20
 
 // agentsUse is every agent's machine together under their shared limit, as
 // the memory watch last read it; ok is false outside the VM, or before.

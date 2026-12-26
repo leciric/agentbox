@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
-import { AppWindow, ArrowRightLeft, CircleX, CodeXml, GitBranch, GitPullRequest, Info, ListX, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
+import { AppWindow, ArrowRightLeft, CircleX, CodeXml, GitBranch, GitPullRequest, History, Info, ListX, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -21,6 +21,7 @@ import { RemoveRemoteDialog } from './RemoveRemoteDialog';
 import { usePools } from './Placement';
 import { errorMessage } from '../lib/utils';
 import { openInEditor, useEditor } from '../lib/editor';
+import { openReplay } from '../lib/replay';
 import { openPanelOn } from '../lib/rightPanel';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuMore, ContextMenuSeparator, ContextMenuTrigger } from './ui/context-menu';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -39,7 +40,7 @@ import { canOpenWindows, openWindow } from '../lib/windows';
 // plain component in between (like this file's own Tip) would swallow
 // ContextMenuTrigger's cloned props instead of forwarding them to children.
 //
-// The menu is kept to six items: Open chat goes (a click on the row opens
+// The menu is kept short: Open chat goes (a click on the row opens
 // it), and Stop, Continue on another machine, Info (the hover card's) and
 // Copy branch go under More.
 export function AgentContextMenu({
@@ -185,6 +186,9 @@ export function AgentContextMenu({
               {t('agent.view.openInEditor', { editor: editor.name })}
             </ContextMenuItem>
           )}
+          <ContextMenuItem icon={History} onSelect={counted(T.FeatureMenuReplay, () => openReplay({ ref: agent.ref, title: agent.title || displayName(agent), past: false }))} data-menu-replay>
+            {t('agent.menu.replay')}
+          </ContextMenuItem>
           {openPr}
           <ContextMenuSeparator />
           {shown.map((name) => (

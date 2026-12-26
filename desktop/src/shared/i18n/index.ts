@@ -87,7 +87,9 @@ export function formatDateTime(when: When, options: Intl.DateTimeFormatOptions =
   return cachedFormat(Intl.DateTimeFormat, current.tag, options).format(new Date(when));
 }
 
-// formatList joins items the language's way: "a, b and c", "a, b e c".
+// formatList joins items the language's way: "a, b and c", "a, b e c". Hermes,
+// the phone app's engine, has no Intl.ListFormat: there it is "a, b, c".
 export function formatList(items: string[], type: Intl.ListFormatType = 'conjunction'): string {
+  if (typeof Intl.ListFormat !== 'function') return items.join(', ');
   return cachedFormat(Intl.ListFormat, current.tag, { style: 'long', type }).format(items);
 }

@@ -62,8 +62,26 @@ function filesSubtitle(t: ReturnType<typeof useT>, number: number, data: T.PullR
 
 function PullFileList({ project, number, headSha, files, ready }: { project: string; number: number; headSha: string; files: ReturnType<typeof usePullFiles>; ready: boolean }) {
   const t = useT();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const list = files.data?.files ?? [];
+  return (
+    <FileList
+      // A new head's files are other diffs.
+      key={headSha}
+      files={ready && files.data ? list : undefined}
+      error={files.error && t('pulls.detail.filesFailed', { error: errorMessage(files.error) })}
+      note={files.data?.truncated && t('pulls.detail.filesTruncated', { count: list.length })}
+      diff={(file) => <PullDiff project={project} pr={{ number, headSha }} path={file.path} enabled />}
+      data-phone-pull-files={number}
+    />
+  );
+}
+
+// FileList is changed files as rows, each one's diff under it once tapped
+// open: a pull request's, and an agent's (PhoneChanges.tsx). files is
+// undefined until they are read.
+export function FileList({ files, error, note, diff, ...rest }: { files: T.PullFile[] | undefined; error?: string | null | false; note?: string | false; diff: (file: T.PullFile) => ReactNode; 'data-phone-pull-files'?: number }) {
+  const t = useT();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (path: string) =>
     setOpen((was) => {
       const next = new Set(was);
@@ -71,19 +89,21 @@ function PullFileList({ project, number, headSha, files, ready }: { project: str
       return next;
     });
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3" data-phone-pull-files={number}>
-      {(files.isPending || !ready) && (
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3" data-phone-files {...rest}>
+      {!files && !error && (
         <p className="flex items-center gap-2 px-2 text-sm text-subtle">
           <LoaderCircle className="size-4 animate-spin" />
           {t('common.loading')}
         </p>
       )}
-      {files.error && <p className="px-2 text-sm text-rose-300">{t('pulls.detail.filesFailed', { error: errorMessage(files.error) })}</p>}
-      {files.data?.truncated && <p className="mb-2 px-2 text-caption text-subtle">{t('pulls.detail.filesTruncated', { count: list.length })}</p>}
+      {error && <p className="px-2 text-sm text-rose-300">{error}</p>}
+      {note && <p className="mb-2 px-2 text-caption text-subtle">{note}</p>}
       <ul className="flex min-w-0 flex-col gap-2">
-        {list.map((file) => (
+        {(files ?? []).map((file) => (
           <li key={file.path} className="min-w-0">
-            <PhonePullFile key={headSha} project={project} pr={{ number, headSha }} file={file} open={open.has(file.path)} onToggle={() => toggle(file.path)} />
+            <FileCard file={file} open={open.has(file.path)} onToggle={() => toggle(file.path)}>
+              {diff(file)}
+            </FileCard>
           </li>
         ))}
       </ul>
@@ -91,21 +111,9 @@ function PullFileList({ project, number, headSha, files, ready }: { project: str
   );
 }
 
-// PhonePullFile is a file's row, its name first (a phone's width cuts a long
+// FileCard is a file's row, its name first (a phone's width cuts a long
 // path from the end, which would lose it), and its diff once tapped open.
-function PhonePullFile({
-  project,
-  pr,
-  file,
-  open,
-  onToggle,
-}: {
-  project: string;
-  pr: Pick<T.PullRequest, 'number' | 'headSha'>;
-  file: T.PullFile;
-  open: boolean;
-  onToggle: () => void;
-}) {
+function FileCard({ file, open, onToggle, children }: { file: T.PullFile; open: boolean; onToggle: () => void; children: ReactNode }) {
   const t = useT();
   const slash = file.path.lastIndexOf('/');
   const name = file.path.slice(slash + 1);
@@ -130,7 +138,7 @@ function PhonePullFile({
       </button>
       {open &&
         (file.hasDiff ? (
-          <PullDiff project={project} pr={pr} path={file.path} enabled />
+          children
         ) : (
           <p className="border-t border-line-faint px-3 py-2 text-caption text-subtle">{t('pulls.detail.noDiff')}</p>
         ))}

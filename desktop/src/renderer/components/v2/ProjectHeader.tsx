@@ -9,7 +9,7 @@ import * as T from '../../../shared/api';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { projectLabel } from '../../lib/projectName';
-import { togglePin } from '../../lib/projectOrder';
+import { togglePin } from '../../../shared/projectOrder.ts';
 import { setPins, useV2Projects } from '../../lib/v2Projects';
 import { HerePeople } from '../People';
 import { ProjectIcon } from '../ProjectIcon';

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 	"agentbox/internal/state"
@@ -49,6 +50,9 @@ func (s *Server) requestConnectorFor(ctx context.Context, a state.Agent, req api
 	if a.IsLead() {
 		return state.Question{}, errNotAnAgent
 	}
+	if err := agent.RefuseUntrusted(a, "a connector"); err != nil {
+		return state.Question{}, err
+	}
 	name := strings.TrimSpace(req.Name)
 	if err := connectors.ValidateName(name); err != nil {
 		return state.Question{}, err
@@ -64,6 +68,12 @@ func (s *Server) requestConnectorFor(ctx context.Context, a state.Agent, req api
 	c, found, err := s.requestedConnector(ctx, a, name)
 	if err != nil {
 		return state.Question{}, err
+	}
+	if found && c.Command != nil && (!c.Enabled || !a.ReachesCommand(c)) {
+		// Not a request the user answers from a card: giving agents control
+		// of a program on their computer is turned on where that is said.
+		return state.Question{}, fmt.Errorf("%s runs a command on the user's computer and is off in this project: only they can turn it on, "+
+			"in the project's Settings → Connectors, and no request does. Carry on without it, and say in your final message what it was needed for", name)
 	}
 	if found {
 		q.ConnectorURL = c.URL
@@ -199,6 +209,8 @@ func (s *Server) answerConnectorFor(ctx context.Context, q state.Question, req a
 		return q, fmt.Errorf("%s has no connector %s yet: add it and connect it first", q.Project, name)
 	}
 	switch {
+	case !c.Enabled && c.Command != nil:
+		return q, fmt.Errorf("%s runs a command on your computer: turn it on for %s in Settings → Connectors first", name, a.Project)
 	case !c.Enabled && c.Wide():
 		// Off in this project, or everywhere: on in this project, which
 		// leaves the others as they are.

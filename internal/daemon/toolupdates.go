@@ -331,6 +331,10 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate, force bool) {
 		s.recordToolCheck(ctx, u, latest, now, errors.New(why))
 		return
 	}
+	if err := s.refuseGuest("updating the base image"); err != nil {
+		s.recordToolCheck(ctx, u, latest, now, err)
+		return
+	}
 	if s.disk != nil && s.diskStatus().Level == agent.DiskFull {
 		s.recordToolCheck(ctx, u, latest, now, errors.New("the disk is too full to copy the base image"))
 		return

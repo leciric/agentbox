@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Alyssa Ross <alyssa.ross@unikie.com>
 Date: Wed, 7 Sep 2022 14:16:29 +0000
-Subject: [PATCH 2/2] virtio-devices: add a GPU device
+Subject: [PATCH 2/3] virtio-devices: add a GPU device
 
 This adds support for exposing a virtio-gpu device to guest by
 implementing a vhost-user frontend compatible with crosvm's GPU device
@@ -18,42 +18,46 @@ Signed-off-by: Alyssa Ross <alyssa.ross@unikie.com>
 Co-authored-by: Alyssa Ross <hi@alyssa.is>
 Signed-off-by: Alyssa Ross <hi@alyssa.is>
 
-[AgentBox: rebased from v50.0 onto v53.0. GpuConfig takes v53's
- flattened PciDeviceCommonConfig (id, pci_segment, pci_device_id) as
- v53's FsConfig does, and is landlocked like it; the device follows v53's
- VirtioDevice API (ActivationContext, VhostUserCommon owning
- VirtioCommon, spawn_worker, reset); it handles crosvm's
- crosvm_shmem_map/unmap; added beside v53's generic vhost-user device
- everywhere both register; VhostUserGpuSetup gets its own message, which
- had taken CreateSeccompFilter's.]
+[AgentBox: rebased from v50.0 onto v54.2. GpuConfig takes the flattened
+ PciDeviceCommonConfig (id, pci_segment, pci_device_id) as FsConfig does,
+ and is landlocked like it; the device follows v54's VirtioDevice API and
+ vhost_user/fs.rs (ActivationContext, VhostUserCommon owning VirtioCommon,
+ spawn_worker, reset, connect_vhost_user with the exit event,
+ ACCESS_PLATFORM offered to the guest only); it handles crosvm's
+ crosvm_shmem_map/unmap; added beside the generic vhost-user device
+ everywhere both register, check_postcopy_incompatible_device included;
+ VhostUserGpuSetup gets its own message, which had taken
+ CreateSeccompFilter's. The worker's seccomp filter allows what
+ reconnecting takes (timerfd), as the other vhost-user workers' do:
+ without it, crosvm exiting ended the VMM with SIGSYS.]
 ---
- cloud-hypervisor/src/bin/ch-remote.rs         |  44 +-
+ cloud-hypervisor/src/bin/ch-remote.rs         |  40 +-
  cloud-hypervisor/src/main.rs                  |   8 +-
  virtio-devices/src/device.rs                  |   4 +-
  virtio-devices/src/lib.rs                     |   4 +-
- virtio-devices/src/seccomp_filters.rs         |  16 +
+ virtio-devices/src/seccomp_filters.rs         |  17 +
  virtio-devices/src/transport/pci_device.rs    |   4 +-
- virtio-devices/src/vhost_user/gpu.rs          | 391 ++++++++++++++++++
+ virtio-devices/src/vhost_user/gpu.rs          | 452 ++++++++++++++++++
  virtio-devices/src/vhost_user/mod.rs          |   6 +
  .../src/vhost_user/vu_common_ctrl.rs          |  10 +-
  vmm/src/api/dbus/mod.rs                       |   6 +-
- vmm/src/api/http/http_endpoint.rs             |   9 +-
+ vmm/src/api/http/http_endpoint.rs             |   7 +-
  vmm/src/api/http/mod.rs                       |   6 +-
  vmm/src/api/mod.rs                            |  45 +-
  vmm/src/api/openapi/cloud-hypervisor.yaml     |  42 ++
- vmm/src/config.rs                             | 100 +++++
- vmm/src/device_manager.rs                     | 144 ++++++-
+ vmm/src/config.rs                             | 102 ++++
+ vmm/src/device_manager.rs                     | 142 +++++-
  vmm/src/lib.rs                                |  81 +++-
  vmm/src/vm.rs                                 |  29 +-
  vmm/src/vm_config.rs                          |  21 +
- 19 files changed, 948 insertions(+), 22 deletions(-)
+ 19 files changed, 1006 insertions(+), 20 deletions(-)
  create mode 100644 virtio-devices/src/vhost_user/gpu.rs
 
 diff --git a/cloud-hypervisor/src/bin/ch-remote.rs b/cloud-hypervisor/src/bin/ch-remote.rs
-index a6110a64..6366e5bf 100644
+index 00749fc5..8132e1c1 100644
 --- a/cloud-hypervisor/src/bin/ch-remote.rs
 +++ b/cloud-hypervisor/src/bin/ch-remote.rs
-@@ -25,7 +25,7 @@ use thiserror::Error;
+@@ -25,7 +25,7 @@
  use vmm::api;
  use vmm::config::{self, RestoreConfig};
  use vmm::vm_config::{
@@ -71,7 +75,7 @@ index a6110a64..6366e5bf 100644
      #[error("Error parsing persistent memory syntax")]
      AddPmemConfig(#[source] config::Error),
      #[error("Error parsing network syntax")]
-@@ -96,6 +98,7 @@ trait DBusApi1 {
+@@ -96,6 +98,7 @@ fn vm_add_generic_vhost_user(
          &self,
          generic_vhost_user_config: &str,
      ) -> zbus::Result<Optional<String>>;
@@ -79,7 +83,7 @@ index a6110a64..6366e5bf 100644
      fn vm_add_net(&self, net_config: &str) -> zbus::Result<Optional<String>>;
      fn vm_add_pmem(&self, pmem_config: &str) -> zbus::Result<Optional<String>>;
      fn vm_add_user_device(&self, vm_add_user_device: &str) -> zbus::Result<Optional<String>>;
-@@ -172,6 +175,10 @@ impl<'a> DBusApi1ProxyBlocking<'a> {
+@@ -174,6 +177,10 @@ fn api_vm_add_generic_vhost_user(&self, generic_vhost_user_config: &str) -> ApiR
          self.print_response(self.vm_add_generic_vhost_user(generic_vhost_user_config))
      }
  
@@ -90,7 +94,7 @@ index a6110a64..6366e5bf 100644
      fn api_vm_add_net(&self, net_config: &str) -> ApiResult {
          self.print_response(self.vm_add_net(net_config))
      }
-@@ -431,6 +438,17 @@ fn rest_api_do_command(matches: &ArgMatches, socket: &mut UnixStream) -> ApiResu
+@@ -446,6 +453,17 @@ fn rest_api_do_command(matches: &ArgMatches, socket: &mut UnixStream) -> ApiResu
              )
              .map_err(Error::HttpApiClient)
          }
@@ -108,7 +112,7 @@ index a6110a64..6366e5bf 100644
          Some("add-pmem") => {
              let pmem_config = add_pmem_config(
                  matches
-@@ -659,6 +677,16 @@ fn dbus_api_do_command(matches: &ArgMatches, proxy: &DBusApi1ProxyBlocking<'_>)
+@@ -678,6 +696,16 @@ fn dbus_api_do_command(matches: &ArgMatches, proxy: &DBusApi1ProxyBlocking<'_>)
              )?;
              proxy.api_vm_add_generic_vhost_user(&generic_vhost_user_config)
          }
@@ -125,7 +129,7 @@ index a6110a64..6366e5bf 100644
          Some("add-pmem") => {
              let pmem_config = add_pmem_config(
                  matches
-@@ -888,6 +916,13 @@ fn add_generic_vhost_user_config(config: &str) -> Result<String, Error> {
+@@ -908,6 +936,13 @@ fn add_generic_vhost_user_config(config: &str) -> Result<String, Error> {
      Ok(generic_vhost_user_config)
  }
  
@@ -139,25 +143,21 @@ index a6110a64..6366e5bf 100644
  fn add_pmem_config(config: &str) -> Result<String, Error> {
      let pmem_config = PmemConfig::parse(config).map_err(Error::AddPmemConfig)?;
      let pmem_config = serde_json::to_string(&pmem_config).unwrap();
-@@ -1033,6 +1068,13 @@ fn get_cli_commands_sorted() -> Box<[Command]> {
+@@ -1072,6 +1107,9 @@ fn get_cli_commands_sorted() -> Box<[Command]> {
                      .index(1)
                      .help(GenericVhostUserConfig::SYNTAX),
              ),
 +        Command::new("add-gpu")
 +            .about("Add virtio-gpu backed gpu device")
-+            .arg(
-+                Arg::new("gpu_config")
-+                    .index(1)
-+                    .help(vmm::vm_config::GpuConfig::SYNTAX),
-+            ),
++            .arg(Arg::new("gpu_config").index(1).help(GpuConfig::SYNTAX)),
          Command::new("add-net")
              .about("Add network device")
              .arg(Arg::new("net_config").index(1).help(NetConfig::SYNTAX)),
 diff --git a/cloud-hypervisor/src/main.rs b/cloud-hypervisor/src/main.rs
-index 0c9b3d12..1c255da1 100644
+index 65eb8cca..e8dffc24 100644
 --- a/cloud-hypervisor/src/main.rs
 +++ b/cloud-hypervisor/src/main.rs
-@@ -39,7 +39,7 @@ use vmm::vm_config::FwCfgConfig;
+@@ -40,7 +40,7 @@
  use vmm::vm_config::IvshmemConfig;
  use vmm::vm_config::{
      BalloonConfig, ConsoleConfig, DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig,
@@ -166,7 +166,7 @@ index 0c9b3d12..1c255da1 100644
      RateLimiterGroupConfig, RngConfig, RtcConfig, SerialConfig, TpmConfig, UserDeviceConfig,
      VdpaConfig, VmConfig, VsockConfig,
  };
-@@ -293,6 +293,11 @@ fn get_cli_options_sorted(
+@@ -347,6 +347,11 @@ fn get_cli_options_sorted(
              .num_args(1..)
              .action(ArgAction::Append)
              .group("vm-config"),
@@ -178,7 +178,7 @@ index 0c9b3d12..1c255da1 100644
          #[cfg(feature = "igvm")]
          Arg::new("igvm")
              .long("igvm")
-@@ -1074,6 +1079,7 @@ mod unit_tests {
+@@ -1151,6 +1156,7 @@ fn test_valid_vm_config_default() {
              balloon: None,
              fs: None,
              generic_vhost_user: None,
@@ -187,7 +187,7 @@ index 0c9b3d12..1c255da1 100644
              serial: SerialConfig {
                  common: CommonConsoleConfig {
 diff --git a/virtio-devices/src/device.rs b/virtio-devices/src/device.rs
-index 5c63ad81..9097a7ad 100644
+index ee9c52a7..4804b06c 100644
 --- a/virtio-devices/src/device.rs
 +++ b/virtio-devices/src/device.rs
 @@ -6,7 +6,7 @@
@@ -209,10 +209,10 @@ index 5c63ad81..9097a7ad 100644
  
  pub struct ActivationContext {
 diff --git a/virtio-devices/src/lib.rs b/virtio-devices/src/lib.rs
-index c81f3708..a27ede09 100644
+index 1d4e28b8..f4fb1d24 100644
 --- a/virtio-devices/src/lib.rs
 +++ b/virtio-devices/src/lib.rs
-@@ -46,7 +46,7 @@ pub use self::block::{Block, BlockState};
+@@ -46,7 +46,7 @@
  pub use self::console::{Console, ConsoleResizer, Endpoint};
  pub use self::device::{
      ActivationContext, DmaRemapping, VirtioCommon, VirtioDevice, VirtioInterrupt,
@@ -222,7 +222,7 @@ index c81f3708..a27ede09 100644
  pub use self::epoll_helper::{
      EPOLL_HELPER_EVENT_LAST, EpollHelper, EpollHelperError, EpollHelperHandler,
 @@ -117,6 +117,8 @@ pub enum ActivateError {
-     VhostUserFsSetup(#[source] vhost_user::Error),
+     ThreadSpawn(#[source] io::Error),
      #[error("Failed to setup vhost-user daemon")]
      VhostUserSetup(#[source] vhost_user::Error),
 +    #[error("Failed to setup vhost-user-gpu daemon")]
@@ -231,7 +231,7 @@ index c81f3708..a27ede09 100644
      CreateSeccompFilter(#[source] seccompiler::Error),
      #[error("Failed to create rate limiter")]
 diff --git a/virtio-devices/src/seccomp_filters.rs b/virtio-devices/src/seccomp_filters.rs
-index 75f49344..1f4eb134 100644
+index 37cc6bef..6b26e399 100644
 --- a/virtio-devices/src/seccomp_filters.rs
 +++ b/virtio-devices/src/seccomp_filters.rs
 @@ -29,6 +29,7 @@ pub enum Thread {
@@ -242,7 +242,7 @@ index 75f49344..1f4eb134 100644
      VirtioVhostNet,
      VirtioVhostNetCtl,
      VirtioVsock,
-@@ -246,6 +247,20 @@ fn virtio_generic_vhost_user_thread_rules() -> Vec<(i64, Vec<SeccompRule>)> {
+@@ -253,6 +254,21 @@ fn virtio_generic_vhost_user_thread_rules() -> Vec<(i64, Vec<SeccompRule>)> {
      ]
  }
  
@@ -253,17 +253,18 @@ index 75f49344..1f4eb134 100644
 +        (libc::SYS_getcwd, vec![]),
 +        (libc::SYS_nanosleep, vec![]),
 +        (libc::SYS_recvmsg, vec![]),
-+        (libc::SYS_recvmsg, vec![]),
 +        (libc::SYS_sendmsg, vec![]),
-+        (libc::SYS_sendmsg, vec![]),
-+        (libc::SYS_socket, vec![]),
++        (libc::SYS_sendto, vec![]),
++        (libc::SYS_socket, create_socket_seccomp_rule()),
++        (libc::SYS_timerfd_create, vec![]),
++        (libc::SYS_timerfd_settime, vec![]),
 +    ]
 +}
 +
  fn virtio_vhost_net_ctl_thread_rules() -> Vec<(i64, Vec<SeccompRule>)> {
      vec![(libc::SYS_timerfd_settime, vec![])]
  }
-@@ -335,6 +350,7 @@ fn get_seccomp_rules(thread_type: Thread) -> Vec<(i64, Vec<SeccompRule>)> {
+@@ -342,6 +358,7 @@ fn get_seccomp_rules(thread_type: Thread) -> Vec<(i64, Vec<SeccompRule>)> {
          Thread::VirtioVhostBlock => virtio_vhost_block_thread_rules(),
          Thread::VirtioVhostFs => virtio_vhost_fs_thread_rules(),
          Thread::VirtioGenericVhostUser => virtio_generic_vhost_user_thread_rules(),
@@ -272,10 +273,10 @@ index 75f49344..1f4eb134 100644
          Thread::VirtioVhostNetCtl => virtio_vhost_net_ctl_thread_rules(),
          Thread::VirtioVsock => virtio_vsock_thread_rules(),
 diff --git a/virtio-devices/src/transport/pci_device.rs b/virtio-devices/src/transport/pci_device.rs
-index 429a03fa..0f0ff6fc 100644
+index 42b1c72a..ecddc1ae 100644
 --- a/virtio-devices/src/transport/pci_device.rs
 +++ b/virtio-devices/src/transport/pci_device.rs
-@@ -1122,11 +1122,11 @@ impl PciDevice for VirtioPciDevice {
+@@ -1130,11 +1130,11 @@ fn allocate_bars(
                      PciDeviceError::IoRegistrationFailed(shm_list.addr.raw_value(), e)
                  })?;
  
@@ -291,10 +292,10 @@ index 429a03fa..0f0ff6fc 100644
                      );
 diff --git a/virtio-devices/src/vhost_user/gpu.rs b/virtio-devices/src/vhost_user/gpu.rs
 new file mode 100644
-index 00000000..d1ae5eb3
+index 00000000..acf729f2
 --- /dev/null
 +++ b/virtio-devices/src/vhost_user/gpu.rs
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,452 @@
 +// Copyright 2019 Intel Corporation. All Rights Reserved.
 +// Copyright 2022 Unikie
 +// Copyright 2023 Alyssa Ross <hi@alyssa.is>
@@ -432,7 +433,6 @@ index 00000000..d1ae5eb3
 +    backend_req_support: bool,
 +    seccomp_action: SeccompAction,
 +    exit_evt: EventFd,
-+    access_platform_enabled: bool,
 +}
 +
 +impl Gpu {
@@ -445,8 +445,14 @@ index 00000000..d1ae5eb3
 +        access_platform_enabled: bool,
 +    ) -> Result<(Gpu, VhostSharedMemoryRegion)> {
 +        // Connect to the vhost-user socket.
-+        let mut vu =
-+            VhostUserHandle::connect_vhost_user(false, path, NUM_QUEUES as u64, false, None)?;
++        let mut vu = VhostUserHandle::connect_vhost_user(
++            false,
++            path,
++            NUM_QUEUES as u64,
++            false,
++            &exit_evt,
++            |_| Ok(()),
++        )?;
 +
 +        let avail_features = 1 << VIRTIO_F_VERSION_1
 +            | 1 << VIRTIO_GPU_F_VIRGL
@@ -471,12 +477,17 @@ index 00000000..d1ae5eb3
 +        }
 +        let shm_region = shm_regions[0];
 +
++        let mut guest_avail_features = acked_features;
++        if access_platform_enabled {
++            guest_avail_features |= 1u64 << VIRTIO_F_ACCESS_PLATFORM;
++        }
++
 +        Ok((
 +            Gpu {
 +                vu_common: VhostUserCommon {
 +                    virtio_common: VirtioCommon {
 +                        device_type: VirtioDeviceType::Gpu as u32,
-+                        avail_features: acked_features,
++                        avail_features: guest_avail_features,
 +                        // If part of the available features that have been acked, the
 +                        // PROTOCOL_FEATURES bit must be already set through the VIRTIO
 +                        // acked features as we know the guest would never ack it, this
@@ -503,7 +514,6 @@ index 00000000..d1ae5eb3
 +                    != 0,
 +                seccomp_action,
 +                exit_evt,
-+                access_platform_enabled,
 +            },
 +            shm_region,
 +        ))
@@ -530,11 +540,7 @@ index 00000000..d1ae5eb3
 +    }
 +
 +    fn features(&self) -> u64 {
-+        let mut features = self.vu_common.virtio_common.avail_features;
-+        if self.access_platform_enabled {
-+            features |= 1u64 << VIRTIO_F_ACCESS_PLATFORM;
-+        }
-+        features
++        self.vu_common.virtio_common.avail_features
 +    }
 +
 +    fn ack_features(&mut self, value: u64) {
@@ -569,13 +575,13 @@ index 00000000..d1ae5eb3
 +        } = context;
 +        self.vu_common
 +            .virtio_common
-+            .activate(&queues, interrupt_cb.clone())?;
++            .activate(&queues, Arc::clone(&interrupt_cb))?;
 +
 +        // Initialize backend communication.
 +        let backend_req_handler = if self.backend_req_support {
 +            if let Some(cache) = self.cache.as_ref() {
 +                let vu_frontend_req_handler = Arc::new(BackendReqHandler {
-+                    mapping: cache.mapping.clone(),
++                    mapping: Arc::clone(&cache.mapping),
 +                });
 +
 +                let mut req_handler =
@@ -605,14 +611,14 @@ index 00000000..d1ae5eb3
 +        let mut handler = self.vu_common.activate(
 +            mem,
 +            &queues,
-+            interrupt_cb.clone(),
++            Arc::clone(&interrupt_cb),
 +            self.vu_common.virtio_common.acked_features,
 +            backend_req_handler,
 +            kill_evt,
 +            pause_evt,
 +        )?;
 +
-+        let paused = self.vu_common.virtio_common.paused.clone();
++        let paused = Arc::clone(&self.vu_common.virtio_common.paused);
 +        let paused_sync = self.vu_common.virtio_common.paused_sync.clone();
 +
 +        self.vu_common.spawn_worker(
@@ -620,8 +626,8 @@ index 00000000..d1ae5eb3
 +            &self.seccomp_action,
 +            Thread::VirtioVhostGpu,
 +            &self.exit_evt,
-+            device_status.clone(),
-+            interrupt_cb.clone(),
++            Arc::clone(&device_status),
++            Arc::clone(&interrupt_cb),
 +            move || handler.run(&paused, paused_sync.as_ref().unwrap()),
 +        )?;
 +
@@ -664,7 +670,7 @@ index 00000000..d1ae5eb3
 +        let mut mappings = Vec::new();
 +        if let Some(cache) = self.cache.as_ref() {
 +            mappings.push(UserspaceMapping {
-+                mapping: cache.mapping.clone(),
++                mapping: Arc::clone(&cache.mapping),
 +                mem_slot: cache.mem_slot,
 +                addr: cache.addr,
 +                mergeable: false,
@@ -686,11 +692,67 @@ index 00000000..d1ae5eb3
 +        self.vu_common.resume()
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use std::io::{Read, Write};
++    use std::os::unix::net::UnixListener;
++    use std::thread;
++
++    use seccompiler::apply_filter;
++    use vhost::vhost_user::message::{FrontendReq, VhostUserHeaderFlag};
++    use vmm_sys_util::tempdir::TempDir;
++
++    use super::*;
++    use crate::seccomp_filters::get_seccomp_filter;
++
++    // The worker reconnects to its backend, and resumes it, under its own
++    // seccomp filter: a syscall missing there ends the whole VMM when crosvm
++    // exits, so this test's process dies of SIGSYS if one is.
++    #[test]
++    fn worker_filter_allows_reconnecting() {
++        let temp_dir = TempDir::new_with_prefix("/tmp/vhost-user-gpu-").unwrap();
++        let socket_path = temp_dir.as_path().join("backend.sock");
++        let listener = UnixListener::bind(&socket_path).unwrap();
++        let backend = thread::spawn(move || {
++            // The first connection is lost before it answers.
++            drop(listener.accept().unwrap());
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut requests = [0u8; 24]; // SET_OWNER and GET_FEATURES
++            stream.read_exact(&mut requests).unwrap();
++            let mut reply = Vec::with_capacity(20);
++            reply.extend_from_slice(&u32::from(FrontendReq::GET_FEATURES).to_ne_bytes());
++            reply.extend_from_slice(&(VhostUserHeaderFlag::REPLY.bits() | 1).to_ne_bytes());
++            reply.extend_from_slice(&8u32.to_ne_bytes());
++            reply.extend_from_slice(&0u64.to_ne_bytes());
++            stream.write_all(&reply).unwrap();
++        });
++
++        let kill_evt = EventFd::new(libc::EFD_NONBLOCK).unwrap();
++        let filter = get_seccomp_filter(&SeccompAction::Trap, Thread::VirtioVhostGpu).unwrap();
++        let socket_path = socket_path.to_str().unwrap().to_string();
++        thread::spawn(move || {
++            apply_filter(&filter).unwrap();
++            VhostUserHandle::connect_vhost_user(
++                false,
++                &socket_path,
++                NUM_QUEUES as u64,
++                false,
++                &kill_evt,
++                |_| Ok(()),
++            )
++            .unwrap();
++        })
++        .join()
++        .unwrap();
++        backend.join().unwrap();
++    }
++}
 diff --git a/virtio-devices/src/vhost_user/mod.rs b/virtio-devices/src/vhost_user/mod.rs
-index 22405ddb..4e137cc0 100644
+index 82995fc8..9d107ce8 100644
 --- a/virtio-devices/src/vhost_user/mod.rs
 +++ b/virtio-devices/src/vhost_user/mod.rs
-@@ -40,12 +40,14 @@ use crate::{
+@@ -40,12 +40,14 @@
  pub mod blk;
  pub mod fs;
  pub mod generic_vhost_user;
@@ -705,16 +767,16 @@ index 22405ddb..4e137cc0 100644
  pub use self::net::Net;
  pub use self::vu_common_ctrl::VhostUserConfig;
  
-@@ -85,6 +87,8 @@ pub enum Error {
-     VhostUserGetQueueMaxNum(#[source] VhostError),
-     #[error("Get protocol features failed")]
-     VhostUserGetProtocolFeatures(#[source] VhostError),
+@@ -79,6 +81,8 @@ pub enum Error {
+     UnsupportedProtocolFeatures(u64),
+     #[error("Protocol features {0:#x} saved without PROTOCOL_FEATURES acknowledged")]
+     InconsistentProtocolFeatures(u64),
 +    #[error("Get shared memory regions failed")]
 +    VhostUserGetSharedMemoryRegions(#[source] VhostError),
      #[error("Get vring base failed")]
      VhostUserGetVringBase(#[source] VhostError),
-     #[error("Vhost-user Backend not support vhost-user protocol")]
-@@ -133,6 +137,8 @@ pub enum Error {
+     #[error("Set owner failed")]
+@@ -119,6 +123,8 @@ pub enum Error {
      VhostUserSetInflight(#[source] VhostError),
      #[error("Failed setting the log base")]
      VhostUserSetLogBase(#[source] VhostError),
@@ -722,12 +784,12 @@ index 22405ddb..4e137cc0 100644
 +    VhostUserUnexpectedSharedMemoryRegionsCount(usize, usize),
      #[error("Invalid used address")]
      UsedAddress,
-     #[error("Invalid features provided from vhost-user backend")]
+     #[error("Missing file descriptor for the region")]
 diff --git a/virtio-devices/src/vhost_user/vu_common_ctrl.rs b/virtio-devices/src/vhost_user/vu_common_ctrl.rs
-index 995f23fd..0b0a6a7e 100644
+index 56c4969d..19f87a7e 100644
 --- a/virtio-devices/src/vhost_user/vu_common_ctrl.rs
 +++ b/virtio-devices/src/vhost_user/vu_common_ctrl.rs
-@@ -13,8 +13,8 @@ use std::{ffi, fs, io, slice};
+@@ -13,8 +13,8 @@
  use log::{error, info};
  use vhost::vhost_kern::vhost_binding::VHOST_VRING_F_LOG;
  use vhost::vhost_user::message::{
@@ -737,8 +799,8 @@ index 995f23fd..0b0a6a7e 100644
 +    VhostUserHeaderFlag, VhostUserInflight, VhostUserProtocolFeatures, VhostUserVirtioFeatures,
  };
  use vhost::vhost_user::{
-     Frontend, FrontendReqHandler, VhostUserFrontend, VhostUserFrontendReqHandler,
-@@ -114,6 +114,12 @@ impl VhostUserHandle {
+     Error as VhostUserError, Frontend, FrontendReqHandler, VhostUserFrontend,
+@@ -120,6 +120,12 @@ pub fn add_memory_region(&mut self, region: &Arc<GuestRegionMmap>) -> Result<()>
              .map_err(Error::VhostUserAddMemReg)
      }
  
@@ -752,19 +814,19 @@ index 995f23fd..0b0a6a7e 100644
          &mut self,
          avail_features: u64,
 diff --git a/vmm/src/api/dbus/mod.rs b/vmm/src/api/dbus/mod.rs
-index d216fc8e..d7bf6a40 100644
+index 60bbb9a0..5b94919e 100644
 --- a/vmm/src/api/dbus/mod.rs
 +++ b/vmm/src/api/dbus/mod.rs
-@@ -21,7 +21,7 @@ use super::{ApiAction, ApiRequest};
+@@ -21,7 +21,7 @@
  #[cfg(all(target_arch = "x86_64", feature = "guest_debug"))]
  use crate::api::VmCoredump;
  use crate::api::{
 -    AddDisk, Body, VmAddDevice, VmAddFs, VmAddGenericVhostUser, VmAddNet, VmAddPmem,
 +    AddDisk, Body, VmAddDevice, VmAddFs, VmAddGenericVhostUser, VmAddGpu, VmAddNet, VmAddPmem,
-     VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBoot, VmCounters, VmCreate, VmDelete, VmInfo,
-     VmPause, VmPowerButton, VmReboot, VmReceiveMigration, VmRemoveDevice, VmResize, VmResizeZone,
-     VmRestore, VmResume, VmSendMigration, VmShutdown, VmSnapshot, VmmPing, VmmShutdown,
-@@ -152,6 +152,10 @@ impl DBusApi {
+     VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBalloonStats, VmBoot, VmCancelMigration, VmCounters,
+     VmCreate, VmDelete, VmInfo, VmPause, VmPowerButton, VmReboot, VmReceiveMigration,
+     VmRemoveDevice, VmResize, VmResizeZone, VmRestore, VmResume, VmSendMigration, VmShutdown,
+@@ -153,6 +153,10 @@ async fn vm_add_generic_vhost_user(
          self.vm_action(&VmAddGenericVhostUser, generic_vhost_user_config)
              .await
      }
@@ -776,25 +838,23 @@ index d216fc8e..d7bf6a40 100644
      async fn vm_add_net(&self, net_config: String) -> Result<Optional<String>> {
          let mut net_config: NetConfig = serde_json::from_str(&net_config).map_err(api_error)?;
 diff --git a/vmm/src/api/http/http_endpoint.rs b/vmm/src/api/http/http_endpoint.rs
-index a4dd94e6..b5249f64 100644
+index ba8e7e0d..071ec39c 100644
 --- a/vmm/src/api/http/http_endpoint.rs
 +++ b/vmm/src/api/http/http_endpoint.rs
-@@ -48,10 +48,10 @@ use crate::api::http::http_endpoint::fds_helper::{attach_fds_to_cfg, attach_fds_
+@@ -50,9 +50,9 @@
  use crate::api::http::{EndpointHandler, HttpError, error_response};
  use crate::api::{
      AddDisk, ApiAction, ApiError, ApiRequest, DeviceConfig, NetConfig, VmAddDevice, VmAddFs,
 -    VmAddGenericVhostUser, VmAddNet, VmAddPmem, VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBoot,
--    VmConfig, VmCounters, VmDelete, VmNmi, VmPause, VmPowerButton, VmReboot, VmReceiveMigration,
--    VmRemoveDevice, VmResize, VmResizeDisk, VmResizeZone, VmRestore, VmResume, VmSendMigration,
--    VmShutdown, VmSnapshot,
+-    VmCancelMigration, VmConfig, VmCounters, VmDelete, VmNmi, VmPause, VmPowerButton, VmReboot,
+-    VmReceiveMigration, VmReceiveMigrationData, VmRemoveDevice, VmResize, VmResizeDisk,
 +    VmAddGenericVhostUser, VmAddGpu, VmAddNet, VmAddPmem, VmAddUserDevice, VmAddVdpa, VmAddVsock,
-+    VmBoot, VmConfig, VmCounters, VmDelete, VmNmi, VmPause, VmPowerButton, VmReboot,
-+    VmReceiveMigration, VmRemoveDevice, VmResize, VmResizeDisk, VmResizeZone, VmRestore, VmResume,
-+    VmSendMigration, VmShutdown, VmSnapshot,
++    VmBoot, VmCancelMigration, VmConfig, VmCounters, VmDelete, VmNmi, VmPause, VmPowerButton,
++    VmReboot, VmReceiveMigration, VmReceiveMigrationData, VmRemoveDevice, VmResize, VmResizeDisk,
+     VmResizeZone, VmRestore, VmResume, VmSendMigration, VmShutdown, VmSnapshot,
  };
  use crate::config::RestoreConfig;
- use crate::cpu::Error as CpuError;
-@@ -454,6 +454,7 @@ vm_action_put_handler!(VmNmi);
+@@ -477,6 +477,7 @@ impl GetHandler for $action {}
  vm_action_put_handler_body!(AddDisk);
  vm_action_put_handler_body!(VmAddFs);
  vm_action_put_handler_body!(VmAddGenericVhostUser);
@@ -803,19 +863,19 @@ index a4dd94e6..b5249f64 100644
  vm_action_put_handler_body!(VmAddVdpa);
  vm_action_put_handler_body!(VmAddVsock);
 diff --git a/vmm/src/api/http/mod.rs b/vmm/src/api/http/mod.rs
-index 69c3f8d6..1dab9e37 100644
+index 3f7cbe94..a9661dab 100644
 --- a/vmm/src/api/http/mod.rs
 +++ b/vmm/src/api/http/mod.rs
-@@ -28,7 +28,7 @@ use self::http_endpoint::{VmActionHandler, VmCreate, VmInfo, VmmPing, VmmShutdow
+@@ -29,7 +29,7 @@
  #[cfg(all(target_arch = "x86_64", feature = "guest_debug"))]
  use crate::api::VmCoredump;
  use crate::api::{
 -    AddDisk, ApiError, ApiRequest, VmAddDevice, VmAddFs, VmAddGenericVhostUser, VmAddNet,
 +    AddDisk, ApiError, ApiRequest, VmAddDevice, VmAddFs, VmAddGenericVhostUser, VmAddGpu, VmAddNet,
-     VmAddPmem, VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBoot, VmCounters, VmDelete, VmNmi,
-     VmPause, VmPowerButton, VmReboot, VmReceiveMigration, VmRemoveDevice, VmResize, VmResizeDisk,
-     VmResizeZone, VmRestore, VmResume, VmSendMigration, VmShutdown, VmSnapshot,
-@@ -213,6 +213,10 @@ pub static HTTP_ROUTES: LazyLock<HttpRoutes> = LazyLock::new(|| {
+     VmAddPmem, VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBoot, VmCancelMigration, VmCounters,
+     VmDelete, VmNmi, VmPause, VmPowerButton, VmReboot, VmReceiveMigration, VmRemoveDevice,
+     VmResize, VmResizeDisk, VmResizeZone, VmRestore, VmResume, VmSendMigration, VmShutdown,
+@@ -250,6 +250,10 @@ macro_rules! endpoint {
          endpoint!("/vm.add-generic-vhost-user"),
          Box::new(VmActionHandler::new(&VmAddGenericVhostUser)),
      );
@@ -827,10 +887,10 @@ index 69c3f8d6..1dab9e37 100644
          endpoint!("/vm.add-net"),
          Box::new(VmActionHandler::new(&VmAddNet)),
 diff --git a/vmm/src/api/mod.rs b/vmm/src/api/mod.rs
-index a3f114bc..526131ae 100644
+index ec915516..2c4b2958 100644
 --- a/vmm/src/api/mod.rs
 +++ b/vmm/src/api/mod.rs
-@@ -60,7 +60,7 @@ use crate::migration::transport::{
+@@ -63,7 +63,7 @@
  };
  use crate::vm::{Error as VmError, VmState};
  use crate::vm_config::{
@@ -839,7 +899,7 @@ index a3f114bc..526131ae 100644
      UserDeviceConfig, VdpaConfig, VmConfig, VsockConfig,
  };
  
-@@ -183,6 +183,10 @@ pub enum ApiError {
+@@ -174,6 +174,10 @@ pub enum ApiError {
      #[error("The generic vhost-user device could not be added to the VM")]
      VmAddGenericVhostUser(#[source] VmError),
  
@@ -850,7 +910,7 @@ index a3f114bc..526131ae 100644
      /// The pmem device could not be added to the VM.
      #[error("The pmem device could not be added to the VM")]
      VmAddPmem(#[source] VmError),
-@@ -737,6 +741,8 @@ pub trait RequestHandler {
+@@ -942,6 +946,8 @@ fn vm_add_generic_vhost_user(
          generic_vhost_user_cfg: GenericVhostUserConfig,
      ) -> Result<Option<Vec<u8>>, VmError>;
  
@@ -859,7 +919,7 @@ index a3f114bc..526131ae 100644
      fn vm_add_pmem(&mut self, pmem_cfg: PmemConfig) -> Result<Option<Vec<u8>>, VmError>;
  
      fn vm_add_net(&mut self, net_cfg: NetConfig) -> Result<Option<Vec<u8>>, VmError>;
-@@ -973,6 +979,43 @@ impl ApiAction for VmAddGenericVhostUser {
+@@ -1180,6 +1186,43 @@ fn send(
      }
  }
  
@@ -904,10 +964,10 @@ index a3f114bc..526131ae 100644
  
  impl ApiAction for VmAddPmem {
 diff --git a/vmm/src/api/openapi/cloud-hypervisor.yaml b/vmm/src/api/openapi/cloud-hypervisor.yaml
-index 1547b8d3..1de1544c 100644
+index a57d2a04..0f49e248 100644
 --- a/vmm/src/api/openapi/cloud-hypervisor.yaml
 +++ b/vmm/src/api/openapi/cloud-hypervisor.yaml
-@@ -299,6 +299,28 @@ paths:
+@@ -370,6 +370,28 @@ paths:
          500:
            description: The new device could not be added to the VM instance.
  
@@ -936,7 +996,7 @@ index 1547b8d3..1de1544c 100644
    /vm.add-pmem:
      put:
        summary: Add a new pmem device to the VM
-@@ -633,6 +655,10 @@ components:
+@@ -847,6 +869,10 @@ components:
            type: array
            items:
              $ref: "#/components/schemas/GenericVhostUserConfig"
@@ -947,7 +1007,7 @@ index 1547b8d3..1de1544c 100644
          pmem:
            type: array
            items:
-@@ -1207,6 +1233,22 @@ components:
+@@ -1424,6 +1450,22 @@ components:
            type: integer
            format: uint32
  
@@ -971,10 +1031,10 @@ index 1547b8d3..1de1544c 100644
        required:
          - file
 diff --git a/vmm/src/config.rs b/vmm/src/config.rs
-index 900fd317..e728fa6c 100644
+index a721b768..5b02308d 100644
 --- a/vmm/src/config.rs
 +++ b/vmm/src/config.rs
-@@ -78,6 +78,9 @@ pub enum Error {
+@@ -72,6 +72,9 @@ pub enum Error {
      /// Generic vhost-user queue size missing
      #[error("Error parsing --generic-vhost-user: queue size missing")]
      ParseGenericVhostUserQueueSizeMissing,
@@ -984,7 +1044,7 @@ index 900fd317..e728fa6c 100644
      /// Missing persistent memory file parameter.
      #[error("Error parsing --pmem: file missing")]
      ParsePmemFileMissing,
-@@ -126,6 +129,9 @@ pub enum Error {
+@@ -120,6 +123,9 @@ pub enum Error {
      /// Error parsing filesystem parameters
      #[error("Error parsing --fs")]
      ParseFileSystem(#[source] OptionParserError),
@@ -994,7 +1054,7 @@ index 900fd317..e728fa6c 100644
      /// Error parsing persistent memory parameters
      #[error("Error parsing --pmem")]
      ParsePersistentMemory(#[source] OptionParserError),
-@@ -487,6 +493,7 @@ pub struct VmParams<'a> {
+@@ -530,6 +536,7 @@ pub struct VmParams<'a> {
      pub balloon: Option<&'a str>,
      pub fs: Option<Vec<&'a str>>,
      pub generic_vhost_user: Option<Vec<&'a str>>,
@@ -1002,7 +1062,7 @@ index 900fd317..e728fa6c 100644
      pub pmem: Option<Vec<&'a str>>,
      pub serial: &'a str,
      pub console: &'a str,
-@@ -552,6 +559,9 @@ impl<'a> VmParams<'a> {
+@@ -595,6 +602,9 @@ pub fn from_arg_matches(args: &'a ArgMatches) -> Self {
          let generic_vhost_user: Option<Vec<&str>> = args
              .get_many::<String>("generic-vhost-user")
              .map(|x| x.map(|y| y as &str).collect());
@@ -1012,7 +1072,7 @@ index 900fd317..e728fa6c 100644
          let pmem: Option<Vec<&str>> = args
              .get_many::<String>("pmem")
              .map(|x| x.map(|y| y as &str).collect());
-@@ -608,6 +618,7 @@ impl<'a> VmParams<'a> {
+@@ -651,6 +661,7 @@ pub fn from_arg_matches(args: &'a ArgMatches) -> Self {
              balloon,
              fs,
              generic_vhost_user,
@@ -1020,7 +1080,7 @@ index 900fd317..e728fa6c 100644
              pmem,
              serial,
              console,
-@@ -2284,6 +2295,31 @@ impl FwCfgItem {
+@@ -2407,6 +2418,31 @@ pub fn parse(fw_cfg: &str) -> Result<Self> {
      }
  }
  
@@ -1041,18 +1101,26 @@ index 900fd317..e728fa6c 100644
 +    }
 +
 +    pub fn validate(&self, vm_config: &VmConfig) -> ValidationResult<()> {
-+        if self.pci_common.iommu {
++        if self.pci_common.iommu.attached() {
 +            return Err(ValidationError::IommuNotSupported);
 +        }
 +
-+        self.pci_common.validate(vm_config)
++        self.pci_common.validate(vm_config, true)
 +    }
 +}
 +
  impl PmemConfig {
      pub const SYNTAX: &'static str = "Persistent memory parameters \
-     \"file=<backing_file_path>,size=<persistent_memory_size>,iommu=on|off,\
-@@ -3250,6 +3286,17 @@ impl VmConfig {
+     \"file=<backing_file_path>,size=<persistent_memory_size>,iommu=off|virtio,\
+@@ -3385,6 +3421,7 @@ pub fn check_postcopy_incompatible_device(&self) -> ValidationResult<()> {
+         if self.disks.iter().flatten().any(|disk| disk.vhost_user)
+             || self.net.iter().flatten().any(|net| net.vhost_user)
+             || self.fs.as_ref().is_some_and(|fs| !fs.is_empty())
++            || self.gpu.as_ref().is_some_and(|gpu| !gpu.is_empty())
+             || self
+                 .generic_vhost_user
+                 .as_ref()
+@@ -3652,6 +3689,17 @@ pub fn validate(&mut self) -> ValidationResult<BTreeSet<String>> {
              }
          }
  
@@ -1070,7 +1138,7 @@ index 900fd317..e728fa6c 100644
          if let Some(pmems) = &self.pmem {
              for pmem in pmems {
                  pmem.validate(self)?;
-@@ -3545,6 +3592,15 @@ impl VmConfig {
+@@ -3951,6 +3999,15 @@ pub fn parse(vm_params: VmParams) -> Result<Self> {
              generic_vhost_user = Some(generic_vhost_user_config_list);
          }
  
@@ -1086,7 +1154,7 @@ index 900fd317..e728fa6c 100644
          let mut pmem: Option<Vec<PmemConfig>> = None;
          if let Some(pmem_list) = &vm_params.pmem {
              let mut pmem_config_list = Vec::new();
-@@ -3683,6 +3739,7 @@ impl VmConfig {
+@@ -4089,6 +4146,7 @@ pub fn parse(vm_params: VmParams) -> Result<Self> {
              balloon,
              generic_vhost_user,
              fs,
@@ -1094,7 +1162,7 @@ index 900fd317..e728fa6c 100644
              pmem,
              serial,
              console,
-@@ -3753,6 +3810,13 @@ impl VmConfig {
+@@ -4159,6 +4217,13 @@ pub fn remove_device(&mut self, id: &str) -> bool {
              removed |= generic_vhost_user.len() != len;
          }
  
@@ -1108,7 +1176,7 @@ index 900fd317..e728fa6c 100644
          // Remove if net device
          if let Some(net) = self.net.as_mut() {
              let len = net.len();
-@@ -3825,6 +3889,7 @@ impl Clone for VmConfig {
+@@ -4231,6 +4296,7 @@ fn clone(&self) -> Self {
              pvmemcontrol: self.pvmemcontrol.clone(),
              fs: self.fs.clone(),
              generic_vhost_user: self.generic_vhost_user.clone(),
@@ -1116,7 +1184,7 @@ index 900fd317..e728fa6c 100644
              pmem: self.pmem.clone(),
              serial: self.serial.clone(),
              console: self.console.clone(),
-@@ -4679,6 +4744,32 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
+@@ -5102,6 +5168,32 @@ fn test_parse_vhost_user() -> Result<()> {
          Ok(())
      }
  
@@ -1149,7 +1217,7 @@ index 900fd317..e728fa6c 100644
      fn pmem_fixture() -> PmemConfig {
          PmemConfig {
              pci_common: PciDeviceCommonConfig::default(),
-@@ -5173,6 +5264,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
+@@ -5712,6 +5804,7 @@ fn test_restore_config_validation() {
              generic_vhost_user: None,
              balloon: None,
              fs: None,
@@ -1157,7 +1225,15 @@ index 900fd317..e728fa6c 100644
              pmem: None,
              serial: SerialConfig::default(),
              console: ConsoleConfig::default(),
-@@ -5416,6 +5508,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
+@@ -5938,6 +6031,7 @@ fn test_restore_config_vfio_fds_validation() {
+             disks: None,
+             rng: RngConfig::default(),
+             generic_vhost_user: None,
++            gpu: None,
+             balloon: None,
+             fs: None,
+             pmem: None,
+@@ -6138,6 +6232,7 @@ fn test_config_validation() {
              balloon: None,
              fs: None,
              generic_vhost_user: None,
@@ -1165,7 +1241,7 @@ index 900fd317..e728fa6c 100644
              pmem: None,
              serial: SerialConfig {
                  common: CommonConsoleConfig {
-@@ -5773,6 +5866,13 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
+@@ -6655,6 +6750,13 @@ fn test_config_validation() {
              Err(ValidationError::VhostUserRequiresSharedMemory)
          );
  
@@ -1180,10 +1256,10 @@ index 900fd317..e728fa6c 100644
          still_valid_config.memory.shared = true;
          still_valid_config.validate().unwrap();
 diff --git a/vmm/src/device_manager.rs b/vmm/src/device_manager.rs
-index 416132e6..77263b2a 100644
+index 5644b2c6..1788d6f8 100644
 --- a/vmm/src/device_manager.rs
 +++ b/vmm/src/device_manager.rs
-@@ -18,6 +18,7 @@ use std::fmt;
+@@ -20,6 +20,7 @@
  use std::fs;
  use std::fs::{File, OpenOptions};
  use std::io::{self, IsTerminal, Seek, SeekFrom, stdout};
@@ -1191,7 +1267,7 @@ index 416132e6..77263b2a 100644
  use std::num::Wrapping;
  use std::os::unix::fs::OpenOptionsExt;
  use std::os::unix::io::{AsRawFd, FromRawFd};
-@@ -99,7 +100,8 @@ use virtio_devices::transport::{VirtioPciDevice, VirtioPciDeviceActivator, Virti
+@@ -120,7 +121,8 @@
  use virtio_devices::vhost_user::VhostUserConfig;
  use virtio_devices::{
      AccessPlatformMapping, Block, Endpoint, IommuMapping, VdpaDmaMapping, VirtioMemMappingSource,
@@ -1199,21 +1275,18 @@ index 416132e6..77263b2a 100644
 +    VirtioSharedMemory, VirtioSharedMemoryList, balloon, mem, net, transport, vdpa, vhost_user,
 +    vsock,
  };
+ use vm_allocator::page_size::get_page_size;
  use vm_allocator::{AddressAllocator, InterruptAllocError, SystemAllocator};
- use vm_device::dma_mapping::ExternalDmaMapping;
-@@ -135,8 +137,9 @@ use crate::serial_manager::{Error as SerialManagerError, SerialManager};
+@@ -161,7 +163,7 @@
  use crate::vm_config::IvshmemConfig;
  use crate::vm_config::{
      ConsoleOutputMode, DEFAULT_IOMMU_ADDRESS_WIDTH_BITS, DEFAULT_PCI_SEGMENT_APERTURE_WEIGHT,
--    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, NetConfig, PciDeviceCommonConfig,
--    PmemConfig, UserDeviceConfig, VdpaConfig, VhostMode, VmConfig, VsockConfig,
-+    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, GpuConfig, NetConfig,
-+    PciDeviceCommonConfig, PmemConfig, UserDeviceConfig, VdpaConfig, VhostMode, VmConfig,
-+    VsockConfig,
+-    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, IommuType, NetConfig,
++    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, GpuConfig, IommuType, NetConfig,
+     PciDeviceCommonConfig, PmemConfig, UserDeviceConfig, VdpaConfig, VhostMode, VmConfig,
+     VsockConfig,
  };
- use crate::{DEVICE_MANAGER_SNAPSHOT_ID, GuestRegionMmap, PciDeviceInfo, device_node};
- 
-@@ -166,6 +169,7 @@ const IVSHMEM_DEVICE_NAME: &str = "__ivshmem";
+@@ -197,6 +199,7 @@
  // identifiers if the user doesn't give one
  const DISK_DEVICE_NAME_PREFIX: &str = "_disk";
  const FS_DEVICE_NAME_PREFIX: &str = "_fs";
@@ -1221,7 +1294,7 @@ index 416132e6..77263b2a 100644
  const NET_DEVICE_NAME_PREFIX: &str = "_net";
  const GENERIC_VHOST_USER_DEVICE_NAME_PREFIX: &str = "_generic_vhost_user";
  const PMEM_DEVICE_NAME_PREFIX: &str = "_pmem";
-@@ -219,6 +223,10 @@ pub enum DeviceManagerError {
+@@ -254,6 +257,10 @@ pub enum DeviceManagerError {
      #[error("Cannot create virtio-fs device")]
      CreateVirtioFs(#[source] vhost_user::Error),
  
@@ -1232,7 +1305,7 @@ index 416132e6..77263b2a 100644
      /// Virtio-fs device was created without a socket.
      #[error("Virtio-fs device was created without a socket")]
      NoVirtioFsSock,
-@@ -226,6 +234,9 @@ pub enum DeviceManagerError {
+@@ -261,6 +268,9 @@ pub enum DeviceManagerError {
      /// Generic vhost-user device was created without a socket.
      #[error("Generic vhost-user device was created without a socket")]
      NoGenericVhostUserSock,
@@ -1242,18 +1315,18 @@ index 416132e6..77263b2a 100644
  
      /// Cannot create vhost-user-blk device
      #[error("Cannot create vhost-user-blk device")]
-@@ -344,6 +355,10 @@ pub enum DeviceManagerError {
-     #[error("Cannot find a memory range for virtio-fs")]
-     FsRangeAllocation,
+@@ -362,6 +372,10 @@ pub enum DeviceManagerError {
+     #[error("Cannot find a memory range for persistent memory")]
+     PmemRangeAllocation,
  
 +    /// Cannot find a memory range for virtio-gpu
 +    #[error("Cannot find a memory range for virtio-gpu")]
 +    GpuRangeAllocation,
 +
-     /// Error creating serial output file
-     #[error("Error creating serial output file")]
-     SerialOutputFileOpen(#[source] io::Error),
-@@ -2650,6 +2665,9 @@ impl DeviceManager {
+     /// Cannot create iommufd
+     #[cfg(feature = "kvm")]
+     #[error("Cannot create iommufd")]
+@@ -2791,6 +2805,9 @@ fn make_virtio_devices(&mut self, snapshot: Option<&Snapshot>) -> DeviceManagerR
          // Add virtio-fs if required
          self.make_virtio_fs_devices(snapshot)?;
  
@@ -1263,7 +1336,7 @@ index 416132e6..77263b2a 100644
          // Add virtio-pmem if required
          self.make_virtio_pmem_devices(snapshot)?;
  
-@@ -3315,6 +3333,118 @@ impl DeviceManager {
+@@ -3431,6 +3448,119 @@ fn make_virtio_fs_devices(&mut self, snapshot: Option<&Snapshot>) -> DeviceManag
          Ok(())
      }
  
@@ -1333,6 +1406,7 @@ index 416132e6..77263b2a 100644
 +                        false,
 +                        false,
 +                        false,
++                        hypervisor::MemoryVisibility::Shared,
 +                    )
 +                    .map_err(DeviceManagerError::MemoryManager)?
 +            };
@@ -1382,7 +1456,7 @@ index 416132e6..77263b2a 100644
      fn make_virtio_pmem_device(
          &mut self,
          pmem_cfg: &mut PmemConfig,
-@@ -5047,6 +5177,7 @@ impl DeviceManager {
+@@ -5531,6 +5661,7 @@ pub fn remove_device(&mut self, id: &str) -> DeviceManagerResult<()> {
                  VirtioDeviceType::Block
                  | VirtioDeviceType::Pmem
                  | VirtioDeviceType::Fs
@@ -1390,7 +1464,7 @@ index 416132e6..77263b2a 100644
                  | VirtioDeviceType::Vsock => {}
                  _ => return Err(DeviceManagerError::RemovalNotAllowed(device_type)),
              }
-@@ -5405,6 +5536,13 @@ impl DeviceManager {
+@@ -5926,6 +6057,13 @@ pub fn add_generic_vhost_user(
          self.hotplug_virtio_pci_device(device)
      }
  
@@ -1405,11 +1479,11 @@ index 416132e6..77263b2a 100644
          self.validate_identifier(&pmem_cfg.pci_common.id)?;
  
 diff --git a/vmm/src/lib.rs b/vmm/src/lib.rs
-index 1af7022b..9e4d49eb 100644
+index da268424..19b51a5d 100644
 --- a/vmm/src/lib.rs
 +++ b/vmm/src/lib.rs
-@@ -69,7 +69,7 @@ use crate::migration::{recv_vm_config, recv_vm_state};
- use crate::seccomp_filters::{Thread, get_seccomp_filter};
+@@ -72,7 +72,7 @@
+ use crate::util::flatten_error_chain_to_string;
  use crate::vm::{Error as VmError, Vm, VmState};
  use crate::vm_config::{
 -    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, NetConfig, PmemConfig,
@@ -1417,7 +1491,7 @@ index 1af7022b..9e4d49eb 100644
      UserDeviceConfig, VdpaConfig, VmConfig, VsockConfig,
  };
  
-@@ -2829,6 +2829,35 @@ impl RequestHandler for Vmm {
+@@ -3182,6 +3182,35 @@ fn vm_add_generic_vhost_user(
          }
      }
  
@@ -1453,7 +1527,7 @@ index 1af7022b..9e4d49eb 100644
      fn vm_add_pmem(&mut self, pmem_cfg: PmemConfig) -> result::Result<Option<Vec<u8>>, VmError> {
          self.vm_config.as_ref().ok_or(VmError::VmNotCreated)?;
  
-@@ -3347,6 +3376,7 @@ mod unit_tests {
+@@ -3699,6 +3728,7 @@ fn create_dummy_vm_config() -> Box<VmConfig> {
              balloon: None,
              fs: None,
              generic_vhost_user: None,
@@ -1461,7 +1535,7 @@ index 1af7022b..9e4d49eb 100644
              pmem: None,
              serial: SerialConfig {
                  common: CommonConsoleConfig {
-@@ -3639,6 +3669,55 @@ mod unit_tests {
+@@ -4008,6 +4038,55 @@ fn test_vmm_vm_cold_add_generic_vhost_user() {
          );
      }
  
@@ -1518,10 +1592,10 @@ index 1af7022b..9e4d49eb 100644
      fn test_vmm_vm_cold_add_pmem() {
          let mut vmm = create_dummy_vmm();
 diff --git a/vmm/src/vm.rs b/vmm/src/vm.rs
-index 3bcb5a34..8f455b0f 100644
+index 9be8c7e6..e1087c12 100644
 --- a/vmm/src/vm.rs
 +++ b/vmm/src/vm.rs
-@@ -115,8 +115,9 @@ use crate::sev::MeasuredBootInfo;
+@@ -116,8 +116,9 @@
  #[cfg(feature = "fw_cfg")]
  use crate::vm_config::FwCfgConfig;
  use crate::vm_config::{
@@ -1533,7 +1607,7 @@ index 3bcb5a34..8f455b0f 100644
  };
  use crate::{
      CPU_MANAGER_SNAPSHOT_ID, DEVICE_MANAGER_SNAPSHOT_ID, GuestMemoryMmap,
-@@ -2319,6 +2320,30 @@ impl Vm {
+@@ -2352,6 +2353,30 @@ pub fn add_generic_vhost_user(
          Ok(pci_device_info)
      }
  
@@ -1565,10 +1639,10 @@ index 3bcb5a34..8f455b0f 100644
          let pci_device_info = self
              .device_manager
 diff --git a/vmm/src/vm_config.rs b/vmm/src/vm_config.rs
-index 04102478..19ca82f5 100644
+index d45495a8..e98216ad 100644
 --- a/vmm/src/vm_config.rs
 +++ b/vmm/src/vm_config.rs
-@@ -618,6 +618,20 @@ impl ApplyLandlock for GenericVhostUserConfig {
+@@ -680,6 +680,20 @@ fn apply_landlock(&self, landlock: &mut Landlock) -> LandlockResult<()> {
      }
  }
  
@@ -1589,7 +1663,7 @@ index 04102478..19ca82f5 100644
  #[serde_with::skip_serializing_none]
  #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
  pub struct PmemConfig {
-@@ -1167,6 +1181,7 @@ pub struct VmConfig {
+@@ -1241,6 +1255,7 @@ pub struct VmConfig {
      pub balloon: Option<BalloonConfig>,
      pub generic_vhost_user: Option<Vec<GenericVhostUserConfig>>,
      pub fs: Option<Vec<FsConfig>>,
@@ -1597,7 +1671,7 @@ index 04102478..19ca82f5 100644
      pub pmem: Option<Vec<PmemConfig>>,
      #[serde(default)]
      pub serial: SerialConfig,
-@@ -1250,6 +1265,12 @@ impl VmConfig {
+@@ -1324,6 +1339,12 @@ pub(crate) fn apply_landlock(&self) -> LandlockResult<()> {
              }
          }
  

@@ -12,6 +12,8 @@ export function approvalHeading(permission: T.ChatPermission): MessageKey {
       return 'chat.permission.homeApproval';
     case 'agent':
       return 'chat.permission.agentApproval';
+    case 'profile':
+      return 'chat.permission.profileApproval';
     case 'secret':
       return onlyManaged(permission.secret) ? 'chat.permission.secretManagedApproval' : 'chat.permission.secretApproval';
     default:

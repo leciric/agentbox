@@ -106,12 +106,12 @@ func (c *conversation) endSubagent(ad *adapter, u acp.SessionUpdate) {
 	c.stopTools(sa.tools)
 	sa.card.Subagent.State = u.State
 	c.touch(sa.card)
+	if u.State == subagentRunning {
+		sa.endedAt = time.Time{}
+	} else if sa.endedAt.IsZero() {
+		sa.endedAt = c.m.now()
+	}
 	if sa.background {
-		if u.State == subagentRunning {
-			sa.endedAt = time.Time{}
-		} else if sa.endedAt.IsZero() {
-			sa.endedAt = c.m.now()
-		}
 		c.syncBackground(ad)
 	}
 }
@@ -200,6 +200,7 @@ func (sa *subagent) updateTool(c *conversation, u acp.SessionUpdate) {
 	c.clockTool(sa.clocks, it.Tool, open, u, sa.card.Subagent.Name, sa.card.Turn, time.Now())
 	c.sawTool(it.Tool)
 	c.touch(it)
+	c.changesShowRun(it.Tool)
 	if open && !toolOpen(it.Tool) {
 		c.toolEnded(u.ToolCallID)
 	}

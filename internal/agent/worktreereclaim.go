@@ -279,7 +279,7 @@ func (m *Manager) PruneRestoreSnapshots(ctx context.Context, snaps []KeptSnapsho
 		if ctx.Err() != nil {
 			break
 		}
-		if err := repo.GCAuto(); err != nil {
+		if err := repo.GCAuto(ctx); err != nil {
 			m.logf("git gc --auto in %s: %v", repo.Root, err)
 		}
 	}

@@ -11,6 +11,8 @@ package hostos
 import (
 	"os"
 	"strings"
+
+	"agentbox/internal/testguard"
 )
 
 const (
@@ -53,7 +55,7 @@ func Forwarded(name string) bool {
 
 // osrelease is where the kernel says what it is: WSL2's kernel is Microsoft's,
 // and says so ("6.6.87.2-microsoft-standard-WSL2"). A variable for tests.
-var osrelease = "/proc/sys/kernel/osrelease"
+var osrelease = testguard.Path("/proc/sys/kernel/osrelease")
 
 // markers are the files that say this is AgentBox's own VM, to an agentbox
 // run in it without the front end's Env: by hand, as root, from a unit. The
@@ -62,14 +64,14 @@ var osrelease = "/proc/sys/kernel/osrelease"
 // in a Cloud Hypervisor VM, and in every one, made before the first was.
 // Variables for tests.
 var markers = []struct{ file, os string }{
-	{"/etc/agentbox/vm", ""},
+	{testguard.Path("/etc/agentbox/vm"), ""},
 	{CHVMarker, Linux},
 }
 
 // CHVMarker is in every Cloud Hypervisor VM and nowhere else: not in host
 // mode, in a Mac's or Windows' VM, or in an agent's container. A variable for
 // tests.
-var CHVMarker = "/etc/agentbox/host-guard.nft"
+var CHVMarker = testguard.Path("/etc/agentbox/host-guard.nft")
 
 // CloudHypervisorVM reports whether this runs in AgentBox's Cloud Hypervisor
 // VM on a Linux host, where a restart is `agentbox vm stop` and `start`.
@@ -119,6 +121,9 @@ func WSL() bool {
 // InVM reports whether this process runs in a VM on another OS. The daemon
 // uses it to say what such a machine can't do, such as reach an agent at its
 // own address, which is inside the VM.
+//
+// It isn't leave to change the VM: any daemon run in it is in it, a test's or
+// one with a data directory of its own beside the installation's. OwnsVM is.
 func InVM() bool { return OS() != "" }
 
 // Home is the host user's home directory, shared into the VM, or "" when this

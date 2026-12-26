@@ -145,7 +145,7 @@ func (s *Server) restack(ctx context.Context, p state.Project, client forge.Forg
 		}, "")
 		// Whose commit its pull request's branch is at decides whether the
 		// push that follows the rebase may be forced (prpush.go).
-		mine := c.pr == nil || pushedHeadIsAgents([]agentHead{agentHeadOf(p.Root, a, a.Branch)}, a.Name, c.pr.HeadSHA)
+		mine := c.pr == nil || pushedHeadIsAgents([]agentHead{agentHeadOf(p.Root, a, a.Branch, nil)}, a.Name, c.pr.HeadSHA)
 		if _, err := s.prTell(ctx, a, restackMessage(parent, a, c.pr, mine)); err != nil {
 			s.logf("restacking: telling %s: %v", a.Ref(), err)
 			untold = append(untold, fmt.Sprintf("%s (%v)", a.Name, err))

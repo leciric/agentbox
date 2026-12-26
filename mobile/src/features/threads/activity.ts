@@ -27,7 +27,7 @@ export function workLabel(it: T.ChatItem): string {
   if (it.kind === 'permission' && it.permission) {
     const perm = it.permission;
     const option = perm.options.find((o) => o.id === perm.outcome);
-    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : 'allowed';
+    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : perm.autoApproved ? 'auto' : 'allowed';
     return t('chat.work.permission', { outcome, title: perm.title });
   }
   if (it.kind === 'subagent') return it.subagent?.task || it.subagent?.name || t('chat.activity.subagent');
@@ -64,7 +64,11 @@ export function liveStatus(thread: T.ChatThread | undefined): ChatStatus | undef
   const head = thread.items.findLast((it) => it.kind === 'user');
   const running = !!head && !head.result;
   if (running || session.state === 'running') {
-    const since = running ? head.createdAt : session.turnStartedAt;
+    const since = session.turnStartedAt ?? (running ? head.createdAt : undefined);
+    // Nothing running explains the silence: the model hasn't answered.
+    if (session.quietSince) return { text: t('chat.activity.quiet'), tone: 'warning', live: true, since: session.quietSince };
+    // A quiet lead's work is folded away in its chat (T.ChatItem.quiet).
+    if (running && head.quiet) return { text: t('chat.activity.working'), tone: 'live', live: true, since };
     const body = running ? thread.items.filter((it) => it.turn === head.id && !it.parent && !it.hidden) : [];
     // Tool calls can run side by side: the one that started last is news.
     const active = body.findLast(isActive);
@@ -88,7 +92,8 @@ export function liveStatus(thread: T.ChatThread | undefined): ChatStatus | undef
 // agentLabel is how the rail sums an agent up when its chat isn't doing
 // anything it can see (agentStatus.ts's chatLabel).
 export function agentLabel(agent: T.Agent): { text: string; tone: StatusTone } {
-  if (agent.state === 'initializing' || agent.state === 'queued') return { text: t('agent.status.initializing'), tone: 'live' };
+  if (agent.state === 'initializing') return { text: t('agent.status.initializing'), tone: 'live' };
+  if (agent.state === 'queued') return { text: t('agent.status.queued', { n: agent.queuePosition || 1 }), tone: 'muted' };
   if (agent.chat === 'waiting') return { text: t('agent.status.needsYou'), tone: 'urgent' };
   if (agent.state === 'incomplete') return { text: t('agent.status.needsAttention'), tone: 'error' };
   if (agent.state === 'missing') return { text: t('agent.status.missing'), tone: 'error' };
@@ -134,6 +139,8 @@ export function leadStatus(chat: string | undefined, thread: T.ChatThread | unde
 // The order of the list, after the rail's: what needs you first, then what
 // works, then the rest.
 export function rank(agent: T.Agent): number {
+  // Quiet, but not done: it starts by itself.
+  if (agent.state === 'queued') return 2;
   const tone = agentLabel(agent).tone;
   return tone === 'urgent' ? 0 : tone === 'error' ? 1 : tone === 'live' ? 2 : tone === 'warning' ? 3 : 4;
 }

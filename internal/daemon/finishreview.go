@@ -764,7 +764,7 @@ func (s *Server) reviewAsks(ctx context.Context, a state.Agent) (string, []strin
 	var asked []string
 	first := true
 	for _, it := range th.Items {
-		if it.Kind != "user" || strings.TrimSpace(it.Text) == "" {
+		if it.Kind != "user" || strings.TrimSpace(it.Words()) == "" {
 			continue
 		}
 		if first && task != "" {
@@ -772,7 +772,7 @@ func (s *Server) reviewAsks(ctx context.Context, a state.Agent) (string, []strin
 			continue
 		}
 		first = false
-		asked = append(asked, headBytes(it.Text, maxReviewAsk))
+		asked = append(asked, headBytes(it.Words(), maxReviewAsk))
 	}
 	if task == "" && len(asked) > 0 {
 		task, asked = asked[0], asked[1:]

@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { View } from '../../App';
 import { ChatPeople } from '../People';
 import { AppWindow, ArrowDown, Archive, CloudOff, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
 import { displayName } from '../../lib/agentName';
 import { canOpenWindows, openWindow } from '../../lib/windows';
 import type { Wake } from '../v2/ReviewV2';
+import { keepPlace, placeOf, type Place } from '../../lib/keepPlace';
 import { asleep, chatKey, chatLoadRetry, loadErrorMessage, dropWindow, fetchThread, isSilent, loadOlder, loadWindowNewer, loadWindowOlder, sessionShown, takesMessages, toolsReload } from '../../lib/chat';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { settleSending, useSending, withSending } from '../../lib/sending';
@@ -196,6 +197,20 @@ export function ChatTab({
     const box = scroller.current;
     if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   };
+  // A quiet lead's work opening or closing stays on the line clicked, where
+  // following the end would take it out of sight: whether the chat is still at
+  // its end is worked out again once it has.
+  const openWork = useCallback(() => {
+    following.current = false;
+    requestAnimationFrame(() => {
+      const box = scroller.current;
+      if (!box) return;
+      // A window's end isn't the chat's, as in onScroll.
+      const end = !win && box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+      following.current = end;
+      setAtEnd(end);
+    });
+  }, [win]);
   useLayoutEffect(() => {
     const box = scroller.current;
     if (box && !win && following.current) box.scrollTop = box.scrollHeight;
@@ -219,6 +234,8 @@ export function ChatTab({
     // The room left for the composer is padding, which only the border box includes.
     observer.observe(inner, { box: 'border-box' });
     observer.observe(bottom);
+    // And the view itself, which a row arriving above the chat makes shorter.
+    observer.observe(box);
     const holder = bottom.firstElementChild;
     const stackWatch = new MutationObserver(measure);
     if (holder) stackWatch.observe(holder, { childList: true });
@@ -237,24 +254,25 @@ export function ChatTab({
 
   // Older messages come a page at a time as you get near the top. A page put
   // in front would push what you are reading down by its height, so the
-  // distance from the end is kept across it instead: what was on screen stays
-  // where it was. (The scroller has overflow-anchor off, for following the end.)
+  // first of what is on screen is kept where it was (lib/keepPlace.ts). It is
+  // measured as the page goes in, not as it is asked for: you may scroll until
+  // then. (The scroller has overflow-anchor off, for following the end.)
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
-  const fromEnd = useRef<number | null>(null);
+  const place = useRef<Place | null>(null);
   const older = view?.older ?? false;
   const loadMore = () => {
     const box = scroller.current;
     if (!box || !older || loadingOlder || loadingNewer) return;
     setLoadingOlder(true);
-    fromEnd.current = box.scrollHeight - box.scrollTop;
-    (win ? loadWindowOlder : loadOlder)(queryClient, agent.ref)
+    (win ? loadWindowOlder : loadOlder)(queryClient, agent.ref, () => {
+      place.current = placeOf(box);
+    })
       .catch(() => {})
       .finally(() => setLoadingOlder(false));
   };
   // A window reads on towards the chat's end the same way, as you get near
-  // its bottom. What goes on after what you are reading doesn't move it, but
-  // it would move the end a page in front is kept from: one at a time.
+  // its bottom. What goes on after what you are reading doesn't move it.
   const newer = win?.newer ?? false;
   const loadNewer = () => {
     if (!newer || loadingNewer || loadingOlder) return;
@@ -267,9 +285,9 @@ export function ChatTab({
   const lastId = view?.items.at(-1)?.id;
   useLayoutEffect(() => {
     const box = scroller.current;
-    if (!box || fromEnd.current === null) return;
-    if (!following.current) box.scrollTop = box.scrollHeight - fromEnd.current;
-    fromEnd.current = null;
+    if (!box || !place.current) return;
+    if (!following.current) keepPlace(box, place.current);
+    place.current = null;
   }, [firstId]);
   // A first page too short to scroll has no top to get near: keep reading
   // back until the chat fills its view, or there is nothing older, and a
@@ -401,7 +419,7 @@ export function ChatTab({
                   {loadingOlder ? t('chat.tab.loadingOlder') : ''}
                 </div>
               )}
-              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} />
+              <Timeline agent={agent} thread={view} onOpenAgent={onOpenAgent} onReveal={reveal} onOpenWork={openWork} />
               {view.newer && (
                 <div className="flex h-8 items-center justify-center gap-1.5 pt-4 text-caption text-subtle" data-chat-newer>
                   {loadingNewer && <LoaderCircle className="size-3.5 animate-spin" />}
@@ -431,7 +449,9 @@ export function ChatTab({
       {/* While one of its popups is open, the composer comes over a files
           panel floating over the chat (components/files), so the popup can be used. */}
       <div ref={composer} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 has-[[role=listbox]]:z-40 md:px-6 md:pb-5">
-        <div className="pointer-events-auto relative mx-auto w-full max-w-4xl">
+        {/* Every notice over the composer is a child of this column or of
+            the composer's own: the gap alone spaces them, so none has a margin. */}
+        <div className="pointer-events-auto relative mx-auto flex w-full max-w-4xl flex-col gap-2">
           {offlineNote !== undefined ? (
             <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-overlay px-4 py-2.5 shadow-pop backdrop-blur-xl" data-chat-computer-offline>
               <CloudOff className="size-4 shrink-0 text-subtle" />
@@ -467,9 +487,6 @@ export function ChatTab({
             </div>
           ) : (
             <>
-              {/* The presence line goes first: what is above the composer
-                  (the review banner, an agent's card) is docked to its top
-                  edge, so nothing may sit between them. */}
               <ChatPeople chatRef={agent.ref} />
               {agent.waitingForImage && <ImageWait agent={agent} />}
               {typeof aboveComposer === 'function' ? aboveComposer(sleeping ? { state: sleeping, starting, onStart } : undefined) : aboveComposer}

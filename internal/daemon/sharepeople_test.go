@@ -276,3 +276,91 @@ func TestRemapPeople(t *testing.T) {
 		}
 	}
 }
+
+// A shared project's chat, with the owner's message, the peer's and a comment
+// that steered the agent, says whose each is in the way the app reads it on
+// both sides (isYours, desktop/src/shared/chatWords.ts): no author is the
+// app's own user's. A search of it says the same as the chat does.
+func TestWhoseAMessageIsOnBothSides(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	sp := pairShared(t)
+	if err := sp.owner.srv.store.AddAgent(ctx, state.Agent{Project: "shared", Name: "agent-01", Instance: "ab-shared-agent-01", AI: "claude",
+		Branch: "agentbox/x", Worktree: t.TempDir(), Status: state.AgentReady, Interface: state.InterfaceChat, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var items []state.ChatItem
+	for i, it := range []api.ChatItem{
+		{ID: "alice", Text: "the footer, from Alice"},
+		{ID: "ana", Text: "the footer, from Ana", Author: &api.Person{ID: sp.peerID, Name: "Ana"}},
+		{ID: "carol", Text: "Message from @carol. the footer, wrapped", Author: &api.Person{ID: "github:7", Name: "@carol"}, Steer: &api.ChatSteer{Login: "carol", UserID: 7, Number: 9, Text: "the footer, from Carol"}},
+	} {
+		it.Kind, it.Turn, it.CreatedAt = "user", it.ID, time.Now()
+		it.Result = &api.ChatTurnResult{State: "completed"}
+		data, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, state.ChatItem{ID: it.ID, Position: int64(i), Data: data})
+	}
+	if err := sp.owner.srv.store.SaveChatItems(ctx, "shared", "agent-01", items); err != nil {
+		t.Fatal(err)
+	}
+	carol := api.Person{ID: "github:7", Name: "@carol"}
+	for _, side := range []struct {
+		name, project string
+		app           testDaemon
+		want          map[string]*api.Person
+	}{
+		{"owner", "shared", sp.owner, map[string]*api.Person{"alice": nil, "ana": {ID: sp.peerID, Name: "Ana"}, "carol": &carol}},
+		{"peer", sp.local, sp.peer, map[string]*api.Person{"alice": {ID: sp.remote.ID, Name: "Alice"}, "ana": nil, "carol": &carol}},
+	} {
+		app := newPhone(t, "http://agentbox", side.app.client.HTTPClient().Transport)
+		var thread api.ChatThread
+		var found api.ChatSearch
+		for path, into := range map[string]any{"": &thread, "/search?q=footer&kinds=user,aside": &found} {
+			code, body := app.do("GET", "/v1/agents/"+side.project+"/agent-01/chat"+path, "")
+			if err := json.Unmarshal([]byte(body), into); err != nil || code != http.StatusOK {
+				t.Fatalf("%s: GET chat%s = %d %s (%v)", side.name, path, code, body, err)
+			}
+		}
+		check := func(where, id string, got *api.Person) {
+			want := side.want[id]
+			if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+				t.Errorf("on the %s, %s has %s's message by %+v, want %+v", side.name, where, id, got, want)
+			}
+		}
+		if len(thread.Items) != 3 || len(found.Hits) != 3 || !found.Authors {
+			t.Fatalf("on the %s: %d items, %d hits, authors %v", side.name, len(thread.Items), len(found.Hits), found.Authors)
+		}
+		for _, it := range thread.Items {
+			check("the chat", it.ID, it.Author)
+		}
+		for _, h := range found.Hits {
+			check("a search", h.ID, h.Author)
+		}
+	}
+}
+
+// An owner whose AgentBox is older doesn't say whose its search's hits are:
+// nobody is made up for them.
+func TestRemapLeavesAnOlderOwnersHitsAlone(t *testing.T) {
+	t.Parallel()
+	c := &remoteConn{r: state.ShareRemote{ID: "r1", Name: "Alice"}, token: "share_peer_me.secret"}
+	hits := `"hits":[{"agent":"web/lead","id":"1","kind":"user","snippet":[]},{"agent":"web/lead","id":"2","kind":"assistant","snippet":[]}]`
+	for in, author := range map[string]*api.Person{
+		`{"query":"x",` + hits + `}`:                nil,
+		`{"query":"x","authors":true,` + hits + `}`: {ID: "r1", Name: "Alice"},
+	} {
+		var out api.ChatSearch
+		if err := json.Unmarshal(fromRemote(json.RawMessage(in), c), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Hits[0].Author; (got == nil) != (author == nil) || (got != nil && *got != *author) {
+			t.Errorf("%s: the message is by %+v, want %+v", in, got, author)
+		}
+		if out.Hits[1].Author != nil {
+			t.Errorf("%s: the AI tool's answer is by %+v", in, out.Hits[1].Author)
+		}
+	}
+}

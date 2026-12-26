@@ -227,7 +227,7 @@ func chipsIn(t *testing.T, d testDaemon, lead state.Agent) []api.ChatItem {
 	}
 	var chips []api.ChatItem
 	for _, it := range th.Items {
-		if it.ScheduledRun != nil {
+		if it.Kind == "notice" && it.ScheduledRun != nil {
 			chips = append(chips, it)
 		}
 	}
@@ -277,6 +277,9 @@ func TestAScheduleRunsInTheSessionThatMadeIt(t *testing.T) {
 	if got := chipsIn(t, d, otherLead); len(got) != 0 {
 		t.Fatalf("the last active session shows %d runs; want none", len(got))
 	}
+	// The run's own turn ends first (there is no AI tool here, so it fails):
+	// what it writes then would make its session the last active again.
+	waitFor(t, "the scheduled run's turn to end", func() bool { return d.srv.chat.State(main.Ref()) == api.ChatError })
 	// The user's goes to whichever session was last active.
 	saidLast(t, d, otherLead, "Still on the cookie.")
 	d.srv.fireDueSchedules(ctx, mine.NextRun.Add(time.Second))

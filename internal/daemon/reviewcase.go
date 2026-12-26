@@ -57,8 +57,30 @@ type caseCache struct {
 }
 
 type cachedCase struct {
-	key caseKey
-	c   api.ReviewCase
+	key   caseKey
+	c     api.ReviewCase
+	proof caseProof
+}
+
+// caseProof is what an agent's media shows of its work, for its risk
+// (reviewrisk.go): whether it kept a picture of it, and a test report with
+// tests that ran.
+type caseProof struct{ media, tests bool }
+
+func caseProofOf(items []state.Media) caseProof {
+	var p caseProof
+	for _, it := range items {
+		switch it.Kind {
+		case agent.MediaScreenshot, agent.MediaRecording:
+			p.media = true
+		case agent.MediaReport:
+			var meta agent.MediaMeta
+			if json.Unmarshal([]byte(it.Meta), &meta) == nil && meta.Tests != nil && meta.Tests.Passed+meta.Tests.Failed > 0 {
+				p.tests = true
+			}
+		}
+	}
+	return p
 }
 
 // caseKey is what a case is built from that can change without the finish
@@ -70,22 +92,22 @@ type caseKey struct {
 	version uint64
 }
 
-func (cc *caseCache) get(ref string, key caseKey) (api.ReviewCase, bool) {
+func (cc *caseCache) get(ref string, key caseKey) (cachedCase, bool) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	if b, ok := cc.built[ref]; ok && b.key == key {
-		return b.c, true
+		return b, true
 	}
-	return api.ReviewCase{}, false
+	return cachedCase{}, false
 }
 
-func (cc *caseCache) put(ref string, key caseKey, c api.ReviewCase) {
+func (cc *caseCache) put(ref string, b cachedCase) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	if cc.built == nil {
 		cc.built = map[string]cachedCase{}
 	}
-	cc.built[ref] = cachedCase{key: key, c: c}
+	cc.built[ref] = b
 }
 
 func (cc *caseCache) version(ref string) uint64 {
@@ -528,9 +550,15 @@ func (s *Server) latestReport(ctx context.Context, a state.Agent) *memory.Report
 // change: a report the agent writes after its finish shows in an inferred
 // case only once one of those does.
 func (s *Server) caseOf(ctx context.Context, a state.Agent, finish string) (api.ReviewCase, error) {
+	b, err := s.builtCase(ctx, a, finish)
+	return b.c, err
+}
+
+// builtCase is caseOf with what the agent's media proves, kept with it.
+func (s *Server) builtCase(ctx context.Context, a state.Agent, finish string) (cachedCase, error) {
 	items, err := s.store.Media(ctx, a.Project, a.Name)
 	if err != nil {
-		return api.ReviewCase{}, err
+		return cachedCase{}, err
 	}
 	key := caseKey{finish: finish, media: len(items), version: s.cases.version(a.Ref())}
 	for _, it := range items {
@@ -549,11 +577,11 @@ func (s *Server) caseOf(ctx context.Context, a state.Agent, finish string) (api.
 		c = inferCase(items, report)
 		c.Finish = finish
 	default:
-		return api.ReviewCase{}, err
+		return cachedCase{}, err
 	}
 	claims, err := s.store.Claims(ctx, a.Project, a.Name)
 	if err != nil {
-		return api.ReviewCase{}, err
+		return cachedCase{}, err
 	}
 	c = withAgentClaims(c, claims, items)
 	if len(c.Left) == 0 && report != nil {
@@ -565,19 +593,20 @@ func (s *Server) caseOf(ctx context.Context, a state.Agent, finish string) (api.
 	if finish != "" {
 		marks, err := s.store.ReviewMarks(ctx, a.Project, a.Name, finish)
 		if err != nil {
-			return api.ReviewCase{}, err
+			return cachedCase{}, err
 		}
 		for i := range c.Claims {
 			c.Claims[i].Mark = marks[c.Claims[i].ID]
 		}
 		s.carryMarks(ctx, a, finish, &c)
 	}
+	built := cachedCase{key: key, c: c, proof: caseProofOf(items)}
 	if finish != "" {
 		// Work with no finish yet is still moving, its report too: built
 		// afresh, which only the full case asks for.
-		s.cases.put(a.Ref(), key, c)
+		s.cases.put(a.Ref(), built)
 	}
-	return c, nil
+	return built, nil
 }
 
 // latestFinish is the ID of a's latest finish with something to show, or "".
@@ -649,12 +678,12 @@ func caseGlance(c api.ReviewCase) *api.CaseGlance {
 	return g
 }
 
-// glanceOf is a's case at a glance for its finish ev, nil when it can't be
-// read.
-func (s *Server) glanceOf(ctx context.Context, a state.Agent, ev api.AgentEvent) *api.CaseGlance {
-	c, err := s.caseOf(ctx, a, ev.ID)
+// glanceOf is a's case at a glance for its finish ev, and what its media
+// proves; nil when they can't be read.
+func (s *Server) glanceOf(ctx context.Context, a state.Agent, ev api.AgentEvent) (*api.CaseGlance, *caseProof) {
+	b, err := s.builtCase(ctx, a, ev.ID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return caseGlance(c)
+	return caseGlance(b.c), &b.proof
 }

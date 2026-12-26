@@ -64,7 +64,7 @@ func (h *hostLoad) withCeiling(m pressure.Mem, now time.Time) pressure.Mem {
 // can't spare that much (a fresh report's VMCeiling), but never less than
 // what the VM has now, so a ceiling that dips while the user's desktop takes
 // memory for a moment doesn't push memory.max under what the chats use. The
-// agents' ceiling is a share of what the VM has now (agent.MemoryNow)
+// agents' ceiling is worked out from what the VM has now (agent.VMMemory)
 // instead: this is more than the VM has whenever it sits under its cap, and
 // on 20 Nov 2026 it let the agents take all of a VM held at 13 of its 16 GiB.
 func (s *Server) reachableMemory(vmCap int64, now time.Time) int64 {
@@ -124,10 +124,10 @@ func (s *Server) putHostLoad(w http.ResponseWriter, r *http.Request) error {
 
 // dropVMCaches drops the VM's page cache and the kernel's reclaimable caches
 // and compacts what's free into whole blocks, as chv's reclaimScript does.
-// Only in the VM: on a machine of the user's own, its caches are theirs.
+// Only the VM's own daemon: on a machine of the user's own, its caches are theirs.
 // Tests replace it.
 var dropVMCaches = func() error {
-	if !hostos.InVM() {
+	if !hostos.OwnsVM() {
 		return nil
 	}
 	if err := agent.Sudo("tee", "3", "/proc/sys/vm/drop_caches"); err != nil {

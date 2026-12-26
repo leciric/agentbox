@@ -189,6 +189,11 @@ func (s *Server) startContinueHere(w http.ResponseWriter, r *http.Request, proje
 	if to != "local" && to != "here" {
 		return true, fmt.Errorf("%s runs on %s: it can only be carried on here (\"local\"), from where it is synced", sa.Name, sa.ComputerName)
 	}
+	if p, err := s.store.Project(r.Context(), project); err != nil {
+		return true, err
+	} else if err := p.CheckPlace(state.PlaceLocal, ""); err != nil {
+		return true, err
+	}
 	if err := s.diskRefusal("continuing " + sa.Name + " here"); err != nil {
 		return true, err
 	}
@@ -254,7 +259,7 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 	m := s.manager(log)
 	arrived, err := m.Arrive(ctx, project, agent.Arrival{
 		Name: c.Name, ID: c.ID, Title: c.Title, AI: c.AI, Interface: c.Interface, Autonomous: c.Autonomous,
-		FinishNotice: c.FinishNotice, CreatedAt: c.CreatedAt, Branch: c.Branch, BaseRef: c.BaseRef, BaseCommit: c.BaseCommit,
+		FinishNotice: c.FinishNotice, NoFiles: c.NoFiles, CreatedAt: c.CreatedAt, Branch: c.Branch, BaseRef: c.BaseRef, BaseCommit: c.BaseCommit,
 		FromRemote: true, Want: c.WIP, Worktree: packed.Cwd, Session: home, SessionID: packed.ID,
 		Added: func(ctx context.Context, a state.Agent, _ map[string]string) error {
 			items := make([]state.ChatItem, 0, len(c.Chat))

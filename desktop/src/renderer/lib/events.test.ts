@@ -102,6 +102,48 @@ test('a pulls event refetches the tab, and the fleet only when something moved',
   assert.equal(stale('fleet'), true);
 });
 
+// Each review read again is dozens of git processes in the daemon, and an app
+// with many projects has one for each and for each agent on screen: a change in
+// one project reads its own again, and the lists of every project.
+test('what moves in one project reads only its own reviews again', async () => {
+  const mine = [['review', 'pages'], ['review', 'head'], ['review', 'project', 'p'], ['agentReview', 'p/agent-01'], ['work', 'pages']];
+  const others = [['review', 'project', 'p2'], ['agentReview', 'p2/agent-01'], ['agentReview', 'other/agent-01']];
+  const finished = { type: 'agent.event', data: { id: 'e1', project: 'p', agent: 'agent-01', kind: 'finished' } };
+  const events: [string, unknown, boolean][] = [
+    ['a pull request', { type: 'pulls', data: { project: 'p', github: 'acme/x', fetchedAt: '' } }, false],
+    ['a verdict', { type: 'review', data: 'p' }, false],
+    ['a finish', finished, false],
+    // Another computer's agents: the event can't say whose.
+    ['a mounted computer', { type: 'review', data: {} }, true],
+  ];
+  for (const [name, event, all] of events) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    connectEvents(client);
+    for (const key of [...mine, ...others]) client.setQueryData(key, {});
+    emit(event);
+    await settle();
+    const stale = (key: string[]) => client.getQueryState(key)?.isInvalidated;
+    for (const key of mine) assert.equal(stale(key), true, `${name}: ${key.join(' ')}`);
+    for (const key of others) assert.equal(stale(key), all, `${name}: ${key.join(' ')}`);
+  }
+});
+
+// The card over a finished agent's composer goes once it is sent more work.
+test('a message to an agent reads its review again, and no other', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  connectEvents(client);
+  for (const ref of ['p/agent-01', 'p/agent-02']) client.setQueryData(['agentReview', ref], {});
+  const stale = (ref: string) => client.getQueryState(['agentReview', ref])?.isInvalidated;
+  const item = (kind: string) => ({ type: 'chat', data: { agent: 'p/agent-01', seq: 1, item: { id: kind, turn: 'u1', kind, createdAt: '', updatedAt: '' } } });
+  emit(item('assistant'));
+  await settle();
+  assert.equal(stale('p/agent-01'), false);
+  emit(item('user'));
+  await settle();
+  assert.equal(stale('p/agent-01'), true);
+  assert.equal(stale('p/agent-02'), false);
+});
+
 // A project just added announces itself once its chat has its first session:
 // a session list read before that, empty or not found, is read again.
 test('a project announced reads its chat sessions again', async () => {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentbox/internal/agentrt"
+	"agentbox/internal/api"
 	"agentbox/internal/cursor"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
@@ -76,6 +77,13 @@ func openCodeAdapter(adapter ChatAdapter, version opencode.Release) ChatAdapter 
 // extension. Inferred from a small sample (one account, two sessions per
 // label). The terminal interface really is "cli" and sets nothing.
 const claudeEntrypoint = "CLAUDE_CODE_ENTRYPOINT=agentbox"
+
+// claudeNoArtifacts turns off Claude Code's Artifact tools, which publish
+// pages to claude.ai and which our entrypoint turns on: about 8,000 tokens of
+// an agent's first request, sent again with every one after it, and nothing
+// in AgentBox shows or uses such a page. A 1 in settings.json's "env" wins
+// over it, for whoever wants them back.
+const claudeNoArtifacts = "CLAUDE_CODE_ARTIFACT=0"
 
 // claudeExecutableEnv points the adapter at spec, AgentBox's Claude Code
 // (mise's claude, at the pin or the version "Keep Claude Code up to date"
@@ -162,7 +170,7 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 	}
 	env = append(env, toolEnv()...)
 	if a.AI == "claude" {
-		env = append(env, claudeEntrypoint)
+		env = append(env, claudeEntrypoint, claudeNoArtifacts)
 	}
 	if a.AI == "gemini" {
 		env = append(env, geminiNoRelaunch)
@@ -186,6 +194,8 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 	// the daemon from HOME, which here is the lead's own: without these it
 	// would try to start a second daemon there, and fail.
 	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1")
+	// And it says which lead it runs for (api.LeadHeader).
+	env = append(env, api.LeadEnv+"="+a.Ref())
 	// An AgentBox server has no VM, and its lead's HOME holds no state.db:
 	// without this, the `agentbox` the lead's tool starts takes itself for a
 	// front end that must start a VM, and quits (hostvm.Front).
@@ -318,7 +328,7 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 	args := adapter.Args
 	var env string
 	if a.AI == "claude" {
-		env = claudeEntrypoint + " " + claudeExecutableEnv(image.Overrides(overrides).Spec("claude")) + " "
+		env = claudeEntrypoint + " " + claudeNoArtifacts + " " + claudeExecutableEnv(image.Overrides(overrides).Spec("claude")) + " "
 		command = claudeAdapterCommand(spec)
 	}
 	if a.AI == "gemini" {

@@ -336,6 +336,7 @@ pub fn search(items: &[ChatItem], q: &str) -> ChatSearch {
                 id: i.id.clone(),
                 kind: i.kind.clone(),
                 at: Some(i.created_at.clone()),
+                author: None,
                 snippet: vec![
                     ChatSnippetPart {
                         text: i.text[from..at].to_string(),
@@ -357,6 +358,7 @@ pub fn search(items: &[ChatItem], q: &str) -> ChatSearch {
         query: q.into(),
         hits,
         more: false,
+        authors: false,
     }
 }
 

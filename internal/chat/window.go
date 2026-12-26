@@ -48,10 +48,18 @@ var leadDefaults = map[string]string{
 // context window, the effort or the permission mode — or, for a lead's Claude Code chat that chose none, the
 // lead's default in Settings. Caller holds c.mu.
 func (c *conversation) storedOption(id string) string {
-	value := c.stored.Options[id]
-	key, ok := leadDefaults[id]
-	if value != "" || !ok || !c.agent.IsLead() || c.agent.AI != "claude" {
+	if value := c.stored.Options[id]; value != "" {
 		return value
+	}
+	return c.leadDefault(id)
+}
+
+// leadDefault is the default in Settings for one of a lead's Claude Code
+// chat's options, "" for any other chat or option. Caller holds c.mu.
+func (c *conversation) leadDefault(id string) string {
+	key, ok := leadDefaults[id]
+	if !ok || !c.agent.IsLead() || c.agent.AI != "claude" {
+		return ""
 	}
 	value, err := c.m.Store.Setting(context.Background(), key)
 	if err != nil {

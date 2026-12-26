@@ -1,12 +1,12 @@
 # Builds AgentBox's Cloud Hypervisor (scripts/chv-gpu/build.sh): upstream's
-# v53.0 with Spectrum OS's virtio-gpu patchset rebased onto it, crosvm's GPU
+# v54.2 with Spectrum OS's virtio-gpu patchset rebased onto it, crosvm's GPU
 # device and virglrenderer, which every Linux install, nightly or release,
 # downloads (internal/hostvm/chv/tools.go, chvBundle) by a pinned SHA256.
 # Modelled on the base image's workflows, and nothing to run by hand:
 #
 #   - On a PR that changes its inputs: build it, and check the binaries take
 #     AgentBox's command lines (test/chv_args_test.sh, which also compares
-#     Cloud Hypervisor with upstream's v53.0 on the VM's line without the GPU).
+#     Cloud Hypervisor with upstream's v54.2 on the VM's line without the GPU).
 #   - On main, when its inputs changed: build it, publish it as the release
 #     chv-<version>-<hash of its inputs> unless that's published already
 #     (never replaced: publish.sh), and open a pull request pinning the

@@ -12,7 +12,7 @@ export const chatKey = (ref: string) => ['chat', ref];
 export const pageSize = 20;
 
 // isMessage is what counts towards a page, as in package chat.
-export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden;
+export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden && !it.work;
 
 // advance applies events in order. Events the thread already includes are
 // skipped; a missing one means the thread has to be read again ('gap').
@@ -153,6 +153,14 @@ export function withItem(thread: Held, item: T.ChatItem): Held {
   const last = thread.items.at(-1);
   if (thread.items.some((it) => it.id === item.id) || (last && Date.parse(item.createdAt) < Date.parse(last.createdAt))) return thread;
   return { ...thread, items: [...thread.items, item], sent: [...(thread.sent ?? []), item.id] };
+}
+
+// withChanged is the thread with an item AgentBox answered a change to it
+// with, unless what is held is newer: an event can come before the answer.
+export function withChanged(thread: Held, item: T.ChatItem): Held {
+  const i = indexOf(thread.items, item.id);
+  if (i < 0 || Date.parse(thread.items[i].updatedAt) > Date.parse(item.updatedAt)) return thread;
+  return { ...thread, items: thread.items.with(i, item) };
 }
 
 // The latest events of each chat, as they came: a thread read while they

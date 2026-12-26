@@ -12,8 +12,8 @@ set -euo pipefail
 tarball=${1:?usage: $0 TARBALL}
 here=$(cd "$(dirname "$0")" && pwd)
 tools=$here/../../internal/hostvm/chv/tools.go
-name=$(basename "$tarball" -x86_64.tar.gz)          # chv-53.0-<hash>
-version=${name#chv-}                                # 53.0-<hash>
+name=$(basename "$tarball" -x86_64.tar.gz)          # chv-54.2-<hash>
+version=${name#chv-}                                # 54.2-<hash>
 tag=$name
 sums=$(tar -xzOf "$tarball" --wildcards '*/SHA256SUMS')
 sum() { awk -v f="./$1" '$2 == f { print $1 }' <<<"$sums"; }

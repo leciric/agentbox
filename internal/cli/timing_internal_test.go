@@ -16,11 +16,14 @@ func TestRenderTiming(t *testing.T) {
 	since := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
 	at := since.Add(time.Hour)
 	totals := api.TimingTotals{Turns: 4, Answered: 4, TurnMS: 600_000, StartMS: 6_000, ModelMS: 300_000, ModelCalls: 20,
-		FirstTokenMS: 8_000, TTFTMS: 30_000, ToolMS: 240_000, ToolCalls: 40, Commands: 2, CommandMS: 200_000, FailedCommands: 1}
+		FirstTokenMS: 8_000, TTFTMS: 30_000, ToolMS: 240_000, ToolCalls: 40, Commands: 2, CommandMS: 200_000, FailedCommands: 1,
+		Parts:   []api.TimingPart{{Part: api.PartPermission, MS: 30_000}, {Part: api.PartSilent, MS: 20_000}, {Part: api.PartOther, MS: 4_000}},
+		LimitMS: 7_200_000, LimitWaits: 1}
 	r := api.TimingReport{Since: &since, TimingTotals: totals,
 		Agents:    []api.AgentTiming{{Ref: "acme/agent-1", TimingTotals: totals, LastAt: at}, {Ref: "acme/agent-2", LastAt: at}},
 		Tools:     []api.ToolTiming{{Name: "Bash", Calls: 30, TotalMS: 200_000, MaxMS: 150_000, Failed: 2}, {Name: "Grep", Subagent: "Explore", Calls: 10, TotalMS: 4_000, MaxMS: 900}},
 		SlowCalls: []api.TimedCall{{Agent: "acme/agent-1", Name: "Bash", Title: "go test\n./...", Status: "failed", At: at, MS: 150_000}},
+		LongWaits: []api.TimedWait{{Agent: "acme/agent-1", Part: api.PartPermission, For: "Bash", At: at, MS: 30_000}, {Agent: "acme/agent-1", Part: api.PartLimit, For: "usage limit", At: at, MS: 7_200_000}},
 		SlowCommands: []api.TimedCommand{
 			{Agent: "acme/agent-1", Command: "go test ./...", Jobs: 4, ExitCode: 1, At: at, MS: 150_000},
 			{Agent: "acme/agent-1", Command: "npm test", ExitCode: -1, At: at, MS: 50_000},
@@ -34,9 +37,14 @@ func TestRenderTiming(t *testing.T) {
 		"¶ Model 5m00s 50% 20 requests; first token in 2.0s a turn, 1.5s a request ¶",
 		"¶ Tools 4m00s 40% 40 calls ¶",
 		"¶ Starting 6.0s 1% ",
-		"¶ Other 54s 9% ",
+		"¶ Permission 30s 5% waiting for you to answer a permission request ¶",
+		"¶ Silent model 20s 3% ",
+		"¶ Other 4.0s 1% nothing accounts for it ¶",
+		"¶ Usage limit 2h00m 1 wait for it to reset, between turns ¶",
+		"¶ 30s Permission (Bash) acme/agent-1 Nov 20 10:00 ¶",
+		"¶ 2h00m Usage limit acme/agent-1 Nov 20 10:00 ¶",
 		"¶ Heavy commands 3m20s 2 runs, 1 failed;",
-		"¶ acme/agent-1 4 10m00s 5m00s 4m00s 3m20s (2) Nov 20 10:00 ¶",
+		"¶ acme/agent-1 4 10m00s 5m00s 4m00s 50s 4.0s 3m20s (2) Nov 20 10:00 ¶",
 		"¶ Bash 30 3m20s 6.7s 2m30s 2 ¶",
 		"¶ Explore: Grep 10 4.0s 400ms 900ms 0 ¶",
 		"¶ 2m30s Bash acme/agent-1 Nov 20 10:00 go test ./... (failed) ¶",

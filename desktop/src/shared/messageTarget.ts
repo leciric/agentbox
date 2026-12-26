@@ -1,10 +1,9 @@
 // Who a message written in a project's chat goes to: its lead, by default, or
 // one of the project's agents (api.ChatMessageRequest.to), which the daemon
 // sends it to while the lead is told in a line it reads at its next turn. The
-// desktop's composer (renderer/lib/messageTarget.ts) and the phone's
-// (mobile/src/features/threads) both choose with this: the targets in order,
-// cycling through them, "@agent-31 " at the start of a message, and an agent
-// that was retired falling back to the lead.
+// desktop's composer and the phone app's (mobile/src/features/threads) both read
+// "@agent-31 " at the start of a message with this; the phone app also has a
+// chip to choose a target, whose agent, once retired, falls back to the lead.
 import { LeadName, type Agent } from './api.ts';
 
 // Lead is the target that is no agent: the session's own lead.
@@ -25,20 +24,6 @@ export function targetsOf(agents: readonly Agent[], project: string, session: st
   const mine = agents.filter((a) => a.project === project && !isLeadName(a.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const own = session ? mine.filter((a) => a.leadSession === session) : [];
   return { own, others: mine.filter((a) => !own.includes(a)) };
-}
-
-// targetOrder is the targets as the chip lists them and the keys cycle them:
-// the lead, then the session's own agents, then the others.
-export function targetOrder(targets: Targets): (string | undefined)[] {
-  return [Lead, ...targets.own.map((a) => a.name), ...targets.others.map((a) => a.name)];
-}
-
-// cycleTarget is the target after (or, with step -1, before) current,
-// wrapping round. One no longer there starts again from the lead.
-export function cycleTarget(order: readonly (string | undefined)[], current: string | undefined, step: 1 | -1): string | undefined {
-  if (order.length === 0) return Lead;
-  const i = Math.max(order.indexOf(current), 0);
-  return order[(i + step + order.length) % order.length];
 }
 
 // liveTarget is the target chosen, while that agent is still the project's;

@@ -18,7 +18,7 @@ export const feedPerProject = 12;
 
 // feedMessage is whether a chat item is one the feed shows: what you said to
 // a lead and what it answered, with words in it, as the chat shows them.
-export const feedMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'assistant') && !it.parent && !it.hidden && !!it.text?.trim();
+export const feedMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'assistant') && !it.parent && !it.hidden && !it.work && !!it.text?.trim();
 
 // feedOf merges the leads' threads into one feed, oldest first so the newest
 // is at the bottom by the composer: each lead's last `per` messages.

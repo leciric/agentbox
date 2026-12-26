@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from './api';
 import { useT } from './i18n';
-import { emptyLayout } from './sidebarHidden';
+import { emptyLayout } from '../../shared/sidebarHidden.ts';
 import { errorMessage } from './utils';
 
 const key = ['sidebarLayout'];

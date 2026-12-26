@@ -208,6 +208,7 @@ func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error
 		out.CheckRuns = append(out.CheckRuns, api.PullCheck{Name: c.Name, Status: c.Status, Conclusion: c.Conclusion, URL: c.URL})
 	}
 	s.prWatch.overlay(p.Name, &out.PullRequest)
+	s.markForks(ctx, p, client.Kind(), &out.PullRequest)
 	out.Agent = agentOfPR(s.agentsOf(ctx, p), pr.HeadBranch, pr.HeadSHA)
 	return writeJSON(w, http.StatusOK, out)
 }

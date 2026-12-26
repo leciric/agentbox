@@ -35,6 +35,9 @@ const (
 	// ConnectorConnecting is waiting on the user to finish signing in, in
 	// the browser, at the URL connect answered with.
 	ConnectorConnecting = "connecting"
+	// ConnectorApproval runs a command the user hasn't approved on their
+	// computer, or that changed since.
+	ConnectorApproval = "approval"
 	// ConnectorError can't be used until somebody acts: Error says what
 	// happened, and usually that it needs connecting again.
 	ConnectorError = "error"
@@ -106,8 +109,76 @@ type Connector struct {
 	// AgentBox-wide one every agent of the projects it is on in that has no
 	// connector of its own by that name (of that project's, in its list).
 	Agents []string `json:"agents"`
+	// Command is what the connector runs on the user's computer instead of
+	// having a URL; left out for a remote server. Only an AgentBox-wide
+	// connector has one, off until a project turns it on.
+	Command *ConnectorCommand `json:"command,omitempty"`
 	// Removed is set on the EventConnector for a connector that is gone.
 	Removed bool `json:"removed,omitempty"`
+}
+
+// ConnectorCommand is a stdio MCP server that runs on the user's own computer.
+type ConnectorCommand struct {
+	// ID is what the computer knows it by (HostConnectorsPath).
+	ID string `json:"id"`
+	// Command and Args are the argv, run without a shell. Left out where an
+	// agent or a project's chat asks: an argument can hold a token.
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	// Env are the names of the variables it is given, never their values.
+	Env []string `json:"env"`
+	// State is CommandStopped, CommandStarting or CommandRunning. It starts
+	// when an agent first uses it and stops when none has for a while.
+	State string `json:"state"`
+	// Tools is how many tools it had when it last ran; -1 before that.
+	Tools int `json:"tools"`
+	// Error is why it last didn't start, or stopped, with the end of what it
+	// wrote to stderr; "" once it runs again. The next use starts it.
+	Error string `json:"error,omitempty"`
+}
+
+// What a connector's command is doing.
+const (
+	CommandStopped  = "stopped"
+	CommandStarting = "starting"
+	CommandRunning  = "running"
+)
+
+// HostConnectorsPath is where the user's computer says what a connector would
+// run on it, and takes the user's approval: GET {path}/{id} answers with a
+// HostConnector, and POST {path}/{id}/approve takes an
+// ApproveHostConnectorRequest. It is on the VM's supervisor's socket
+// (paths.VMSocket), or the daemon's when that runs on the computer itself.
+const HostConnectorsPath = "/v1/host/connectors"
+
+// HostConnector is what a connector would run on this computer.
+type HostConnector struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Env     []string `json:"env"`
+	// Line is the command and its arguments as one line, quoted.
+	Line string `json:"line"`
+	// Path is the program Command is on this computer.
+	Path string `json:"path"`
+	// Fingerprint is of all that: what approving it approves.
+	Fingerprint string `json:"fingerprint"`
+	Approved    bool   `json:"approved"`
+}
+
+// ApproveHostConnectorRequest approves what a HostConnector showed.
+type ApproveHostConnectorRequest struct {
+	Fingerprint string `json:"fingerprint"`
+	Path        string `json:"path"`
+}
+
+// SetConnectorCommand is what a connector should run.
+type SetConnectorCommand struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	// Env are its variables. A value left null is the one stored before.
+	Env map[string]*string `json:"env,omitempty"`
 }
 
 // SetConnectorRequest is the body of PUT .../connectors/{name}: it adds a
@@ -126,6 +197,10 @@ type SetConnectorRequest struct {
 	// connector sends one of its secrets, set the usual way. Left out, the
 	// value stored before is kept.
 	SecretValue string `json:"secretValue,omitempty"`
+	// Command makes it a connector that runs a command on the user's
+	// computer, instead of URL and the rest: AgentBox-wide only, off until a
+	// project turns it on, and run only once approved on the computer.
+	Command *SetConnectorCommand `json:"command,omitempty"`
 	// Enabled defaults to true for a new connector, and to what it was for
 	// an existing one.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -163,8 +238,10 @@ type ConnectorTool struct {
 // SelfConnector is a connector as the agent it is given to sees it, on the
 // in-agent socket: GET /v1/self/connectors.
 type SelfConnector struct {
-	Name   string `json:"name"`
-	URL    string `json:"url"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Local is set for one that runs on the user's computer, and has no URL.
+	Local  bool   `json:"local,omitempty"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
 }
@@ -202,8 +279,13 @@ const (
 
 // Why a server found can't be imported, as ConnectorCandidate's Problem has it.
 const (
+	// ConnectorProblemStdio is a command, where this AgentBox can't run one
+	// on the user's computer.
 	ConnectorProblemStdio = "stdio"
-	ConnectorProblemSSE   = "sse"
+	// ConnectorProblemCommand is a command that couldn't be run, or shown to
+	// the user, as it is: one with a line break in it.
+	ConnectorProblemCommand = "command"
+	ConnectorProblemSSE     = "sse"
 	// ConnectorProblemURL is an address a connector can't have: not https,
 	// or on this machine.
 	ConnectorProblemURL = "url"
@@ -246,8 +328,18 @@ type ConnectorCandidate struct {
 	URL string `json:"url,omitempty"`
 	// Transport is TransportHTTP, TransportSSE or TransportStdio.
 	Transport string `json:"transport"`
-	// Command is a stdio server's program, without its arguments.
-	Command string            `json:"command,omitempty"`
+	// Command and Args are a stdio server's argv, Line both as one line, and
+	// Variables the names of its environment variables. Needs are those of
+	// them that refer to a variable of the user's shell, which AgentBox can't
+	// read: the import needs their values entered. Importing one adds an
+	// AgentBox-wide connector, off, for the user to approve on their computer.
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Line      string   `json:"line,omitempty"`
+	Variables []string `json:"variables,omitempty"`
+	Needs     []string `json:"needs,omitempty"`
+	// Key is what a stdio server is imported by, having no URL.
+	Key     string            `json:"key,omitempty"`
 	Sources []ConnectorSource `json:"sources"`
 	// Header is the header the tool's configuration sends, which the
 	// connector will send too, as the secret Secret; Scheme comes before its
@@ -294,6 +386,10 @@ type ImportConnectorsRequest struct {
 // ImportConnector is one server to import.
 type ImportConnector struct {
 	URL string `json:"url"`
+	// Key is a stdio server's, in place of URL, and Values are those its
+	// candidate Needs.
+	Key    string            `json:"key,omitempty"`
+	Values map[string]string `json:"values,omitempty"`
 	// Name replaces the candidate's.
 	Name string `json:"name,omitempty"`
 	// Value is the header's value, for a candidate that NeedsValue; left
@@ -311,6 +407,7 @@ type ImportConnectorsResult struct {
 // ImportConnectorFailure is a server that wasn't imported, and why.
 type ImportConnectorFailure struct {
 	URL   string `json:"url"`
+	Key   string `json:"key,omitempty"`
 	Name  string `json:"name,omitempty"`
 	Error string `json:"error"`
 }

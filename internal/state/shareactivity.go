@@ -75,18 +75,27 @@ type SharePeerUsage struct {
 	RunSeconds int64
 }
 
+// sharePeerTokensQuery finds the ledger's rows from what is the peer's, its
+// agents and the messages it wrote, and counts each once: an agent it made is
+// one it writes to as well. CROSS JOIN is SQLite's way to be told which side
+// to begin with, and the + keeps the second from token_usage_by_agent, which
+// would read a chat's whole ledger for each message in it.
+const sharePeerTokensQuery = `SELECT
+		coalesce(sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0),
+		coalesce(sum(cost_usd), 0)
+	FROM token_usage WHERE id IN (
+		SELECT t.id FROM share_peer_agents pa CROSS JOIN token_usage t ON t.project = pa.project AND t.agent = pa.agent
+			WHERE pa.peer_id = ?
+		UNION
+		SELECT t.id FROM chat_items c CROSS JOIN token_usage t ON t.turn = c.id AND +t.project = c.project AND +t.agent = c.agent
+			WHERE c.author = ? AND c.author != '' AND t.turn != '')`
+
 // SharePeerUsage totals what a peer spent: its agents' tokens and run time,
 // and the tokens of the turns its messages started in a chat (a turn is the
 // id of the user message that heads it, whose author is the peer).
 func (s *Store) SharePeerUsage(ctx context.Context, peer string) (SharePeerUsage, error) {
 	var u SharePeerUsage
-	err := s.db.QueryRowContext(ctx, `SELECT
-			coalesce(sum(t.input_tokens + t.output_tokens + t.cache_read_tokens + t.cache_write_tokens), 0),
-			coalesce(sum(t.cost_usd), 0)
-		FROM token_usage t
-		WHERE EXISTS (SELECT 1 FROM share_peer_agents pa WHERE pa.peer_id = ? AND pa.project = t.project AND pa.agent = t.agent)
-			OR (t.turn != '' AND EXISTS (SELECT 1 FROM chat_items c WHERE c.project = t.project AND c.agent = t.agent AND c.id = t.turn AND c.author = ?))`,
-		peer, peer).Scan(&u.Tokens, &u.CostUSD)
+	err := s.db.QueryRowContext(ctx, sharePeerTokensQuery, peer, peer).Scan(&u.Tokens, &u.CostUSD)
 	if err != nil {
 		return u, err
 	}

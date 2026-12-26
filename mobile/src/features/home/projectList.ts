@@ -21,7 +21,7 @@ export function matchesQuery(p: Pick<T.Project, 'name' | 'displayName'>, query: 
 export function lastReply(thread: T.ChatThread | undefined): number {
   let at = 0;
   for (const it of thread?.items ?? []) {
-    if (it.kind !== 'assistant' || it.parent || it.hidden) continue;
+    if (it.kind !== 'assistant' || it.parent || it.hidden || it.work) continue;
     at = Math.max(at, Date.parse(it.updatedAt || it.createdAt) || 0);
   }
   return at;

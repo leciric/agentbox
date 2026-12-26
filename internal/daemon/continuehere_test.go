@@ -142,6 +142,10 @@ func TestContinueAgentOnAnotherComputer(t *testing.T) {
 	home, work, wt, bare := continuePair(t)
 	head := strings.TrimSpace(testutil.Git(t, wt, "rev-parse", "HEAD"))
 
+	// Made with --no-env, which goes with it.
+	if _, err := home.srv.store.DB().Exec(`UPDATE agents SET no_files = 1 WHERE project = 'hello-stack' AND name = 'agent-01'`); err != nil {
+		t.Fatal(err)
+	}
 	// Home syncs once, pushing its work in progress; then does more, which
 	// it never pushes, and goes off.
 	syncOnce(t, home, work)
@@ -168,6 +172,9 @@ func TestContinueAgentOnAnotherComputer(t *testing.T) {
 	}
 	if a.ID != "agt_cont" || a.Status != state.AgentReady || a.Title != "Fix the login" || a.Branch != "agentbox/agent-01" {
 		t.Errorf("continued agent = %+v", a)
+	}
+	if !a.NoFiles {
+		t.Error("continued, it forgot it was made with --no-env")
 	}
 	if got := strings.TrimSpace(testutil.Git(t, a.Worktree, "rev-parse", "HEAD")); got != head {
 		t.Errorf("its HEAD here = %s, want %s", got, head)

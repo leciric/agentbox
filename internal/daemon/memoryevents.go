@@ -23,6 +23,9 @@ import (
 // that refuses the write, or a payload that won't marshal, costs nothing more
 // than a log line: nothing here blocks the chokepoint that called it.
 func (s *Server) captureEvent(ctx context.Context, project, agent, eventType string, payload any, artifactID string) {
+	if said, ok := payload.(map[string]any); ok && agent != "" {
+		s.withholdWords(ctx, project, agent, said)
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		s.logf("memory: encoding a %s event for %s: %v", eventType, project, err)

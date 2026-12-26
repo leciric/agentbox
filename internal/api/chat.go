@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Chat: a conversation with an agent's AI tool, which runs inside the agent and
 // is driven over the Agent Client Protocol.
@@ -29,6 +32,10 @@ type ChatSearch struct {
 	Query string          `json:"query"`
 	Hits  []ChatSearchHit `json:"hits"`
 	More  bool            `json:"more,omitempty"` // there were more hits than the limit (limit=, 500 by default)
+	// Authors is whether the hits say who wrote them (ChatSearchHit.Author).
+	// An older AgentBox that shares a project doesn't send it, and then a hit
+	// with no author isn't known to be anybody's.
+	Authors bool `json:"authors,omitempty"`
 }
 
 type ChatSearchHit struct {
@@ -37,6 +44,9 @@ type ChatSearchHit struct {
 	Kind  string `json:"kind"`  // user, aside, assistant, notice or error
 	// At is when the item was created.
 	At *time.Time `json:"at,omitempty"`
+	// Author is ChatItem.Author, on a message somebody sent: who wrote it when
+	// it wasn't this app's own user.
+	Author *Person `json:"author,omitempty"`
 	// Snippet is the item's text around its first match, cut to a line,
 	// with every match in it marked.
 	Snippet []ChatSnippetPart `json:"snippet"`
@@ -67,11 +77,15 @@ type ChatSession struct {
 	// as long as the daemon's stall watch allows: nothing from the AI tool,
 	// and no work on its machine while a tool call runs. It is when the turn
 	// last did show some, and it clears the moment the turn shows more.
-	StalledSince *time.Time    `json:"stalledSince,omitempty"`
-	Options      []ChatOption  `json:"options"`  // settings the AI tool offers, like its model
-	Commands     []ChatCommand `json:"commands"` // slash commands
-	ContextUsed  int64         `json:"contextUsed,omitempty"`
-	ContextSize  int64         `json:"contextSize,omitempty"` // tokens the context window holds
+	StalledSince *time.Time `json:"stalledSince,omitempty"`
+	// QuietSince is set while the running turn's AI tool has said nothing for
+	// a few minutes with nothing running that explains it, since the last it
+	// said. It comes before StalledSince: AgentBox may yet carry the turn on.
+	QuietSince  *time.Time    `json:"quietSince,omitempty"`
+	Options     []ChatOption  `json:"options"`  // settings the AI tool offers, like its model
+	Commands    []ChatCommand `json:"commands"` // slash commands
+	ContextUsed int64         `json:"contextUsed,omitempty"`
+	ContextSize int64         `json:"contextSize,omitempty"` // tokens the context window holds
 	// Limited says the last turn was cut short by the AI tool's usage limit:
 	// the one failure that waiting puts right. Cleared when a turn starts.
 	Limited bool `json:"limited,omitempty"`
@@ -101,6 +115,10 @@ type ChatSession struct {
 	// message restarts it first, resuming the session, unless NoResume;
 	// "Reload tools" (POST …/chat/reload) does it now.
 	ToolsChanged bool `json:"toolsChanged,omitempty"`
+	// QuietChanged says a lead's session was started before quiet leads were
+	// turned on or off (Settings.QuietLead), so it goes on as it was started.
+	// The next message restarts it first, as for ToolsChanged.
+	QuietChanged bool `json:"quietChanged,omitempty"`
 	// NoResume says the running adapter can resume no session (neither ACP's
 	// session/resume nor session/load), so reloading its tools starts a new
 	// session that doesn't remember the conversation.
@@ -131,6 +149,10 @@ type ChatOption struct {
 	Type        string             `json:"type"`               // select or boolean
 	Value       string             `json:"value"`              // "true" or "false" for a boolean
 	Choices     []ChatOptionChoice `json:"choices"`
+	// Default is, for the permission mode, the choice the chat runs on when
+	// its composer picks none, so that one is shown only when it differs. ""
+	// when that isn't known.
+	Default string `json:"default,omitempty"`
 }
 
 type ChatOptionChoice struct {
@@ -177,6 +199,20 @@ type ChatItem struct {
 	// timeline and shows the AgentEvent recorded beside them instead; the
 	// lead's own answer, an ordinary assistant message, is what stays.
 	Hidden bool `json:"hidden,omitempty"`
+	// Quiet, on a user item, marks a turn of a quiet lead (Settings.QuietLead):
+	// the user reads what the lead sent them (ToUser), and the turn's Work is
+	// behind "Show work". It is settled as the turn starts, by what the lead's
+	// session was started with, so changing the setting rewrites no turn.
+	Quiet bool `json:"quiet,omitempty"`
+	// Work marks an item of a quiet turn that is the lead at work rather than
+	// talking to the user: text it wrote without sending it, a thought, a tool
+	// call, its plan, a subagent and what that did. The app folds these away,
+	// and no preview, unread mark, notification or search reads them.
+	Work bool `json:"work,omitempty"`
+	// ToUser, on an assistant message, marks one a quiet lead sent the user
+	// with its message_user tool, or the last thing it wrote in a turn that
+	// ended without sending any.
+	ToUser bool `json:"toUser,omitempty"`
 	// Lifecycle, on a notice, marks something that happened to the agent
 	// itself rather than in its conversation: one of the ChatLifecycle*
 	// constants. The timeline shows it as a step of its own.
@@ -189,7 +225,12 @@ type ChatItem struct {
 	// Author, on a message somebody sent (user, aside, or a notice with
 	// To), is who sent it when it wasn't this app's own user: someone on a
 	// paired AgentBox, or on the AgentBox that shares the project.
-	Author     *Person         `json:"author,omitempty"`
+	Author *Person `json:"author,omitempty"`
+	// Steer, on a message to an agent, marks one that came from a comment on
+	// its pull request (Project settings → "Steer from pull request
+	// comments"): who wrote it, where, and their words. Text is what the
+	// agent reads, which wraps those words; Author names them too.
+	Steer      *ChatSteer      `json:"steer,omitempty"`
 	Streaming  bool            `json:"streaming,omitempty"` // more text is coming
 	Tool       *ChatTool       `json:"tool,omitempty"`
 	Plan       []ChatPlanEntry `json:"plan,omitempty"`
@@ -225,6 +266,11 @@ type ChatItem struct {
 	// ScheduledRun, on a notice in a project's lead chat, makes it one of the
 	// project's scheduled tasks arriving: the notice's Text is the task.
 	ScheduledRun *ChatScheduledRun `json:"scheduledRun,omitempty"`
+	// Held marks an item of a scheduled run that may end without a word
+	// (Schedule.QuietIfNothing): it is stored, and goes to no client, until
+	// the run turns out to be one to show. The run's turn has ScheduledRun on
+	// its own user item too, which is hidden.
+	Held bool `json:"held,omitempty"`
 	// AgentPermission, on a notice in a project's lead chat, makes it one of
 	// the project's agents asking permission in its own chat: a copy of that
 	// request, kept in step with it until it is answered or given up, for the
@@ -249,6 +295,12 @@ type ChatItem struct {
 	Status    *ChatStatus `json:"status,omitempty"`
 	CreatedAt time.Time   `json:"createdAt"`
 	UpdatedAt time.Time   `json:"updatedAt"`
+}
+
+// ChatSayRequest is a quiet lead's message to its user (message_user, POST
+// /v1/project/chat/say on the lead's own socket).
+type ChatSayRequest struct {
+	Text string `json:"text"`
 }
 
 // ChatStatus is a status question's answer (the side responder): the agent's
@@ -517,8 +569,9 @@ type ChatPermission struct {
 	// Approval is set when AgentBox asks rather than the AI tool: what it
 	// is about ("skill", "project" for a lead's first message to another
 	// project's, "home" for a lead asking the Home chat, "agent" for
-	// destroying an agent's uncommitted work, or "secret" for where a secret
-	// goes), with Detail saying what would change and Diffs showing it.
+	// destroying an agent's uncommitted work, "secret" for where a secret
+	// goes, or "profile" for an account profile), with Detail saying what
+	// would change and Diffs showing it.
 	Approval string     `json:"approval,omitempty"`
 	Detail   string     `json:"detail,omitempty"`
 	Diffs    []ChatDiff `json:"diffs,omitempty"`
@@ -529,6 +582,10 @@ type ChatPermission struct {
 	// the option that approves it and runs on the permission mode chosen
 	// beside Plan, bypass included.
 	PlanApprove string `json:"planApprove,omitempty"`
+	// AutoApproved is set when AgentBox answered by itself, the chat being on
+	// bypass permissions (Settings.AutoApproveBypass): the request never
+	// waited on anybody. Detail is then the command it was about, if any.
+	AutoApproved bool `json:"autoApproved,omitempty"`
 }
 
 // ChatAgentPermission is an agent's permission request as its lead's chat
@@ -573,6 +630,12 @@ type ChatTurnResult struct {
 	State      string    `json:"state"`                // completed, cancelled or failed
 	StopReason string    `json:"stopReason,omitempty"` // the AI tool's reason, like end_turn or max_tokens
 	EndedAt    time.Time `json:"endedAt"`
+	// StartedAt is when the turn began, for a message that waited behind
+	// another turn; unset, it began as the message was written.
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+	// Waits is what the turn waited a minute or more for in all, the longest
+	// first: the user, a silent model, a paused machine (Part…).
+	Waits []TimingPart `json:"waits,omitempty"`
 	// Background is what the session left running when the turn ended: its
 	// background tasks and monitors, by description. A turn that ends with
 	// any isn't the agent finishing; their end wakes the session again.
@@ -587,6 +650,32 @@ type TellResult struct {
 	// Woke is "started" or "resumed" when the agent's machine wasn't
 	// running and had to be, before its chat could take the message.
 	Woke string `json:"woke,omitempty"`
+}
+
+// Words is what a message says, for showing it to a person: Text, except for a
+// pull request comment (Steer), whose Text is what the agent reads around it.
+// Those are its author's words, headed by who wrote them and where.
+func (it ChatItem) Words() string {
+	if it.Steer == nil {
+		return it.Text
+	}
+	if it.Steer.Text == "" {
+		return "" // withdrawn
+	}
+	return fmt.Sprintf("@%s on pull request #%d: %s", it.Steer.Login, it.Steer.Number, it.Steer.Text)
+}
+
+// ChatSteer is a pull request comment that steered an agent.
+type ChatSteer struct {
+	// Login is the GitHub account that wrote it, and UserID its number.
+	Login  string `json:"login"`
+	UserID int64  `json:"userId"`
+	Number int    `json:"number"` // the pull request
+	URL    string `json:"url"`    // the comment
+	// Path and Line are where on the diff it was left, when it was.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
+	Text string `json:"text"` // what they wrote, without the prefix
 }
 
 type ChatMessageRequest struct {
@@ -609,6 +698,8 @@ type ChatMessageRequest struct {
 	// Author is who sent it, set by the daemon for a message a paired
 	// AgentBox sent (ChatItem.Author); never read from the request.
 	Author *Person `json:"-"`
+	// Steer is ChatItem.Steer, set by the daemon; never read from the request.
+	Steer *ChatSteer `json:"-"`
 	// RunOn, on a message a paired AgentBox sends a shared project's chat, is
 	// where the agents that chat makes for it are to run: RunOnOwner (the
 	// default) or RunOnPeer, its own computer. It lasts for the session,
@@ -824,7 +915,9 @@ const (
 	SessionNeedsYou = "needsYou"
 	// SessionFailed: its chat stopped on an error, or its turn stalled.
 	SessionFailed = "failed"
-	// SessionWorking: its lead is in a turn, or starting one.
+	// SessionWorking: its lead is in a turn, or starting one. Not for a
+	// scheduled run that isn't in the chat (ChatItem.Held): clients tell the
+	// user when a session stops working.
 	SessionWorking = "working"
 	// SessionIdle: none of these.
 	SessionIdle = "idle"

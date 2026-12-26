@@ -45,6 +45,12 @@ func main() {
 		_ = os.Setenv("AGENTBOX_NO_AUTOSTART", "1")
 		os.Exit(cli.Execute())
 	}
+	// So is `agentbox connector approve`: the user lets this computer run a
+	// connector's command on this computer, not in the VM (internal/hostcmd).
+	if len(os.Args) > 2 && (os.Args[1] == "connector" || os.Args[1] == "connectors") && os.Args[2] == "approve" && hostvm.Front() {
+		_ = os.Setenv("AGENTBOX_NO_AUTOSTART", "1")
+		os.Exit(cli.Execute())
+	}
 	// On a Mac, AgentBox runs in a Linux VM, and this binary is its front end;
 	// on Linux too once `agentbox vm init` made one (Cloud Hypervisor). On a
 	// Linux machine running AgentBox itself, `agentbox vm …` is still the

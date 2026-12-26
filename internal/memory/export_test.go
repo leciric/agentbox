@@ -24,3 +24,8 @@ func (s *Store) AgeOffer(ctx context.Context, project, id string, d time.Duratio
 
 // Rerank is search.go's rerank, for a test that hands it bm25's order itself.
 func Rerank(r Results, limit int) Results { return rerank(r, limit) }
+
+// ScopeWhere is scope.where, for TestANarrowedSearchAsksTheIndexOnce.
+func ScopeWhere(project string, since time.Time, table string) (string, []any) {
+	return scope{project: project, since: since}.where(table)
+}

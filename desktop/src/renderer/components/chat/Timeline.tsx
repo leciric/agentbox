@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, History, Info, LoaderCircle } from 'lucide-react';
+import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, GitPullRequest, History, Info, LoaderCircle } from 'lucide-react';
 import { personColor } from '../../lib/people';
 import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
@@ -9,8 +9,11 @@ import { api, isProjectChat } from '../../lib/api';
 import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/chat';
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
-import { chooseTarget } from '../../lib/messageTarget';
 import { formatDateTime, formatTime, useT, type MessageKey } from '../../lib/i18n';
+import { ownWords } from '../../../shared/chatWords.ts';
+import { atTarget } from '../../../shared/messageTarget';
+import { composeIn, getDraft } from '../../lib/drafts';
+import { requestSessionFocus } from '../../lib/newTask';
 import { cn } from '../../lib/utils';
 import { fileLinkOf } from '../../lib/files';
 import { pickImageNumber, splitPicked } from '../../lib/picks';
@@ -38,6 +41,7 @@ import { Markdown } from './Markdown';
 import { MessageMenu } from './MessageMenu';
 import { TurnMarker } from './TurnMarker';
 import { AsideMessage } from './WaitingMessage';
+import { Shine } from '../Shine';
 import { ChatRefContext } from './chatRef';
 import { SubagentCard, WorkGroup } from './Work';
 import { BackgroundRow } from './BackgroundTasks';
@@ -47,12 +51,16 @@ export function Timeline({
   thread,
   onOpenAgent,
   onReveal,
+  onOpenWork,
 }: {
   agent: T.Agent;
   thread: T.ChatThread;
   onOpenAgent?: (ref: string) => void;
   // onReveal scrolls to an item of the chat (useRevealItem's reveal).
   onReveal?: (item: string) => void;
+  // onOpenWork is told as a quiet lead's work is about to open or close, for
+  // the chat to stay on the line clicked instead of following its end.
+  onOpenWork?: () => void;
 }) {
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
@@ -67,13 +75,15 @@ export function Timeline({
   const rows = useMemo(() => latestGroupNotes(timelineRows(thread, openTurns, byTurn)), [thread, openTurns, byTurn, t.lang]);
   const finishes = useMemo(() => latestFinishes(thread.items), [thread.items]);
   const toggleTurn = useCallback(
-    (turn: string) =>
+    (turn: string, quiet?: boolean) => {
+      if (quiet) onOpenWork?.();
       setOpenTurns((open) => {
         const next = new Set(open);
         if (!next.delete(turn)) next.add(turn);
         return next;
-      }),
-    [],
+      });
+    },
+    [onOpenWork],
   );
   // A background subagent's chip goes to its card, which a settled turn
   // keeps behind its fold: that opens first, then the chat scrolls to it.
@@ -104,7 +114,7 @@ export function Timeline({
 }
 
 const TimelineRow = memo(
-  function TimelineRow({ row, chatRef, ai, root, finishes, starting, onToggleTurn, onRevealItem }: { row: Row; chatRef: string; ai?: string; root: string; finishes: Map<string, string>; starting?: string; onToggleTurn: (turn: string) => void; onRevealItem?: (item: string) => void }) {
+  function TimelineRow({ row, chatRef, ai, root, finishes, starting, onToggleTurn, onRevealItem }: { row: Row; chatRef: string; ai?: string; root: string; finishes: Map<string, string>; starting?: string; onToggleTurn: (turn: string, quiet?: boolean) => void; onRevealItem?: (item: string) => void }) {
     const t = useT();
     switch (row.type) {
       case 'user': {
@@ -113,7 +123,7 @@ const TimelineRow = memo(
         const author = row.item.author;
         const message = (
           <div className={cn('group flex flex-col gap-1 pb-4 pt-1', author ? 'items-start' : 'items-end')} data-chat-item={row.item.kind === 'aside' ? 'aside' : 'user'} data-chat-id={row.item.id} data-chat-author={author?.id}>
-            {author && <AuthorName person={author} />}
+            {author && <AuthorName person={author} steer={row.item.steer} />}
             {row.item.kind === 'aside' && row.item.delivery !== failed && !isQueued(row.item) ? (
               <AsideMessage item={row.item} chatRef={chatRef} message={<UserMessage item={row.item} chatRef={chatRef} author={author} />} delivered={<Delivered item={row.item} />} />
             ) : (
@@ -137,9 +147,10 @@ const TimelineRow = memo(
       case 'assistant':
         return (
           <MessageMenu chatRef={chatRef} item={row.item}>
-            <div className={cn('group min-w-0 px-1', row.final ? 'pb-4' : 'pb-2.5')} data-chat-item="assistant" data-chat-id={row.item.id}>
+            <div className={cn('group min-w-0 px-1', row.final ? 'pb-4' : 'pb-2.5')} data-chat-item="assistant" data-chat-id={row.item.id} data-chat-own-work={row.work}>
               <div data-chat-text>
-                <Markdown rich text={row.item.text ?? ''} streaming={row.item.streaming} className="text-sm leading-relaxed text-tertiary" />
+                {/* A quiet lead's text among its work, not a message to you, reads quieter. */}
+                <Markdown rich text={row.item.text ?? ''} streaming={row.item.streaming} className={row.work ? 'text-ui leading-relaxed text-subtle' : 'text-sm leading-relaxed text-tertiary'} />
               </div>
               {row.final && <Meta item={row.item} className="mt-1.5" />}
             </div>
@@ -169,12 +180,13 @@ const TimelineRow = memo(
         return (
           <div className="mb-3 border-b border-line-faint pb-2 pt-1">
             <button
-              className="flex items-center gap-1 rounded-md px-1 text-sm tabular-nums text-subtle transition-colors hover:text-tertiary"
+              className="flex items-center gap-1 rounded-md px-1 text-left text-sm tabular-nums text-subtle transition-colors hover:text-tertiary"
               aria-expanded={row.open}
               data-chat-fold
-              onClick={() => onToggleTurn(row.turn)}
+              onClick={() => onToggleTurn(row.turn, row.quiet)}
             >
               {row.label}
+              {row.quiet && <WorkLabel open={row.open} />}
               <ChevronRight className={cn('size-3.5 transition-transform', row.open && 'rotate-90')} />
             </button>
           </div>
@@ -185,9 +197,20 @@ const TimelineRow = memo(
             <div className="flex h-6 items-baseline px-1 text-sm tabular-nums text-subtle">
               {t.rich('chat.timeline.working', { elapsed: <Elapsed since={row.since} /> })}
               {row.stalledSince && (
-                <span className="font-medium text-rose-300" data-chat-stalled>
+                <span className="whitespace-pre-wrap font-medium text-rose-300" data-chat-stalled>
                   {t.rich('chat.timeline.stalled', { elapsed: <Elapsed since={row.stalledSince} /> })}
                 </span>
+              )}
+              {row.quietSince && !row.stalledSince && (
+                <span className="whitespace-pre-wrap text-amber-200" data-chat-quiet>
+                  {t.rich('chat.timeline.quiet', { elapsed: <Elapsed since={row.quietSince} /> })}
+                </span>
+              )}
+              {row.work && (
+                <button className="ml-1 flex items-center gap-1 rounded-md pr-1 transition-colors hover:text-tertiary" aria-expanded={row.work.open} data-chat-fold onClick={() => onToggleTurn(row.work!.turn, true)}>
+                  <WorkLabel open={row.work.open} />
+                  <ChevronRight className={cn('size-3.5 transition-transform', row.work.open && 'rotate-90')} />
+                </button>
               )}
             </div>
           </div>
@@ -209,7 +232,7 @@ const TimelineRow = memo(
             <span className="flex size-6 items-center justify-center text-subtle">
               <Brain className="size-4" strokeWidth={1.8} />
             </span>
-            <span className="chat-shine">{starting ?? t('chat.work.thinking')}</span>
+            <Shine>{starting ?? t(row.quiet ? 'chat.work.working' : 'chat.work.thinking')}</Shine>
           </div>
         );
       case 'note':
@@ -267,6 +290,17 @@ const TimelineRow = memo(
   (a, b) => a.chatRef === b.chatRef && a.root === b.root && sameFinishes(a, b) && a.starting === b.starting && a.onToggleTurn === b.onToggleTurn && a.onRevealItem === b.onRevealItem && sameRow(a.row, b.row),
 );
 
+// WorkLabel is what opens and closes a quiet lead's work (ChatItem.quiet).
+function WorkLabel({ open }: { open: boolean }) {
+  const t = useT();
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <span data-chat-show-work={open ? 'open' : 'closed'}>{t(open ? 'chat.fold.hideWork' : 'chat.fold.showWork')}</span>
+    </>
+  );
+}
+
 // A finish notice's card depends on whether a later notice has taken its agents.
 function sameFinishes(a: { row: Row; finishes: Map<string, string> }, b: { row: Row; finishes: Map<string, string> }): boolean {
   const refs = a.row.type === 'note' ? a.row.item.finished : undefined;
@@ -285,7 +319,7 @@ function sameRow(a: Row, b: Row): boolean {
     case 'credential':
       return a.item === (b as typeof a).item;
     case 'assistant':
-      return a.item === (b as typeof a).item && a.final === (b as typeof a).final;
+      return a.item === (b as typeof a).item && a.final === (b as typeof a).final && a.work === (b as typeof a).work;
     case 'work': {
       const other = b as typeof a;
       return a.live === other.live && a.items.length === other.items.length && a.items.every((it, i) => it === other.items[i]);
@@ -295,11 +329,11 @@ function sameRow(a: Row, b: Row): boolean {
       return a.item === other.item && a.children.length === other.children.length && a.children.every((it, i) => it === other.children[i]);
     }
     case 'fold':
-      return a.label === (b as typeof a).label && a.open === (b as typeof a).open && a.empty === (b as typeof a).empty;
+      return a.label === (b as typeof a).label && a.open === (b as typeof a).open && a.empty === (b as typeof a).empty && a.quiet === (b as typeof a).quiet;
     case 'working':
-      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince;
+      return a.since === (b as typeof a).since && a.stalledSince === (b as typeof a).stalledSince && a.quietSince === (b as typeof a).quietSince && a.work?.open === (b as typeof a).work?.open;
     case 'thinking':
-      return true;
+      return a.quiet === (b as typeof a).quiet;
     case 'background': {
       const other = b as typeof a;
       return a.waiting === other.waiting && a.items === other.items && a.tasks.length === other.tasks.length && a.tasks.every((task, i) => task === other.tasks[i]);
@@ -390,7 +424,7 @@ function CompactionCard({ item }: { item: T.ChatItem }) {
       <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-line bg-surface-faint px-3.5 py-2.5 text-ui" role="status" data-chat-item="compaction" data-chat-compaction="running">
         <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-subtle" />
         <div className="min-w-0 leading-relaxed">
-          <p className="chat-shine">{t('chat.compaction.running')}</p>
+          <Shine className="block">{t('chat.compaction.running')}</Shine>
           {waiting > 0 && (
             <p className="break-words text-subtle">
               {t('chat.compaction.waiting', { count: waiting })}
@@ -507,7 +541,7 @@ function Meta({ item, className }: { item: T.ChatItem; className?: string }) {
         aria-label={t('chat.timeline.copyMessage')}
         className="flex size-6 items-center justify-center rounded-md transition hover:bg-surface-raised hover:text-tertiary"
         onClick={() => {
-          window.agentbox.copyText(item.text ?? '');
+          window.agentbox.copyText(ownWords(item));
           setCopied(true);
           setTimeout(() => setCopied(false), 1200);
         }}
@@ -562,8 +596,9 @@ function Mentions({ text }: { text: string }) {
 // picked in a browser (lib/picks.ts) as chips with their crops rather than
 // the text and pictures the AI tool reads, and what you wrote.
 // ToldMessage is a message you wrote in a project's chat to one of its agents
-// (lib/messageTarget.ts): your bubble, tagged with the agent it went to.
-// Clicking the tag points the composer at that agent again.
+// (shared/messageTarget.ts): your bubble, tagged with the agent it went to.
+// Clicking the tag starts another to it in the composer; one already started
+// there only gets the focus, its text and cursor left as they are.
 function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
   const t = useT();
   const to = item.to!;
@@ -571,7 +606,7 @@ function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
     <div className={cn('group flex flex-col gap-1 pb-4 pt-1', item.author ? 'items-start' : 'items-end')} data-chat-item="told" data-chat-to={to} data-chat-id={item.id} data-chat-author={item.author?.id}>
       {item.author && <AuthorName person={item.author} />}
       <Tip label={t('chat.target.toldTip', { name: to })}>
-        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => chooseTarget(chatRef, to)} data-chat-told-tag>
+        <button className="flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-brand-300 transition hover:bg-brand-500/15" onClick={() => (atTarget(getDraft(chatRef), [to]) ? requestSessionFocus(chatRef) : composeIn(chatRef, `@${to} `))} data-chat-told-tag>
           <ArrowRight className="size-3" />
           {to}
         </button>
@@ -585,17 +620,31 @@ function ToldMessage({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
 
 // AuthorName heads someone else's message: their avatar and name, in their
 // colour (lib/people.ts).
-function AuthorName({ person }: { person: T.Person }) {
+// Somebody steering the agent from its pull request is headed by the link to
+// their comment too.
+function AuthorName({ person, steer }: { person: T.Person; steer?: T.ChatSteer }) {
+  const t = useT();
   return (
     <span className="flex items-center gap-1.5 pl-1 text-caption font-medium" data-person-color={personColor(person)} data-chat-author-name>
       <PersonAvatar person={person} size="xs" />
       <span className="person-name">{person.name}</span>
+      {steer && (
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-1 rounded text-subtle underline decoration-line-strong underline-offset-2 transition hover:text-primary"
+          onClick={() => void window.agentbox.openExternal(steer.url)}
+          data-chat-steer={steer.url}
+        >
+          <GitPullRequest className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">{t('chat.steer.from', { number: steer.number })}</span>
+        </button>
+      )}
     </span>
   );
 }
 
 function UserMessage({ item, chatRef, author }: { item: T.ChatItem; chatRef: string; author?: T.Person }) {
-  const split = useMemo(() => splitPicked(item.text ?? ''), [item.text]);
+  const split = useMemo(() => splitPicked(ownWords(item)), [item]);
   const images = item.images ?? [];
   const picked = (image: T.ChatImage) => split.picks.some((p) => p.n === pickImageNumber(image.name));
   const pictures = images.filter((image) => !picked(image));

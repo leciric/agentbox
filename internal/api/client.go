@@ -11,9 +11,31 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+)
+
+// LeadEnv is set for a project's chat's AI tool, and so for every command it
+// runs, to the lead's ref; LeadHeader is how the agentbox command among them
+// says so to the daemon, which can't tell it from the user's otherwise. It
+// grants nothing: a change made this way shows the scheduled run it is made in.
+//
+// LeadEnv, with any value, also marks the processes a project's chat starts,
+// for the daemon to tell them from the user's own (internal/daemon/peer.go),
+// whatever parent they end up with.
+//
+// ForChatEnv is that mark alone, for a command AgentBox itself runs whose text
+// or doings are a chat's (a schedule's precheck, a connector's command): the
+// client never sends it, so what such a command does isn't taken for the
+// doing of a scheduled run the chat has in hand. Its value says whose it is,
+// for whoever reads the process list. The front end passes it on into the VM,
+// as every AGENTBOX_ setting.
+const (
+	LeadEnv    = "AGENTBOX_LEAD"
+	LeadHeader = "X-Agentbox-Lead"
+	ForChatEnv = "AGENTBOX_FOR_CHAT"
 )
 
 // Client talks to a daemon: over its unix socket, or through a hub.
@@ -95,6 +117,9 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if lead := os.Getenv(LeadEnv); lead != "" && c.socket != "" {
+		req.Header.Set(LeadHeader, lead)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -210,7 +235,8 @@ func (c *Client) AgentEvents(ctx context.Context, project string) ([]AgentEvent,
 }
 
 // ReadyToReview is a project's agents that finished and haven't been
-// reviewed or dismissed since, newest first; every project's for "".
+// reviewed or dismissed since, in the order the user chose
+// (SetReviewOrder); every project's for "".
 func (c *Client) ReadyToReview(ctx context.Context, project string) ([]ReviewItem, error) {
 	path := "/v1/review"
 	if project != "" {
@@ -246,6 +272,12 @@ func (c *Client) ReviewPage(ctx context.Context, project string, reviewed bool, 
 	}
 	var out ReviewPage
 	return out, c.do(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &out)
+}
+
+// SetReviewOrder is the order ReadyToReview comes in from now on, in every
+// client: ReviewByRisk or ReviewNewest.
+func (c *Client) SetReviewOrder(ctx context.Context, order string) error {
+	return c.do(ctx, http.MethodPut, "/v1/review/order", ReviewOrderRequest{Order: order}, nil)
 }
 
 // Review records the user's verdict on an agent's work, taking it off
@@ -1702,6 +1734,18 @@ func (c *Client) TrimDisk(ctx context.Context) (DiskTrim, error) {
 	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/trim", nil, &out)
 }
 
+// DatabaseSpace is what AgentBox's database takes, and could give back.
+func (c *Client) DatabaseSpace(ctx context.Context) (DatabaseSpace, error) {
+	var out DatabaseSpace
+	return out, c.do(ctx, http.MethodGet, "/v1/usage/disk/database", nil, &out)
+}
+
+// ReclaimDatabase rebuilds AgentBox's database without its unused space.
+func (c *Client) ReclaimDatabase(ctx context.Context) (DatabaseReclaimed, error) {
+	var out DatabaseReclaimed
+	return out, c.do(ctx, http.MethodPost, "/v1/usage/disk/database/reclaim", nil, &out)
+}
+
 // AgentDisk is one agent's machine and worktree sizes, as its info card shows them.
 func (c *Client) AgentDisk(ctx context.Context, project, name string) (AgentDisk, error) {
 	var out AgentDisk
@@ -1953,6 +1997,13 @@ func (c *Client) SendReport(ctx context.Context, req ReportRequest) (ReportSent,
 func (c *Client) PullRequestDetail(ctx context.Context, project string, number int) (PullRequestDetail, error) {
 	var out PullRequestDetail
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/pulls/"+strconv.Itoa(number), nil, &out)
+}
+
+// ForgeLink is the pull request or issue ref names: its address, or "#123"
+// (or a GitLab merge request's "!123") in the project's own repository.
+func (c *Client) ForgeLink(ctx context.Context, project, ref string) (ForgeLink, error) {
+	var out ForgeLink
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/forge-link?ref="+url.QueryEscape(ref), nil, &out)
 }
 
 // PullRequestFiles lists the files one of a project repository's pull

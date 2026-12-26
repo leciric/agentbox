@@ -526,13 +526,17 @@ fn signature(items: &[ChatItem], row: &Row) -> u64 {
 /// work_summary is what a folded group of work says it did (workSummary).
 pub fn work_summary(items: &[&ChatItem]) -> String {
     let (mut commands, mut reads, mut searches, mut fetches, mut others) = (0, 0, 0, 0, 0);
-    let (mut thoughts, mut answers) = (0, 0);
+    let (mut thoughts, mut answers, mut auto_approved) = (0, 0, 0);
     let mut edited: HashSet<String> = HashSet::new();
     for it in items {
         if it.kind == "thought" {
             thoughts += 1;
         } else if it.kind == "permission" {
-            answers += 1;
+            if it.permission.as_ref().is_some_and(|p| p.auto_approved) {
+                auto_approved += 1;
+            } else {
+                answers += 1;
+            }
         } else if let Some(tool) = &it.tool {
             match tool.kind.as_str() {
                 "execute" => commands += 1,
@@ -557,6 +561,7 @@ pub fn work_summary(items: &[&ChatItem]) -> String {
         part("chat.work.searched", searches),
         part("chat.work.fetched", fetches),
         part("chat.work.used", others),
+        part("chat.work.autoApproved", auto_approved),
     ]
     .into_iter()
     .flatten()
@@ -611,6 +616,8 @@ pub fn entry_label(it: &ChatItem) -> String {
             "cancelled"
         } else if kind.starts_with("reject") {
             "denied"
+        } else if p.auto_approved {
+            "auto"
         } else {
             "allowed"
         };

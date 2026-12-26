@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"agentbox/internal/api"
 	"agentbox/internal/trace"
 )
 
@@ -19,8 +21,87 @@ func newTraceCmd(a *app) *cobra.Command {
 		Use:   "trace",
 		Short: "Read the daemon's performance trace",
 	}
-	cmd.AddCommand(newTraceSummaryCmd(a))
+	cmd.AddCommand(newTraceSummaryCmd(a), newTraceCreatesCmd(a))
 	return cmd
+}
+
+func newTraceCreatesCmd(a *app) *cobra.Command {
+	var since string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "creates",
+		Short: "Show where the time of making each agent went, step by step",
+		Long: `Reads the daemon's span files next to state.db directly, as trace summary does.
+For each agent made in the window, newest first, it lists the steps of making it:
+when each started, how long it took, and a bar that shows which ran side by side.
+Under a step are the calls it waited on longest. Steps marked + ran after the
+agent had begun, so nobody waited for them. "not traced" is the time no step covers.
+
+  agentbox trace creates                       # the last 24 hours, the 5 newest
+  agentbox trace creates --since 7d --limit 50`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d, err := parseStretch(since)
+			if err != nil {
+				return err
+			}
+			spans, err := trace.Read(filepath.Dir(a.paths.StateDB()), trace.SpansFile, time.Now().Add(-d))
+			if err != nil {
+				return err
+			}
+			writeCreates(cmd.OutOrStdout(), trace.Creates(spans), limit, d)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "24h", "how far back to look: 30m, 2h, 7d")
+	cmd.Flags().IntVar(&limit, "limit", 5, "the most creates to show")
+	return cmd
+}
+
+// createBar is how wide a create's whole time is drawn.
+const createBar = 40
+
+func writeCreates(w io.Writer, creates []api.AgentCreate, limit int, window time.Duration) {
+	if len(creates) == 0 {
+		_, _ = fmt.Fprintf(w, "No agents were made in the last %s.\n", window)
+		return
+	}
+	for i, c := range creates {
+		if limit > 0 && i == limit {
+			_, _ = fmt.Fprintf(w, "… %d more\n", len(creates)-limit)
+			return
+		}
+		name := cmp.Or(c.Agent, c.Project, "an agent")
+		_, _ = fmt.Fprintf(w, "%s  %s  %s", c.Start.Local().Format("Jan 02 15:04:05"), name, formatMS(c.DurationMS))
+		if c.Error != "" {
+			_, _ = fmt.Fprintf(w, "  failed: %s", c.Error)
+		}
+		_, _ = fmt.Fprintln(w)
+		for _, s := range c.Steps {
+			mark := " "
+			if s.After {
+				mark = "+"
+			}
+			writeCreateStep(w, mark, "", s, c.DurationMS)
+			for _, call := range s.Calls {
+				writeCreateStep(w, " ", "  ", call, c.DurationMS)
+			}
+		}
+		_, _ = fmt.Fprintf(w, "  %s %8s\n\n", leftCell("not traced", 58), formatMS(c.UntracedMS))
+	}
+}
+
+func writeCreateStep(w io.Writer, mark, indent string, s api.CreateStep, total float64) {
+	bar := ""
+	if from := int(s.StartMS / max(total, 1) * createBar); from < createBar {
+		to := min(int((s.StartMS+s.DurationMS)/max(total, 1)*createBar), createBar-1)
+		bar = strings.Repeat(" ", max(from, 0)) + strings.Repeat("█", max(to-max(from, 0), 0)+1)
+	}
+	line := fmt.Sprintf("%s %s %8s %8s  %s", mark, leftCell(indent+s.Name, 48), "+"+formatMS(s.StartMS), formatMS(s.DurationMS), bar)
+	if s.Error != "" {
+		line += "  failed: " + s.Error
+	}
+	_, _ = fmt.Fprintln(w, strings.TrimRight(line, " "))
 }
 
 func newTraceSummaryCmd(a *app) *cobra.Command {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -29,10 +30,12 @@ func newConnectorImportCmd(a *app) *cobra.Command {
 Gemini CLI and GitHub Copilot CLI have in your home, and adds the remote ones as connectors: all
 that can be, or the NAMEs given. --dry-run lists what it found and adds nothing.
 
-A connector is a remote server over streamable HTTP. A server your AI tool runs
-as a command (stdio), or one that speaks the older SSE transport, is listed and
-left out. The same server in two tools is one, and one that is a connector
-already is skipped.
+A server your AI tool runs as a command (stdio) runs on your computer, so it is
+added only when you give its NAME: AgentBox-wide and off, to approve on your
+computer (agentbox connector approve NAME) and turn on for a project (agentbox
+connector override <project> NAME on). One that speaks the older SSE transport
+is listed and left out. The same server in two tools is one, and one that is a
+connector already is skipped.
 
 Nothing of your AI tools' sign-ins is copied: a server that wants one is added
 for you to connect (agentbox connector connect). A header the configuration
@@ -73,7 +76,7 @@ variable of your shell is asked for here.`,
 				for _, cand := range scan.Candidates {
 					server := cand.URL
 					if server == "" {
-						server = cand.Command
+						server = cand.Line
 					}
 					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cand.Name, sourcesText(cand.Sources), candidateText(cand), server)
 				}
@@ -92,7 +95,21 @@ variable of your shell is asked for here.`,
 					}
 					continue
 				}
-				srv := api.ImportConnector{URL: cand.URL}
+				if cand.Transport == api.TransportStdio && len(args) == 0 {
+					_, _ = fmt.Fprintf(out, "%s runs a command on your computer, and is added only by name: %s\n", cand.Name, cand.Line)
+					continue
+				}
+				srv := api.ImportConnector{URL: cand.URL, Key: cand.Key, Values: map[string]string{}}
+				for _, name := range cand.Needs {
+					if !term.IsTerminal(int(os.Stdin.Fd())) {
+						break // refused, saying which
+					}
+					value, err := readSecret(fmt.Sprintf("%s is given $%s from your shell; its value (not shown): ", cand.Name, name))
+					if err != nil {
+						return err
+					}
+					srv.Values[name] = strings.TrimSpace(value)
+				}
 				if cand.NeedsValue && term.IsTerminal(int(os.Stdin.Fd())) {
 					value, err := readSecret(fmt.Sprintf("%s sends $%s as %s; its value (not shown, Enter to skip): ", cand.Name, cand.Variable, cand.Header))
 					if err != nil {
@@ -116,13 +133,18 @@ variable of your shell is asked for here.`,
 				return err
 			}
 			for _, conn := range res.Added {
+				if conn.Command != nil {
+					_, _ = fmt.Fprintf(out, "Added %s, %s, off everywhere\n", conn.Name, describeConnector(conn))
+					_, _ = fmt.Fprint(out, nextForCommand(conn.Name))
+					continue
+				}
 				_, _ = fmt.Fprintf(out, "Added %s, %s, for %s\n", conn.Name, describeConnector(conn), scopeText(target))
 			}
 			for _, f := range res.Failed {
 				_, _ = fmt.Fprintf(out, "Didn't add %s: %s\n", cmpName(f), f.Error)
 			}
 			for _, conn := range res.Added {
-				if conn.Auth == api.ConnectorOAuth {
+				if conn.Auth == api.ConnectorOAuth && conn.Command == nil {
 					_, _ = fmt.Fprintf(out, "Sign in to %s with: agentbox connector connect %s %s\n", conn.Name, scopeArg(target), conn.Name)
 				}
 			}
@@ -138,10 +160,7 @@ variable of your shell is asked for here.`,
 }
 
 func cmpName(f api.ImportConnectorFailure) string {
-	if f.Name != "" {
-		return f.Name
-	}
-	return f.URL
+	return cmp.Or(f.Name, f.URL, f.Key)
 }
 
 // sourcesText is the tools a server was found in.
@@ -163,15 +182,21 @@ func sourcesText(sources []api.ConnectorSource) string {
 func candidateText(c api.ConnectorCandidate) string {
 	switch {
 	case c.Problem == api.ConnectorProblemStdio:
-		return "no: a command (stdio), not a remote server"
+		return "no: a command (stdio), which needs AgentBox on Linux for now"
+	case c.Problem == api.ConnectorProblemCommand:
+		return "no: a command that can't be run or shown as it is"
 	case c.Problem == api.ConnectorProblemSSE:
 		return "no: SSE only, not streamable HTTP"
 	case c.Problem == api.ConnectorProblemVariable:
-		return "no: a variable in its address"
+		return "no: a variable in its address or command"
 	case c.Problem != "":
 		return "no: not an https address AgentBox can reach"
 	case c.Existing != "":
 		return "already a connector"
+	case c.Transport == api.TransportStdio && len(c.Variables) > 0:
+		return "by name, a command on your computer given " + strings.Join(c.Variables, ", ")
+	case c.Transport == api.TransportStdio:
+		return "by name, a command on your computer"
 	case c.NeedsValue:
 		return fmt.Sprintf("yes, sending %s from $%s (asked for)", c.Header, c.Variable)
 	case c.Header != "":

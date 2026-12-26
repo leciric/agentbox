@@ -355,6 +355,22 @@ export const api = {
   // finished job's result is the Project.
   cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
+  // Whose pull requests from forks the project always allows, and allowing one
+  // at the commit the user looked at.
+  forkAuthors: (name: string) => call<T.ForkAuthors>('GET', `${project(name)}/fork-authors`),
+  addForkAuthor: (name: string, login: string) => call<T.ForkAuthors>('POST', `${project(name)}/fork-authors`, { login } satisfies T.AddPRSteerUserRequest),
+  removeForkAuthor: (name: string, id: number) => call<T.ForkAuthors>('DELETE', `${project(name)}/fork-authors/${id}`),
+  allowForkPull: (name: string, number: number, headSha: string) =>
+    call<T.PullFork>('PUT', `${project(name)}/pulls/${number}/fork-allowed`, { headSha } satisfies T.AllowForkPullRequest),
+  disallowForkPull: (name: string, number: number) => call<T.PullFork>('DELETE', `${project(name)}/pulls/${number}/fork-allowed`),
+  // The gitignored files the project's new agents are given.
+  agentFiles: (name: string) => call<T.AgentFiles>('GET', `${project(name)}/agent-files`),
+  setSendAgentFiles: (name: string, send: boolean) => call<T.AgentFiles>('PUT', `${project(name)}/agent-files`, { send } satisfies T.AgentFilesRequest),
+  // Who may steer the project's agents from comments on their pull requests.
+  prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
+  setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),
+  addPRSteerUser: (name: string, login: string) => call<T.PRSteering>('POST', `${project(name)}/pr-steering/users`, { login } satisfies T.AddPRSteerUserRequest),
+  removePRSteerUser: (name: string, id: number) => call<T.PRSteering>('DELETE', `${project(name)}/pr-steering/users/${id}`),
   removeProject: (name: string) => call<void>('DELETE', project(name)),
   // When the user last wrote to each project and when anything last happened
   // in its chats: v2's sidebar sorts and settles projects by them.
@@ -408,6 +424,9 @@ export const api = {
     await ensureVMRunning();
     return call<T.Job>('POST', '/v1/agents', req);
   },
+  // createAgentFromPhone is all a paired phone may say of a new agent
+  // (lanBodies in internal/daemon/lan.go): the rest is the project's.
+  createAgentFromPhone: (req: Pick<T.CreateAgentRequest, 'project' | 'task' | 'title' | 'model'>) => call<T.Job>('POST', '/v1/agents', req),
   // Groups: one task on several agents at once, compared to keep one.
   fanOut: async (req: T.FanOutRequest) => {
     await ensureVMRunning();
@@ -567,6 +586,17 @@ export const api = {
   updateHook: (projectName: string, id: string, req: T.HookRequest) => call<T.Hook>('PATCH', `${project(projectName)}/hooks/${encodeURIComponent(id)}`, req),
   removeHook: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/hooks/${encodeURIComponent(id)}`),
   testHook: (projectName: string, id: string, req: T.HookTestRequest) => call<T.HookRun>('POST', `${project(projectName)}/hooks/${encodeURIComponent(id)}/test`, req),
+  // A project's todo list (internal/daemon/todos.go), which the paired
+  // phone's web page keeps.
+  todos: (projectName: string) => call<T.Todo[]>('GET', `${project(projectName)}/todos`),
+  addTodo: (projectName: string, text: string) => call<T.Todo>('POST', `${project(projectName)}/todos`, { text } satisfies T.TodoRequest),
+  updateTodo: (projectName: string, id: string, req: T.TodoRequest) => call<T.Todo>('PATCH', `${project(projectName)}/todos/${encodeURIComponent(id)}`, req),
+  removeTodo: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/todos/${encodeURIComponent(id)}`),
+  orderTodos: (projectName: string, ids: string[]) => call<T.Todo[]>('PUT', `${project(projectName)}/todos/order`, { ids } satisfies T.TodoOrder),
+  startTodo: (projectName: string, id: string, req: T.TodoStartRequest) => call<T.TodoStart>('POST', `${project(projectName)}/todos/${encodeURIComponent(id)}/start`, req),
+  // When marked todos start on spare quota (internal/daemon/quota.go).
+  quotaPlan: (projectName: string) => call<T.QuotaPlan>('GET', `${project(projectName)}/quota-plan`),
+  setQuotaPlan: (projectName: string, req: T.QuotaPlanRequest) => call<T.QuotaPlan>('PATCH', `${project(projectName)}/quota-plan`, req),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),
@@ -661,6 +691,9 @@ export const api = {
   // A project's say on an AgentBox-wide connector: 'on', 'off', or '' to follow AgentBox's.
   setConnectorOverride: (projectName: string, name: string, override: '' | 'on' | 'off') =>
     call<T.Connector>('PUT', `${connectorPath(projectName, name)}/override`, { override } satisfies T.ConnectorOverrideRequest),
+  // Starts an AgentBox-wide connector's command on the user's computer: where it
+  // stands then says whether it works.
+  checkConnector: (name: string) => call<T.Connector>('POST', `${connectorPath('', name)}/check`),
   // The MCP servers the user's own AI tools have, as they would be imported
   // into a project ('' for AgentBox-wide); a header's value never comes back.
   scanConnectors: (project: string) => call<T.ConnectorScan>('POST', '/v1/connectors/scan', { project } satisfies T.ScanConnectorsRequest),
@@ -693,6 +726,8 @@ export const api = {
   // looked at since, or every project's, a page at a time (query: limit, cursor);
   // and a verdict on one.
   readyToReviewPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?${query}`),
+  // The order what's ready to review is listed in, in every client: T.ReviewByRisk or T.ReviewNewest.
+  setReviewOrder: (order: string) => call<void>('PUT', '/v1/review/order', { order } satisfies T.ReviewOrderRequest),
   // Reviewed: the agents already looked at or dismissed, the latest first.
   reviewedPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?reviewed=1&${query}`),
   // Work: every agent's work, live and past, of a project or every one,
@@ -750,6 +785,9 @@ export const api = {
   mergeWhenGreen: (project: string, number: number, req: T.MergeWhenGreenRequest) =>
     call<T.MergeWhenGreen>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`, req satisfies T.MergeWhenGreenRequest),
   cancelMergeWhenGreen: (project: string, number: number) => call<void>('DELETE', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`),
+  // forgeLink is the pull request or issue a terminal's link names: its
+  // address, or #123 in the project's own repository.
+  forgeLink: (project: string, ref: string) => call<T.ForgeLink>('GET', `/v1/projects/${encodeURIComponent(project)}/forge-link?ref=${encodeURIComponent(ref)}`),
   pullRequestDetail: (project: string, number: number) => call<T.PullRequestDetail>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}`),
   pullRequestFiles: (project: string, number: number) => call<T.PullRequestFiles>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/files`),
   pullFileDiff: (project: string, number: number, path: string) =>
@@ -791,7 +829,7 @@ export const api = {
     call<T.LeadSession>('PATCH', `${project(name)}/sessions/${encodeURIComponent(session)}`, { pinned } satisfies T.LeadSessionPatch).then(untitledTopic),
   orderLeadSessions: (name: string, ids: string[]) =>
     call<T.LeadSession[]>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then((list) => list.map(untitledTopic)),
-  // The chat's tab groups (lib/tabGroups.ts): a group made of sessions,
+  // The chat's tab groups (shared/tabGroups.ts): a group made of sessions,
   // renamed, recoloured, folded or spread, ungrouped, reordered; and a
   // session moved into one, or out with ''.
   leadSessionGroups: (name: string) => call<T.LeadSessionGroup[]>('GET', `${project(name)}/session-groups`),
@@ -903,7 +941,12 @@ export const api = {
   timeline: (ref: string) => call<T.Timeline>('GET', `${agent(ref)}/timeline`),
   // saveShare saves what the agent did as one page to send anyone, where the
   // user picks (a browser downloads it): where it went, or '' for nowhere.
-  saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // With replay, a page that plays the run.
+  saveShare: (ref: string, replay = false) => window.agentbox.saveShare(`${agent(ref)}/share${replay ? '?replay=1' : ''}`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}${replay ? '-replay' : ''}.html`),
+  // What an agent did, moment by moment (lib/replay.ts): the run's index, and
+  // a page of its moments; a past agent's too.
+  replay: (ref: string) => call<T.Replay>('GET', `${agent(ref)}/replay`),
+  replayPage: (ref: string, page: number) => call<T.ReplayPage>('GET', `${agent(ref)}/replay/moments?page=${page}`),
   // A recording's steps and idle stretches, worked out once by the daemon
   // (internal/daemon/media_steps.go).
   mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),
@@ -962,12 +1005,15 @@ export const api = {
   // ("30m"), resource samples over a window ("1h"), and the app's own spans.
   diagnosticSpans: (since: string) => call<T.DiagnosticsSpans>('GET', `/v1/diagnostics/spans?since=${encodeURIComponent(since)}`),
   diagnosticStalls: (since: string) => call<T.DiagnosticsStalls>('GET', `/v1/diagnostics/stalls?since=${encodeURIComponent(since)}`),
+  diagnosticCreates: (since: string) => call<T.DiagnosticsCreates>('GET', `/v1/diagnostics/creates?since=${encodeURIComponent(since)}`),
   diagnosticFiles: () => call<T.DiagnosticsFiles>('GET', '/v1/diagnostics/files'),
   diagnosticResources: (span: D.ResourceWindow) => call<T.DiagnosticsResources>('GET', `/v1/diagnostics/resources?window=${span}`),
   diagnosticPackageCache: () => call<T.DiagnosticsPackageCache>('GET', '/v1/diagnostics/package-cache'),
   sendClientSpans: (spans: T.TraceSpan[]) => call<void>('POST', clientSpansPath, { spans } satisfies T.ClientSpansRequest),
   diskUsage: () => call<T.DiskUsage>('GET', '/v1/usage/disk'),
   trimDisk: () => call<T.DiskTrim>('POST', '/v1/usage/disk/trim'),
+  databaseSpace: () => call<T.DatabaseSpace>('GET', '/v1/usage/disk/database'),
+  reclaimDatabase: () => call<T.DatabaseReclaimed>('POST', '/v1/usage/disk/database/reclaim'),
   reclaimPlan: () => call<T.ReclaimPlan>('GET', '/v1/usage/disk/reclaim'),
   reclaim: (req: T.ReclaimRequest) => call<T.ReclaimResult>('POST', '/v1/usage/disk/reclaim', req),
   diskGuard: () => call<T.DiskGuard>('GET', '/v1/disk'),
@@ -981,6 +1027,8 @@ export const api = {
   terminalTails: (project: string, agents: string[], lines?: number) =>
     call<T.TerminalTails>('GET', `/v1/projects/${encodeURIComponent(project)}/terminals?agents=${encodeURIComponent(agents.join(','))}${lines ? `&lines=${lines}` : ''}`),
   auth: () => call<T.AuthStatus>('GET', '/v1/auth'),
+  // Every place agents can run, computers and hubs, with who uses each.
+  places: () => call<T.Places>('GET', '/v1/places'),
   accountProfiles: () => call<T.AccountProfile[]>('GET', '/v1/auth/account-profiles'),
   createAccountProfile: (req: T.CreateAccountProfileRequest) => call<T.AccountProfile>('POST', '/v1/auth/account-profiles', req),
   updateAccountProfile: (id: number, req: T.UpdateAccountProfileRequest) => call<T.AccountProfile>('PATCH', `/v1/auth/account-profiles/${id}`, req),

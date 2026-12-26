@@ -1,52 +1,52 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Alyssa Ross <alyssa.ross@unikie.com>
 Date: Wed, 28 Sep 2022 12:18:19 +0000
-Subject: [PATCH 1/2] build: use local vhost
+Subject: [PATCH 1/3] build: use local vhost
 
 Signed-off-by: Alyssa Ross <alyssa.ross@unikie.com>
 Signed-off-by: Alyssa Ross <hi@alyssa.is>
 
-[AgentBox: rebased from v50.0 onto v53.0 (vhost 0.16.0,
- vhost-user-backend 0.22.0); keeps default-features = false.]
+[AgentBox: rebased from v50.0 onto v54.2 (vhost 0.17.0,
+ vhost-user-backend 0.23.0); keeps default-features = false.]
 ---
  Cargo.lock | 4 ----
  Cargo.toml | 4 ++--
  2 files changed, 2 insertions(+), 6 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 539337cd..5b392ebe 100644
+index 89f64aea..fb679905 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2595,8 +2595,6 @@ dependencies = [
+@@ -2649,8 +2649,6 @@ dependencies = [
  [[package]]
  name = "vhost"
- version = "0.16.0"
+ version = "0.17.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "ee90657203a8644e9a0860a0db6a7887d8ef0c7bc09fc22dfa4ae75df65bac86"
+-checksum = "1c63c14485260662b4257bd929d5fd4aaf96bbecbe61d2224bad8807849f5f8f"
  dependencies = [
-  "bitflags 2.13.0",
+  "bitflags 2.13.2",
   "libc",
-@@ -2608,8 +2606,6 @@ dependencies = [
+@@ -2662,8 +2660,6 @@ dependencies = [
  [[package]]
  name = "vhost-user-backend"
- version = "0.22.0"
+ version = "0.23.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "d5925983d8fb537752ad3e26604c0a17abfa5de77cb6773a096c8a959c9eca0f"
+-checksum = "555753b65bc33837bd011f981e2c6d52d8ddc330d92c2deb9aa3f0b378a58bcc"
  dependencies = [
   "libc",
   "log",
 diff --git a/Cargo.toml b/Cargo.toml
-index 38bb9881..f3e6f5b8 100644
+index 1ab533e0..9daea06a 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -64,8 +64,8 @@ seccompiler = "0.5.0"
- vfio-bindings = { version = "0.6.2", default-features = false }
- vfio-ioctls = { version = "0.7.0", default-features = false }
- vfio_user = { version = "0.1.3", default-features = false }
--vhost = { version = "0.16.0", default-features = false }
--vhost-user-backend = { version = "0.22.0", default-features = false }
+@@ -93,8 +93,8 @@ seccompiler = "0.5.0"
+ vfio-bindings = { version = "0.6.3", default-features = false }
+ vfio-ioctls = { version = "0.9.1", default-features = false }
+ vfio_user = { version = "0.1.6", default-features = false }
+-vhost = { version = "0.17.0", default-features = false }
+-vhost-user-backend = { version = "0.23.0", default-features = false }
 +vhost = { path = "../vhost/vhost", default-features = false }
 +vhost-user-backend = { path = "../vhost/vhost-user-backend", default-features = false }
  virtio-bindings = "0.2.6"
- virtio-queue = "0.17.0"
+ virtio-queue = "0.18.0"
  vm-fdt = "0.3.0"

@@ -73,10 +73,10 @@ func Messages(items []api.ChatItem) []Message {
 	last := map[string]int{} // turn → index in out of its agent message
 	first := true
 	for _, it := range items {
-		if it.Hidden || it.Parent != "" {
+		if it.Hidden || it.Work || it.Parent != "" {
 			continue
 		}
-		text := strings.TrimSpace(it.Text)
+		text := strings.TrimSpace(it.Words())
 		switch it.Kind {
 		case "user", "aside":
 			if it.Woken || text == "" {
@@ -111,7 +111,7 @@ func Messages(items []api.ChatItem) []Message {
 func Task(items []api.ChatItem) string {
 	for _, it := range items {
 		if (it.Kind == "user" || it.Kind == "aside") && !it.Hidden && !it.Woken && it.Parent == "" {
-			if text := strings.TrimSpace(it.Text); text != "" {
+			if text := strings.TrimSpace(it.Words()); text != "" {
 				return text
 			}
 		}

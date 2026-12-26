@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/forge"
 	"agentbox/internal/forges"
@@ -82,6 +83,12 @@ func (s *Server) numberOf(ctx context.Context, r *http.Request, f selfForge, ask
 			asked = n
 		}
 	}
+	if u := f.agent.Untrusted; u != nil {
+		if asked != 0 && asked != u.Number {
+			return 0, fmt.Errorf("%s works on #%d, from a fork the user hasn't allowed, and reads only that one", f.agent.Ref(), u.Number)
+		}
+		return u.Number, nil
+	}
 	if asked > 0 {
 		return asked, nil
 	}
@@ -133,6 +140,9 @@ func (s *Server) selfPullRequest(instance string) func(http.ResponseWriter, *htt
 }
 
 func (f selfForge) mayWrite() error {
+	if err := agent.RefuseUntrusted(f.agent, "write access to "+f.remote.Kind.Name()); err != nil {
+		return err
+	}
 	if !f.project.AgentPRs {
 		return fmt.Errorf("project %s doesn't let its agents open or comment on %ss: leave that to the user and the project's chat", f.project.Name, f.remote.Kind.Noun())
 	}
@@ -239,6 +249,9 @@ func (s *Server) addSelfPullRequestComment(instance string) func(http.ResponseWr
 		}
 		if strings.TrimSpace(req.Body) == "" {
 			return errors.New("the comment is empty")
+		}
+		if _, steers := steerText(strings.TrimSpace(req.Body)); steers {
+			return fmt.Errorf("a comment that begins with %s is how a person steers an agent from a pull request: begin yours with something else", api.PRSteerPrefix)
 		}
 		f, err := s.selfForgeOf(ctx, instance)
 		if err != nil {

@@ -105,9 +105,30 @@ func (s *Server) beingMade(ctx context.Context, ref string) func() {
 	s.making[ref] = jobOf(ctx)
 	return func() {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		delete(s.making, ref)
+		waiting := s.onceMade[ref]
+		delete(s.onceMade, ref)
+		s.mu.Unlock()
+		for _, fn := range waiting {
+			fn()
+		}
 	}
+}
+
+// onceItsMade calls fn once no job is making the agent ref: now, or as that
+// job ends, by when it has sent the agent its task.
+func (s *Server) onceItsMade(ref string, fn func()) {
+	s.mu.Lock()
+	if _, making := s.making[ref]; making {
+		if s.onceMade == nil {
+			s.onceMade = map[string][]func(){}
+		}
+		s.onceMade[ref] = append(s.onceMade[ref], fn)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	fn()
 }
 
 // unfinished reports whether a was left incomplete: marked creating, with

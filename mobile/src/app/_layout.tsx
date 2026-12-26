@@ -11,6 +11,7 @@
 //   /chat/<project>/<name> an agent's chat
 //   /review/<project>      ready to review, with media, and Merge (features/review)
 //   /media/<project>/<name> an agent's screenshots and recordings (features/media)
+//   /media/<project>       every agent's of a project, its notes, logs and files too
 //   /changes/<project>     an agent's changes (?agent=) or a pull request's (?pr=),
 //                          and with ?path= one file's diff (features/changes)
 //   /settings              this phone: its scopes, unpairing (features/settings)

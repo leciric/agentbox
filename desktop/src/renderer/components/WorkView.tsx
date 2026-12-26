@@ -8,7 +8,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@t
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Briefcase, CornerDownRight, Film, GitBranch, Images, Layers, LoaderCircle, Search, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type * as T from '../../shared/api';
+import * as T from '../../shared/api';
 import type { View } from '../App';
 import { api } from '../lib/api';
 import { opened } from '../lib/appTiming';
@@ -18,15 +18,16 @@ import { pageItems, useReviewPages } from '../lib/inboxPages';
 import { projectLabel } from '../lib/projectName';
 import { type Walk } from '../lib/review';
 import { useNow } from '../lib/useNow';
-import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows } from '../lib/work';
+import { dayLabel, headMerges, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows } from '../lib/work';
 import { workStatus } from '../lib/agentCounts';
 import { useAgentCounts } from '../lib/useAgentCounts';
-import { cn, errorMessage } from '../lib/utils';
+import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { AwayAgents } from './AwayAgents';
 import { MergeWhenGreenBadge } from './MergeWhenGreen';
 import { OnComputerBadge } from './OnComputerBadge';
 import { PrChip } from './PrChip';
 import { OutcomeBadge, ReviewDialog } from './ReadyToReview';
+import { ReviewOrderSwitch, RiskReason } from './ReviewOrder';
 import { AIIcon } from './state';
 import { Badge } from './ui/badge';
 import { Notice, Panel } from './ui/card';
@@ -139,7 +140,9 @@ function WorkList({
       void api
         .workPage(workQuery(filter, q, workPageSize), project)
         .then((head) => {
-          if (queryClient.isFetching({ queryKey }) === 0) queryClient.setQueryData<WorkPages>(queryKey, (data) => mergeHead(data, head));
+          if (queryClient.isFetching({ queryKey }) > 0) return;
+          if (!headMerges(queryClient.getQueryData<WorkPages>(queryKey), head)) return void queryClient.invalidateQueries({ queryKey });
+          queryClient.setQueryData<WorkPages>(queryKey, (data) => mergeHead(data, head));
         })
         .catch(() => undefined); // the next minute tries again
     }, refreshMs);
@@ -157,7 +160,10 @@ function WorkList({
   }, [pages.data, filter, agentCounts]);
   const counts: Partial<Record<WorkFilter, number>> = { ...pages.data?.pages[0]?.counts };
   if (agentCounts.loaded && counts.review !== undefined) counts.review = (project ? agentCounts.of(project) : agentCounts.all).review;
-  const rows = useMemo(() => workRows(items), [items]);
+  // What waits for review comes in the order the user chose, by risk or newest
+  // first (ReviewOrder.tsx); the rest is always newest first.
+  const order = filter === 'review' ? pages.data?.pages[0]?.order : undefined;
+  const rows = useMemo(() => workRows(items, order), [items, order]);
   const byRef = useMemo(() => new Map(items.map((w) => [w.item.ref, w])), [items]);
   // Work stacked on another agent's: its parent is whichever listed agent's
   // branch it stands on, whatever day that one is under.
@@ -246,6 +252,7 @@ function WorkList({
           <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-subtle" />
           <Input className="pl-8" aria-label={t('work.search')} placeholder={t('work.search')} value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} data-work-search />
         </div>
+        {filter === 'review' && <ReviewOrderSwitch order={order} className="h-8" />}
         {pages.isFetching && !pages.isPending && <LoaderCircle className="size-3.5 shrink-0 animate-spin text-subtle" />}
       </div>
 
@@ -294,6 +301,7 @@ function WorkList({
                       first={row.first}
                       stackedOn={parentOf(row.work)}
                       projectName={project ? undefined : projectLabel(row.work.item.project, projects.data)}
+                      ago={order === T.ReviewByRisk ? now : undefined}
                       onOpen={() => open(row.work)}
                     />
                   )}
@@ -332,6 +340,7 @@ function WorkRow({
   first,
   stackedOn,
   projectName,
+  ago,
   onOpen,
 }: {
   work: T.WorkItem;
@@ -340,6 +349,9 @@ function WorkRow({
   first?: boolean;
   stackedOn?: T.WorkItem;
   projectName?: string;
+  // ago is the time now, for a list with no days, where a clock time alone
+  // says nothing: the row says how long ago instead.
+  ago?: number;
   onOpen: () => void;
 }) {
   const t = useT();
@@ -377,6 +389,7 @@ function WorkRow({
             {!(outcome === 'working' && (status === 'working' || status === 'needs' || status === 'error')) && <OutcomeBadge outcome={outcome} />}
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-subtle">
+            {status === 'review' && <RiskReason risk={i.risk} />}
             {projectName && <span className="max-w-[40%] shrink-0 truncate">{projectName}</span>}
             {i.computer && <OnComputerBadge computer={i.computer} />}
             {stackedOn && (
@@ -413,7 +426,7 @@ function WorkRow({
       </button>
       {i.pr && i.pr.number > 0 ? <PrChip pr={i.pr} className="mt-0.5" dataAttr="data-work-pr" /> : <span className="mt-0.5 shrink-0 text-caption text-faint">{t('work.noPr')}</span>}
       <span className="mt-0.5 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-subtle" title={new Date(w.at).toLocaleString()}>
-        {clockTime(w.at)}
+        {ago ? timeAgo(w.at, ago) : clockTime(w.at)}
       </span>
     </div>
   );

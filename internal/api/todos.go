@@ -31,6 +31,11 @@ type Todo struct {
 	// agent once made; both empty for a todo nobody was given.
 	Job   string `json:"job,omitempty"`
 	Agent string `json:"agent,omitempty"`
+	// Spare is marked "run when there's quota to spare": the quota planner may
+	// start it by itself (quota.go). Any start takes the mark off.
+	Spare bool `json:"spare,omitempty"`
+	// SpareAt is when the planner started it.
+	SpareAt *time.Time `json:"spareAt,omitempty"`
 	// CreatedBy is "user" or "lead".
 	CreatedBy string     `json:"createdBy"`
 	CreatedAt time.Time  `json:"createdAt"`
@@ -42,6 +47,8 @@ type Todo struct {
 type TodoRequest struct {
 	Text *string `json:"text,omitempty"`
 	Done *bool   `json:"done,omitempty"`
+	// Spare marks it "run when there's quota to spare", or takes that off.
+	Spare *bool `json:"spare,omitempty"`
 }
 
 // TodoOrder is a project's todos' ids in their new order, each once.
@@ -53,6 +60,9 @@ type TodoOrder struct {
 // text; AI (its tool), Model and Effort are the project's defaults when left
 // out.
 type TodoStartRequest struct {
+	// Task, when set, is what the agent is told instead of the todo's text,
+	// which stays as it is.
+	Task   string  `json:"task,omitempty"`
 	AI     string  `json:"ai,omitempty"`
 	Model  *string `json:"model,omitempty"`
 	Effort *string `json:"effort,omitempty"`

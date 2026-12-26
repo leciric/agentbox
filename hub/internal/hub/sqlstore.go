@@ -31,7 +31,7 @@ func OpenStore(ctx context.Context, dsn string) (*SQLStore, error) {
 		s.db, err = sql.Open("pgx", dsn)
 	case strings.HasPrefix(dsn, "sqlite:"):
 		path := strings.TrimPrefix(dsn, "sqlite:")
-		s.db, err = sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+		s.db, err = sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=secure_delete(1)")
 		s.db.SetMaxOpenConns(1)
 	default:
 		return nil, fmt.Errorf("unsupported database %q: use postgres://… or sqlite:<path>", redact(dsn))
@@ -303,6 +303,22 @@ var migrations = []string{
 	// keeps the name a placement or claim that names none gets.
 	`ALTER TABLE pool_placements ADD COLUMN pool TEXT NOT NULL DEFAULT 'default';
 	CREATE INDEX pool_placements_pool_status ON pool_placements(pool, status, seq);`,
+	// Sessions the hub can't read (poolsession.go), in a table of their own.
+	// Those in pool_sessions were in the clear: they go, and so does what a
+	// replica of the version before still writes there during an upgrade
+	// (PrunePoolSessions), or after a rollback, once this one is back.
+	`CREATE TABLE pool_sealed_sessions (
+		token_id TEXT NOT NULL,
+		repo TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		id TEXT NOT NULL,
+		data ` + blobType + ` NOT NULL,
+		size BIGINT NOT NULL,
+		saved_at BIGINT NOT NULL,
+		PRIMARY KEY (token_id, repo, branch, id)
+	);
+	CREATE INDEX pool_sealed_sessions_saved_at ON pool_sealed_sessions(saved_at);
+	DELETE FROM pool_sessions;`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

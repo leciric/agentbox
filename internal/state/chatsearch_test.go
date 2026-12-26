@@ -92,6 +92,38 @@ func TestSearchChatsFindsWhatTheChatShows(t *testing.T) {
 
 // Under three characters there are no trigrams to look up: the items are
 // read one by one instead, and LIKE's wildcards are only characters.
+// A quiet lead's work, the text it wrote without sending it, is neither found
+// nor its chat's last line; what it sent is both.
+func TestQuietLeadsWorkIsNeitherSearchedNorPreviewed(t *testing.T) {
+	t.Parallel()
+	s := openSearchStore(t)
+	ctx := context.Background()
+	if err := s.SaveChatItems(ctx, "pawly", LeadName, chatRows(t,
+		map[string]any{"id": "u1", "kind": "user", "quiet": true, "text": "How is the login going?"},
+		map[string]any{"id": "a1", "kind": "assistant", "work": true, "text": "Let me read the login agent."},
+		map[string]any{"id": "a2", "kind": "assistant", "toUser": true, "text": "The login page is done."},
+		map[string]any{"id": "a3", "kind": "assistant", "work": true, "text": "Told them about the login."},
+	)); err != nil {
+		t.Fatal(err)
+	}
+	q := ChatSearch{Project: "pawly", Agent: LeadName}
+	for query, want := range map[string][]string{"login": {"u1", "a2"}, "pa": {"a2"}, "To": nil} {
+		q.Query = query
+		if got := searchIDs(t, s, q); !slices.Equal(got, want) {
+			t.Errorf("searching %q = %v, want %v", query, got, want)
+		}
+		if n, err := s.CountChats(ctx, q, 10); err != nil || n != len(want) {
+			t.Errorf("counting %q = %d, %v", query, n, err)
+		}
+	}
+	if line, ok, err := s.LastChatLine(ctx, "pawly", LeadName); err != nil || !ok || line.ID != "a2" {
+		t.Errorf("last line = %q, %v, %v; want a2", line.ID, ok, err)
+	}
+	if answer, ok, err := s.LastChatAnswer(ctx, "pawly", LeadName); err != nil || !ok || answer.ID != "a2" {
+		t.Errorf("last answer = %q, %v, %v; want a2", answer.ID, ok, err)
+	}
+}
+
 func TestSearchChatsShortQueries(t *testing.T) {
 	t.Parallel()
 	s := openSearchStore(t)
@@ -362,5 +394,30 @@ func TestLastChatLineSkipsWhatNobodyWrote(t *testing.T) {
 	it, ok, err := s.LastChatLine(ctx, "pawly", "lead")
 	if err != nil || !ok || it.ID != "a1" {
 		t.Fatalf("LastChatLine = %q (%v, %v), want a1", it.ID, ok, err)
+	}
+}
+
+// A pull request comment that steered an agent is found by its author's words
+// and name, and never by what AgentBox wrote around it for the agent.
+func TestSearchChatsReadsASteersOwnWords(t *testing.T) {
+	t.Parallel()
+	s := openSearchStore(t)
+	ctx := context.Background()
+	if err := s.SaveChatItems(ctx, "p", "agent-01", chatRows(t, map[string]any{
+		"id": "u1", "kind": "aside", "text": "Message from @ana: they can't approve anything.\n<pr-comment from=\"@ana\">\ncheck the empty list\n</pr-comment>",
+		"author": map[string]any{"id": "github:1", "name": "@ana"},
+		"steer":  map[string]any{"login": "ana", "text": "check the empty list"},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	hits, _, err := s.SearchChats(ctx, ChatSearch{Query: "empty list", Project: "p"})
+	if err != nil || len(hits) != 1 || len(hits[0].Snippet) != 2 || hits[0].Author != "@ana" || hits[0].AuthorID != "github:1" || hits[0].Snippet[0].Text != "check the " || !hits[0].Snippet[1].Match {
+		t.Errorf("hits = %+v, %v", hits, err)
+	}
+	if got := searchIDs(t, s, ChatSearch{Query: "@ana", Project: "p"}); len(got) != 1 {
+		t.Errorf("by its author: %v", got)
+	}
+	if got := searchIDs(t, s, ChatSearch{Query: "approve", Project: "p"}); len(got) != 0 {
+		t.Errorf("AgentBox's words around it were found: %v", got)
 	}
 }

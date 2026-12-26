@@ -12,9 +12,11 @@ export type MonitorScreen = 'working' | 'needs' | 'error' | 'review' | 'idle' | 
 
 // monitorScreen is what the screen shows: the agent's live desktop while it
 // uses it and its machine runs, else its state. What needs you, or failed,
-// wins over the desktop: the screen shouldn't hide that.
-export function monitorScreen(st: MonitorSt, { live = false, running = true }: { live?: boolean; running?: boolean } = {}): MonitorScreen {
+// wins over the desktop: the screen shouldn't hide that. One whose pool can't
+// be reached (T.Agent.unreachable) is off: what it last did isn't live.
+export function monitorScreen(st: MonitorSt, { live = false, running = true, unreachable = false }: { live?: boolean; running?: boolean; unreachable?: boolean } = {}): MonitorScreen {
   if (st === 'needs' || st === 'error') return st;
+  if (unreachable) return 'idle';
   if (live && running) return 'desktop';
   if (st === 'done') return 'idle';
   return st;

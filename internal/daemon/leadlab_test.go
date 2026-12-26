@@ -32,8 +32,8 @@ import (
 // killed that chat's whole tree, its turn failed saying "killed: out of
 // memory" and the leads' limit, the other chat's adapter is the same process
 // and still answers, this process (the daemon) is untouched, and the next
-// message starts the killed chat again. As root, in AgentBox's VM or an
-// agent's machine:
+// message starts the killed chat again. As root, in an agent's machine,
+// never AgentBox's VM (testguard):
 //
 //	sudo env PATH=$PATH go test -tags pressurelab -run TestLeadChatLab -v ./internal/daemon
 func TestLeadChatLab(t *testing.T) {
@@ -67,7 +67,7 @@ func TestLeadChatLab(t *testing.T) {
 	// The daemon, with the real leads' functions, the agents' left alone.
 	sc := newSharedCgroups()
 	sc.leadsDir = parent
-	sc.setAgents = func(int64) error { return nil }
+	sc.setAgents = func(agent.VMMemory) error { return nil }
 	sc.setLeads = func(int64) error { return nil }
 	sc.agentsDir = filepath.Join(parent, "no-agents")
 	s := &Server{cfg: Config{Log: &labLog{t: t}}, shared: sc, loggedOnce: map[string]string{}, vmMemory: agent.HostMemory}

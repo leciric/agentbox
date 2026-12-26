@@ -5,6 +5,10 @@ package paths
 import (
 	"os"
 	"path/filepath"
+
+	// Clears the variables read here in every test binary: in AgentBox's VM
+	// they name the user's own worktrees, media and socket.
+	_ "agentbox/internal/testguard"
 )
 
 type Paths struct {
@@ -98,6 +102,10 @@ func (p Paths) VM() string { return filepath.Join(p.Data, "vm") }
 // VMSocket is where the VM's supervisor serves the VM's state and controls
 // (api.VMStatus), while it runs.
 func (p Paths) VMSocket() string { return filepath.Join(p.Data, "run", "vm.sock") }
+
+// ConnectorApprovals is the file, on the user's computer, of the commands the
+// user let connectors run there (internal/hostcmd).
+func (p Paths) ConnectorApprovals() string { return filepath.Join(p.Data, "connector-approvals.json") }
 
 // ImageCache is where the image cache agents' Docker shares keeps what it
 // downloaded (internal/imagecache). In a VM it's a symlink to the agents'

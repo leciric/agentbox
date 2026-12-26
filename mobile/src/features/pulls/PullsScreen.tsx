@@ -131,6 +131,8 @@ function PullCard({
 }) {
   const t = useT();
   const [picking, setPicking] = useState(false);
+  // From a stranger's fork, which only the desktop app allows.
+  const untrusted = pr.state === 'open' && pr.from?.trust === 'untrusted';
   const facts = [
     pr.author ? t('mobile.pulls.by', { author: pr.author }) : '',
     pr.draft ? t('memory.pulls.draft') : t(`memory.pulls.state.${pr.state as 'open' | 'merged' | 'closed'}`),
@@ -147,8 +149,9 @@ function PullCard({
         {open ? <ChevronUp size={18} color={colors.faint} /> : <ChevronDown size={18} color={colors.faint} />}
       </Pressable>
       <Text style={styles.sub}>{facts.join(' · ')}</Text>
-      {(pr.conflict || pr.review === 'changes_requested') && (
+      {(pr.conflict || pr.review === 'changes_requested' || untrusted) && (
         <View style={styles.badges}>
+          {untrusted && <Text style={[styles.badge, { color: colors.amber, backgroundColor: colors.amberSoft }]}>{t('pulls.fork.untrusted')}</Text>}
           {pr.conflict && <Text style={[styles.badge, { color: colors.rose, backgroundColor: colors.roseSoft }]}>{t('memory.pulls.conflicts')}</Text>}
           {pr.review === 'changes_requested' && <Text style={[styles.badge, { color: colors.amber, backgroundColor: colors.amberSoft }]}>{t('memory.pulls.changesRequested')}</Text>}
         </View>

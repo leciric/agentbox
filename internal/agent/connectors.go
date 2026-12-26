@@ -305,11 +305,14 @@ func withMCPServers(existing []byte, servers map[string]any) ([]byte, error) {
 // a connector reaches it the way it reaches an agent: the same relay,
 // `agentbox connector mcp <name>`, pointed at the lead's socket instead of an
 // agent's, which relays its project's connectors and holds no token either.
-func (m *Manager) leadMCPServers(socket string, connectors []string) map[string]any {
+// env is added to the environment of AgentBox's own.
+func (m *Manager) leadMCPServers(socket string, connectors []string, env map[string]string) map[string]any {
+	own := m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"})
+	maps.Copy(own, env)
 	servers := map[string]any{
 		"agentbox": map[string]any{
 			"type": "stdio", "command": m.Binary, "args": []string{"mcp"},
-			"env": m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"}),
+			"env": own,
 		},
 	}
 	for _, name := range connectors {
@@ -344,12 +347,26 @@ func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (change
 	if socket == "" || m.Binary == "" {
 		return "", nil
 	}
+	// Not while its brief is written, which has to agree on the tools
+	// (leadquiet.go).
+	unlock, err := lockLead(ctx, m.Paths.Worktree(a.Project, a.Name))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	names, err := m.connectorNames(ctx, a)
 	if err != nil {
 		return "", err
 	}
-	servers := m.leadMCPServers(socket, names)
 	home := m.leadHome(a)
+	quiet := m.leadQuiet(a)
+	if quiet {
+		// Before the servers, as configureLead does: ReadyLead looks for it.
+		if err := markQuiet(home, true); err != nil {
+			return "", err
+		}
+	}
+	servers := m.leadMCPServers(socket, names, quietEnv(quiet))
 	version, err := m.openCodeVersion(ctx)
 	if err != nil {
 		return "", err

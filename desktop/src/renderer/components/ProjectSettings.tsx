@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import { t, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
 import { agentTools } from '../lib/projectTools';
-import { drop } from '../lib/sidebar';
+import { drop } from '../../shared/sidebar.ts';
 import { useSections } from '../lib/useSections';
 import { formatTokens } from '../lib/chat';
 import { choiceName, claudeChoices, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
@@ -25,8 +25,11 @@ import type { SettingEntry, SettingGroup, SettingSection } from '../lib/settings
 import { ProjectProfileRow } from './AccountProfiles';
 import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
+import { AgentFilesRow, SendAgentFilesRow } from './AgentFiles';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
+import { ForkAuthors } from './ForkPull';
+import { PRSteering } from './PRSteering';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
 import { withoutServerGroups } from '../lib/server';
@@ -115,6 +118,20 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
       keywords: t('projectSettings.repositoryKeywords'),
       render: () => <RepositoryRow project={project} />,
     },
+    {
+      id: 'agent-files',
+      description: t('agentFiles.description'),
+      label: t('agentFiles.label'),
+      keywords: t('agentFiles.keywords'),
+      render: () => <AgentFilesRow project={project} />,
+    },
+    {
+      id: 'send-agent-files',
+      description: t('agentFiles.sendDescription'),
+      label: t('agentFiles.sendLabel'),
+      keywords: t('agentFiles.keywords'),
+      render: () => <SendAgentFilesRow key={project.name} project={project} />,
+    },
         {
           id: 'branch-prefix',
           description: t('defaults.project.prefixDescription', { example: `${project.branchPrefix}fix-login-redirect` }),
@@ -156,7 +173,7 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               description: t('placement.description'),
               label: t('placement.label'),
               keywords: t('settings.entry.pools.keywords'),
-              modified: !!project.placement,
+              modified: !!(project.places?.ownDefault || project.places?.ownAllowed),
               render: () => <ProjectPlacement project={project} />,
             },
             {
@@ -315,6 +332,21 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.prWatchKeywords'),
               modified: project.prWatch !== '',
               render: () => <PRWatchPicker project={project} />,
+            },
+            {
+              id: 'pr-steering',
+              description: t('defaults.project.prSteeringDescription', { prefix: '/agentbox' }),
+              label: t('defaults.project.prSteeringLabel'),
+              keywords: t('defaults.project.prSteeringKeywords'),
+              modified: project.prSteering,
+              render: () => <PRSteering project={project} />,
+            },
+            {
+              id: 'fork-authors',
+              description: t('pulls.fork.settingDescription'),
+              label: t('pulls.fork.settingLabel'),
+              keywords: t('pulls.fork.settingKeywords'),
+              render: () => <ForkAuthors project={project} />,
             },
             {
               id: 'pick-up-issues',
@@ -574,14 +606,11 @@ function ProjectIconRow({ project }: { project: T.Project }) {
   );
 }
 
-// RepositoryRow is where the project's code is: its folder, the branch new
-// agents start from, and the env files they get. Not a setting (adding the
-// project chose them), but what someone opening General looks for first.
+// RepositoryRow is where the project's code is: its folder and the branch new
+// agents start from. Not a setting (adding the project chose them), but what
+// someone opening General looks for first.
 function RepositoryRow({ project }: { project: T.Project }) {
   const t = useT();
-  // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this row asks for them.
-  const detail = useQuery({ queryKey: ['project', project.name], queryFn: () => api.project(project.name) });
-  const envFiles = detail.data?.envFiles ?? [];
   const line = (label: string, value: string, title?: string) => (
     <div className="grid min-w-0 grid-cols-[8rem_minmax(0,1fr)] gap-3 text-caption">
       <dt className="text-subtle">{label}</dt>
@@ -607,7 +636,6 @@ function RepositoryRow({ project }: { project: T.Project }) {
       <dl className="grid min-w-0 gap-1.5" data-project-repository>
         {line(t('project.view.folder'), project.root)}
         {line(t('project.view.newAgentsFrom'), project.branch)}
-        {line(t('project.view.envFiles'), envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone'))}
       </dl>
     </SettingRow>
   );

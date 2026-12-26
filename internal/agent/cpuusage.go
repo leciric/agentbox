@@ -31,6 +31,11 @@ func (m *Manager) CPUUsage(ctx context.Context, interval time.Duration) (CPUUsag
 	if err != nil {
 		return CPUUsage{}, err
 	}
+	return CPUUsageOf(host, agents), nil
+}
+
+// CPUUsageOf is the popover's figures from ones Usage or UsageSince gave.
+func CPUUsageOf(host HostUsage, agents []AgentUsage) CPUUsage {
 	rows := make([]CPUUsageAgent, 0, len(agents))
 	var agentsCPU float64
 	for _, a := range agents {
@@ -38,5 +43,5 @@ func (m *Manager) CPUUsage(ctx context.Context, interval time.Duration) (CPUUsag
 		agentsCPU += a.CPU
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].CPU > rows[j].CPU })
-	return CPUUsage{HostCPU: host.CPU, HostCores: host.Cores, OtherCPU: max(host.CPU-agentsCPU, 0), Agents: rows}, nil
+	return CPUUsage{HostCPU: host.CPU, HostCores: host.Cores, OtherCPU: max(host.CPU-agentsCPU, 0), Agents: rows}
 }

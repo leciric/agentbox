@@ -117,6 +117,8 @@ func agentTone(a api.Agent) tone {
 	switch {
 	case a.State == "initializing" || a.State == state.AgentQueued:
 		return toneLive
+	case a.Unreachable:
+		return toneWarning
 	case a.Chat == "waiting":
 		return toneUrgent
 	case a.State == "incomplete" || a.State == "missing":

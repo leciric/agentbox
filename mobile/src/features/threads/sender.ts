@@ -4,6 +4,7 @@
 // answered, and never twice.
 import type * as T from '../../shared/api.ts';
 import { afterFailure, mayGo, nextToSend, unanswered, type Outgoing } from './outboxRules.ts';
+import { canEditHere } from './waiting.ts';
 
 // Failure is why a request got no answer: its status, 0 when nothing
 // answered, and whether it left the phone.
@@ -46,6 +47,8 @@ export class Sender {
   private tries = 0;
   private timer: unknown;
   private closed = false;
+  // Those being edited, which don't go meanwhile.
+  private readonly held = new Set<string>();
 
   constructor(all: readonly Outgoing[], deps: SenderDeps) {
     this.all = all;
@@ -78,6 +81,32 @@ export class Sender {
     this.drop(this.all.filter((m) => m.id === id && (m.state === 'waiting' || m.state === 'failed')).map((m) => m.id));
   }
 
+  // hold keeps one from going while it is edited, and says whether it still
+  // can be: not once it is on its way.
+  hold(id: string): boolean {
+    const m = this.all.find((x) => x.id === id);
+    if (!m || !canEditHere(m)) return false;
+    this.held.add(id);
+    return true;
+  }
+
+  // release lets one held go, as it is.
+  release(id: string): void {
+    if (this.held.delete(id)) this.sendWaiting();
+  }
+
+  // edit changes the text of one still here, and lets it go; one AgentBox
+  // refused is sent again with it. It says whether there was one to change.
+  edit(id: string, text: string): boolean {
+    const m = this.all.find((x) => x.id === id);
+    if (!m || !canEditHere(m)) return false;
+    this.held.delete(id);
+    this.change(id, (x) => ({ ...x, text }));
+    if (m.state === 'failed') this.retry(id);
+    else this.sendWaiting(true);
+    return true;
+  }
+
   // drop forgets those their chats have, and the next of each goes: the answer
   // to one already in its chat may be long in coming.
   drop(ids: readonly string[]): void {
@@ -89,7 +118,7 @@ export class Sender {
   // sendWaiting sends what waits, when there is a route; now also looks for one.
   sendWaiting(now = false): void {
     if (this.closed || !this.deps.isOpen() || (!now && !this.deps.routed())) return;
-    const next = nextToSend(this.all);
+    const next = nextToSend(this.all, this.held);
     for (const m of next) {
       if (mayGo(m, this.deps.sendOnce())) void this.sendOne(m);
       else this.change(m.id, (x) => ({ ...x, state: 'failed', error: this.deps.unsure() }));

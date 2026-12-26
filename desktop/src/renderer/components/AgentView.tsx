@@ -37,6 +37,7 @@ import { composeIn } from '../lib/drafts';
 import { openInEditor, useEditor } from '../lib/editor';
 import { displayName, offline } from '../lib/agentName';
 import { useShownAgent } from '../lib/useShownAgent';
+import { UntrustedBadge } from './ForkPull';
 import { OnComputerBadge } from './OnComputerBadge';
 import { useChatOpenAt } from '../lib/reveal';
 import { useAgentPr, useAgentReview, type Wake } from './v2/ReviewV2';
@@ -291,6 +292,7 @@ export function AgentView({
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <StatusDetails agent={agent} pr={pr} />
             {agent.computer && <OnComputerBadge computer={agent.computer} className="py-0.5 text-caption" />}
+            {agent.untrusted && <UntrustedBadge pull={agent.untrusted} />}
             {pool && (
               <Chip icon={Cloud} label={t('agent.pool.chipTip', { pool })} data-agent-pool={pool}>
                 {t('agent.pool.chip', { pool })}

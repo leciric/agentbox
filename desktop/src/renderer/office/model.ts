@@ -6,6 +6,7 @@
 // builds one, so this is the part with tests.
 import type * as T from '../../shared/api';
 import type { AgentSt, Row } from '../lib/leadFirst.ts';
+import { inQueueOrder } from '../lib/reviewQueue.ts';
 
 // DeskTone is an agent's state at a glance, the colour of its beacon: it needs
 // you (a question, a permission, a credential), stopped on an error, finished
@@ -60,6 +61,8 @@ export type BoardItem = {
   text?: string;
   tone: DeskTone;
   pr?: PrLook;
+  // Why it ranks where it does among what waits for review.
+  risk?: T.ReviewRisk;
 };
 
 export type OfficeModel = {
@@ -130,7 +133,8 @@ const toneRank = (t: DeskTone) => toneOrder.indexOf(t);
 
 // officeModel puts it together. Areas go in the projects' order, desks in
 // the order their agents were made, so a desk stays where it was as others
-// come and go; the board lists what needs you, then what waits for review.
+// come and go; the board lists what needs you, then what waits for review, in
+// the review queue's order.
 export function officeModel(inp: OfficeInputs): OfficeModel {
   const reviewByRef = new Map(inp.review.map((r) => [r.ref, r]));
   const asks = new Map<string, string>();
@@ -188,7 +192,7 @@ export function officeModel(inp: OfficeInputs): OfficeModel {
     for (const d of desks) {
       if (d.tone === 'needs' || d.tone === 'error') needs.push({ ref: d.id, project: p.name, title: d.title, text: d.question, tone: d.tone, pr: d.pr });
       // Titled as the review queue has it, which a click on it opens.
-      else if (d.tone === 'finished' || (d.pr && d.pr.state === 'open' && d.tone !== 'working')) review.push({ ref: d.id, project: p.name, title: reviewByRef.get(d.id)?.title || d.title, tone: d.tone, pr: d.pr });
+      else if (d.tone === 'finished' || (d.pr && d.pr.state === 'open' && d.tone !== 'working')) review.push({ ref: d.id, project: p.name, title: reviewByRef.get(d.id)?.title || d.title, tone: d.tone, pr: d.pr, risk: reviewByRef.get(d.id)?.risk });
     }
   }
   needs.sort((a, b) => toneRank(a.tone) - toneRank(b.tone));
@@ -201,7 +205,7 @@ export function officeModel(inp: OfficeInputs): OfficeModel {
     const d = i.ref.endsWith('/lead') ? undefined : areas.find((a) => a.project === i.project)?.desks.find((x) => x.id === i.ref);
     if (d) i.title = d.title;
   }
-  return { areas, board: { needs, review } };
+  return { areas, board: { needs, review: inQueueOrder(review, (i) => i.ref, inp.review) } };
 }
 
 // deskOf finds a desk by its agent's ref.

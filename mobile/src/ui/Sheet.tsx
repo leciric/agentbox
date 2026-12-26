@@ -2,26 +2,42 @@
 // the phone's form of the desktop's dropdown menus (components/ui/menu.tsx).
 // Tapping outside it, or Back, closes it.
 import type { ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '../lib/i18n.tsx';
+import { ArrowLeft } from './lucide.tsx';
 import { colors } from './theme.ts';
 
 // label names the sheet for a screen reader; title, when given, also shows.
-export function Sheet({ open, onClose, label, title, children, footer }: { open: boolean; onClose: () => void; label: string; title?: string; children: ReactNode; footer?: string }) {
+// onBack, for a choice behind another's row, puts a way back before the title.
+// A field in it stays above the keyboard.
+export function Sheet({ open, onClose, label, title, onBack, children, footer }: { open: boolean; onClose: () => void; label: string; title?: string; onBack?: () => void; children: ReactNode; footer?: string }) {
   const t = useT();
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent accessibilityLabel={label}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('common.close')} />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 10 }]}>
-        <View style={styles.grip} />
-        {title ? <Text style={styles.title}>{title}</Text> : null}
-        <ScrollView style={styles.scroll} bounces={false}>
-          {children}
-          {footer ? <Text style={styles.footer}>{footer}</Text> : null}
-        </ScrollView>
-      </View>
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('common.close')} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 10 }]}>
+          <View style={styles.grip} />
+          {title ? (
+            <View style={styles.head}>
+              {onBack && (
+                <Pressable accessibilityRole="button" accessibilityLabel={t('common.back')} onPress={onBack} hitSlop={6} style={styles.back} testID="sheet-back">
+                  <ArrowLeft size={20} color={colors.secondary} />
+                </Pressable>
+              )}
+              <Text style={styles.title} numberOfLines={2}>
+                {title}
+              </Text>
+            </View>
+          ) : null}
+          <ScrollView style={styles.scroll} bounces={false} keyboardShouldPersistTaps="handled">
+            {children}
+            {footer ? <Text style={styles.footer}>{footer}</Text> : null}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -82,10 +98,13 @@ export function SheetRow({
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: { maxHeight: '75%', backgroundColor: '#18181b', borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingTop: 8 },
   grip: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.faint, marginBottom: 8 },
-  title: { color: colors.title, fontSize: 15, fontWeight: '600', paddingHorizontal: 18, paddingBottom: 6 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 18, paddingBottom: 6 },
+  back: { width: 36, height: 36, marginLeft: -8, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
+  title: { flexShrink: 1, color: colors.title, fontSize: 15, fontWeight: '600' },
   scroll: { flexGrow: 0 },
   heading: { color: colors.subtle, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 12, minHeight: 48 },

@@ -1,14 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ChevronDown, Cloud, Eye, EyeOff, FolderGit2, ListChecks, LoaderCircle, Plug, Server, Unplug } from 'lucide-react';
+import { useMutation } from '@tanstack/react-query';
+import { Activity, ChevronDown, Eye, EyeOff, FolderGit2, ListChecks, LoaderCircle, Plug } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { hubHost, poolLoad, poolOf, poolTraits, poolUsers, poolsByHub } from '../lib/placement';
+import { hubHost, poolLoad, poolTraits } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
-import { ConfirmDialog } from './ConfirmDialog';
 import { openSettingsSection } from './SettingsPage';
 import { usePools } from './Placement';
 import { Button } from './ui/button';
@@ -16,112 +15,24 @@ import { Card, Notice } from './ui/card';
 import { Field, Input } from './ui/input';
 import { Tip } from './ui/tooltip';
 
-// PoolSettings is Settings → General → Pools: the Kubernetes clusters, each
-// behind a hub, that this machine can place agents on (`agentbox pool
-// connect|list|disconnect`). Connecting asks the hub first; the token is
-// write-only, as the daemon never gives it back. Which projects a pool serves
-// is each project's own setting (Placement.tsx); its card only lists them. A
-// pool a project or an agent still uses can't be disconnected, and the daemon
-// says which.
-export function PoolSettings() {
-  const t = useT();
-  const queryClient = useQueryClient();
-  const pools = usePools();
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const [leaving, setLeaving] = useState<T.Pool | null>(null);
-  const list = pools.data ?? [];
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['pools'] });
+// The parts of a hub's pools that Settings → Places draws (Places.tsx): the
+// form that connects them, and what each is and who uses it. The token is
+// write-only, as the daemon never gives it back.
 
-  return (
-    <div className="grid gap-4" data-pool-settings>
-      <ConnectPool onConnected={refresh} />
-      <Card title={t('pools.list.title', { count: list.length })} icon={Cloud}>
-        {pools.isPending ? (
-          <LoaderCircle className="size-4 animate-spin text-subtle" />
-        ) : list.length === 0 ? (
-          <p className="text-ui text-subtle" data-pools-empty>
-            {t('pools.list.empty')}
-          </p>
-        ) : (
-          <div className="grid gap-4" aria-label={t('settings.group.pools.title')}>
-            {poolsByHub(list).map((group) => (
-              <section key={group.host} className="grid gap-2" data-pool-hub={group.host}>
-                <h4 className="flex items-center gap-1.5 text-caption font-medium text-muted" title={group.hub}>
-                  <Server className="size-3.5 shrink-0" />
-                  {t('pools.list.hub', { hub: group.host, count: group.pools.length })}
-                </h4>
-                <ul className="grid gap-2">
-                  {group.pools.map((pool) => {
-                    const running = (agents.data ?? []).filter((a) => poolOf(a.placement) === pool.name).length;
-                    return (
-                      <li key={pool.name} data-pool={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong">
-                        <Cloud className="size-4 shrink-0 text-sky-300" />
-                        <span className="flex min-w-0 flex-1 flex-col gap-1">
-                          <span className="flex min-w-0 items-baseline gap-2">
-                            <span className="truncate font-mono text-ui text-primary">{pool.name}</span>
-                            <span className="truncate text-caption text-subtle">{pool.hubPool ? t('pools.list.hubPool', { name: pool.hubPool }) : t('pools.list.hubPoolDefault')}</span>
-                          </span>
-                          <PoolDescriptor pool={pool} />
-                        </span>
-                        <span className="text-caption text-subtle">
-                          {running === 0 ? t('pools.list.idle') : t('pools.list.agents', { count: running })}
-                        </span>
-                        <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
-                          <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
-                            <Unplug />
-                            {t('pools.disconnect')}
-                          </Button>
-                        </Tip>
-                        <PoolUsers pool={pool} projects={projects.data ?? []} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
-        )}
-      </Card>
-      <ConfirmDialog
-        open={leaving !== null}
-        onOpenChange={(open) => !open && setLeaving(null)}
-        title={t('pools.disconnect.title', { name: leaving?.name ?? '' })}
-        description={t('pools.disconnect.body')}
-        confirmLabel={t('pools.disconnect')}
-        destructive
-        onConfirm={async () => {
-          if (!leaving) return;
-          await api.disconnectPool(leaving.name);
-          toast(t('pools.disconnect.done', { name: leaving.name }));
-          await refresh();
-        }}
-      />
-    </div>
-  );
-}
-
-// PoolUsers lists, read-only, the projects that use a pool. A project gets a
-// pool by choosing it as its placement in its own settings (ProjectPlacement),
-// so each name opens that project's settings at that row; there is nothing to
-// tick here. A handful show at once and the rest unfold, for a pool shared by
-// dozens of projects.
+// PoolUsers lists the projects that chose a pool themselves instead of taking
+// their profile's places (T.PlacePool.projects): each name opens that
+// project's settings at that row, where it is changed. A handful show at once
+// and the rest unfold, for a pool shared by dozens of projects.
 const shownUsers = 6;
-export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) {
+export function PoolUsers({ pool, projects }: { pool: Pick<T.PlacePool, 'name' | 'projects'>; projects: T.Project[] }) {
   const t = useT();
   const [all, setAll] = useState(false);
-  const users = poolUsers(pool, projects);
-  if (users.length === 0) {
-    return (
-      <p className="basis-full text-caption leading-snug text-subtle" data-pool-users="0">
-        {t('pools.users.none')}
-      </p>
-    );
-  }
+  const users = pool.projects.map((p) => ({ name: p.name, inUse: p.default }));
+  if (users.length === 0) return null;
   const shown = all ? users : users.slice(0, shownUsers);
   return (
     <div className="grid min-w-0 basis-full gap-1.5" data-pool-users={users.length}>
-      <span className="text-caption text-subtle">{t('pools.users.count', { count: users.length })}</span>
+      <span className="text-caption text-subtle">{t('pools.users.own')}</span>
       <ul className={`flex min-w-0 flex-wrap gap-1.5 ${all ? 'max-h-48 overflow-y-auto' : ''}`} aria-label={t('pools.users.label', { name: pool.name })}>
         {shown.map((u) => {
           const p = projects.find((pr) => pr.name === u.name);
@@ -158,11 +69,11 @@ export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Projec
 
 // PoolDescriptor is what a hub's pool's machines are, as tags (arch, Kata
 // or runc, Spot, node size), and how busy it is; or why its hub didn't say.
-export function PoolDescriptor({ pool }: { pool: Pick<T.Pool, 'info' | 'infoError'> }) {
+export function PoolDescriptor({ pool }: { pool: Pick<T.PlacePool, 'info' | 'error'> }) {
   const t = useT();
   if (!pool.info) {
-    return pool.infoError ? (
-      <span className="truncate text-caption text-amber-300" title={pool.infoError} data-pool-info-error>
+    return pool.error ? (
+      <span className="truncate text-caption text-amber-300" title={pool.error} data-pool-info-error>
         {t('pools.infoError')}
       </span>
     ) : null;
@@ -204,10 +115,11 @@ const validName = (name: string) => /^[a-z][a-z0-9-]{0,39}$/.test(name);
 // a name of their own (like aks-kata) that maps to the hub and its pool. The
 // daemon checks that the hub answers before it lists or saves anything. A hub
 // that predates naming its pools offers its one pool, the default.
-export function ConnectPool({ onConnected, title, description }: { onConnected: () => Promise<unknown>; title?: string; description?: string }) {
+export function ConnectPool({ onConnected }: { onConnected: () => Promise<unknown> }) {
   const t = useT();
   const [hub, setHub] = useState('');
   const [token, setToken] = useState('');
+  const [key, setKey] = useState('');
   const [visible, setVisible] = useState(false);
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const pools = usePools();
@@ -217,6 +129,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const reset = () => {
     setHub('');
     setToken('');
+    setKey('');
     setVisible(false);
     setOffers(null);
   };
@@ -228,7 +141,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
     mutationFn: async (chosen: Offer[]) => {
       const done: string[] = [];
       for (const o of chosen) {
-        await api.connectPool(o.name, { hub: hub.trim(), token: token.trim(), hubPool: o.info.name || undefined });
+        await api.connectPool(o.name, { hub: hub.trim(), token: token.trim(), hubPool: o.info.name || undefined, key: key.trim() || undefined });
         done.push(o.name);
       }
       return done;
@@ -248,7 +161,7 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const change = (i: number, patch: Partial<Offer>) => setOffers((os) => os && os.map((o, j) => (j === i ? { ...o, ...patch } : o)));
   const error = discover.error ?? connect.error;
   return (
-    <Card title={title ?? t('pools.connect.title')} icon={Plug} description={description ?? t('pools.connect.description')}>
+    <Card title={t('pools.connect.title')} icon={Plug} description={t('pools.connect.description')}>
       <form
         className="grid gap-4"
         data-pool-connect={offers ? 'choose' : 'hub'}
@@ -273,6 +186,10 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
             </div>
           </Field>
         </div>
+        {/* Open still once the pools are listed: one that is encrypted says then that it needs it. */}
+        <Field label={t('pools.connect.key')} htmlFor="pool-key" hint={t('pools.connect.keyHint')}>
+          <Input id="pool-key" type={visible ? 'text' : 'password'} className="font-mono text-ui" placeholder="abx_ck_…" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />
+        </Field>
         {offers && (
           <div className="grid gap-2" data-pool-offers={offers.length}>
             <span className="text-caption text-subtle">{t('pools.connect.choose', { count: offers.length, hub: hubHost(hub) })}</span>

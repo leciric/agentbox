@@ -16,7 +16,9 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/credentials"
+	"agentbox/internal/image"
 	"agentbox/internal/state"
+	"agentbox/internal/testutil"
 )
 
 // leadReadyToChat gives a project a lead whose adapter is a stub that exits at
@@ -38,35 +40,64 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 	return lead
 }
 
-// fakeLeadTools installs a lead's Claude Code and its ACP adapter as stubs
-// that exit at once, complete enough that starting a lead never reinstalls
-// them from npm: a test that starts one makes no network call.
-func fakeLeadTools(t *testing.T, d testDaemon) {
+// fakeClaudeRelease is where Claude Code's installer would put the release of
+// the pinned version in the daemon's tools directory.
+func fakeClaudeRelease(d testDaemon) string {
+	return filepath.Join(d.paths.Tools(), ".local", "share", "claude", "versions", image.Overrides(nil).Version("claude"))
+}
+
+// installClaudeStub installs script as the daemon's Claude Code, laid out as
+// the installer leaves it: the release named after the pinned version, and
+// claude linking to it. Anything else counts as out of date, and the daemon
+// downloads the real one over it.
+func installClaudeStub(t *testing.T, d testDaemon, script string) {
 	t.Helper()
-	tools := d.paths.Tools()
-	for _, rel := range []string{
-		filepath.Join(".local", "bin", "claude"),
-		filepath.Join("node_modules", ".bin", "claude-agent-acp"),
-	} {
-		path := filepath.Join(tools, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	release := fakeClaudeRelease(d)
+	claude := filepath.Join(d.paths.Tools(), ".local", "bin", "claude")
+	for _, dir := range []string{filepath.Dir(release), filepath.Dir(claude)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	testutil.WriteExecutable(t, release, []byte(script))
+	if err := os.Symlink(release, claude); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeLeadTools installs a lead's Claude Code and its ACP adapter as stubs
+// that exit at once, complete enough that starting a lead never reinstalls
+// them: a test that starts one makes no network call.
+//
+// Each file is written once, however many projects share the daemon: an
+// earlier one's chat may be running it by the next call.
+func fakeLeadTools(t *testing.T, d testDaemon) {
+	t.Helper()
+	tools := d.paths.Tools()
+	write := func(path, content string, executable bool) {
+		t.Helper()
+		if _, err := os.Lstat(path); err == nil {
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if executable {
+			testutil.WriteExecutable(t, path, []byte(content))
+		} else if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stub = "#!/bin/sh\nexit 1\n"
+	if _, err := os.Lstat(fakeClaudeRelease(d)); err != nil {
+		installClaudeStub(t, d, stub)
+	}
+	write(filepath.Join(tools, "node_modules", ".bin", "claude-agent-acp"), stub, true)
 	// The adapter's version, so it counts as the pinned one rather than one an
 	// older AgentBox left behind, which would be reinstalled.
 	pkg := strings.TrimPrefix(agent.ChatAdapters["claude"].Package, "npm:")
 	at := strings.LastIndex(pkg, "@")
-	manifest := filepath.Join(tools, "node_modules", pkg[:at], "package.json")
-	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(manifest, []byte(`{"version":"`+pkg[at+1:]+`"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write(filepath.Join(tools, "node_modules", pkg[:at], "package.json"), `{"version":"`+pkg[at+1:]+`"}`, false)
 	// The adapter's Claude Agent SDK and its platform's Claude Code, which
 	// ensureAdapter checks for (claudeSDKProblem) before it trusts the tree.
 	arch := "x64"
@@ -77,15 +108,8 @@ func fakeLeadTools(t *testing.T, d testDaemon) {
 		"@anthropic-ai/claude-agent-sdk",
 		"@anthropic-ai/claude-agent-sdk-linux-" + arch,
 	} {
-		if err := os.MkdirAll(filepath.Join(tools, "node_modules", p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "package.json"), []byte(`{}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "claude"), []byte("x"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write(filepath.Join(tools, "node_modules", p, "package.json"), `{}`, false)
+		write(filepath.Join(tools, "node_modules", p, "claude"), "x", true)
 	}
 }
 

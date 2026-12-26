@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/brief"
 	"agentbox/internal/secretproxy"
 	"agentbox/internal/secrets"
@@ -16,6 +18,9 @@ import (
 // socket for this agent, the hosts its secrets are mapped to pointed there in
 // /etc/hosts, and the proxy's CA in the system's trust store. The secrets
 // themselves never enter the machine.
+//
+// Only an agent with a secret mapped to a host has the device: Incus runs a
+// process of 12 to 14 MiB for each one of a running machine, used or not.
 
 const secretProxyDevice = "agentbox-secrets"
 
@@ -36,17 +41,31 @@ func (m *Manager) secretProxyCAFile() string {
 	return secretProxyCAPath
 }
 
-// ensureSecretProxyDevice gives a machine its proxy device when it lacks one.
-func (m *Manager) ensureSecretProxyDevice(ctx context.Context, a state.Agent, devices map[string]map[string]string) error {
+// setSecretProxyDevice gives a machine its proxy device, or takes it away. One
+// that reaches another agent's socket, from a machine copied before copies left
+// theirs behind, is replaced: with it, this agent would use that one's secrets.
+func (m *Manager) setSecretProxyDevice(ctx context.Context, a state.Agent, want bool) error {
 	if m.SecretProxySocket == nil {
 		return nil
 	}
-	if _, ok := devices[secretProxyDevice]; ok {
+	devices, err := m.devices().Devices(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	connect := "unix:" + m.SecretProxySocket(a.Instance)
+	device, has := devices[secretProxyDevice]
+	if has && (!want || device["connect"] != connect) {
+		if err := m.devices().RemoveDevice(ctx, a.Instance, secretProxyDevice); err != nil {
+			return err
+		}
+		has = false
+	}
+	if has || !want {
 		return nil
 	}
 	return m.devices().AddDevice(ctx, a.Instance, secretProxyDevice,
 		"proxy",
-		"connect=unix:"+m.SecretProxySocket(a.Instance),
+		"connect="+connect,
 		"listen=tcp:"+secretproxy.Addr+":443",
 		"bind=instance")
 }
@@ -97,18 +116,31 @@ fi
 }
 
 // wireSecretProxy points the hosts an agent's secrets are mapped to at the
-// proxy, and makes sure its machine trusts the proxy. What fails is logged:
+// proxy, and makes sure its machine reaches the proxy and trusts it. An agent
+// with no such host has no way to the proxy. What fails is logged:
 // the agent works without it, and its requests to those hosts fail to sign in
 // rather than carry the key.
 func (m *Manager) wireSecretProxy(ctx context.Context, a state.Agent, values []secrets.Value) {
 	if m.SecretProxyCA == nil || a.IsLead() {
 		return
 	}
+	hosts := proxiedHosts(values)
+	setDevice := func() {
+		if err := m.setSecretProxyDevice(ctx, a, len(hosts) > 0); err != nil && !errors.Is(err, agentrt.ErrUnsupported) {
+			m.logf("%s's way to the secret proxy: %v", a.Ref(), err)
+		}
+	}
+	// There before a host is pointed at it, and gone after the last one isn't.
+	if len(hosts) > 0 {
+		setDevice()
+	} else {
+		defer setDevice()
+	}
 	if err := m.Runtime.WriteFile(ctx, a.Instance, secretProxyCAPath+".new", m.SecretProxyCA, 0, 0, 0o644); err != nil {
 		m.logf("the secret proxy's CA for %s: %v", a.Ref(), err)
 		return
 	}
-	if out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", secretProxyScript(hostsBlock(proxiedHosts(values)))); err != nil {
+	if out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", secretProxyScript(hostsBlock(hosts))); err != nil {
 		m.logf("pointing %s's mapped hosts at the secret proxy: %v: %s", a.Ref(), err, strings.TrimSpace(out))
 	}
 }

@@ -95,6 +95,10 @@ export function openOutbox(computer: string | undefined, queryClient: QueryClien
 export const send = (m: Omit<Outgoing, 'id' | 'at' | 'state'>): void => sender?.add({ ...m, id: newID(), at: Date.now(), state: 'waiting' });
 export const retry = (id: string): void => sender?.retry(id);
 export const cancel = (id: string): void => sender?.cancel(id);
+// A message still on the phone, held while it is edited (sender.ts).
+export const hold = (id: string): boolean => sender?.hold(id) ?? false;
+export const release = (id: string): void => sender?.release(id);
+export const edit = (id: string, text: string): boolean => sender?.edit(id, text) ?? false;
 
 // joinUnsent joins what two records of the same computer had unsent
 // (client.ts, when they turn out to be one).
@@ -128,6 +132,20 @@ export function moveDraft(from: string, to: string): void {
   if (!text || draftOf(to)) return;
   setDraft(to, text);
   setDraft(from, '');
+}
+// addToDraft puts text in a chat's message box, after what is typed there: an
+// edit that came too late. The composer on screen hears of it (onDraft).
+export function addToDraft(ref: string, text: string): void {
+  const typed = draftOf(ref).trimEnd();
+  setDraft(ref, typed ? `${typed}\n\n${text}` : text);
+  for (const fn of draftListeners) fn(ref);
+}
+const draftListeners = new Set<(ref: string) => void>();
+export function onDraft(fn: (ref: string) => void): () => void {
+  draftListeners.add(fn);
+  return () => {
+    draftListeners.delete(fn);
+  };
 }
 // flushOutbox writes them now, and says whether all of it is on the phone.
 export function flushOutbox(): boolean {

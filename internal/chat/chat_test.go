@@ -2951,3 +2951,26 @@ func TestChatEventsNumberOnAcrossDaemons(t *testing.T) {
 		t.Errorf("a forgotten conversation's ref starts at %d; want past the old one's last, %d", got, m.epoch+42)
 	}
 }
+
+// TestContextSaysWhenTheFigureWasRead: an agent list carries the context
+// ring's figures with their age.
+func TestContextSaysWhenTheFigureWasRead(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(func(f *fakeTool, s, text string) acp.PromptResponse {
+		f.update(s, `{"sessionUpdate":"usage_update","used":1234,"size":200000}`)
+		return acp.PromptResponse{StopReason: "end_turn"}
+	})
+	m, _ := newManager(t, openStore(t), f)
+	if got := m.ContextFill(testAgent.Ref()); got != (ContextFill{}) {
+		t.Errorf("before any turn: %+v", got)
+	}
+	start := time.Now()
+	if _, err := m.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	got := m.ContextFill(testAgent.Ref())
+	if got.Used != 1234 || got.Size != 500000 || got.At.Before(start) {
+		t.Errorf("ContextFill() = %+v", got)
+	}
+}

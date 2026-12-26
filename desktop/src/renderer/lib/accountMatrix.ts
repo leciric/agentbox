@@ -128,8 +128,17 @@ export function throughProfile(project: T.Project, profile: T.AccountProfile): T
   const allowed: Record<string, string[]> = {};
   for (const [key, list] of Object.entries(project.allowedAccounts ?? {})) if (own(toolOf(key))) allowed[key] = list;
   for (const [key, list] of Object.entries(profile.allowedAccounts ?? {})) if (!own(toolOf(key))) allowed[key] = [...list];
+  const { ownAllowed, ownDefault } = project.places;
   return {
     ...project,
+    // Where its agents may run follows the profile too, but for what it
+    // overrides.
+    places: {
+      ...project.places,
+      ...(ownAllowed ? {} : { allComputers: profile.places.allComputers, allowed: [...profile.places.allowed] }),
+      ...(ownDefault ? {} : { default: profile.places.default }),
+      problem: undefined,
+    },
     accountProfile: profile.id,
     accountProfileName: profile.name,
     allowedAccounts: allowed,

@@ -16,6 +16,7 @@ import { PlaceBadge } from './PlaceBadge';
 import { ProjectIcon } from './ProjectIcon';
 import { Sparkline } from './Sparkline';
 import { LiveAgentAvatar } from './state';
+import { Shine } from './Shine';
 import { Button } from './ui/button';
 import { Panel } from './ui/card';
 import { Skeleton, skeletonWidths } from './ui/skeleton';
@@ -213,19 +214,20 @@ function AgentFleetRow({
       <span className="flex w-[124px] shrink-0 lg:w-[176px] items-center gap-1.5 text-xs">
         {status.tone === 'urgent' && <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />}
         {status.tone === 'error' && <span className="size-1.5 shrink-0 rounded-full bg-rose-400" />}
-        <span
+        <Shine
+          on={status.tone === 'live'}
           title={memoryHold(agent)?.tip ?? status.text}
           className={cn(
             'truncate',
             status.tone === 'urgent' && 'font-medium text-amber-300',
             status.tone === 'error' && 'font-medium text-rose-300',
             status.tone === 'warning' && 'font-medium text-amber-300/80',
-            status.tone === 'live' && 'chat-shine font-medium',
+            status.tone === 'live' && 'font-medium',
             status.tone === 'muted' && 'text-subtle',
           )}
         >
           {status.text}
-        </span>
+        </Shine>
       </span>
       {columns.activity && (
       <span className="hidden w-[200px] shrink-0 items-center gap-2 md:flex">

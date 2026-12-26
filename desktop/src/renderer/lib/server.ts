@@ -35,6 +35,7 @@ const refusedKeys: Record<string, MessageKey> = {
   [T.ServerFeaturePastAgentRestore]: 'server.refused.pastAgentRestore',
   [T.ServerFeatureDiskTrim]: 'server.refused.diskTrim',
   [T.ServerFeaturePackageCache]: 'server.refused.packageCache',
+  [T.ServerFeatureHostCommands]: 'server.refused.hostCommands',
   [T.ServerFeatureVMShare]: 'server.refused.vmShare',
   [T.ServerFeatureAddFolder]: 'server.refused.addFolder',
   [T.ServerFeatureCloneFolder]: 'server.refused.cloneFolder',
@@ -60,6 +61,7 @@ export const serverSettings: ReadonlySet<string> = new Set([
   // disk and caches, and the VM itself; a pool's pods have their own limits.
   'agent-memory',
   'fewer-workers',
+  'slow-writers',
   'docker-prune',
   'disk-usage',
   'disk-floor',

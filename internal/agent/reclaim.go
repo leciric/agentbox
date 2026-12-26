@@ -166,13 +166,19 @@ func reclaimCgroup(ctx context.Context, dir string, write reclaimWriter) (before
 func writeReclaim(ctx context.Context, path, value string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	name, args := "tee", []string{path}
+	args := []string{path}
+	if err := hostos.MayWrite(path); err != nil {
+		return err
+	}
 	viaSudo := syscall.Access(path, 2 /* W_OK */) != nil && hostos.InVM()
 	if viaSudo {
 		secs := strconv.Itoa(max(int(timeout/time.Second), 1))
-		name, args = "sudo", []string{"-n", "timeout", "--foreground", "-s", "KILL", secs, "tee", path}
+		args = []string{"timeout", "--foreground", "-s", "KILL", secs, "tee", path}
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, "tee", args...)
+	if viaSudo {
+		cmd = hostos.Sudo(ctx, args...)
+	}
 	cmd.Stdin = strings.NewReader(value)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -214,8 +220,16 @@ func writeReclaim(ctx context.Context, path, value string, timeout time.Duration
 // by a daemon before this one or anyone else, and says how many: nothing
 // should be reclaiming while the daemon starts, and one left over
 // can spin for as long as the machine runs.
+// The writers are the whole machine's: only a daemon it belongs to kills them.
 func KillReclaimWriters() int {
-	pids := reclaimWriters("/proc")
+	if hostos.MachineWide() != nil {
+		return 0
+	}
+	return killReclaimWriters("/proc")
+}
+
+func killReclaimWriters(proc string) int {
+	pids := reclaimWriters(proc)
 	var theirs []string
 	for _, pid := range pids {
 		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {

@@ -24,7 +24,7 @@ Signed-off-by: Alyssa Ross <alyssa.ross@unikie.com>
 [renumbered for crosvm commit e428c4ba88a26695f63929c680b4101a9b8d5cbc]
 Signed-off-by: Alyssa Ross <hi@alyssa.is>
 
-[AgentBox: rebased from vhost-user-backend-v0.20.0 onto v0.22.0. v0.22
+[AgentBox: rebased from vhost-user-backend-v0.20.0 onto v0.23.0. v0.22
  standardised SHMEM_MAP/SHMEM_UNMAP (backend messages 9 and 10, with
  VhostUserMMap) and GET_SHMEM_CONFIG (44), which crosvm doesn't speak.
  Those are kept unchanged; crosvm's messages 1000 and 1001 are added
@@ -42,7 +42,7 @@ Signed-off-by: Alyssa Ross <hi@alyssa.is>
  7 files changed, 258 insertions(+), 11 deletions(-)
 
 diff --git a/vhost-user-backend/src/handler.rs b/vhost-user-backend/src/handler.rs
-index e81d1f9..23ef45a 100644
+index 0a7969b..ee985d7 100644
 --- a/vhost-user-backend/src/handler.rs
 +++ b/vhost-user-backend/src/handler.rs
 @@ -17,10 +17,10 @@ use crate::bitmap::{BitmapReplace, MemRegionBitmap, MmapLogReg};
@@ -60,7 +60,7 @@ index e81d1f9..23ef45a 100644
  };
  use vhost::vhost_user::GpuBackend;
  use vhost::vhost_user::{
-@@ -671,6 +671,10 @@ where
+@@ -673,6 +673,10 @@ where
          Ok(())
      }
  
@@ -117,10 +117,10 @@ index 3b28bcf..4c14634 100644
  
  #[cfg(test)]
 diff --git a/vhost/src/vhost_user/backend_req_handler.rs b/vhost/src/vhost_user/backend_req_handler.rs
-index e857e60..9404420 100644
+index 85a9362..3eca196 100644
 --- a/vhost/src/vhost_user/backend_req_handler.rs
 +++ b/vhost/src/vhost_user/backend_req_handler.rs
-@@ -74,6 +74,7 @@ pub trait VhostUserBackendReqHandler {
+@@ -75,6 +75,7 @@ pub trait VhostUserBackendReqHandler {
      fn get_max_mem_slots(&self) -> Result<u64>;
      fn add_mem_region(&self, region: &VhostUserSingleMemoryRegion, fd: File) -> Result<()>;
      fn remove_mem_region(&self, region: &VhostUserSingleMemoryRegion) -> Result<()>;
@@ -128,7 +128,7 @@ index e857e60..9404420 100644
      fn set_device_state_fd(
          &self,
          direction: VhostTransferStateDirection,
-@@ -140,6 +141,7 @@ pub trait VhostUserBackendReqHandlerMut {
+@@ -141,6 +142,7 @@ pub trait VhostUserBackendReqHandlerMut {
      fn get_max_mem_slots(&mut self) -> Result<u64>;
      fn add_mem_region(&mut self, region: &VhostUserSingleMemoryRegion, fd: File) -> Result<()>;
      fn remove_mem_region(&mut self, region: &VhostUserSingleMemoryRegion) -> Result<()>;
@@ -136,7 +136,7 @@ index e857e60..9404420 100644
      fn set_device_state_fd(
          &mut self,
          direction: VhostTransferStateDirection,
-@@ -276,6 +278,10 @@ impl<T: VhostUserBackendReqHandlerMut> VhostUserBackendReqHandler for Mutex<T> {
+@@ -277,6 +279,10 @@ impl<T: VhostUserBackendReqHandlerMut> VhostUserBackendReqHandler for Mutex<T> {
          self.lock().unwrap().remove_mem_region(region)
      }
  
@@ -147,7 +147,7 @@ index e857e60..9404420 100644
      fn set_device_state_fd(
          &self,
          direction: VhostTransferStateDirection,
-@@ -640,6 +646,15 @@ impl<S: VhostUserBackendReqHandler> BackendReqHandler<S> {
+@@ -647,6 +653,15 @@ impl<S: VhostUserBackendReqHandler> BackendReqHandler<S> {
                  let res = self.backend.remove_mem_region(&msg);
                  self.send_ack_message(&hdr, res)?;
              }
@@ -338,7 +338,7 @@ index 1047b85..66f7f63 100644
              let def_err = libc::EINVAL;
              let val = match res {
 diff --git a/vhost/src/vhost_user/message.rs b/vhost/src/vhost_user/message.rs
-index 8d0852a..2b5290a 100644
+index 1263967..7d00f54 100644
 --- a/vhost/src/vhost_user/message.rs
 +++ b/vhost/src/vhost_user/message.rs
 @@ -174,6 +174,8 @@ enum_value! {
@@ -363,7 +363,7 @@ index 8d0852a..2b5290a 100644
      }
  }
  
-@@ -1079,6 +1087,99 @@ impl VhostUserMsgValidator for VhostUserMMap {
+@@ -1082,6 +1090,99 @@ impl VhostUserMsgValidator for VhostUserMMap {
              && VhostUserMMapFlags::from_bits(self.flags).is_some()
      }
  }
@@ -463,7 +463,7 @@ index 8d0852a..2b5290a 100644
  /// Inflight I/O descriptor state for split virtqueues
  #[repr(C, packed)]
  #[derive(Clone, Copy, Default)]
-@@ -1210,6 +1311,31 @@ impl QueueRegionPacked {
+@@ -1213,6 +1314,31 @@ impl QueueRegionPacked {
      }
  }
  

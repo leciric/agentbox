@@ -1,4 +1,4 @@
-// Usage and limits, read-only: each Claude and Codex account's limit windows
+// Usage and limits, read-only: the VM's memory and CPU (MachineCard.tsx), each Claude and Codex account's limit windows
 // (GET /v1/limits) and what the agents spent over a stretch (GET /v1/tokens),
 // after the desktop's Tokens tab (renderer/components/TokensPanel.tsx).
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +13,7 @@ import { ago, until } from '../../lib/time.ts';
 import { Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { chatPath } from '../home/HomeScreen.tsx';
+import { MachineCard } from './MachineCard.tsx';
 import { humanTokens, limitTone, periods, share, usd, windowNow } from './format.ts';
 
 export function UsageScreen() {
@@ -41,11 +42,12 @@ export function UsageScreen() {
             tintColor={colors.muted}
             onRefresh={() => {
               setRefreshing(true);
-              void queryClient.invalidateQueries({ queryKey: ['limits'] }).then(() => queryClient.invalidateQueries({ queryKey: ['tokens'] })).finally(() => setRefreshing(false));
+              void Promise.all([['limits'], ['tokens'], ['memoryUsage'], ['cpuUsage']].map((queryKey) => queryClient.invalidateQueries({ queryKey }))).finally(() => setRefreshing(false));
             }}
           />
         }
       >
+        <MachineCard />
         <Limits title={t('vm.tokens.claudeLimits')} limits={claude.data ?? []} />
         <Limits title={t('mobile.usage.codex')} limits={codex.data ?? []} />
         {noLimits && <Note>{t('mobile.usage.noLimits')}</Note>}

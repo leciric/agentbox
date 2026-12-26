@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"time"
@@ -36,6 +37,41 @@ func dialVsock(ctx context.Context, socket string, port uint32) (*net.UnixConn, 
 // errVsockRefused is a port nothing in the VM listens on (yet): Cloud
 // Hypervisor closes the connection instead of answering OK.
 var errVsockRefused = errors.New("nothing in the VM answers on that vsock port")
+
+// How long dialVsockQueued tries a port that refuses, and how long it waits
+// between tries, doubling up to vsockRetryMax.
+const (
+	vsockRetryFor  = time.Second
+	vsockRetryWait = 5 * time.Millisecond
+	vsockRetryMax  = 80 * time.Millisecond
+)
+
+// dialVsockQueued is dialVsock for a connection somebody here waits on. The
+// VM's end is a socat that forks for each connection and queues only 5 (its
+// default backlog): the app asks for dozens of things at once, and those past
+// the queue are refused, exactly as if nothing listened. Each was a request
+// that failed in the app. Nothing has been sent on a refused connection yet, so
+// it is tried again, whatever it is to carry, until the queue has room.
+// A port really without a listener is given up on after vsockRetryFor.
+func dialVsockQueued(ctx context.Context, socket string, port uint32) (*net.UnixConn, error) {
+	giveUp := time.Now().Add(vsockRetryFor)
+	for wait := vsockRetryWait; ; wait = min(2*wait, vsockRetryMax) {
+		conn, err := dialVsock(ctx, socket, port)
+		if err == nil || !errors.Is(err, errVsockRefused) {
+			return conn, err
+		}
+		// Connections refused together don't come back together.
+		pause := wait/2 + rand.N(wait)
+		if time.Now().Add(pause).After(giveUp) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(pause):
+		}
+	}
+}
 
 func vsockHandshake(conn net.Conn, port uint32) error {
 	if _, err := fmt.Fprintf(conn, "CONNECT %d\n", port); err != nil {

@@ -36,7 +36,7 @@ func (s *Server) poolBench(w http.ResponseWriter, r *http.Request) error {
 	}
 	opts := pool.BenchOptions{Samples: min(max(req.Samples, 0), 50)}
 	out := api.PoolBench{Pool: name, Hub: c.Pool.Hub, Ops: benchOps(c.Bench(r.Context(), a.PoolPlacement, opts))}
-	if req.Old {
+	if req.Old && !c.Pool.Encrypted() { // an encrypted pool has no old way
 		old := *c
 		old.NoMux = true
 		out.Old = benchOps(old.Bench(r.Context(), a.PoolPlacement, opts))

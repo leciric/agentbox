@@ -260,6 +260,10 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     project('project-secrets', KeyRound, { kind: 'project', project: '', tab: 'secrets' }),
     project('project-connectors', Plug, { kind: 'project', project: '', tab: 'connectors' }),
     project('project-skills', Wand2, { kind: 'project', project: '', tab: 'skills' }),
+    project('todos', ListTodo, (name) => {
+      select({ kind: 'project', project: name, tab: 'chat' });
+      openPanelOn(leadOf(name), 'todos');
+    }),
     project('schedule', CalendarClock, (name) => {
       select({ kind: 'project', project: name, tab: 'chat' });
       requestReveal({ selector: '[data-schedule-new]', click: true });
@@ -288,7 +292,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     action('add-connector', Plug, () => openSetting('connectors', 'connectors', { selector: '[data-settings-section="connectors"] [data-connectors-import]', click: true })),
     action('add-skill', Wand2, () => openSetting('skills', 'skills', { selector: '[data-settings-section="skills"] [data-skills-import]', click: true })),
     ...(phones ? [action('connect-phone', Smartphone, () => openSetting('computers', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
-    action('add-computer', MonitorSmartphone, () => openSetting('computers', 'computers-hubs')),
+    action('add-computer', MonitorSmartphone, () => openSetting('computers', 'connect-account')),
     ...computers
       .filter((c) => !c.current)
       .map(

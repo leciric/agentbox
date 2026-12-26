@@ -54,7 +54,7 @@ func hostname() (string, error) {
 // marker provision.sh writes into every agent is the normal way to tell, but
 // an agent made before the marker existed has none until its image is rebuilt,
 // and its in-agent API socket can be missing for a while right after boot
-// (internal/agent/agentapi.go's replugHiddenSocket): fall back to the socket,
+// (internal/agent/agentapi.go's socketHidden): fall back to the socket,
 // then to the container's own hostname, so an older or just-booted agent is
 // never mistaken for a machine of its own.
 func Inside() bool {

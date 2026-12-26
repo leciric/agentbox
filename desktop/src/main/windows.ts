@@ -19,6 +19,7 @@ import { savedHubs, setTarget, type Target } from './connection';
 import { type ApiResponse } from './daemon';
 import { EventStream, type ConnectionState } from './events';
 import { Streams } from './streams';
+import { appCommandDirection, swipeDirection } from './navcommand';
 import { trackWindow, updateWindow, windowOptions } from './windowstate';
 import { validRoute, type Route, type SavedTarget, type SavedWindow } from './windowlist';
 import { t } from '../shared/i18n/index.ts';
@@ -260,6 +261,15 @@ export function openWindow(saved: SavedWindow, from?: AppWindow): AppWindow {
   });
   const contentsId = win.webContents.id;
   windowHook(w);
+  // Back and forward from the window itself: Windows' app-command and a Mac's swipe.
+  win.on('app-command', (_event, command) => {
+    const d = appCommandDirection(command);
+    if (d) send(w, 'nav:go', d);
+  });
+  win.on('swipe', (_event, direction) => {
+    const d = swipeDirection(direction);
+    if (d) send(w, 'nav:go', d);
+  });
   win.on('close', (event) => {
     if (windows.size !== 1 || !closeGuard()) return;
     event.preventDefault();

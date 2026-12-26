@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import { Archive, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
+import { Archive, Ban, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -22,6 +22,7 @@ import { FlaggedFiles, scrollToFile, useFlaggedFiles } from './FlaggedFiles';
 import { ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
 import { EvidenceReview } from './ReviewEvidence';
+import { RiskReason } from './ReviewOrder';
 import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
@@ -32,6 +33,7 @@ import { TryStage } from './ReviewTry';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Kbd, Notice } from './ui/card';
@@ -39,7 +41,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './ui/menu';
 
 // "Ready to review" is the agents that finished and wait for the user to look
-// at their work, newest first, and the ones already reviewed (v2/ReviewV2.tsx
+// at their work, riskiest or newest first (ReviewOrder.tsx), and the ones already reviewed (v2/ReviewV2.tsx
 // lists both, a page at a time, lib/inboxPages.ts). Picking one opens the
 // review carousel (ReviewDialog), which Review all walks through what's
 // waiting. Mark reviewed moves it to Reviewed, until its work changes.
@@ -117,7 +119,7 @@ export function ReviewDialog({
         if (!open) onSession(null);
       }}
     >
-      {current && !phone && <EvidenceReview key={current.ref} item={current} work={work?.(current.ref)} onNext={advance} onReopen={(i) => onSession({ item: i, order: null, project: session?.project })} />}
+      {current && !phone && <EvidenceReview key={current.ref} item={current} work={work?.(current.ref)} onNext={advance} onReopen={(i) => onSession({ item: i, order: null, project: session?.project })} onClose={() => onSession(null)} />}
       {current && phone && (
         <ReviewCarousel
           key={current.ref}
@@ -682,6 +684,9 @@ function ReviewCarousel({
   const approveHint = t('review.approveHint', { agent: item.agent });
   const footerReason = !pr ? t('review.mergeBlocked.none') : blocked === 'merged' ? t('review.mergeBlocked.merged') : blocked === 'closed' ? t('review.mergeBlocked.closed') : mergeReason;
   const decides = awaiting && (!phone || phone.verdicts || phone.merge);
+  // Declining, on the phone, whose review this is: asked first, as it closes
+  // the pull request and deletes the agent.
+  const [declining, setDeclining] = useState(false);
   const pressPrimary = () => {
     if (!decides) return;
     if (primary === 'first') return go(tally.first);
@@ -876,7 +881,7 @@ function ReviewCarousel({
   const moreMenu = awaiting && decides && (
     <Menu open={moreOpen} onOpenChange={setMoreOpen}>
       <MenuTrigger asChild>
-        <MoreButton disabled={marking} />
+        <MoreButton disabled={marking} className={phone ? 'h-11' : 'h-9'} />
       </MenuTrigger>
       <MenuContent className="w-80" align="start">
         {pr && primary !== 'merge' && (!phone || phone.merge) && (
@@ -915,6 +920,14 @@ function ReviewCarousel({
             <span className="grid gap-0.5">
               {t('review.drop')}
               <span className="text-caption text-subtle">{t('review.dropHint')}</span>
+            </span>
+          </MenuItem>
+        )}
+        {phone?.merge && (
+          <MenuItem icon={Ban} onSelect={() => setDeclining(true)} data-review-decline>
+            <span className="grid gap-0.5">
+              {t('review.decline')}
+              <span className="text-caption text-subtle">{t('web.phone.declineHint')}</span>
             </span>
           </MenuItem>
         )}
@@ -1001,6 +1014,7 @@ function ReviewCarousel({
           {item.agent}
           {pr && <> · #{pr.number}</>}
         </span>
+        {!item.verdict && <RiskReason risk={item.risk} className="text-caption" />}
       </div>
       {item.verdict && (
         <Badge variant={item.verdict === 'dismissed' || item.verdict === 'declined' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0 max-sm:hidden" data-review-verdict={item.verdict}>
@@ -1196,6 +1210,25 @@ function ReviewCarousel({
         </ReviewNotesContext.Provider>
       </DialogContent>
       {merge.dialog}
+      {phone?.merge && (
+        <ConfirmDialog
+          open={declining}
+          onOpenChange={setDeclining}
+          title={t('review.declineTitle', { agent: item.agent })}
+          description={pr?.state === 'open' ? t('web.phone.declineBodyPr', { number: pr.number }) : t('web.phone.declineBody')}
+          confirmLabel={t('review.declineConfirm')}
+          destructive
+          onConfirm={async () => {
+            await api.decline(item.ref, { fingerprint: item.fingerprint, confirmed: true });
+            dropFromList(queryClient, item.ref);
+            toast(t('review.declined', { agent: item.agent }));
+            refreshInbox(queryClient);
+            void queryClient.invalidateQueries({ queryKey: ['agents'] });
+            onNext();
+            phone.declined?.(item.ref);
+          }}
+        />
+      )}
     </>
   );
 }

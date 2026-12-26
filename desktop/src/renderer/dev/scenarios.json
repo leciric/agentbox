@@ -35,6 +35,14 @@
     "height": 900
   },
   {
+    "id": "untrusted-agent-light",
+    "description": "agent-99 made for a pull request from a fork that wasn't allowed: its badge among the header's, its tooltip showing — light",
+    "query": "app=agent-99&untrusted=1&theme=light",
+    "width": 1280,
+    "height": 900,
+    "hover": "[data-agent-untrusted]"
+  },
+  {
     "id": "editor-agent-header-dark",
     "description": "agent-99 open: Open in VS Code beside its ⋯, its tooltip showing (the dev bridge finds VS Code and Zed) — dark",
     "query": "app=agent-99&theme=dark",
@@ -1414,8 +1422,43 @@
     "height": 1500
   },
   {
+    "id": "phone-hold-390-dark",
+    "description": "Home after a crash: what waits, and Resume all",
+    "query": "phone=list&hold=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-archived-360-dark",
+    "description": "A past agent: its pull request, its chat, Restore and Continue",
+    "query": "phone=archived&still=1&theme=dark",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-pages-360-light",
+    "description": "The pages a project's agents made",
+    "query": "phone=pages&theme=light",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-issues-360-dark",
+    "description": "A project's open issues, read only",
+    "query": "phone=issues&theme=dark",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-search-390-light",
+    "description": "Search, before anything is typed",
+    "query": "phone=search&theme=light",
+    "width": 390,
+    "height": 844
+  },
+  {
     "id": "phone-list-360-dark",
-    "description": "The phone's chat list at 360px: live status lines, a running command, unread and urgent rows — dark",
+    "description": "The phone's Home at 360px: the projects in the sidebar's lists, what each asks or last said, and its counts — dark",
     "query": "phone=list&theme=dark",
     "width": 360,
     "height": 780
@@ -1426,6 +1469,69 @@
     "query": "phone=list&theme=dark",
     "width": 430,
     "height": 900
+  },
+  {
+    "id": "phone-agents-390-dark",
+    "description": "A project's Agents tab on a phone: by state, each with its question or what it does, its pull request and ⋯ — dark",
+    "query": "phone=agents&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-agents-360-light",
+    "description": "The same at 360px — light",
+    "query": "phone=agents&still=1&theme=light",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-todos-390-dark",
+    "description": "A project's Todos tab on a phone: one with its agent, one to start, a long path that wraps, the done folded — dark",
+    "query": "phone=todos&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-todos-360-light",
+    "description": "The same at 360px, in Portuguese — light",
+    "query": "phone=todos&still=1&theme=light&lang=pt-BR",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-schedules-390-dark",
+    "description": "A project's schedules on a phone: next and last run, one paused, and the recent runs — dark",
+    "query": "phone=schedules&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-schedules-360-light",
+    "description": "The same at 360px on a phone that may not change them, in Portuguese — light",
+    "query": "phone=schedules&scopes=read&still=1&theme=light&lang=pt-BR",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-changes-390-dark",
+    "description": "An agent's Changes tab on a phone: its files with their counts — dark",
+    "query": "phone=changes&still=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-pr-360-dark",
+    "description": "An agent's PR tab at 360px: the pull request, Merge and its files — dark",
+    "query": "phone=pr&still=1&theme=dark",
+    "width": 360,
+    "height": 844
+  },
+  {
+    "id": "phone-notifications-390-dark",
+    "description": "The phone's notifications: new ones marked, an older one seen — dark",
+    "query": "phone=notifications&theme=dark",
+    "width": 390,
+    "height": 844
   },
   {
     "id": "phone-pulls-375-light",
@@ -1450,7 +1556,7 @@
   },
   {
     "id": "phone-list-360-light",
-    "description": "The phone's chat list at 360px: live status lines, a running command, unread and urgent rows — light",
+    "description": "The phone's Home at 360px: the projects in the sidebar's lists, what each asks or last said, and its counts — light",
     "query": "phone=list&theme=light",
     "width": 360,
     "height": 780
@@ -1473,6 +1579,20 @@
     "id": "phone-lead-360-light",
     "description": "The project chat on a 360px phone: rich blocks, code and a running command — light",
     "query": "phone=lead&theme=light",
+    "width": 360,
+    "height": 780
+  },
+  {
+    "id": "phone-sessions-390-dark",
+    "description": "A project chat's session chips on a 390px phone: pinned, three tab groups, the one on screen with its ⋯ — dark",
+    "query": "phone=lead&still=1&tabgroups=1&theme=dark",
+    "width": 390,
+    "height": 844
+  },
+  {
+    "id": "phone-sessions-360-light",
+    "description": "A project chat's session chips on a 360px phone: pinned, three tab groups, the one on screen with its ⋯ — light",
+    "query": "phone=lead&still=1&tabgroups=1&theme=light",
     "width": 360,
     "height": 780
   },
@@ -2172,7 +2292,7 @@
   },
   {
     "id": "window-wide-v2-setup-chip-dark",
-    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus · 200k\"): AI tool, model and context window as submenus — dark",
+    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window, effort and permissions as submenus — dark",
     "query": "app=project&theme=dark",
     "width": 1920,
     "height": 1080,
@@ -2743,6 +2863,50 @@
     "height": 900
   },
   {
+    "id": "replay-dark",
+    "description": "an agent's run played back: the picture, what it said and did, its files and marks — dark",
+    "query": "app=project&replay=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-light",
+    "description": "the same — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-long",
+    "description": "a run of 7,000 moments, with no pictures — dark",
+    "query": "app=project&replay=1&long=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-small",
+    "description": "a replay in a small window — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 800,
+    "height": 600
+  },
+  {
     "id": "image-wait-dark",
     "description": "An agent asked for while the first base image downloads: its rail row and chat say it waits for the image, with the download's progress — dark",
     "query": "chat=imagewait&open=agent-100&theme=dark",
@@ -2888,20 +3052,6 @@
     "query": "app=project&theme=light&sessions=1",
     "width": 1440,
     "height": 900
-  },
-  {
-    "id": "composer-target-v2-dark",
-    "description": "A project's chat whose session made three agents: the To: chip at its left, on the lead — dark",
-    "query": "app=project&theme=dark",
-    "width": 1440,
-    "height": 900
-  },
-  {
-    "id": "composer-target-narrow-light",
-    "description": "The same at 480×800 — light",
-    "query": "app=project&theme=light",
-    "width": 480,
-    "height": 800
   },
   {
     "id": "sessions-cache-card-dark",
@@ -3346,21 +3496,21 @@
   },
   {
     "id": "settings-phone-long-addr-wide-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 1280,
     "height": 1700
   },
   {
     "id": "settings-phone-long-addr-800-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 800 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 800 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 800,
     "height": 1900
   },
   {
     "id": "settings-phone-long-addr-narrow-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 420 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 420 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 420,
     "height": 2300
@@ -3613,22 +3763,77 @@
     "height": 900
   },
   {
-    "id": "pool-settings-dark",
-    "description": "Settings → General → Pools: connect pools with a hub URL and a pool token, and three pools connected on two hubs, grouped by hub, each with its arch, Kata or runc, Spot, node size and load — dark",
-    "query": "settings=general&pool=1&theme=dark",
+    "id": "places-list-dark",
+    "description": "The list of places at the sidebar’s foot, open: computers and hubs with their state, load and profiles — dark",
+    "query": "app=project&pool=1&connect=linked&theme=dark",
     "width": 1280,
-    "height": 2000
+    "height": 800,
+    "click": "[data-computer-switcher]"
   },
   {
-    "id": "pool-settings-light",
-    "description": "Same as pool-settings-dark, light appearance, at a narrow width",
-    "query": "settings=general&pool=1&theme=light",
+    "id": "places-list-light",
+    "description": "Same as places-list-dark, light",
+    "query": "app=project&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-one-hub-dark",
+    "description": "This computer and hubs alone: the list shows all the same — dark",
+    "query": "app=project&pool=1&theme=dark",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-hub-dark",
+    "description": "Settings → Places with the first hub unfolded: its pools with traits, load, encryption and profiles, and the user’s agents there — dark",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=dark",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-light",
+    "description": "Same as places-hub-dark, light",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-narrow",
+    "description": "Same as places-hub-light, at a narrow width",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
     "width": 480,
-    "height": 3000
+    "height": 1500,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "profiles-dark",
+    "description": "Settings → Profiles: a profile’s AI accounts, places, default place and projects on one page — dark",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-light",
+    "description": "Same as profiles-dark, light",
+    "query": "settings=profiles&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-narrow",
+    "description": "Same as profiles-dark, at a narrow width",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 480,
+    "height": 1900
   },
   {
     "id": "pool-project-placement-dark",
-    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the three pools under their two hubs, each with what it is and how busy — dark",
+    "description": "A project's settings: Where agents run, its menu open on the places its profile allows, and the others under Not offered with the reason — dark",
     "query": "settings=project:agentbox&pool=1&theme=dark",
     "width": 1280,
     "height": 1100,
@@ -3676,6 +3881,20 @@
     "id": "pool-agent-list-dark",
     "description": "The project's page: its agents list with agent-110 in its pool's queue and agent-111 waiting for a machine in the cluster — dark",
     "query": "app=project&pool=1&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-unreachable-dark",
+    "description": "agent-112's pool can't be reached: the list and its panel say so, and it stays among the working — dark",
+    "query": "app=agent-112&pool=away&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "sidebar-agents-failing-dark",
+    "description": "The agents can't be listed: every project still shows, none under Idle, and the sidebar says what isn't known — dark",
+    "query": "app=project&agents=fail&theme=dark",
     "width": 1440,
     "height": 900
   },
@@ -3751,7 +3970,7 @@
   },
   {
     "id": "server-settings-phone-dark",
-    "description": "Settings → Computers on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "description": "Settings → Places on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
     "query": "app=settings&settings=computers&server=team&lan=server&theme=dark",
     "width": 1280,
     "height": 1000
@@ -3888,10 +4107,172 @@
   },
   {
     "id": "computer-switcher-long-dark",
-    "description": "The computer switcher open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
+    "description": "The list of places open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
     "query": "app=project&connect=linked&computers=long&theme=dark",
     "width": 1280,
     "height": 800,
     "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "composer-wide-idle-dark",
+    "description": "At 1440×900, the project chat's composer, idle — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-wide-typing-dark",
+    "description": "At 1440×900, the project chat's composer, a message typed — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-wide-busy-dark",
+    "description": "At 1440×900, the project chat's composer, a turn running: Stop — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-wide-busy-typing-dark",
+    "description": "At 1440×900, the project chat's composer, a message typed while a turn runs: Auto on Send — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-narrow-idle-dark",
+    "description": "At 480×800, the project chat's composer, idle — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-narrow-typing-dark",
+    "description": "At 480×800, the project chat's composer, a message typed — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-narrow-busy-dark",
+    "description": "At 480×800, the project chat's composer, a turn running: Stop — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-narrow-busy-typing-dark",
+    "description": "At 480×800, the project chat's composer, a message typed while a turn runs: Auto on Send — dark",
+    "query": "app=project&composer=busy&theme=dark",
+    "width": 480,
+    "height": 800,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-wide-states-light",
+    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: both shown on its one control — light",
+    "query": "app=project&composer=plan,ask&theme=light",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-narrow-states-dark",
+    "description": "At 480×800, the same two states as icons — dark",
+    "query": "app=project&composer=plan,ask&theme=dark",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "composer-wide-menu-dark",
+    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort, permissions and Plan — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": "[data-chat-setup]"
+  },
+  {
+    "id": "composer-narrow-menu-page-dark",
+    "description": "At 480×800, the setup menu's permissions, in the menu's place — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 480,
+    "height": 800,
+    "click": [
+      "[data-chat-setup]",
+      "[data-chat-setup-row=\"mode\"]"
+    ]
+  },
+  {
+    "id": "composer-agent-plan-dark",
+    "description": "At 1440×900, agent-99's composer, planning — dark",
+    "query": "app=agent-99&composer=plan&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "composer-phone-idle-dark",
+    "description": "The phone's chat at 360px, its composer idle — dark",
+    "query": "phone=lead&composer=idle&theme=dark",
+    "width": 360,
+    "height": 740
+  },
+  {
+    "id": "composer-phone-busy-dark",
+    "description": "The phone's chat at 360px, a message typed while a turn runs, Plan on — dark",
+    "query": "phone=lead&composer=busy,plan&theme=dark",
+    "width": 360,
+    "height": 740,
+    "fill": [
+      "[data-chat-composer] textarea",
+      "Also cover the empty state, please"
+    ]
+  },
+  {
+    "id": "composer-phone-menu-dark",
+    "description": "The phone's composer at 360px, the effort in the setup menu's place — dark",
+    "query": "phone=lead&composer=idle&theme=dark",
+    "width": 360,
+    "height": 740,
+    "click": [
+      "[data-chat-setup]",
+      "[data-chat-setup-row=\"effort\"]"
+    ]
+  },
+  {
+    "id": "notices-pair-dark",
+    "description": "The lead's chat with the review count and the expired prompt cache's card above the composer: the same width, one gap apart — dark",
+    "query": "app=project&notices=cache-expired&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "notices-all-light",
+    "description": "Every notice that shows together above the composer, in a narrow window: presence, review count, tasks, cache card and the pages pile — light",
+    "query": "app=project&notices=cache-expired,tasks&people=typing&pages=lead&theme=light",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "chat-waits-dark",
+    "description": "A finished turn that says what it waited for, and a running one the model has left without an answer — dark",
+    "query": "chat=waits&theme=dark",
+    "width": 760,
+    "height": 620
   }
 ]

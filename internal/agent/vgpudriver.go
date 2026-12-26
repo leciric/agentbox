@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agentbox/internal/hostos"
 )
 
 // On a Mac, AgentBox's VM runs on krunkit, whose GPU speaks Venus: Vulkan
@@ -125,6 +127,11 @@ func ReadyVenus(ctx context.Context, retry bool, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = stderr.Close(); _ = os.Remove(stderr.Name()) }()
+	if len(VenusSudo) > 0 {
+		if err := hostos.MachineWide(); err != nil {
+			return err
+		}
+	}
 	args := append(slices.Clone(VenusSudo), "env", "AGENTBOX_VENUS_RETRY="+again, "bash", VenusScript)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr

@@ -13,3 +13,4 @@ bearer_token_env_var = "STRIPE_KEY"
 
 [mcp_servers.docs]
 command = "uvx docs-server --key abc"
+env = { DOCS_KEY = "docs-literal", DOCS_HOME = "${HOME}/docs" }

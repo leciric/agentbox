@@ -3,6 +3,10 @@ package incus
 import (
 	"os"
 	"os/exec"
+
+	// Points INCUS_SOCKET, and so the incus command too, at no Incus in every
+	// test binary that can reach one.
+	_ "agentbox/internal/testguard"
 )
 
 // DefaultSocket is where the Incus daemon listens for local clients: Incus' own

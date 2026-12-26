@@ -26,7 +26,7 @@ func TestPullRequestDetailReadsDescriptionLabelsAndChecks(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/acme/hello-stack/pulls/9":
 			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page","state":"open","body":"![shot](https://github.com/user-attachments/assets/x)",
-				"labels":[{"name":"ui","color":"a2eeef"}],"base":{"ref":"main"},"head":{"ref":"feat/reminders","sha":"def"}}`))
+				"labels":[{"name":"ui","color":"a2eeef"}],"base":{"ref":"main","repo":{"full_name":"acme/hello-stack"}},"head":{"repo":{"full_name":"acme/hello-stack"},"ref":"feat/reminders","sha":"def"}}`))
 		case "/repos/acme/hello-stack/commits/def/check-runs":
 			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"name":"go","status":"completed","conclusion":"failure","html_url":"https://github.com/acme/hello-stack/runs/1"}]}`))
 		default:
@@ -73,7 +73,7 @@ func TestPullRequestDetailIsKeptBrieflyAndDroppedByAMerge(t *testing.T) {
 			if merged.Load() {
 				state = `"state":"closed","merged_at":"2026-10-23T12:00:00Z"`
 			}
-			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page",` + state + `,"base":{"ref":"main"},"head":{"ref":"feat/reminders","sha":"def"}}`))
+			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page",` + state + `,"base":{"ref":"main","repo":{"full_name":"acme/hello-stack"}},"head":{"repo":{"full_name":"acme/hello-stack"},"ref":"feat/reminders","sha":"def"}}`))
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			_, _ = w.Write([]byte(`{"check_runs":[]}`))
 		case r.URL.Path == "/repos/acme/hello-stack/pulls/9/merge":

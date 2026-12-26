@@ -55,6 +55,9 @@ type Runtime struct {
 	// placement stands before Instance asks again (placementOf);
 	// StatusForDefault when zero, and never when negative.
 	StatusFor time.Duration
+	// ListWait is how long a list, or a usage report, waits for a hub to
+	// answer; ListWaitDefault when zero.
+	ListWait time.Duration
 	// OnLost, when set, is told of a machine whose runner went away on its
 	// own — said it was stopping (SIGTERM: a spot preemption, an eviction,
 	// a drain or scale-down) or idle, or vanished for RunnerGone — once r
@@ -73,6 +76,7 @@ type Runtime struct {
 	settings map[string]int         // how many setups of each machine are under way (SettingUp), by name
 	runners  map[string]Runner      // the runner each machine's placement has, by name
 	usage    map[string]reported    // each machine's latest usage report, by name
+	asking   map[string]*usageAsk   // the reports being asked for, by placement ID
 	replaced map[string][]time.Time // when each machine was placed again after it was lost (TryReplace), by name
 }
 
@@ -174,17 +178,59 @@ func (r *Runtime) Usage(ctx context.Context, name string, maxAge time.Duration) 
 	if ok && last.placement == id && time.Since(last.got) < maxAge {
 		return last.usage, nil
 	}
-	u, err := c.Usage(ctx, id)
-	if err != nil {
+	if err := c.hubDown(); err != nil {
 		return runnerapi.Usage{}, err
 	}
+	// One at a time for each machine, and none waited for longer than a
+	// list waits: a late report is there for the next read.
 	r.mu.Lock()
-	if r.usage == nil {
-		r.usage = map[string]reported{}
+	ask := r.asking[id]
+	if ask == nil {
+		ask = &usageAsk{done: make(chan struct{})}
+		if r.asking == nil {
+			r.asking = map[string]*usageAsk{}
+		}
+		r.asking[id] = ask
+		go r.askUsage(context.WithoutCancel(ctx), name, id, c, ask)
 	}
-	r.usage[name] = reported{placement: id, got: time.Now(), usage: u}
 	r.mu.Unlock()
-	return u, nil
+	wait := time.NewTimer(r.listWait())
+	defer wait.Stop()
+	select {
+	case <-ask.done:
+		return ask.usage, ask.err
+	case <-ctx.Done():
+		return runnerapi.Usage{}, ctx.Err()
+	case <-wait.C:
+		c.hubSlow()
+		return runnerapi.Usage{}, fmt.Errorf("%s's runner hasn't said what it uses: %w", name, agentrt.ErrUnreachable)
+	}
+}
+
+// usageAsk is a report being asked for: usage and err are set once done is
+// closed.
+type usageAsk struct {
+	done  chan struct{}
+	usage runnerapi.Usage
+	err   error
+}
+
+// askUsage asks name's runner, for the placement id, for its report, and
+// keeps it.
+func (r *Runtime) askUsage(ctx context.Context, name, id string, c *Client, ask *usageAsk) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ask.usage, ask.err = c.Usage(ctx, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.asking, id)
+	if ask.err == nil {
+		if r.usage == nil {
+			r.usage = map[string]reported{}
+		}
+		r.usage[name] = reported{placement: id, got: time.Now(), usage: ask.usage}
+	}
+	close(ask.done)
 }
 
 // Push has name's runner push its work in progress now (runnerapi.PathPush),
@@ -461,17 +507,22 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 		return incus.Instance{Name: name, Status: "Stopped"}, nil
 	}
 	if err != nil {
-		return incus.Instance{}, err
+		return incus.Instance{}, unreachable(err)
 	}
 	if r.runnerLeft(ctx, name, c, p) {
 		return incus.Instance{Name: name, Status: "Stopped"}, nil
 	}
 	r.noteRunner(ctx, name, c, p)
+	return r.instance(name, p), nil
+}
+
+// instance is name's as its placement p says.
+func (r *Runtime) instance(name string, p hubapi.PoolPlacement) incus.Instance {
 	st := status(p)
 	if st == "Running" && r.BeingSetUp(name) {
 		st = "Starting"
 	}
-	return incus.Instance{Name: name, Status: st, LastUsedAt: p.ConnectedAt}, nil
+	return incus.Instance{Name: name, Status: st, LastUsedAt: p.ConnectedAt}
 }
 
 // runnerLeft says whether p's runner connected and has been gone for
@@ -487,8 +538,15 @@ func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p huba
 	left := p.Status == hubapi.PoolClaimed && !p.ConnectedAt.IsZero()
 	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle || p.Left == hubapi.PoolLeftReleased
 	now := time.Now()
+	back := c.hubBack()
 	r.mu.Lock()
 	since, seen := r.left[p.ID]
+	if seen && since.Before(back) {
+		// The hub couldn't be reached meanwhile: how long its runner has
+		// been gone counts from when it could, since the runner may have
+		// lost the hub with us, and be about to dial again.
+		seen = false
+	}
 	switch {
 	case !left:
 		delete(r.left, p.ID)
@@ -546,6 +604,9 @@ func (r *Runtime) Going(ctx context.Context, name string) bool {
 	return p.Status != hubapi.PoolConnected || p.Left != ""
 }
 
+// Instances is every machine of r's. A pool or hub that can't be reached
+// fails none of them: its machines are listed as last known, marked
+// Unreachable (look).
 func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {
 	r.mu.Lock()
 	names := slices.Sorted(maps.Keys(r.machines))
@@ -554,30 +615,113 @@ func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {
 	// list costs one round trip rather than one per machine (the preview
 	// proxy and every agent list wait on it).
 	insts := make([]incus.Instance, len(names))
-	errs := make([]error, len(names))
+	known := make([]bool, len(names))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	for i, name := range names {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			insts[i], errs[i] = r.Instance(ctx, name)
-		}()
+		wg.Go(func() { insts[i], known[i] = r.look(ctx, name, sem) })
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var out []incus.Instance
 	for i := range names {
-		if err := errs[i]; err != nil {
-			if errors.Is(err, agentrt.ErrNotFound) {
-				continue
-			}
-			return nil, err
+		if known[i] {
+			out = append(out, insts[i])
 		}
-		out = append(out, insts[i])
 	}
 	return out, nil
+}
+
+// ListWaitDefault is how long Instances waits for the hubs, all of them
+// together: a list has other machines in it, which somebody waits for too.
+const ListWaitDefault = 1500 * time.Millisecond
+
+func (r *Runtime) listWait() time.Duration {
+	if r.ListWait > 0 {
+		return r.ListWait
+	}
+	return ListWaitDefault
+}
+
+// look is Instance for a list, which no pool may fail or hold up: a machine
+// whose hub can't be reached, or hasn't answered within ListWait, is as r
+// last knew it, marked Unreachable. ok is false for a machine r no longer
+// has.
+func (r *Runtime) look(ctx context.Context, name string, sem chan struct{}) (inst incus.Instance, ok bool) {
+	m, ok := r.Machine(name)
+	if !ok {
+		return incus.Instance{}, false
+	}
+	if m.Placement == "" {
+		return incus.Instance{Name: name, Status: "Stopped"}, true
+	}
+	c, err := r.Client(m.Pool)
+	if err != nil || c.hubDown() != nil {
+		return r.lastKnown(name, m.Placement), true
+	}
+	type answer struct {
+		inst incus.Instance
+		err  error
+	}
+	got := make(chan answer, 1)
+	asked := time.Now()
+	// The answer is worth having when it comes late too: it is kept for the
+	// next list.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	go func() {
+		defer cancel()
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		inst, err := r.Instance(actx, name)
+		got <- answer{inst, err}
+	}()
+	wait := time.NewTimer(r.listWait())
+	defer wait.Stop()
+	select {
+	case a := <-got:
+		switch {
+		case a.err == nil:
+			return a.inst, true
+		case errors.Is(a.err, agentrt.ErrNotFound):
+			return incus.Instance{}, false
+		}
+	case <-ctx.Done():
+	case <-wait.C:
+		if inst, ok := r.heardSince(name, m.Placement, asked); ok {
+			return inst, true
+		}
+		c.hubSlow()
+	}
+	return r.lastKnown(name, m.Placement), true
+}
+
+// heardSince is name, holding placement, when its hub has said how it is since
+// asked: what the look at it still waits for is its runner (noteRunner).
+func (r *Runtime) heardSince(name, placement string, asked time.Time) (incus.Instance, bool) {
+	r.statusMu.Lock()
+	st := r.statuses[placement]
+	ok := st != nil && !st.failed && !st.at.Before(asked)
+	r.statusMu.Unlock()
+	if !ok {
+		return incus.Instance{}, false
+	}
+	return r.instance(name, st.p), true
+}
+
+// lastKnown is name, holding placement, as its hub last said, marked
+// Unreachable; "Unknown" when the hub hasn't said since this daemon started.
+func (r *Runtime) lastKnown(name, placement string) incus.Instance {
+	r.statusMu.Lock()
+	st := r.statuses[placement]
+	r.statusMu.Unlock()
+	inst := incus.Instance{Name: name, Status: "Unknown"}
+	if st != nil {
+		inst = r.instance(name, st.p)
+	}
+	inst.Unreachable = true
+	return inst
 }
 
 func (r *Runtime) Statuses(ctx context.Context) (map[string]string, error) {
@@ -1097,6 +1241,9 @@ type placementStatus struct {
 	p          hubapi.PoolPlacement
 	at         time.Time
 	refreshing bool
+	// failed is set once the hub was asked again and didn't say: what a
+	// machine last was (lastKnown), and not what it is.
+	failed bool
 }
 
 // placementOf is the placement id as the hub last said, asking it again when
@@ -1110,11 +1257,11 @@ func (r *Runtime) placementOf(ctx context.Context, c *Client, id string) (hubapi
 		fresh = StatusForDefault
 	}
 	if fresh < 0 {
-		return c.Placement(ctx, id)
+		return r.askPlacement(ctx, c, id)
 	}
 	r.statusMu.Lock()
 	st := r.statuses[id]
-	if st != nil && st.p.Status == hubapi.PoolConnected {
+	if st != nil && !st.failed && st.p.Status == hubapi.PoolConnected {
 		age := time.Since(st.at)
 		if age < fresh {
 			p := st.p
@@ -1147,8 +1294,14 @@ func (r *Runtime) askPlacement(ctx context.Context, c *Client, id string) (hubap
 	if r.statuses == nil {
 		r.statuses = map[string]*placementStatus{}
 	}
-	if err != nil {
+	if errors.Is(err, ErrNoPlacement) {
 		delete(r.statuses, id)
+		return p, err
+	}
+	if err != nil {
+		if st := r.statuses[id]; st != nil {
+			st.failed, st.refreshing = true, false
+		}
 		return p, err
 	}
 	r.statuses[id] = &placementStatus{p: p, at: time.Now()}

@@ -2,9 +2,11 @@
 // stream drops, it reconnects with backoff, starting this machine's daemon again
 // if needed. Every window on that environment shares the one stream (windows.ts).
 import type http from 'node:http';
-import { requestOptions, throughLocalDaemon, type Target } from './connection';
-import { DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
+import { daemonAnswers, DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { onWindows } from './relay';
 import { parseEvents } from './sse';
+import { waitUntil } from './waituntil';
 import { t } from '../shared/i18n/index.ts';
 
 export interface ConnectionState {
@@ -21,7 +23,6 @@ export interface ConnectionState {
 export class EventStream {
   state: ConnectionState = { state: 'connecting' };
   private req?: http.ClientRequest;
-  private timer?: NodeJS.Timeout;
   private stopped = false;
   // Each connection has a generation, so a stream that was replaced can't retry.
   private generation = 0;
@@ -40,7 +41,6 @@ export class EventStream {
   stop(): void {
     this.stopped = true;
     this.generation++;
-    clearTimeout(this.timer);
     this.req?.destroy();
   }
 
@@ -53,12 +53,20 @@ export class EventStream {
     if (this.stopped) return;
     const generation = ++this.generation;
     let done = false;
+    let refused = false;
     const retry = (err: Error) => {
       if (done || this.stopped || generation !== this.generation) return;
       done = true;
       this.req?.destroy();
       this.setState(err instanceof DaemonSlowError ? { state: 'connecting', slow: true, error: err.message } : { state: 'disconnected', error: err.message });
-      this.timer = setTimeout(() => void this.connect(failures + 1), Math.min(500 * 2 ** failures, 5000));
+      const over = () => this.stopped || generation !== this.generation;
+      // Only for this machine's own daemon, when it couldn't be reached: one
+      // that answers and refuses, or whose Connect computer is away, answers
+      // the look too. On Windows each would go through wsl.exe.
+      const up = !refused && isLocal(this.target) && !onWindows ? daemonAnswers : () => Promise.resolve(false);
+      void waitUntil(Math.min(500 * 2 ** failures, 5000), up, over).then(() => {
+        if (!over()) void this.connect(failures + 1);
+      });
     };
 
     // Only a first attempt is news. Once one has failed, the next ones stay
@@ -84,6 +92,7 @@ export class EventStream {
     const { module, options } = requestOptions('/v1/events', this.target);
     const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream' } }, (res) => {
       if (res.statusCode !== 200) {
+        refused = true;
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => (body += chunk));

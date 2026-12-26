@@ -392,9 +392,10 @@ async function screenshots() {
   await page.getByText(P, { exact: false }).first().click();
   await page.waitForTimeout(2500);
   await shot('chat-on-fable');
-  const menu = page.locator('[data-chat-option="model"]');
+  const menu = page.locator('[data-chat-setup]');
   if (await menu.count()) {
     await menu.first().click();
+    await page.locator('[data-chat-setup-sub="model"]').click();
     await page.waitForTimeout(700);
     await shot('composer-model-menu-with-fable');
     await page.locator('[data-model-by-name]').first().scrollIntoViewIfNeeded();

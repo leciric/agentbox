@@ -169,6 +169,7 @@ func TestClassify(t *testing.T) {
 		{api.ChatTool{Kind: "execute", Command: "npm run build"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "cat latest.txt"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "gh pr edit 12 --body x"}, "pr"},
+		{api.ChatTool{Kind: "execute", Command: "agentbox pr create --title x"}, "pr"},
 		{api.ChatTool{Kind: "execute", Command: "gh pr view 12"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "agentbox media screenshot --name x"}, "desktop"},
 		{api.ChatTool{Kind: "execute", Title: "go test ./..."}, "test"},
@@ -232,5 +233,15 @@ func TestBuildLifecycle(t *testing.T) {
 	}
 	if st := tl.Steps[2]; st.Status != api.ChatLifecycleRestored || len(st.Lines) != 2 {
 		t.Errorf("restored step = %+v", st)
+	}
+}
+
+// A pull request comment that steered the agent is shown as its author's
+// words, not as the text AgentBox wraps them in for the agent.
+func TestASteerIsItsAuthorsWords(t *testing.T) {
+	steer := &api.ChatSteer{Login: "ana", Number: 9, Text: "call it --quiet\nlike the others"}
+	tl := Build([]api.ChatItem{{ID: "u1", Kind: "aside", Text: "Message from @ana, in a comment on your pull request", Steer: steer}}, nil)
+	if len(tl.Steps) != 1 || tl.Steps[0].Title != "@ana on pull request #9: call it --quiet" || len(tl.Steps[0].Lines) != 2 || tl.Steps[0].Lines[1] != "like the others" {
+		t.Errorf("steps = %+v", tl.Steps)
 	}
 }

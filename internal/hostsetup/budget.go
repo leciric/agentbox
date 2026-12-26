@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"agentbox/internal/testguard"
 )
 
 // Earlier releases installed a oneshot unit that made a cgroup at every boot,
@@ -17,7 +19,14 @@ import (
 const BudgetUnitName = "agentbox-budget.service"
 
 // budgetUnitDir is where the unit was installed. A variable for tests.
-var budgetUnitDir = "/etc/systemd/system"
+var budgetUnitDir = testguard.Path("/etc/systemd/system")
+
+// systemctl asks this machine's systemd, which a test must not.
+func systemctl(args ...string) {
+	if !testguard.On() {
+		_ = exec.Command("systemctl", args...).Run()
+	}
+}
 
 // RemoveBudget disables and deletes the unit, when there is one, and says so.
 // The cgroup itself stays until the next reboot, since agents may still be
@@ -27,11 +36,11 @@ func RemoveBudget(log func(string)) error {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	_ = exec.Command("systemctl", "disable", BudgetUnitName).Run()
+	systemctl("disable", BudgetUnitName)
 	if err := os.Remove(path); err != nil {
 		return err
 	}
-	_ = exec.Command("systemctl", "daemon-reload").Run()
+	systemctl("daemon-reload")
 	log("Removed " + path + ", which made a cgroup for the shared agent budget earlier releases had.")
 	return nil
 }

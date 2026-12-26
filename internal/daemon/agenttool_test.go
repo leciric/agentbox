@@ -227,8 +227,8 @@ func TestFanOutVariantsFollowTheLead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Group.Members[0].AI != "claude" || len(out.Notices) != 1 || !strings.HasPrefix(out.Notices[0], "Agent A: ") {
-		t.Errorf("members %+v, notices %q; want A on Claude Code with one notice for it", out.Group.Members, out.Notices)
+	if out.Group.Members[0].AI != "claude" || len(out.Notices) != 2 || !strings.HasPrefix(out.Notices[0], "Agent A: ") || out.Notices[1] != "Each agent: It runs on this computer." {
+		t.Errorf("members %+v, notices %q; want A on Claude Code with one notice for it, and where they run", out.Group.Members, out.Notices)
 	}
 
 	signInCursor(t, d, "")
@@ -239,7 +239,7 @@ func TestFanOutVariantsFollowTheLead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Group.Members[0].AI != "cursor" || out.Group.Members[1].AI != "claude" || len(out.Notices) != 0 {
+	if out.Group.Members[0].AI != "cursor" || out.Group.Members[1].AI != "claude" || len(out.Notices) != 1 {
 		t.Errorf("members %+v, notices %q; want A on Cursor, B on Claude Code", out.Group.Members, out.Notices)
 	}
 }

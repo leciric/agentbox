@@ -96,6 +96,8 @@ type stoppedFacts struct {
 	Ready bool
 	// State is its machine's: running, stopped, paused...
 	State string
+	// Unreachable is agent.Status's: State isn't what it is now.
+	Unreachable bool
 	// Busy is a chat that is running, starting or waiting on somebody.
 	Busy         bool
 	StoppedSince time.Time
@@ -116,6 +118,8 @@ func stoppedVerdict(f stoppedFacts, now time.Time, days int) (remove, keep strin
 	switch {
 	case !f.Ready:
 		return "", "it is being created or removed"
+	case f.Unreachable:
+		return "", "its pool can't be reached right now"
 	case f.State != "stopped":
 		return "", "its machine is " + f.State
 	case f.Busy:
@@ -246,6 +250,7 @@ func (j *stoppedJudge) facts(ctx context.Context, st agent.Status) (stoppedFacts
 	return stoppedFacts{
 		Ready:        st.Status == state.AgentReady,
 		State:        st.State,
+		Unreachable:  st.Unreachable,
 		Busy:         j.s.chatBusy(st.Ref()),
 		StoppedSince: since,
 		Dirty:        changes.Dirty,
@@ -262,7 +267,7 @@ func (j *stoppedJudge) verdict(ctx context.Context, st agent.Status, now time.Ti
 	// What needs no git first: reading a worktree in a folder shared with the
 	// host takes seconds, wasted on an agent kept anyway.
 	if since, err := j.s.stoppedSince(ctx, st); err == nil {
-		quick := stoppedFacts{Ready: st.Status == state.AgentReady, State: st.State, Busy: j.s.chatBusy(st.Ref()), StoppedSince: since}
+		quick := stoppedFacts{Ready: st.Status == state.AgentReady, State: st.State, Unreachable: st.Unreachable, Busy: j.s.chatBusy(st.Ref()), StoppedSince: since}
 		if _, keep := stoppedVerdict(quick, now, days); keep != "" {
 			return quick, "", keep
 		}
@@ -335,7 +340,7 @@ func (s *Server) stoppedInProject(ctx context.Context, m *agent.Manager, p state
 		if st.Status == state.AgentReady && st.Branch != "" {
 			branched = append(branched, st.Agent)
 		}
-		if st.State == "stopped" {
+		if st.State == "stopped" && !st.Unreachable {
 			stopped = append(stopped, st)
 		}
 	}

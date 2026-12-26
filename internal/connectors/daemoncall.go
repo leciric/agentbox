@@ -43,7 +43,7 @@ func (t proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	pr, pw := io.Pipe()
 	w := &pipeResponse{header: http.Header{}, body: pw, ready: make(chan struct{})}
 	go func() {
-		t.s.Proxy(w, req, t.c, t.agent)
+		t.s.Proxy(w, req, t.c, t.c.Project, t.agent)
 		w.WriteHeader(http.StatusOK) // nothing written: an empty answer
 		_ = pw.Close()
 	}()

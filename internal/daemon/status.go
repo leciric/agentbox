@@ -15,10 +15,14 @@ import (
 // for the side responder's snapshot (chat/status.go): the diff stat of its
 // worktree against where it started, read with git on this side the way the
 // lead's agent_diff reads it, and its pull request as the pull request watch
-// last read it. Nothing here runs in the agent's machine or calls GitHub.
+// last read it. A project's lead gets its agents instead (leadstatus.go).
+// Nothing here runs in the agent's machine or calls GitHub.
 func (s *Server) statusFacts(ctx context.Context, a state.Agent) string {
+	if a.IsHome() {
+		return "" // the Home chat, of no project
+	}
 	if a.IsLead() {
-		return ""
+		return s.leadStatusFacts(ctx, a.Project)
 	}
 	var b strings.Builder
 	if a.Worktree != "" && a.BaseCommit != "" {
@@ -35,17 +39,7 @@ func (s *Server) statusFacts(ctx context.Context, a state.Agent) string {
 			if w.Agent != a.Name || (w.AgentID != "" && a.ID != "" && w.AgentID != a.ID) {
 				continue
 			}
-			checks := w.Checks
-			if checks == "" {
-				checks = "none reported"
-			}
-			fmt.Fprintf(&b, "Pull request #%d: checks %s", w.Number, checks)
-			if w.Review != "" {
-				fmt.Fprintf(&b, ", review %s", strings.ReplaceAll(w.Review, "_", " "))
-			}
-			if w.Conflict {
-				b.WriteString(", conflicts with its base")
-			}
+			fmt.Fprintf(&b, "Pull request #%d: %s", w.Number, prStanding(w.Checks, w.Review, w.Conflict))
 			if !w.UpdatedAt.IsZero() {
 				fmt.Fprintf(&b, " (as of %s)", w.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"))
 			}
@@ -56,6 +50,21 @@ func (s *Server) statusFacts(ctx context.Context, a state.Agent) string {
 		return ""
 	}
 	return b.String()
+}
+
+// prStanding is how an open pull request stands, in words.
+func prStanding(checks, review string, conflict bool) string {
+	if checks == "" {
+		checks = "none reported"
+	}
+	out := "checks " + checks
+	if review != "" {
+		out += ", review " + strings.ReplaceAll(review, "_", " ")
+	}
+	if conflict {
+		out += ", conflicts with its base"
+	}
+	return out
 }
 
 // lastLines keeps the last n lines of s: a diff stat's summary is its last.

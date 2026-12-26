@@ -486,6 +486,7 @@ impl AppView {
             scheme: c.scheme.clone(),
             secret_value: String::new(),
             enabled: Some(enabled),
+            ..Default::default()
         };
         let path = format!("/v1/connectors/{}", enc(&c.name));
         self.connector_call(

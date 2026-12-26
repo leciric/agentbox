@@ -56,6 +56,9 @@ func (m *Manager) Recreate(ctx context.Context, a state.Agent, opts RecreateOpti
 	if !repo.HasWorktree(a.Worktree) {
 		return fmt.Errorf("%s's worktree %s isn't there, so there's nothing to make its machine for", a.Ref(), a.Worktree)
 	}
+	// The new machine takes the old one's name, which what is left of making
+	// that one would go on to work on.
+	dropUnfinished(ctx, a.Instance)
 	switch _, err := m.Runtime.Instance(ctx, a.Instance); {
 	case err == nil && a.Status == state.AgentReady:
 		return fmt.Errorf("%s: %w (%s)", a.Ref(), ErrHasMachine, a.Instance)
@@ -87,7 +90,7 @@ func (m *Manager) Recreate(ctx context.Context, a state.Agent, opts RecreateOpti
 		_ = m.Store.SetAgentStatus(cleanup, a.Project, a.Name, state.AgentReady)
 		return fmt.Errorf("making %s's machine: %s: %w", a.Ref(), step, err)
 	}
-	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), nil, "", opts.Home, &undo); err != nil {
+	if step, err := m.makeMachine(ctx, a, repo, image.SnapshotRef(), "", opts.Home, &undo); err != nil {
 		return fail(step, err)
 	}
 	// The first snapshot's machine half was a machine fresh from the base,

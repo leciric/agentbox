@@ -225,6 +225,12 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.SlowHeavyWriters != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingSlowHeavyWriters, *req.SlowHeavyWriters); err != nil {
+			return err
+		}
+		s.diskCaps.off.Store(!*req.SlowHeavyWriters)
+	}
 	if req.CreditAITool != nil {
 		// Off until turned on, so a plain flag. Agents read it as they start.
 		if err := s.store.SetFlag(r.Context(), state.SettingCreditAITool, *req.CreditAITool); err != nil {
@@ -493,6 +499,15 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.QuietLead != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingQuietLead, *req.QuietLead); err != nil {
+			return err
+		}
+		// A running chat keeps the brief and tools it was started with until
+		// its next turn, which restarts it first (chat/quiet.go): that writes
+		// the brief it starts on, so none is rewritten here.
+		s.chat.QuietChanged()
+	}
 	if req.AdversarialReviewRoute != nil {
 		switch *req.AdversarialReviewRoute {
 		case "", api.AdversarialRouteLead, api.AdversarialRouteAgent:
@@ -516,6 +531,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 		if err := s.store.SetFlag(r.Context(), state.SettingAdversarialReview, *req.AdversarialReview); err != nil {
 			return err
 		}
+	}
+	if err := s.setAutoApprove(r.Context(), req); err != nil {
+		return err
 	}
 	if req.BlockFullSuite != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingBlockFullSuite, *req.BlockFullSuite); err != nil {
@@ -650,6 +668,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	uncopied, err := s.store.UncopiedMigration(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	var agentWindow, leadModel, leadWindow, leadEffort, leadMode string
 	for key, into := range map[string]*string{
 		state.SettingDefaultAgentContextWindow: &agentWindow,
@@ -779,6 +801,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	slowHeavyWriters, err := s.store.FlagOn(r.Context(), state.SettingSlowHeavyWriters)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	creditAITool, err := s.store.Flag(r.Context(), state.SettingCreditAITool)
 	if err != nil {
 		return api.Settings{}, err
@@ -819,7 +845,15 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	quietLead, err := s.store.Flag(r.Context(), state.SettingQuietLead)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	adversarial, err := s.adversarialSettings(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
+	autoApprove, err := s.autoApproveScope(r.Context())
 	if err != nil {
 		return api.Settings{}, err
 	}
@@ -941,6 +975,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	}
 	return api.Settings{
 		CloneFolder:               cloneFolder,
+		UncopiedMigration:         uncopied,
 		DefaultClaudeModel:        model,
 		DefaultAgentContextWindow: agentWindow,
 		EnforceAgentDefaults:      enforce,
@@ -980,6 +1015,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		ContinueAfterRestart:   continueAfterRestart,
 		CompactIdleChats:       compactIdleChats,
 		FewerWorkersForMemory:  fewerWorkers,
+		SlowHeavyWriters:       slowHeavyWriters,
 		CreditAITool:           creditAITool,
 		ForgeGitLab:            forgeGitLab,
 		BuiltWithBadge:         builtWithBadge,
@@ -990,9 +1026,14 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		AgentGPU:               agentGPU,
 		BlockFullSuite:         blockFullSuite,
 		CockpitMode:            cockpitMode,
+		QuietLead:              quietLead,
 		AdversarialReview:      adversarial.on,
 		AdversarialReviewRoute: adversarial.route,
 		AdversarialReviewModel: adversarial.model,
+		AutoApproveBypass:      autoApprove.On,
+		AutoApproveAgents:      autoApprove.Agents,
+		AutoApproveLeads:       autoApprove.Leads,
+		AutoApproveExcluded:    autoApprove.Excluded,
 		VMGPU:                  vmGPU,
 		ErrorReports:           errorReports,
 		PRWatch:                prWatch,

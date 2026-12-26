@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/internal/connectors/connectorstest"
 )
@@ -47,6 +48,34 @@ func TestToolsAndCallToolFromTheShell(t *testing.T) {
 	}
 	if deleted != 3 {
 		t.Errorf("%d sessions ended, want one a call (3)", deleted)
+	}
+}
+
+// A server that answers with the request's id as text is heard all the same.
+func TestCallToolAnsweredWithATextID(t *testing.T) {
+	t.Parallel()
+	fake := connectorstest.New()
+	defer fake.Close()
+	fake.TextIDs = true
+	s := newService(t)
+	r := relayFor(t, s, connected(t, s, fake))
+
+	type answer struct {
+		res ToolResult
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		res, err := r.CallTool(context.Background(), "notion-search", json.RawMessage(`{"query":"spec"}`))
+		done <- answer{res, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err != nil || a.res.Text() != "found: spec" {
+			t.Errorf("CallTool = %q, %v", a.res.Text(), a.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a reply with a text id was dropped")
 	}
 }
 

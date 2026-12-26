@@ -294,5 +294,6 @@ export async function refreshPhone(): Promise<void> {
   if (key) await registry.refresh(key);
 }
 
-// can says whether the phone has a scope: "read", "chat", "answer", "merge".
+// can says whether the phone has a scope: "read", "chat", "answer", "merge",
+// "agents".
 export const can = (s: Session | null | undefined, scope: string) => !!s?.phone.scopes?.includes(scope);

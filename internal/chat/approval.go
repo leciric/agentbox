@@ -56,6 +56,7 @@ func (m *Manager) Approve(ctx context.Context, a state.Agent, req api.ChatPermis
 		out, _ := res.(acp.RequestPermissionResponse)
 		answer <- out.Outcome.OptionID
 	}
+	c.clockPending("approval of " + req.Approval)
 	c.session.State = c.stateNow()
 	c.markSession()
 	c.flush(true)
@@ -72,6 +73,7 @@ func (m *Manager) Approve(ctx context.Context, a state.Agent, req api.ChatPermis
 			return <-answer == api.ApproveOption, nil
 		}
 		delete(c.pending, it.ID)
+		c.clockPending("")
 		it.Permission.Outcome = "cancelled"
 		c.touch(it)
 		c.session.State = c.stateNow()

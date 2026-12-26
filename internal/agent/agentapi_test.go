@@ -84,7 +84,7 @@ func TestRestoreAgentAPISocketFailsWhenTheAgentCantBeAsked(t *testing.T) {
 
 // TestStartRechecksAHiddenSocketAfterTheBoot reproduces the race a stopped
 // agent's Start hit in production (organic/agent-73, agent-75, 2026-10-01):
-// EnsureAgentAPI's immediate check (replugHiddenSocket's boot=false) runs
+// EnsureAgentAPI's immediate check (socketHidden, with no wait) runs
 // right after Incus.Start, before systemd has mounted its /run tmpfs, finds
 // the socket there and leaves it alone; the tmpfs then hides it. Start's
 // background recheck, which waits for the boot first, must find it missing

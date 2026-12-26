@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { api } from './api.ts';
-import { buckets, formatMs, spanAgent, spanDetails } from './diagnostics.ts';
+import { buckets, formatMs, spanAgent, spanDetails, stepBar } from './diagnostics.ts';
 
 test('formatMs reads ms, then seconds, then minutes', () => {
   assert.equal(formatMs(4.2), '4 ms');
@@ -63,12 +63,21 @@ test('the diagnostics reads ask for their period, and the app posts its spans', 
   };
   await api.diagnosticSpans('30m');
   await api.diagnosticStalls('24h');
+  await api.diagnosticCreates('6h');
   await api.diagnosticResources('1h');
   await api.sendClientSpans([{ name: 'app long task', start: '2026-10-18T12:00:00Z', durationMs: 250 }]);
   assert.deepEqual(asked, [
     'GET /v1/diagnostics/spans?since=30m',
     'GET /v1/diagnostics/stalls?since=24h',
+    'GET /v1/diagnostics/creates?since=6h',
     'GET /v1/diagnostics/resources?window=1h',
     'POST /v1/diagnostics/client-spans {"spans":[{"name":"app long task","start":"2026-10-18T12:00:00Z","durationMs":250}]}',
   ]);
+});
+
+test('a step is drawn where it ran, wide enough to see and inside the line', () => {
+  assert.deepEqual(stepBar({ startMs: 1000, durationMs: 500 }, 4000), { left: 25, width: 12.5 });
+  assert.deepEqual(stepBar({ startMs: 4000, durationMs: 1 }, 4000), { left: 99.25, width: 0.75 });
+  assert.deepEqual(stepBar({ startMs: 0, durationMs: 9000 }, 4000), { left: 0, width: 100 });
+  assert.deepEqual(stepBar({ startMs: 0, durationMs: 0 }, 0), { left: 0, width: 100 });
 });

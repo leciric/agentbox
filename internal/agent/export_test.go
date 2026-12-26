@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"time"
 
 	"agentbox/internal/state"
 )
@@ -34,4 +35,15 @@ func (m *Manager) KeepNodeModules(a state.Agent) {
 // NodeModulesSources is what Start does with a's node_modules before it boots.
 func (m *Manager) NodeModulesSources(ctx context.Context, a state.Agent) {
 	m.nodeModulesSources(ctx, a)
+}
+
+// SetReadingMemory has fn called as an agent's brief starts to search the
+// project's memory.
+func (m *Manager) SetReadingMemory(fn func()) { m.readingMemory = fn }
+
+// SetAskAgainAfter changes how old a remote's answer may be, for one test.
+func SetAskAgainAfter(d time.Duration) (restore func()) {
+	was := askAgainAfter
+	askAgainAfter = d
+	return func() { askAgainAfter = was }
 }

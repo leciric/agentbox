@@ -107,7 +107,14 @@ func (s *Server) adversarialSettings(ctx context.Context) (adversarialConfig, er
 // unless the agent is autonomous, whose tool is configured to run anything
 // without asking (OpenCode's "permission": "allow", for one). Such a review
 // stops at the deterministic check rather than running unchecked.
+//
+// So does one of an agent on a stranger's pull request: the reviewer may run
+// the tests the branch touches, which there are the stranger's own code, run
+// with nobody having chosen to (agent/untrusted.go).
 func policyCantHold(a state.Agent) string {
+	if a.Untrusted != nil {
+		return fmt.Sprintf("it worked on pull request #%d, from a fork the user hadn't allowed, and a reviewer may run the tests there, which are the fork's code: only the diff check ran", a.Untrusted.Number)
+	}
 	if a.AI == "claude" || !a.Autonomous {
 		return ""
 	}

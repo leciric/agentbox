@@ -142,16 +142,21 @@ process that outgrows that is stopped at once inside that machine, and its agent
 stopped and to run fewer test workers at once, while the daemon, Incus and the other agents keep
 the rest. The VM has no swap: when the agents together need more memory than it has, the
 kernel stops one of their processes, never the daemon, Incus or a project's chat, whose memory is
-kept for them, and that agent's chat says what was stopped and why. All the agents together may use the VM's memory up to its cap less 3 GiB, which stays for
-AgentBox, Incus and the project chats; past that they slow down, and 2 GiB short of the cap a
-process of theirs is stopped the same way. Nothing waits for memory: an agent's machine starts when
+kept for them, and that agent's chat says what was stopped and why. All the agents together may use
+the memory the VM has now, less what AgentBox, Incus, the project chats and the VM's own services
+hold and 1 GiB (at least 2 GiB in all): past that a process of theirs is stopped the same way, before
+the VM itself runs out. Nothing waits for memory: an agent's machine starts when
 you ask (a few seconds after the one before it, when several start at once), and its tests and
 builds start at once and are never paused. The one exception is your computer itself: while it is
 nearly out of memory (under 2 GiB free, or 6% of its memory when that's more), no agent's machine
 starts and AgentBox stops agents to give memory back, and they start again as soon as it is over
 that. Agents' disk use also gives way to the daemon's and Incus's: the VM's disks use the BFQ scheduler, and each agent's
 machine gets a quarter of their weight, so a build writing as fast as it can doesn't keep Incus from
-answering. Tests and builds split the VM's cores between those running at once (Go, make, cargo,
+answering. An agent may write 24 GiB as fast as the disk takes it, and gets that back at 32 MiB a
+second, so builds and installs aren't slowed; one that keeps writing past it has the commands that
+write paused for up to 10 seconds at a time to hold it to that rate, and is told, while its chat goes
+on. While AgentBox itself is waiting for the disk, that starts after 4 GiB for the agent writing the
+most. Turn it off in Settings → Storage and machine → **Slow agents that keep writing to the disk**. Tests and builds split the VM's cores between those running at once (Go, make, cargo,
 vitest, turbo, nx, pnpm workspaces, and with the setting below jest, Gradle and TypeScript 7's
 `tsc`), however busy your computer is; any other command can join in as
 `agentbox heavy -- <command>`. While the VM's memory is short they also start with fewer workers

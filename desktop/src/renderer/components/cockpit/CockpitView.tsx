@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
-import { chatKey, fetchThread } from '../../lib/chat';
+import { chatKey, fetchThread, projectChatPoll } from '../../lib/chat';
 import { feedOf, fitWall, loadHidden, onlyShown, saveHidden, shownProjects, stagedOf, toggleShown, visualOf, type FeedRow, type Level, type Visual } from '../../lib/cockpit';
 import { useT } from '../../lib/i18n';
 import { leadOn } from '../../lib/leadRunner';
@@ -276,7 +276,7 @@ function River({ projects, shown, office, onFocus }: { projects: readonly T.Proj
   const queryClient = useQueryClient();
   // combine keeps only each query's data, which the query cache shares
   // structurally: the arrays stay the same until a chat's data changes.
-  const chatInfo = useQueries({ queries: shown.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })), combine: dataOf });
+  const chatInfo = useQueries({ queries: shown.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: projectChatPoll })), combine: dataOf });
   const refs = useMemo(() => shown.map((name, i) => ({ project: name, info: chatInfo[i] })), [shown, chatInfo]);
   const threadData = useQueries({
     queries: refs.map(({ info }) => ({ queryKey: chatKey(info?.ref ?? '-'), queryFn: () => fetchThread(queryClient, info!.ref), enabled: !!info?.ref })),

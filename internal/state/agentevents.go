@@ -67,13 +67,14 @@ func (s *Store) removeAgentEvents(ctx context.Context, project, agent string) er
 	return err
 }
 
+const agentEventsOfQuery = `SELECT id, project, agent, created_at, data FROM agent_events WHERE project = ? AND agent = ?
+	ORDER BY created_at DESC, rowid DESC LIMIT ?`
+
 // AgentEventsOf is one agent's events, newest first, at most keepAgentEvents
 // of them: what AgentEvents would give for it in a project too busy for its
 // own to still be among the newest.
 func (s *Store) AgentEventsOf(ctx context.Context, project, agent string) ([]AgentEvent, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, project, agent, created_at, data FROM agent_events WHERE project = ? AND agent = ?
-		ORDER BY created_at DESC, rowid DESC LIMIT ?`, project, agent, keepAgentEvents)
+	rows, err := s.db.QueryContext(ctx, agentEventsOfQuery, project, agent, keepAgentEvents)
 	if err != nil {
 		return nil, err
 	}

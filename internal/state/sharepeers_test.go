@@ -79,6 +79,25 @@ func TestSharePeerUsage(t *testing.T) {
 	if err != nil || u.Tokens != 1115 || u.CostUSD != 0.5 || u.RunSeconds != 120 {
 		t.Errorf("Ana's usage = %+v, %v; want 1115 tokens, $0.50, 120 s", u, err)
 	}
+	// Her message to her own agent counts once, one with the same id in another
+	// chat isn't its turn, and a turn takes a row for each model it used.
+	if err := s.SaveChatItems(ctx, "web", "agent-01", []ChatItem{item("t4", ana.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTokenRows(ctx, []TokenRow{
+		{Project: "web", Agent: "agent-01", AI: "claude", Turn: "t4", Kind: TokensTurn, At: time.Now(), Input: 20000},
+		{Project: "web", Agent: "lead", AI: "claude", Turn: "t4", Kind: TokensTurn, At: time.Now(), Input: 5555},
+		{Project: "web", Agent: "lead", AI: "claude", Turn: "t1", Kind: TokensTurn, Model: "small", At: time.Now(), Output: 3},
+		{Project: "web", Agent: "lead", AI: "claude", Kind: TokensBackground, At: time.Now(), Input: 4444},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.SharePeerUsage(ctx, ana.ID); err != nil || u.Tokens != 21118 {
+		t.Errorf("Ana's usage = %+v, %v; want 21118 tokens", u, err)
+	}
+	if u, err := s.SharePeerUsage(ctx, bob.ID); err != nil || u.Tokens != 9999 || u.RunSeconds != 0 {
+		t.Errorf("Bob's usage = %+v, %v; want 9999 tokens", u, err)
+	}
 
 	for i := range MaxShareActivity + 3 {
 		if _, err := s.AddShareActivity(ctx, ShareActivity{Peer: ana.ID, Kind: "prompt", Project: "web", Agent: "agent-0" + string(rune('0'+i%10))}); err != nil {

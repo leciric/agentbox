@@ -22,6 +22,8 @@ test('a chat last answered with its newest assistant message', () => {
   assert.equal(lastReply(thread([item('user', '2026-11-02T10:00:00Z')])), 0);
   const at = Date.parse('2026-11-02T09:00:00Z');
   assert.equal(lastReply(thread([item('assistant', '2026-11-02T09:00:00Z'), item('user', '2026-11-02T10:00:00Z'), item('assistant', '2026-11-02T11:00:00Z', { hidden: true })])), at);
+  // Nor what a quiet lead wrote without sending it.
+  assert.equal(lastReply(thread([item('assistant', '2026-11-02T09:00:00Z', { toUser: true }), item('assistant', '2026-11-02T11:00:00Z', { work: true })])), at);
   assert.equal(lastReply(thread([item('assistant', '2026-11-02T08:00:00Z', { updatedAt: '2026-11-02T09:00:00Z' })])), at);
 });
 

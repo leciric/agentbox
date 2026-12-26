@@ -54,7 +54,7 @@ var browserPorts = map[string]struct {
 // copiedDevices point at one agent's host paths and sockets, so a copy of an
 // agent (a fork or a project base) must not keep them. agentDevice says which
 // devices those are, these and the families named by prefix.
-var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
+var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, secretProxyDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
 
 type BrowserStatus struct {
 	// Display is the agent's desktop: the display and its VNC server. It runs
@@ -133,6 +133,13 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
+	// The agent, the user and its own create may start it at once: the second
+	// finds the devices the first added.
+	unlock, err := lockMachine(ctx, a.Instance)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return err

@@ -94,9 +94,10 @@ type LANPhone struct {
 	LastAddr string    `json:"lastAddr,omitempty"`
 	// Scopes are what it may do: "read", "chat" (send messages, cancel,
 	// answer a chat's permission requests), "answer" (agents' questions),
-	// "todos" (keep the projects' todo lists) and "merge" (pull requests, each
-	// merge confirmed on the phone, and their labels). Pairing gives the first
-	// four; merge is only ever turned on in the app.
+	// "todos" (keep the projects' todo lists), "merge" (pull requests, each
+	// merge confirmed on the phone, and their labels) and "agents" (create
+	// agents, and change and run schedules). Pairing gives the first four;
+	// merge and agents are only ever turned on in the app.
 	Scopes []string `json:"scopes"`
 	// Connect says it signed in through AgentBox Connect rather than with
 	// a QR code: signing this machine out of Connect ends its session.

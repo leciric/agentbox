@@ -6,7 +6,7 @@ import { cn } from '../lib/utils';
 
 // NoticeArt is a notification's picture: a question, an error or failure,
 // or a finish.
-function NoticeArt({ notice }: { notice: T.Notification }) {
+export function NoticeArt({ notice }: { notice: T.Notification }) {
   const error = notice.kind === 'error' || notice.kind === 'failed';
   const finished = notice.kind === 'finished';
   const Icon = error ? CircleAlert : finished ? CircleCheck : MessageCircleQuestion;

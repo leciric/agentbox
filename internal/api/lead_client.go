@@ -35,6 +35,11 @@ func (c *Client) ProjectFleet(ctx context.Context) (Fleet, error) {
 	return out, c.do(ctx, http.MethodGet, c.leadPath("/agents"), nil, &out)
 }
 
+// SayToUser puts a quiet lead's message in its own chat, for its user to read.
+func (c *Client) SayToUser(ctx context.Context, text string) error {
+	return c.do(ctx, http.MethodPost, c.leadPath("/chat/say"), ChatSayRequest{Text: text}, nil)
+}
+
 // ProjectArchivedAgents lists the past agents of the project behind the lead
 // socket; opt.Project is ignored.
 func (c *Client) ProjectArchivedAgents(ctx context.Context, opt ArchivedOptions) ([]ArchivedAgent, error) {

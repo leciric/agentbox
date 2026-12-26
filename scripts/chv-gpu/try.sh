@@ -457,16 +457,17 @@ render_nodes() {
 }
 
 # chv_command: Cloud Hypervisor's command line, into the array chv: the
-# tarball's v53.0 with the patchset, the one AgentBox's VM runs.
+# tarball's v54.2 with the patchset, the one AgentBox's VM runs.
 # test/chv_args_test.sh runs the tarball's binary on exactly this.
 chv_command() {
 	# shared=on: vhost-user devices (passt, the GPU) map the guest's memory.
+	# image_type: v54 no longer guesses it.
 	chv=("$bin/bin/cloud-hypervisor"
 		--api-socket "path=$work/api.sock"
 		--firmware "$cache/CLOUDHV.fd"
 		--cpus "boot=$cpus"
 		--memory "size=${memory}M,shared=on"
-		--disk "path=$work/disk.raw" "path=$work/seed.img,readonly=on"
+		--disk "path=$work/disk.raw,image_type=raw" "path=$work/seed.img,image_type=raw,readonly=on"
 		--net "vhost_user=true,socket=$work/passt.sock,vhost_mode=client"
 		--gpu "socket=$work/gpu.sock"
 		--serial "file=$work/serial.log" --console off)

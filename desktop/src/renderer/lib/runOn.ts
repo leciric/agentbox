@@ -1,5 +1,5 @@
 // Where the agents a shared project's chat makes for this AgentBox run, as
-// the RunOnChip beside its composer's To: chooses (ChatMessageRequest.runOn,
+// the RunOnChip in its composer chooses (ChatMessageRequest.runOn,
 // internal/daemon/sharemachines.go): on the computer that shares the project
 // ('owner', the default) or on this one ('peer'). Each chat remembers its own,
 // on this computer, by its ref, and sends it with every message, so the

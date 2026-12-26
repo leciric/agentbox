@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 // fakeHatch is Hatch's MCP server, as far as get_page goes, and its content
 // origin, which serves a page's HTML to whoever has the link get_page gave.
 type fakeHatch struct {
+	policy string // its pages' Content-Security-Policy, when not Hatch's usual
 	*httptest.Server
 	mu sync.Mutex
 	// contentURL is whether get_page answers with content_url, as Hatch does
@@ -37,7 +39,7 @@ func newFakeHatch(t *testing.T) *fakeHatch {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; frame-ancestors https://hatch.example; sandbox allow-scripts")
+		w.Header().Set("Content-Security-Policy", cmp.Or(f.policy, "default-src 'none'; script-src 'unsafe-inline'; frame-ancestors https://hatch.example; sandbox allow-scripts"))
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<h1>Page " + r.PathValue("id") + "</h1>"))
 	})

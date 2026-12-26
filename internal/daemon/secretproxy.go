@@ -94,6 +94,9 @@ func (s *Server) secretProxyRules(instance string) secretproxy.Rules {
 		if err != nil {
 			return nil, err
 		}
+		if a.Untrusted != nil {
+			return nil, nil
+		}
 		values, err := s.secrets().ForAgent(ctx, a.Project, a.Name)
 		if err != nil {
 			return nil, err

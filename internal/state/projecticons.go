@@ -129,8 +129,8 @@ func (s *Store) SaveDetectedProjectIcon(ctx context.Context, project string, dat
 // last wrote to it, read from its chats: its lead's and every agent's.
 type ProjectActivity struct {
 	Project string
-	// LastActivity is the createdAt of its newest chat item of any kind,
-	// "" when it has none.
+	// LastActivity is the createdAt of its newest chat item of any kind but
+	// a scheduled run's that isn't in the chat, "" when it has none.
 	LastActivity string
 	// LastMessage is the createdAt of the newest message the user wrote to
 	// it: a user item, not one AgentBox woke the chat with, nor hidden.
@@ -138,7 +138,7 @@ type ProjectActivity struct {
 }
 
 // ProjectsActivity returns every project's activity that has a chat item.
-// Each maximum is a correlated lookup on chat_items_created or
+// Each maximum is a correlated lookup on chat_items_shown_created or
 // chat_items_user_created (the migration's WHERE, repeated verbatim here),
 // so the cost is per project, not per item.
 func (s *Store) ProjectsActivity(ctx context.Context) ([]ProjectActivity, error) {
@@ -164,8 +164,9 @@ func (s *Store) ProjectsActivity(ctx context.Context) ([]ProjectActivity, error)
 }
 
 const projectsActivityQuery = `SELECT p.name,
-	(SELECT json_extract(data, '$.createdAt') FROM chat_items INDEXED BY chat_items_created
-		WHERE project = p.name AND julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END) IS NOT NULL
+	(SELECT json_extract(data, '$.createdAt') FROM chat_items INDEXED BY chat_items_shown_created
+		WHERE project = p.name AND json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)
+			AND julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END) IS NOT NULL
 		ORDER BY julianday(CASE WHEN json_valid(data) THEN json_extract(data, '$.createdAt') END) DESC LIMIT 1),
 	(SELECT json_extract(data, '$.createdAt') FROM chat_items INDEXED BY chat_items_user_created
 		WHERE project = p.name

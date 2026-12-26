@@ -25,6 +25,13 @@ type Tool struct {
 	Title       string          `json:"title,omitempty"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	// Annotations are the server's hints about the tool, when it gives any.
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
+}
+
+// ToolAnnotations is what AgentBox reads of a tool's annotations.
+type ToolAnnotations struct {
+	ReadOnlyHint bool `json:"readOnlyHint,omitempty"` // it changes nothing
 }
 
 // ToolResult is what tools/call answers with.
@@ -170,7 +177,7 @@ func (r *Relay) oneSession(ctx context.Context, fn func(call func(method string,
 				}
 			case m.Method != "":
 				// A notification: progress, a log line. Nothing to do.
-			case string(m.ID) != id:
+			case string(m.ID) != id && string(m.ID) != `"`+id+`"`: // some servers answer 5 with "5"
 				// Not this call's.
 			case m.Error != nil:
 				return nil, errors.New(m.Error.Message)

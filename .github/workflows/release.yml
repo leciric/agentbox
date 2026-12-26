@@ -305,11 +305,15 @@ jobs:
   # The macOS command-line tool is built here too, with cgo, and signed the
   # same way with the Virtualization entitlement the experimental vz driver
   # needs (scripts/mac-sign.sh).
+  # Every Mac job runs on an Intel runner: GitHub is short of Apple silicon
+  # ones, and cancels a job that has waited 15 minutes for its runner
+  # (actions/runner-images#15291). Intel builds and signs both architectures,
+  # but runs only x64.
   macos:
     name: Mac app (${{ matrix.arch }})
     needs: [release, checks]
     if: always() && needs.checks.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     strategy:
       matrix:
@@ -340,14 +344,14 @@ jobs:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
-          restore-keys: release-go-mac-${{ matrix.arch }}-
+          key: release-go-mac-${{ runner.arch }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-mac-${{ runner.arch }}-${{ matrix.arch }}-
 
       - uses: actions/cache@v6
         with:
           path: ~/.npm
-          key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
-          restore-keys: release-npm-${{ runner.os }}-
+          key: release-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: release-npm-${{ runner.os }}-${{ runner.arch }}-
 
       - run: scripts/release-prepare.sh mac-${{ matrix.goarch }}
 
@@ -413,7 +417,7 @@ jobs:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: release-go-mac-${{ runner.arch }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # The macOS agentbox's tests, which CI doesn't run (at 10x a Linux minute,
   # on every push to main it cost more than everything else together): the
@@ -427,7 +431,7 @@ jobs:
     name: Go on macOS
     needs: [release, checks]
     if: always() && needs.checks.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -453,10 +457,10 @@ jobs:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: go-macos-test-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: go-macos-test-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            go-macos-test-${{ hashFiles('go.sum') }}-
-            go-macos-test-
+            go-macos-test-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            go-macos-test-${{ runner.arch }}-
 
       - run: scripts/ci-go-cache.sh age
 
@@ -466,6 +470,7 @@ jobs:
       # Xcode, takes a minute.
       - run: scripts/ci-go-cache.sh mtimes
 
+      # The runner is an Intel Mac, which can't run the arm64 one.
       - name: Build the macOS agentbox, with cgo, and sign it
         env:
           CGO_ENABLED: "1"
@@ -474,8 +479,8 @@ jobs:
           GOARCH=arm64 go build -o bin/agentbox-arm64 ./cmd/agentbox
           GOARCH=amd64 go build -o bin/agentbox-amd64 ./cmd/agentbox
           scripts/mac-sign.sh bin/agentbox-arm64 bin/agentbox-amd64
-          bin/agentbox-arm64 --version
-          bin/agentbox-arm64 vm init --help | grep -q -- '--driver'
+          bin/agentbox-amd64 --version
+          bin/agentbox-amd64 vm init --help | grep -q -- '--driver'
 
       # They drive a fake limactl and fake VMs, so no VM is made. The iOS
       # Simulator's helper compiles its native part with the runner's Xcode
@@ -504,7 +509,7 @@ jobs:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: go-macos-test-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: go-macos-test-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
 
   # Everything at once: once linux, windows and macos have all succeeded,
   # upload their assets to the draft release release-please made and take it

@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import * as T from '../../shared/api.ts';
 import { isAsking } from './agentStatus.ts';
 import { api } from './api.ts';
+import { projectChatPoll } from './chat.ts';
 import { useConnection } from './events.ts';
 import { useGrace } from './grace.ts';
 
@@ -36,7 +37,7 @@ export function useKeepAwake(): void {
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs });
   const names = [T.HomeProject, ...(projects.data ?? []).map((p) => p.name)];
   const chats = useQueries({
-    queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })),
+    queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: projectChatPoll })),
   });
   const questions = useQueries({
     queries: [...new Set((agents.data ?? []).map((a) => a.project))].map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })),

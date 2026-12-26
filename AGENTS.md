@@ -46,13 +46,26 @@ Details, VM disks and worktrees: [`internal/hostvm/AGENTS.md`](internal/hostvm/A
 - **The app's text is translated**: every user-visible string is a key in `en-US.ts` and `pt-BR.ts`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
 - **The look is one set of tokens for both apps**: `desktop/src/shared/design-tokens.json`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
 - **Migrations are appended, never edited**: `migrations` in
-  [`internal/state/state.go`](internal/state/state.go), tracked with `PRAGMA user_version`.
+  [`internal/state/state.go`](internal/state/state.go), tracked with `PRAGMA user_version`. One that does
+  more than add a table, a column or an index has the daemon copy the database first
+  (`internal/state/copy.go`), and goes on `TestMigrationsThatCopy`'s list.
 - **Decisions and features are explained in their pull request**: context, what was decided and
   rejected, what was checked, where the code is, what it still can't do. The code cites decisions by
   number (D1–D95); their records aren't in this repository.
 - **[`CHANGELOG.md`](CHANGELOG.md) is generated** by release-please (D95) from conventional-commit PR
   titles, so a PR's title is its changelog line: write it for a user. `feat:` is Added, `fix:`/`perf:`
   Fixed, `refactor:` Changed; `test:`, `ci:`, `docs:` and `chore:` don't appear.
+
+## Done means every surface
+
+Before calling a feature or fix done, do what applies here, and name in the PR what doesn't and why.
+
+- **Desktop app** (`desktop/src/renderer`): every screen that shows or starts the same thing.
+- **Phone app** (`mobile/src/features`) and **phone web page** (`desktop/src/renderer/web`): whether
+  each needs it; a new call from the page must be allowed in `internal/daemon/lan.go`.
+- **Linux, Mac, Windows**: paths, shells and the VM front end (`internal/hostvm`, `internal/hostwsl`).
+- **Every AI tool** (`ChatAdapters` in `internal/agent/chat.go`): works with each one listed there.
+- **A way back**: what you added can be undone or turned off.
 
 ## Build and test
 
@@ -70,6 +83,11 @@ changed are tested only by you, before the change lands. Don't run `go test ./..
 `npm --prefix desktop test`: on an agent's VM it takes every other agent's memory. Run it only when your task, or a message from the lead or the user, asks for it by name. The slow
 packages (`internal/daemon`, `internal/chat`, `internal/agent`) run tests in parallel, and
 `internal/state`/`internal/memory` migrate a template database once per binary.
+
+Tests can't reach the machine they run on, even in AgentBox's VM: `internal/testguard`, on in every
+test binary, hides the VM, its cgroups, the agents' disk and Incus, and `hostos.Sudo` refuses. Keep it
+so: run root commands with `hostos.Sudo`, wrap a new fixed path in `testguard.Path`, and gate what
+changes the whole VM on `hostos.OwnsVM()` (the installation's own daemon), never on `InVM()`.
 
 CI is billed by the minute and runs only what a change can break, as `scripts/ci-changes.sh` decides;
 the rules, caches and releasing are in [`.github/AGENTS.md`](.github/AGENTS.md).

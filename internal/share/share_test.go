@@ -221,3 +221,13 @@ func sampleRun() Run {
 		Exported: at(44),
 	}
 }
+
+// A pull request comment that steered the agent is shown as its author's
+// words, not as the text AgentBox wraps them in for the agent.
+func TestASteerIsSharedAsItsAuthorsWords(t *testing.T) {
+	steer := &api.ChatSteer{Login: "ana", Number: 9, Text: "call it --quiet\nlike the others"}
+	got := Messages([]api.ChatItem{{ID: "u0", Kind: "user", Text: "The task"}, {ID: "u1", Kind: "user", Text: "Message from @ana, in a comment", Steer: steer}})
+	if len(got) != 1 || got[0].Text != "@ana on pull request #9: call it --quiet\nlike the others" {
+		t.Errorf("messages = %+v", got)
+	}
+}

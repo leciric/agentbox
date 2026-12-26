@@ -60,6 +60,7 @@ const wokenQuiet = 10 * time.Minute
 // bgTask is one of an adapter's background tasks.
 type bgTask struct {
 	id          string
+	turn        string // the turn that was running as it started, or ""
 	kind        string // api.BackgroundCommand, …
 	description string
 	// callID is the tool call that started it, and outputPath the file on
@@ -97,6 +98,9 @@ func (c *conversation) taskUpdate(ad *adapter, u acp.SessionUpdate) {
 	t := ad.tasks[u.AsyncTaskID]
 	if t == nil {
 		t = &bgTask{id: u.AsyncTaskID, kind: api.BackgroundOther, state: "running", startedAt: c.m.now()}
+		if c.turn != nil {
+			t.turn = c.turn.id
+		}
 		ad.tasks[u.AsyncTaskID] = t
 	}
 	if d := firstLine(cmp(u.Description, u.Name)); d != "" {
@@ -120,6 +124,9 @@ func (c *conversation) taskUpdate(ad *adapter, u acp.SessionUpdate) {
 	}
 	if u.ToolCallID != "" {
 		t.callID = u.ToolCallID
+		if t.kind != taskTurn {
+			c.leaveCall(t.callID)
+		}
 	}
 	if u.OutputFilePath != "" {
 		t.outputPath = u.OutputFilePath
@@ -576,12 +583,12 @@ func (c *conversation) wakes(ad *adapter, u acp.SessionUpdate) bool {
 // locked and no turn is running.
 func (c *conversation) wake(ad *adapter) {
 	it := c.add("user", "")
-	it.Turn, it.Woken = it.ID, true
+	it.Turn, it.Woken, it.Quiet = it.ID, true, ad.quiet
 	it.Text = strings.Join(ad.woke, "\n")
 	ad.woke = nil
 	// What the turn reacts to never passes through AgentBox, so there is no
 	// prompt to send, and none to send again after a restart (recordTurn).
-	t := &turn{id: it.ID, woken: true, startedAt: it.CreatedAt, progressAt: it.CreatedAt}
+	t := &turn{id: it.ID, woken: true, startedAt: it.CreatedAt, progressAt: it.CreatedAt, on: ad}
 	c.endLimit()
 	c.busyAgain()
 	c.turn = t

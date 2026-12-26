@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, Bot, CircleAlert, ExternalLink, History, LoaderCircle, MessageSquare, Pencil, Play, Plus, RotateCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
+import { AlarmClock, BellOff, Bot, CircleAlert, ExternalLink, History, LoaderCircle, MessageSquare, Pencil, Play, Plus, RotateCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { formatDateTime, useT } from '../lib/i18n';
 import { requestReveal } from '../lib/reveal';
-import { templates, whenLabel, type Template } from '../lib/schedules';
+import { runLabel, templates, whenLabel, type Template } from '../../shared/schedules';
 import { cn, errorMessage, timeAgo, timeUntil } from '../lib/utils';
 import type { View } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -43,7 +43,7 @@ export function SchedulesPanel({ project, onSelect }: { project: string; onSelec
     onSuccess: (run, s) => {
       refresh();
       if (run.outcome === 'failed' || run.outcome === 'skipped') toast.error(`${s.title}: ${run.error ?? run.outcome}`);
-      else toast.success(t('schedules.ran', { title: s.title }));
+      else toast.success(t(run.outcome === 'running' ? 'schedules.started' : 'schedules.ran', { title: s.title }));
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -107,6 +107,13 @@ export function SchedulesPanel({ project, onSelect }: { project: string; onSelec
                       <Tip label={s.precheck}>
                         <Badge>
                           <ShieldCheck /> {t('schedules.precheckBadge')}
+                        </Badge>
+                      </Tip>
+                    )}
+                    {s.quietIfNothing && (
+                      <Tip label={t('schedules.field.quiet')}>
+                        <Badge data-schedule-quiet>
+                          <BellOff /> {t('schedules.quietBadge')}
                         </Badge>
                       </Tip>
                     )}
@@ -205,18 +212,7 @@ export function SchedulesPanel({ project, onSelect }: { project: string; onSelec
 // RunOutcome says how one run went, in a few words.
 function RunOutcome({ run }: { run: T.ScheduleRun }) {
   const t = useT();
-  const label =
-    run.outcome === 'sent'
-      ? t('schedules.run.sent')
-      : run.outcome === 'agent'
-        ? run.agent
-          ? t('schedules.run.agent', { agent: run.agent })
-          : t('schedules.run.agentPending')
-        : run.outcome === 'failed'
-          ? t('schedules.run.failed')
-          : run.outcome === 'skipped'
-            ? t('schedules.run.skipped')
-            : t('schedules.run.running');
+  const label = runLabel(run, t);
   const bad = run.outcome === 'failed' || run.outcome === 'skipped';
   return (
     <Tip label={run.error ? `${formatDateTime(run.ranAt)} · ${run.error}` : formatDateTime(run.ranAt)}>

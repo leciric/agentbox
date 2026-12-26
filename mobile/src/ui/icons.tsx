@@ -16,6 +16,7 @@ import { api, background } from '../connection/api.ts';
 import type { Mood } from '../features/threads/activity.ts';
 import type { MonitorScreen } from '../shared/monitor.ts';
 import { colors, mono } from './theme.ts';
+import { useT } from '../lib/i18n.tsx';
 
 // Softened a shade from the brands' own, as on the desktop.
 const CLAWD = '#DE8A6E';
@@ -287,6 +288,17 @@ export function PrChip({ pr }: { pr: Pick<T.PullRequest, 'number' | 'url' | 'sta
         {pr.conflict ? <Text style={{ color: colors.rose }}> ⚠</Text> : null}
       </Text>
     </Pressable>
+  );
+}
+
+// StuckChip is the desktop's StuckBadge: an idle agent's worktree left in the
+// middle of a rebase, merge or cherry-pick.
+export function StuckChip({ stuck }: { stuck: T.AgentStuck }) {
+  const t = useT();
+  return (
+    <View style={[styles.chip, { backgroundColor: colors.amberSoft }]}>
+      <Text style={[styles.chipText, { color: colors.amber }]}>⚠ {t('agent.stuck', { op: stuck.git })}</Text>
+    </View>
   );
 }
 

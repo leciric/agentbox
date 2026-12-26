@@ -300,16 +300,26 @@ func TestKillReclaimWritersKillsLeftovers(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	// A /proc of this process alone: the machine running the test may have
+	// writers of its own.
+	proc := t.TempDir()
+	pid := strconv.Itoa(cmd.Process.Pid)
+	if err := os.Symlink(filepath.Join("/proc", pid), filepath.Join(proc, pid)); err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(reclaimWriters("/proc"), cmd.Process.Pid) {
+	for !slices.Contains(reclaimWriters(proc), cmd.Process.Pid) {
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
 			t.Fatal("the stand-in never showed up as a reclaim writer")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n := KillReclaimWriters(); n < 1 {
-		t.Errorf("KillReclaimWriters = %d", n)
+	if n := KillReclaimWriters(); n != 0 {
+		t.Errorf("KillReclaimWriters = %d in a test, which must reach no other process", n)
+	}
+	if n := killReclaimWriters(proc); n != 1 {
+		t.Errorf("killReclaimWriters = %d", n)
 	}
 	select {
 	case <-done:

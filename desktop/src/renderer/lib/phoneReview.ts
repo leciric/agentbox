@@ -3,21 +3,24 @@
 // limited to what the daemon lets a paired phone reach (lanReads and lanWrites
 // in internal/daemon/lan.go). A phone reads an agent's media and its pull
 // request's files and diffs; it doesn't read the agent's worktree diff, its
-// review notes, its reports, its project's agent events or a Hatch page, and
-// it can't merge when green, merge without a pull request or share. What it
-// may decide is its scopes': marking work reviewed and asking for changes
-// take "answer", merging takes "merge", confirmed on the phone.
+// review notes, its reports or its project's agent events, and it can't merge
+// when green, merge without a pull request or share. What it may decide is its
+// scopes': marking work reviewed and asking for changes take "answer"; merging,
+// and declining, which closes the pull request, take "merge", confirmed on the
+// phone.
 import { createContext, useContext, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 
 export type PhoneReview = {
   // verdicts is whether the phone may mark work reviewed and ask for changes.
   verdicts: boolean;
-  // merge is whether it may merge a pull request.
+  // merge is whether it may merge a pull request, or decline the work.
   merge: boolean;
   // files draws a pull request's files, each one's diff a tap away: the
   // review's Changes on the phone (web/PhonePullFiles.tsx).
   files: (project: string, pr: T.PullRequest) => ReactNode;
+  // declined is told of an agent whose work was declined, and so deleted.
+  declined?: (ref: string) => void;
 };
 
 export const PhoneReviewContext = createContext<PhoneReview | null>(null);

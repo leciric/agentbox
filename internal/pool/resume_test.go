@@ -74,14 +74,16 @@ func (c *cutter) cut() int {
 // hub while it streams, twice: the mux resumes on a new connection, and the
 // command's output arrives whole, once and in order, its input reaching it
 // across the cuts, and it ends with its own exit code.
-func TestRunSurvivesACut(t *testing.T) {
+func TestRunSurvivesACut(t *testing.T) { bothWays(t, testRunSurvivesACut) }
+
+func testRunSurvivesACut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	hub := hubtest.New(t)
 	repo, _ := origin(t)
 	u, _ := url.Parse(hub.URL)
 	cut := newCutter(t, u.Host)
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: "http://" + cut.l.Addr().String(), Token: hub.PoolToken()}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: "http://" + cut.l.Addr().String(), Token: hub.PoolToken(), Key: testKeys.connect}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := pool.ClientFor(pools, "team")
@@ -100,7 +102,7 @@ func TestRunSurvivesACut(t *testing.T) {
 	go func() {
 		dir := t.TempDir()
 		done <- runner.Run(rctx, runner.Config{
-			Hub: hub.URL, Secret: hub.RunnerSecret(), Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
+			Key: testKeys.runner, Hub: hub.URL, Secret: hub.RunnerSecret(), Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
 			ClaimFor: 10 * time.Second, PushEvery: time.Hour, Log: logWriter{t},
 		})
 	}()

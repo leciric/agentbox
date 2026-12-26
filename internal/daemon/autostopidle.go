@@ -81,6 +81,9 @@ func (s *Server) stopIdleIn(ctx context.Context, project string, idleTime time.D
 	}
 	stopped := 0
 	for _, st := range statuses {
+		if st.Unreachable {
+			continue // whether it is idle, or even runs, can't be told
+		}
 		if st.IsLead() || (st.State != "running" && st.State != "paused") {
 			continue // nothing to stop, or already stopped
 		}

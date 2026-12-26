@@ -285,7 +285,7 @@ func (s *Server) sendToPeer(ctx context.Context, log io.Writer, m *agent.Manager
 	meta := transfer.AgentMeta{
 		From: s.shareName(ctx), Project: a.Project, Name: a.Name, ID: a.ID, Title: a.Title, AI: a.AI,
 		Interface: a.Interface, Autonomous: a.Autonomous, FinishNotice: a.FinishNotice, CreatedAt: a.CreatedAt,
-		Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit, Head: l.Head, WIP: l.WIP, Refs: l.Refs,
+		Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit, Head: l.Head, WIP: l.WIP, Refs: l.Refs, Files: l.Files, NoFiles: a.NoFiles,
 		Worktree: a.Worktree, SessionID: session, MidTurn: midTurn,
 	}
 	archive := filepath.Join(dir, "agent.agentbox")
@@ -610,6 +610,7 @@ func (s *Server) arrive(ctx context.Context, log io.Writer, p state.SharePeer, c
 		Autonomous: meta.Autonomous, FinishNotice: meta.FinishNotice, CreatedAt: meta.CreatedAt,
 		Branch: meta.Branch, BaseRef: meta.BaseRef, BaseCommit: meta.BaseCommit,
 		Head: meta.Head, WIP: meta.WIP, Refs: meta.Refs, Bundle: archive.Bundle,
+		Files: meta.Files, NoFiles: meta.NoFiles,
 		Worktree: meta.Worktree, Session: archive.Session, SessionID: meta.SessionID,
 		Added: func(ctx context.Context, a state.Agent, refs map[string]string) error {
 			// Its rows, under the name it has here, and the move it came

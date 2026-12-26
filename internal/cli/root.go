@@ -198,18 +198,19 @@ func (a *app) launchDaemon(cmd *cobra.Command, c *api.Client) error {
 	if err := a.startDaemon(); err != nil {
 		return fmt.Errorf("starting the AgentBox daemon: %w", err)
 	}
-	said := false
+	said := ""
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if c.Ping(cmd.Context()) == nil {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Started the AgentBox daemon (log: %s)\n", a.paths.DaemonLog())
 			return nil
 		}
-		// One moving data before it listens (in a VM, onto the agents' disk)
-		// is waited for as long as it says it's at it.
+		// One copying and updating state.db, or moving data (in a VM, onto the
+		// agents' disk), before it listens is waited for as long as it says
+		// it's at it.
 		if what, at := daemon.StartingSince(a.paths.Data); what != "" && time.Since(at) < 10*time.Second {
-			if !said {
+			if what != said {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s…\n", what)
-				said = true
+				said = what
 			}
 			deadline = time.Now().Add(10 * time.Second)
 		}
@@ -305,6 +306,8 @@ func NewRootCmd() *cobra.Command {
 		newAddCmd(a),
 		newProjectsCmd(a),
 		newProjectCmd(a),
+		newProfileCmd(a),
+		newPlacesCmd(a),
 		newRemoveCmd(a),
 		newBriefCmd(a),
 		newNotesCmd(a),
@@ -312,6 +315,8 @@ func NewRootCmd() *cobra.Command {
 		newExportCmd(a),
 		newImportCmd(a),
 		newScheduleCmd(a),
+		newTodoCmd(a),
+		newQuotaCmd(a),
 		newHooksCmd(a),
 		newAuthCmd(a),
 		newClaudeAccountCmd(a),
@@ -353,6 +358,8 @@ func NewRootCmd() *cobra.Command {
 		newRolloverCmd(a),
 		newNestingCmd(a),
 		newAgentPRsCmd(a),
+		newPRSteeringCmd(a),
+		newForksCmd(a),
 		newMaxRunningCmd(a),
 		newConsolidationCmd(a),
 		newConsolidationModelCmd(a),
@@ -404,6 +411,7 @@ func NewRootCmd() *cobra.Command {
 		newRemoteCmd(a),
 		newPoolCmd(a),
 		newRunnerCmd(),
+		newRunnerDiskCmd(),
 		newPhoneCmd(a),
 		newConnectCmd(a),
 		newLoginCmd(a),

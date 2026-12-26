@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"agentbox/internal/hostos"
 )
 
 // A lead chat's process tree — its ACP adapter, the AI tool under it, and
@@ -114,6 +116,9 @@ func KillCgroup(dir string) error {
 }
 
 func killCgroup(dir string, write func(path, value string) error) error {
+	if err := hostos.MayWrite(dir); err != nil {
+		return err
+	}
 	err := write(filepath.Join(dir, "cgroup.kill"), "1")
 	if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return err

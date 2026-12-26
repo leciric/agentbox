@@ -210,9 +210,65 @@ export function connectorFormProblems(f: ConnectorForm): ConnectorFormProblems {
   return problems;
 }
 
+// ── Connectors that run a command ─────────────────────────────────────────
+
+// CommandVariable is a row of the command form: kept is one whose value is
+// stored already, and stays unless another is typed.
+export interface CommandVariable {
+  name: string;
+  value: string;
+  kept?: boolean;
+}
+
+export type CommandFormProblems = Partial<Record<'name' | 'command' | 'env', FieldProblem>>;
+
+export function commandFormProblems(f: { name: string; command: string; env: CommandVariable[]; taken: string[] }): CommandFormProblems {
+  const problems: CommandFormProblems = { name: connectorNameProblem(f.name, f.taken), command: programProblem(f.command.trim()), env: variablesProblem(f.env) };
+  if (f.name === '') problems.name = { message: t('project.connectors.command.nameEmpty'), empty: true };
+  for (const k of Object.keys(problems) as (keyof CommandFormProblems)[]) if (!problems[k]) delete problems[k];
+  return problems;
+}
+
+function programProblem(command: string): FieldProblem | undefined {
+  if (command === '') return { message: t('project.connectors.command.programEmpty'), empty: true };
+  if (command.includes('/') && !/^(~?\/)/.test(command)) return { message: t('project.connectors.command.programRelative') };
+  // A whole command line pasted in the program's field: it is run as it is,
+  // with no shell to split it.
+  if (/^[^/~]\S*\s/.test(command)) return { message: t('project.connectors.command.programLine') };
+  return undefined;
+}
+
+function variablesProblem(env: CommandVariable[]): FieldProblem | undefined {
+  const names = env.map((e) => e.name.trim());
+  const wrong = names.find((n) => n !== '' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n));
+  if (wrong !== undefined) return { message: t('project.connectors.command.envInvalid', { name: wrong }) };
+  const twice = names.find((n, i) => n !== '' && names.indexOf(n) !== i);
+  if (twice !== undefined) return { message: t('project.connectors.command.envTwice', { name: twice }) };
+  if (env.some((e) => e.name.trim() === '' || (e.value === '' && !e.kept))) return { message: t('project.connectors.command.envEmpty'), empty: true };
+  return undefined;
+}
+
+// commandRequest is the form as the daemon takes it: an argument a line, and
+// null for a variable that keeps its value.
+export function commandRequest(command: string, args: string, env: CommandVariable[]): T.SetConnectorCommand {
+  return {
+    command: command.trim(),
+    args: args.split('\n').map((a) => a.replace(/\r$/, '')).filter((a) => a.trim() !== ''),
+    // The generated type leaves out that a value may be null.
+    env: Object.fromEntries(env.map((e) => [e.name.trim(), e.kept && e.value === '' ? null : e.value])) as Record<string, string>,
+  };
+}
+
 export type StatusTone = 'success' | 'warning' | 'danger' | 'default';
 
 export function connectorStatus(c: T.Connector): { label: string; tone: StatusTone } {
+  if (c.command) {
+    if (c.status === T.ConnectorApproval) return { label: t('project.connectors.command.status.approval'), tone: 'warning' };
+    if (c.command.state === T.CommandStarting) return { label: t('project.connectors.command.status.starting'), tone: 'warning' };
+    if (c.status === T.ConnectorError) return { label: t('project.connectors.command.status.error'), tone: 'danger' };
+    if (c.command.state === T.CommandRunning) return { label: t('project.connectors.command.status.running'), tone: 'success' };
+    return { label: t('project.connectors.command.status.ready'), tone: 'success' };
+  }
   switch (c.status) {
     case T.ConnectorConnected:
       return { label: t('project.connectors.status.connected'), tone: 'success' };

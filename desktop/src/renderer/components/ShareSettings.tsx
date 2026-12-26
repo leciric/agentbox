@@ -38,10 +38,10 @@ import { SettingNote } from "./ui/settings";
 // Settings → Other AgentBoxes: sharing projects with another AgentBox
 // (internal/daemon/sharepeers.go and shareremote.go), a section of its own,
 // apart from the phone. Pairing with another AgentBox (SharePair) and what this
-// one is called (ShareSelf) are in Settings → Computers (Computers.tsx). Sharing
+// one is called (ShareSelf) are in Settings → Places (Computers.tsx). Sharing
 // goes two ways, and the page says which:
 //
-//   - Pairing with another AgentBox (SharePair) is in Settings → Computers
+//   - Pairing with another AgentBox (SharePair) is in Settings → Places
 //     (Computers.tsx), which imports it from here.
 //   - Who your projects are shared with is each project's Settings → Sharing
 //     (ProjectSharing.tsx), which reuses the pieces exported here.

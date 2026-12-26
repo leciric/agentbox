@@ -45,13 +45,24 @@ export function agent(o: Obj): T.Agent | undefined {
     background: strs(o.background),
     outcome: optStr(o.outcome),
     outcomeUntil: optStr(o.outcomeUntil),
+    queuePosition: optNum(o.queuePosition),
+    waiting: optStr(o.waiting),
   };
 }
 
 export function project(o: Obj): T.Project | undefined {
   if (!keyed(o, 'name')) return undefined;
-  return { ...(o as unknown as T.Project), displayName: str(o.displayName) };
+  return { ...(o as unknown as T.Project), displayName: str(o.displayName), section: str(o.section) };
 }
+
+// section is one of the sidebar's folders (GET /v1/sections).
+const section = (o: Obj): T.Section | undefined =>
+  keyed(o, 'id') ? { ...(o as unknown as T.Section), name: str(o.name), color: str(o.color), iconKind: optStr(o.iconKind), icon: optStr(o.icon), iconVersion: optNum(o.iconVersion) } : undefined;
+
+export const sections = (v: unknown) => list(v, section);
+
+// sidebarLayout is the projects hidden in the sidebar, none when it can't be read.
+export const sidebarLayout = (v: unknown): T.SidebarLayout => ({ hidden: strs(isObj(v) ? v.hidden : undefined) ?? [] });
 
 export function projectChat(v: unknown): T.ProjectChat {
   const o = isObj(v) ? v : {};
@@ -74,9 +85,20 @@ export function leadSessions(v: unknown): T.LeadSession[] {
           needsYou: num(o.needsYou),
           agentsWorking: num(o.agentsWorking),
           unread: o.unread === true,
+          pinned: o.pinned === true,
+          group: optStr(o.group),
+          closedAt: optStr(o.closedAt),
+          snoozedUntil: optStr(o.snoozedUntil),
+          seenAt: optStr(o.seenAt),
+          computer: opt(o.computer, (c) => ({ id: str(c.id), name: str(c.name), online: c.online === true })),
         }
       : undefined,
   );
+}
+
+// leadSessionGroups is a project chat's tab groups, in their order.
+export function leadSessionGroups(v: unknown): T.LeadSessionGroup[] {
+  return list(v, (o) => (keyed(o, 'id') ? { ...(o as unknown as T.LeadSessionGroup), name: str(o.name), color: str(o.color), collapsed: o.collapsed === true, position: num(o.position) } : undefined));
 }
 
 // sessionOutput is what a session made: its agents, each with its pull
@@ -191,6 +213,7 @@ export function chatSession(v: unknown): T.ChatSession {
     detail: optStr(o.detail),
     turnStartedAt: optStr(o.turnStartedAt),
     stalledSince: optStr(o.stalledSince),
+    quietSince: optStr(o.quietSince),
     background: strs(o.background),
     options: Array.isArray(o.options) ? (o.options as T.ChatOption[]) : [],
     commands: Array.isArray(o.commands) ? (o.commands as T.ChatCommand[]) : [],
@@ -289,6 +312,13 @@ export function pullFileDiff(v: unknown): T.PullFileDiff {
   return { path: str(o.path), patch: str(o.patch) };
 }
 
+// reviewRisk is why an item ranks where it does; reasons with no code are
+// dropped, and an older daemon sends none.
+const reviewRisk = (o: Obj): T.ReviewRisk => ({
+  score: num(o.score),
+  reasons: list(o.reasons, (r) => (keyed(r, 'code') ? { code: str(r.code), count: num(r.count), unknown: strs(r.unknown) } : undefined)),
+});
+
 export function reviewItem(o: Obj): T.ReviewItem | undefined {
   if (!keyed(o, 'ref') || !keyed(o, 'project')) return undefined;
   return {
@@ -300,13 +330,14 @@ export function reviewItem(o: Obj): T.ReviewItem | undefined {
     fingerprint: str(o.fingerprint),
     changes: opt(o.changes, (c) => ({ ...(c as unknown as T.AgentChanges), files: num(c.files), insertions: num(c.insertions), deletions: num(c.deletions) })),
     pr: opt(o.pr, pullRequest),
+    risk: opt(o.risk, reviewRisk),
   };
 }
 
 export function reviewPage(v: unknown): T.ReviewPage {
   const o = isObj(v) ? v : {};
   const items = list(o.items, reviewItem);
-  return { ...(o as unknown as T.ReviewPage), items, total: typeof o.total === 'number' && Number.isFinite(o.total) ? o.total : items.length };
+  return { ...(o as unknown as T.ReviewPage), items, ...(o.order !== undefined && { order: optStr(o.order) }), total: typeof o.total === 'number' && Number.isFinite(o.total) ? o.total : items.length };
 }
 
 const caseClaim = (o: Obj): T.CaseClaim | undefined =>
@@ -332,7 +363,76 @@ export function reviewCase(v: unknown): T.ReviewCase {
 
 export function mediaItem(o: Obj): T.MediaItem | undefined {
   if (!keyed(o, 'id')) return undefined;
-  return { ...(o as unknown as T.MediaItem), kind: str(o.kind), name: str(o.name), removed: o.removed === true };
+  return {
+    ...(o as unknown as T.MediaItem),
+    kind: str(o.kind),
+    name: str(o.name),
+    agent: str(o.agent),
+    size: num(o.size),
+    createdAt: str(o.createdAt),
+    text: optStr(o.text),
+    mime: optStr(o.mime),
+    meta: (isObj(o.meta) ? o.meta : {}) as T.MediaMeta,
+    removed: o.removed === true,
+  };
+}
+
+// mediaPage is a page of a Media list; without ?limit= the daemon answers a
+// plain list, as one before pages did whatever it was asked.
+export function mediaPage(v: unknown): T.MediaPage {
+  const o = isObj(v) ? v : { items: v };
+  return { items: list(o.items, mediaItem), next: optStr(o.next) || undefined };
+}
+
+export function mediaCounts(v: unknown): T.MediaCounts {
+  const o = isObj(v) ? v : {};
+  const kinds: Record<string, number> = {};
+  for (const [k, n] of Object.entries(isObj(o.kinds) ? o.kinds : {})) kinds[k] = num(n);
+  return {
+    ...(o as unknown as T.MediaCounts),
+    total: num(o.total),
+    kinds,
+    agents: list(o.agents, (a) => (keyed(a, 'agent') && keyed(a, 'name') ? { ...(a as unknown as T.MediaAgentCount), title: optStr(a.title), gone: a.gone === true, count: num(a.count) } : undefined)),
+  };
+}
+
+// memoryUsage and cpuUsage are the VM's load now (GET /v1/usage/…).
+export function memoryUsage(v: unknown): T.MemoryUsage {
+  const o = isObj(v) ? v : {};
+  return {
+    ...(o as unknown as T.MemoryUsage),
+    hostTotal: num(o.hostTotal),
+    used: num(o.used),
+    agentsUsed: num(o.agentsUsed),
+    otherUsed: num(o.otherUsed),
+    fileCache: num(o.fileCache),
+    leads: num(o.leads),
+    agentbox: num(o.agentbox),
+    kernel: num(o.kernel),
+    zram: opt(o.zram, (z) => ({ ...(z as unknown as T.ZramUsage), realBytes: num(z.realBytes), swapBytes: num(z.swapBytes) })),
+    agents: list(o.agents, (a) => (keyed(a, 'ref') ? { ...(a as unknown as T.MemoryUsageAgent), title: optStr(a.title), state: str(a.state), memory: num(a.memory) } : undefined)),
+  };
+}
+
+export function cpuUsage(v: unknown): T.CPUUsage {
+  const o = isObj(v) ? v : {};
+  return {
+    ...(o as unknown as T.CPUUsage),
+    hostCPU: num(o.hostCPU),
+    hostCores: num(o.hostCores),
+    agents: list(o.agents, (a) => (keyed(a, 'ref') ? { ...(a as unknown as T.CPUUsageAgent), cpu: num(a.cpu) } : undefined)),
+  };
+}
+
+export function version(v: unknown): T.VersionInfo {
+  const o = isObj(v) ? v : {};
+  return { ...(o as unknown as T.VersionInfo), version: str(o.version), server: opt(o.server, (x) => ({ pool: str(x.pool), hub: str(x.hub) })) };
+}
+
+// job is a job as the event stream tells of it; undefined when it names none.
+export function job(v: unknown): T.Job | undefined {
+  if (!isObj(v) || !str(v.id) || !str(v.status)) return undefined;
+  return { ...(v as unknown as T.Job), error: optStr(v.error) };
 }
 
 export function settings(v: unknown): T.Settings {
@@ -387,5 +487,11 @@ export function chatEvent(v: unknown): (T.ChatEvent & { same?: { options?: boole
 // agentChange is an agent's change of state, or undefined.
 export function agentChange(v: unknown): T.AgentChange | undefined {
   if (!isObj(v) || !keyed(v, 'ref')) return undefined;
-  return { ...(v as unknown as T.AgentChange), ref: str(v.ref), state: str(v.state), removed: v.removed === true };
+  return { ...(v as unknown as T.AgentChange), ref: str(v.ref), state: str(v.state), removed: v.removed === true, queuePosition: optNum(v.queuePosition), waiting: optStr(v.waiting) };
+}
+
+// skills is what a project's chats may be told to use, as the composer lists
+// them.
+export function skills(v: unknown): T.Skill[] {
+  return list(v, (o) => (keyed(o, 'name') ? { ...(o as unknown as T.Skill), name: str(o.name), description: str(o.description), active: o.active === true, userInvocable: o.userInvocable === true } : undefined));
 }

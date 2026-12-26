@@ -17,7 +17,7 @@ import { pagePageUrl, pageRequest, pageThumbUrl } from './pages';
 import { pastRequest } from './pastAgents';
 import { recapRequest } from './recap';
 import { SESSION_COLORS, sessionsSettled, sortTabs } from '../lib/sessions';
-import { withGroup } from '../lib/tabGroups';
+import { withGroup } from '../../shared/tabGroups';
 import { devEnvironments, devHubs, devServerInfo, devTarget, serverPlaced, serverRequest } from './server';
 
 export const PROJECT = 'agentbox';
@@ -427,7 +427,13 @@ export function buildFixtures(): FixtureData {
     agent({ ref: `${PROJECT}/agent-96`, title: 'Fix the agent rail overflowing on wide text', ai: 'cursor', chat: 'running', leadSession: 'main' }),
     agent({ ref: `${PROJECT}/agent-97`, title: 'Long path agent', ai: 'opencode', chat: 'ready', leadSession: 'onboarding-copy' }),
     agent({ ref: `${PROJECT}/agent-98`, title: 'Question agent', ai: 'codex', chat: 'waiting', leadSession: 'prod-login-500s' }),
-    agent({ ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal() }),
+    agent({
+      ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal(),
+      // ?untrusted=1: made for a pull request from a fork nobody allowed.
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('untrusted') === '1' && {
+        githubAccount: '', untrusted: { number: 12, repo: 'mallory-dev/pawly', author: 'mallory-dev', title: 'Faster reminders list' },
+      }),
+    }),
     agent({ ref: `${PROJECT}/agent-60`, title: 'Waits for a free slot', state: 'queued', queuePosition: 2, waiting: '2 of 2 agents running' }),
     agent({ ref: `${PROJECT}/agent-61`, title: 'Touches files agent-12 also changed', chat: 'running', overlaps: [{ agent: 'agent-12', files: ['internal/daemon/start.go', 'desktop/src/renderer/components/Sidebar.tsx'] }] }),
     // Its turn ended on a CI watch it left running in the background: awaiting,
@@ -799,6 +805,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -838,6 +845,7 @@ export function buildFixtures(): FixtureData {
       maxRunning: 0,
       maxRunningNow: 2,
       prWatching: true,
+      prSteering: false,
       pullRequests: true,
       createdAt: new Date().toISOString(),
     },
@@ -856,6 +864,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -895,6 +904,7 @@ export function buildFixtures(): FixtureData {
       maxRunning: 0,
       maxRunningNow: 2,
       prWatching: true,
+      prSteering: false,
       pullRequests: true,
       createdAt: new Date().toISOString(),
     },
@@ -1203,7 +1213,7 @@ export function pullRequests(): T.ProjectPullRequests {
       },
       // A fork's pull request whose head branch is called main, and two onto
       // main that must not be shown standing on it.
-      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true },
+      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true, headSha: '4be1c0ffee', from: { repo: 'SDRCasagrande/agentbox', ownerId: 4412093, authorId: 4412093, trust: T.ForkUntrusted } },
       stacked(489, 'feat: remind on a snooze', 'agentbox/snooze', 'main', 'agent-31', 40, 5),
       stacked(458, 'fix: the time zone of a reminder', 'agentbox/reminder-tz', 'main', 'agent-32', 12, 3),
       {
@@ -1394,18 +1404,54 @@ export function untrackedChat(): T.ChatThread {
   };
 }
 
+// waitsChat is a chat whose finished turn waited, most of it for a permission
+// nobody answered overnight, and whose running one the model has left without
+// an answer.
+export function waitsChat(ref: string): T.ChatThread {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const night = 9 * 3600_000;
+  return {
+    agent: ref,
+    seq: 6,
+    session: { state: 'running', tool: 'claude', options: [], commands: [], turnStartedAt: at(8 * 60_000), quietSince: at(6 * 60_000) },
+    items: [
+      { id: 'n1', turn: 'n1', kind: 'user', text: 'Restart the dev server and check the page.', createdAt: at(night), updatedAt: at(night),
+        result: { state: 'completed', stopReason: 'end_turn', endedAt: at(night - 28_999_000), waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'silent', ms: 312_000 }] } },
+      { id: 'n2', turn: 'n1', kind: 'tool', tool: { callId: 'n2', name: 'Bash', title: 'pgrep -f vite | xargs -r kill', kind: 'execute', status: 'completed', command: 'pgrep -f vite | xargs -r kill' }, createdAt: at(night - 4_000), updatedAt: at(night - 28_670_000) },
+      { id: 'n3', turn: 'n1', kind: 'assistant', text: 'The dev server is running again, and the page loads.', createdAt: at(night - 28_999_000), updatedAt: at(night - 28_999_000) },
+      { id: 'n4', turn: 'n4', kind: 'user', text: 'Now run the tests.', createdAt: at(8 * 60_000), updatedAt: at(8 * 60_000) },
+      { id: 'n5', turn: 'n4', kind: 'tool', tool: { callId: 'n5', name: 'Bash', title: 'npm test', kind: 'execute', status: 'completed', command: 'npm test' }, createdAt: at(7 * 60_000), updatedAt: at(6 * 60_000) },
+    ],
+  };
+}
+
 // leadOptions are what Claude Code's adapter offers a lead's chat, for the
-// composer's setup chip ("Claude Code · Opus · 200k") and its effort and mode
-// menus.
+// composer's setup chip ("Claude Code · Opus") and the menus inside it.
 export function leadOptions(): T.ChatOption[] {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', value: 'opus', choices: [{ value: 'opus', name: 'Opus' }, { value: 'sonnet', name: 'Sonnet' }, { value: 'haiku', name: 'Haiku' }] },
     { id: 'context_window', name: 'Context window', category: 'context_window', type: 'select', value: '200k', choices: [{ value: '200k', name: '200k' }, { value: '1m', name: '1M' }] },
     { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', value: 'high', choices: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
-    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', value: 'bypassPermissions', choices: [{ value: 'default', name: 'Ask before edits', kind: 'standard' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'bypassPermissions', name: 'Bypass Permissions', kind: 'full_access' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', value: 'bypassPermissions', default: 'bypassPermissions', choices: [{ value: 'default', name: 'Ask before edits', kind: 'standard' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'bypassPermissions', name: 'Bypass Permissions', kind: 'full_access' }] },
     // AgentBox's own toggle beside the mode (internal/chat/plan.go).
     { id: 'plan', name: 'Plan', category: 'plan', type: 'boolean', value: 'true', choices: [] },
   ];
+}
+
+// composerChat is a thread whose composer is in the states ?composer= lists:
+// busy (a turn running, its context part used), plan, ask (a permission mode
+// other than the chat's default), told (a message sent to agent-98 ends it).
+// Without plan or ask, everything is as it is
+// by default.
+export function composerChat(thread: T.ChatThread, states: string[]): T.ChatThread {
+  const options = leadOptions().map((o) => (o.id === 'plan' ? { ...o, value: String(states.includes('plan')) } : o.id === 'mode' && states.includes('ask') ? { ...o, value: 'default' } : o));
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const told: T.ChatItem = { id: 'told-1', turn: '', kind: 'notice', to: 'agent-98', text: 'Use the new reminders table', createdAt: at, updatedAt: at };
+  return {
+    ...thread,
+    items: states.includes('told') ? [...thread.items, told] : thread.items,
+    session: { ...thread.session, options, contextUsed: 84_000, contextSize: 200_000, state: states.includes('busy') ? 'working' : 'ready', turnStartedAt: states.includes('busy') ? new Date(Date.now() - 90_000).toISOString() : undefined },
+  };
 }
 
 function leadPermissionCard(at: string, outcome = ''): T.ChatItem {
@@ -2261,6 +2307,7 @@ let defaultsSettings = {
   continueAfterRestart: true,
   compactIdleChats: true,
   fewerWorkersForMemory: true,
+  slowHeavyWriters: true,
   creditAITool: false,
   forgeGitLab: false,
   builtWithBadge: false,
@@ -2272,9 +2319,14 @@ let defaultsSettings = {
   agentGPU: false,
   blockFullSuite: false,
   cockpitMode: false,
+  quietLead: false,
   adversarialReview: false,
   adversarialReviewRoute: 'lead',
   adversarialReviewModel: '',
+  autoApproveBypass: false,
+  autoApproveAgents: true,
+  autoApproveLeads: false,
+  autoApproveExcluded: [],
   // WSL's GPU, or ?gpu=none for a VM with none, or ?gpu=krunkit|running|restart|failed
   // for a Mac's krunkit VM whose GPU isn't ready; ?gpu=host for a Linux host's GPU the VM
   // gets at its next start, ?gpu=hostrestart for one turned on, waiting, ?gpu=nvidia for
@@ -2358,9 +2410,14 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.mergeWhenGreen !== undefined) next.mergeWhenGreen = req.mergeWhenGreen;
   if (req.firstRunDone) next.firstRun = false;
   if (req.cockpitMode !== undefined) next.cockpitMode = req.cockpitMode;
+  if (req.quietLead !== undefined) next.quietLead = req.quietLead;
   if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
   if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
   if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;
+  if (req.autoApproveBypass !== undefined) next.autoApproveBypass = req.autoApproveBypass;
+  if (req.autoApproveAgents !== undefined) next.autoApproveAgents = req.autoApproveAgents;
+  if (req.autoApproveLeads !== undefined) next.autoApproveLeads = req.autoApproveLeads;
+  if (req.autoApproveExcluded !== undefined) next.autoApproveExcluded = req.autoApproveExcluded;
   if (req.defaultClaudeModel !== undefined) next.defaultClaudeModel = req.defaultClaudeModel;
   if (req.defaultLeadModel !== undefined) next.defaultLeadModel = req.defaultLeadModel;
   if (req.defaultLeadEffort !== undefined) next.defaultLeadEffort = req.defaultLeadEffort;
@@ -2416,6 +2473,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'continueAfterRestart',
     'compactIdleChats',
     'fewerWorkersForMemory',
+    'slowHeavyWriters',
     'creditAITool',
     'builtWithBadge',
     'claudeCompactWindow',
@@ -2659,7 +2717,7 @@ export function seedSettings(queryClient: QueryClient): void {
   // Work, which may use only the work Codex account, and chooses its own
   // Claude Code account.
   const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
-    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, places: { allComputers: true, allowed: [], default: 'local' }, projects: [], ...p,
   });
   devState.accountProfiles = [
     profile(1, 'Default', {}),
@@ -3169,7 +3227,7 @@ export function installDevBridge(): void {
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/github/repos' && firstRunRepos) return { status: 200, body: JSON.stringify(firstRunRepos), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/doctor' && firstRunDoctor) return { status: 200, body: JSON.stringify(firstRunDoctor), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview || defaultsSettings.autoApproveBypass)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);
       if (page) return page;
       const sessions = sessionsRequest(method, path, body);
@@ -3275,6 +3333,13 @@ export function installDevBridge(): void {
         const trim = { at: new Date().toISOString(), bytes: 2.4 * 1024 ** 3 };
         if (devState.diskUsage) devState.diskUsage = { ...devState.diskUsage, trim };
         return { status: 200, body: JSON.stringify(trim), contentType: 'application/json' };
+      }
+      if (method === 'GET' && path === '/v1/usage/disk/database') {
+        const space: T.DatabaseSpace = { bytes: 1423 * 1024 ** 2, free: 268 * 1024 ** 2, needed: 2566 * 1024 ** 2, available: 41 * 1024 ** 3, compressed: 912, toCompress: 238 };
+        return { status: 200, body: JSON.stringify(space), contentType: 'application/json' };
+      }
+      if (method === 'POST' && path === '/v1/usage/disk/database/reclaim') {
+        return { status: 200, body: JSON.stringify({ before: 1423 * 1024 ** 2, after: 911 * 1024 ** 2 } satisfies T.DatabaseReclaimed), contentType: 'application/json' };
       }
       if (method === 'GET' && path === '/v1/usage/disk/reclaim') {
         const day = 86400_000;
@@ -3415,6 +3480,7 @@ export function installDevBridge(): void {
         if (method === 'PATCH') {
           if (typeof req.name === 'string') prof.name = req.name;
           for (const k of ['claudeAccount', 'codexAccount', 'cursorAccount', 'geminiAccount', 'copilotAccount'] as const) if (typeof req[k] === 'string') prof[k] = req[k] as string;
+          if (req.places) prof.places = { ...prof.places, ...(req.places as T.UpdateProfilePlaces) };
           prof.allowedAccounts = { ...prof.allowedAccounts };
           for (const [key, l] of Object.entries((req.allowedAccounts as Record<string, string[]>) ?? {})) {
             if (l.length > 0) prof.allowedAccounts[key] = l;
@@ -3430,6 +3496,14 @@ export function installDevBridge(): void {
       if (patched && req?.githubAccount !== undefined) {
         const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
         project.githubAccount = req.githubAccount;
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      if (patched && req?.places) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        const change = req.places;
+        const from = devState.accountProfiles?.find((p) => p.id === project.accountProfile)?.places ?? project.places;
+        const own = { ownAllowed: change.ownAllowed ?? (change.allowed || change.allComputers !== undefined ? true : project.places.ownAllowed), ownDefault: change.ownDefault ?? (change.default ? true : project.places.ownDefault) };
+        project.places = { ...project.places, ...change, ...(own.ownAllowed ? {} : { allComputers: from.allComputers, allowed: from.allowed }), ...(own.ownDefault ? {} : { default: from.default }), ...own };
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
       // And the tool its agents run and what they start on with it, which a
@@ -3514,6 +3588,8 @@ export function installDevBridge(): void {
     staleDaemon: async () => devState.staleDaemon ?? null,
     onStaleDaemon: () => () => {},
     restartStaleDaemon: async () => {},
+    // The mouse's side buttons and trackpad swipes, which only main sees.
+    nav: { onGo: () => () => undefined },
     info: async () => ({ socket: '/run/user/1000/agentbox.sock', version: devState.appVersion ?? 'preview', electron: '38.1.0', packaged: false, platform: 'darwin' }),
     stream: { open: async () => 0, write: () => {}, close: () => {}, onOpened: () => () => {}, onData: () => () => {}, onExited: () => () => {} },
     cli: { status: async () => devState.cli ?? {}, install: async () => ({}) },
@@ -4259,7 +4335,7 @@ function sessionsRequest(method: string, path: string, body: unknown) {
       project,
     );
     // Moved into a group or out of one, it goes last of its new lot, as the
-    // daemon puts it (lib/tabGroups withGroup).
+    // daemon puts it (shared/tabGroups withGroup).
     const next = group !== undefined && changed.find((x) => x.id === id)?.group !== (group || undefined) ? withGroup(changed, id, group, devGroups(project)) : changed;
     sessionsByProject.set(project, next);
     dropEmptyGroups(project);

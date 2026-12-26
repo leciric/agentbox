@@ -33,14 +33,15 @@ export interface Outgoing {
 
 // nextToSend is what goes out now: the oldest of each chat, one at a time in
 // each so they arrive in the order written. One that failed holds nothing
-// back: it waits for the user, who may be a while.
-export function nextToSend(all: readonly Outgoing[]): Outgoing[] {
+// back: it waits for the user, who may be a while. held are being edited:
+// they wait, and so do those after them.
+export function nextToSend(all: readonly Outgoing[], held?: ReadonlySet<string>): Outgoing[] {
   const busy = new Set<string>();
   const out: Outgoing[] = [];
   for (const m of all) {
     if (m.state === 'failed' || m.state === 'sent' || busy.has(m.ref)) continue;
     busy.add(m.ref);
-    if (m.state === 'waiting') out.push(m);
+    if (m.state === 'waiting' && !held?.has(m.id)) out.push(m);
   }
   return out;
 }

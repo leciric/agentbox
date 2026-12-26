@@ -3,8 +3,9 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { useT } from '../lib/i18n';
 import { terminalFor, useTerminalStatus } from '../lib/terminals';
-import { cn } from '../lib/utils';
+import { cn, onMac } from '../lib/utils';
 import { aiLabel, stateLabel } from './state';
+import { TerminalLinkCard } from './TerminalLinkCard';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
 import { Tip } from './ui/tooltip';
@@ -44,6 +45,7 @@ export function TerminalTab({ agent, onStart, starting }: { agent: T.Agent; onSt
   return (
     <div className="relative flex h-full flex-col bg-terminal">
       <div ref={container} className="min-h-0 flex-1 py-2 pl-3 pr-1" data-terminal={agent.ref} />
+      <TerminalLinkCard agent={agent} terminal={terminal} />
 
       <div className="absolute right-3 top-2.5 flex items-center gap-1.5">
         {status.state === 'closed' && agent.state === 'running' && (
@@ -74,6 +76,7 @@ export function TerminalTab({ agent, onStart, starting }: { agent: T.Agent; onSt
               {agent.ai !== 'none' && agent.interface !== 'chat' && <Shortcut keys="Ctrl-b 1">{t('agent.terminal.aiWindow', { tool: aiLabel(agent.ai) })}</Shortcut>}
               <Shortcut keys="Ctrl-Shift-C / V">{t('agent.terminal.copyPaste')}</Shortcut>
               <Shortcut keys="Shift + drag">{t('agent.terminal.selectText')}</Shortcut>
+              <Shortcut keys={onMac ? '⌘ + click' : 'Ctrl + click'}>{t('agent.terminal.openLink')}</Shortcut>
               <Shortcut keys="Wheel">{t('agent.terminal.scrollBack')}</Shortcut>
             </div>
           }

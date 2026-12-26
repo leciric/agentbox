@@ -93,6 +93,7 @@ func TestMoveDataToPoolCarriesOnFromAnInterruptedStart(t *testing.T) {
 	// Renamed aside, but no symlink yet: the copy on the pool is whole.
 	write(t, filepath.Join(p.data, ".projects.moved", "web", "notes.md"), "old")
 	write(t, filepath.Join(p.mount, "projects", "web", "notes.md"), "notes")
+	write(t, madeFile(filepath.Join(p.mount, "projects")), filepath.Join(p.data, "projects"))
 	// A copy cut short, beside data that never moved.
 	write(t, filepath.Join(p.mount, "tools.moving", "half"), "x")
 	write(t, filepath.Join(p.data, "tools", "whole"), "x")
@@ -112,6 +113,9 @@ func TestMoveDataToPoolCarriesOnFromAnInterruptedStart(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.mount, "tools.moving")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("tools.moving left: %v", err)
+	}
+	if _, err := os.Stat(madeFile(filepath.Join(p.mount, "projects"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("projects is still marked as replaceable, once in use: %v", err)
 	}
 	if len(aside) != 2 {
 		t.Errorf("aside = %v", aside)

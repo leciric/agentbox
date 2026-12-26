@@ -192,7 +192,7 @@ func (s *Server) meterShareAgents(ctx context.Context, elapsed time.Duration) {
 			continue
 		}
 		for _, st := range statuses {
-			if !slices.Contains(names, st.Name) || st.State == "Stopped" || st.State == "stopped" {
+			if !slices.Contains(names, st.Name) || st.Unreachable || st.State == "Stopped" || st.State == "stopped" {
 				continue
 			}
 			if err := s.store.AddShareRunSeconds(ctx, project, st.Name, int64(elapsed/time.Second)); err != nil {

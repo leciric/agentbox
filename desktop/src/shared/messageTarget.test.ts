@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from './api.ts';
-import { atTarget, cycleTarget, Lead, liveTarget, targetOrder, targetsOf } from './messageTarget.ts';
+import { atTarget, Lead, liveTarget, targetsOf } from './messageTarget.ts';
 
 const agent = (name: string, leadSession?: string, project = 'web'): T.Agent => ({ name, project, leadSession, ref: `${project}/${name}` }) as T.Agent;
 
@@ -17,16 +17,6 @@ test('a session writes to its own agents first, then the project’s others', ()
     targets.others.map((a) => a.name),
     ['agent-2', 'agent-10'],
   );
-  assert.deepEqual(targetOrder(targets), [Lead, 'agent-1', 'agent-3', 'agent-2', 'agent-10']);
-});
-
-test('the keys cycle round the targets, both ways', () => {
-  const order = targetOrder(targetsOf(agents, 'web', 'main'));
-  assert.equal(cycleTarget(order, Lead, 1), 'agent-1');
-  assert.equal(cycleTarget(order, 'agent-10', 1), Lead);
-  assert.equal(cycleTarget(order, Lead, -1), 'agent-10');
-  assert.equal(cycleTarget(order, 'retired', 1), 'agent-1');
-  assert.equal(cycleTarget([], 'agent-1', 1), Lead);
 });
 
 test('a retired agent falls back to the lead', () => {

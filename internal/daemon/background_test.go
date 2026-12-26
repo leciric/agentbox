@@ -20,8 +20,9 @@ import (
 // background, as claude-agent-acp reports it to a client that declares the
 // asyncTasks capability, and ends. finish ends the command.
 type bgTool struct {
-	mu   sync.Mutex
-	conn *acp.Conn
+	mu      sync.Mutex
+	conn    *acp.Conn
+	handler acp.Handler // answers instead, when set
 }
 
 func (b *bgTool) launch(context.Context, state.Agent, func(string)) (*chat.Process, error) {
@@ -30,7 +31,11 @@ func (b *bgTool) launch(context.Context, state.Agent, func(string)) (*chat.Proce
 	exited := make(chan struct{})
 	var once sync.Once
 	b.mu.Lock()
-	b.conn = acp.NewConn(toTool, fromTool, b)
+	h := b.handler
+	if h == nil {
+		h = b
+	}
+	b.conn = acp.NewConn(toTool, fromTool, h)
 	b.mu.Unlock()
 	return &chat.Process{
 		Stdin: fromChat, Stdout: toChat,
@@ -74,17 +79,30 @@ func (b *bgTool) Request(method string, _ json.RawMessage, reply func(any, error
 }
 
 // watchInBackground has a's chat run one turn of bgTool's, and waits until
-// its session reports the command it left running.
+// its session reports the command it left running, and the daemon has judged
+// how the turn ended: that is done aside, and would otherwise undo an outcome
+// the test sets right after.
 func watchInBackground(t *testing.T, d testDaemon, a state.Agent) *bgTool {
 	t.Helper()
 	tool := &bgTool{}
 	d.srv.chat.Launch, d.srv.chat.Prepare = tool.launch, nil
+	finished, judged := d.srv.chat.Finished, make(chan struct{})
+	var once sync.Once
+	d.srv.chat.Finished = func(a state.Agent, end chat.TurnEnd) {
+		finished(a, end)
+		once.Do(func() { close(judged) })
+	}
 	if _, err := d.srv.chat.Send(a, "watch CI and report"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the background command to be reported", func() bool {
 		return len(d.srv.chat.Background(a.Ref())) == 1 && d.srv.chat.State(a.Ref()) == api.ChatReady
 	})
+	select {
+	case <-judged:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the daemon never judged the turn's end")
+	}
 	return tool
 }
 

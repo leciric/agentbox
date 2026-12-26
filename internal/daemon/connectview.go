@@ -523,6 +523,13 @@ func (s *Server) mountedReview(ctx context.Context, project string) []api.Review
 				at := r.DroppedAt
 				it.Verdict, it.ReviewedAt = api.ReviewDismissed, &at
 			}
+			switch {
+			case it.Verdict != "":
+				it.Risk = nil
+			case it.Risk == nil:
+				// Its AgentBox is too old to say: only what the item shows.
+				it.Risk = riskOf(riskFactsOf(it, it.PR == nil || it.PR.Watched))
+			}
 			out = append(out, it)
 		}
 	}

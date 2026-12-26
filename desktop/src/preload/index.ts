@@ -363,6 +363,12 @@ const bridge = {
     remakeWithKrunkit: (): Promise<void> => ipcRenderer.invoke('vm:krunkit'),
     onKrunkitOutput: (fn: (text: string) => void) => listen('vm:krunkit-output', fn),
   },
+  // What a connector's command would run on this computer, as the computer has
+  // it, and the user's approval of exactly that (main/hostconnectors.ts).
+  hostConnector: {
+    show: (id: string): Promise<T.HostConnector> => ipcRenderer.invoke('connector:host', id),
+    approve: (id: string, shown: T.ApproveHostConnectorRequest): Promise<T.HostConnector> => ipcRenderer.invoke('connector:approve', id, shown),
+  },
   // Hubs this app is connected to, their environments and devices.
   hubs: {
     list: (): Promise<HubAccount[]> => ipcRenderer.invoke('hubs:list'),
@@ -376,6 +382,12 @@ const bridge = {
     decide: (url: string, code: string, approve: boolean): Promise<T.HubPairingInfo> => ipcRenderer.invoke('hubs:decide', url, code, approve),
     devices: (url: string): Promise<T.HubDevice[]> => ipcRenderer.invoke('hubs:devices', url),
     revokeDevice: (url: string, id: string): Promise<void> => ipcRenderer.invoke('hubs:revokeDevice', url, id),
+  },
+  // The OS this window runs on (process.platform), for keys that differ per OS.
+  platform: process.platform as string,
+  // Back or forward asked of this window by a gesture only main sees (main/navcommand.ts).
+  nav: {
+    onGo: (fn: (direction: 'back' | 'forward') => void) => listen('nav:go', fn),
   },
   target: {
     get: (): Promise<EnvironmentTarget> => ipcRenderer.invoke('target:get'),

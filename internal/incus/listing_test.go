@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,14 +97,24 @@ func liveListing() []api.InstanceFull {
 	return out
 }
 
-// serveListing serves body as Incus's answer to every listing, and the
-// server's own description at /1.0.
+// serveListing serves listing as Incus does: without its states, each
+// instance's state at its own path, and the server's own description at /1.0.
 func serveListing(tb testing.TB, listing []api.InstanceFull) int {
 	tb.Helper()
-	body, err := json.Marshal(map[string]any{"type": "sync", "status": "Success", "status_code": 200, "metadata": listing})
-	if err != nil {
-		tb.Fatal(err)
+	answer := func(metadata any) []byte {
+		b, err := json.Marshal(map[string]any{"type": "sync", "status": "Success", "status_code": 200, "metadata": metadata})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		return b
 	}
+	states := map[string][]byte{}
+	bare := slices.Clone(listing)
+	for i, inst := range bare {
+		states["/1.0/instances/"+inst.Name+"/state"] = answer(inst.State)
+		bare[i].State, bare[i].Snapshots, bare[i].Backups = nil, nil, nil
+	}
+	body := answer(bare)
 	server, _ := json.Marshal(map[string]any{"type": "sync", "status": "Success", "status_code": 200,
 		"metadata": api.Server{APIExtensions: []string{"container_full", "instance_get_full", "api_filtering"}, Environment: api.ServerEnvironment{Server: "incus"}}})
 	socket := filepath.Join(tb.TempDir(), "incus.sock")
@@ -115,6 +126,10 @@ func serveListing(tb testing.TB, listing []api.InstanceFull) int {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/1.0" {
 			_, _ = w.Write(server)
+			return
+		}
+		if state, ok := states[r.URL.Path]; ok {
+			_, _ = w.Write(state)
 			return
 		}
 		_, _ = w.Write(body)

@@ -28,6 +28,7 @@ import (
 
 	incusclient "github.com/lxc/incus/v7/client"
 	"github.com/lxc/incus/v7/shared/api"
+	"golang.org/x/sync/errgroup"
 
 	"agentbox/internal/trace"
 )
@@ -108,9 +109,23 @@ func startSpan(ctx context.Context, args []string) (context.Context, *trace.Live
 	if trace.Default() == nil || len(args) == 0 {
 		return ctx, nil
 	}
-	ctx, span := trace.Start(ctx, "incus "+args[0])
-	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-		span.Set("target", args[1])
+	name, target, device := args[0], "", ""
+	switch {
+	case args[0] == "config" && len(args) > 4 && args[1] == "device":
+		// "incus config device add", and to which machine and device: never
+		// the device's options, nor a key's value.
+		name, target, device = strings.Join(args[:3], " "), args[3], args[4]
+	case args[0] == "config" && len(args) > 2:
+		name, target = strings.Join(args[:2], " "), args[2]
+	case len(args) > 1 && !strings.HasPrefix(args[1], "-"):
+		target = args[1]
+	}
+	ctx, span := trace.Start(ctx, "incus "+name)
+	if target != "" {
+		span.Set("target", target)
+	}
+	if device != "" {
+		span.Set("device", device)
 	}
 	return ctx, span
 }
@@ -150,9 +165,10 @@ func (c Client) Ping(ctx context.Context) error {
 }
 
 type Instance struct {
-	Name   string         `json:"name"`
-	Status string         `json:"status"` // Running, Stopped, Frozen, ...
-	State  *InstanceState `json:"state"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // Running, Stopped, Frozen, ...
+	// State is nil for a stopped instance listed by Instances: it has none.
+	State *InstanceState `json:"state"`
 	// Config is what was set on the instance itself; ExpandedConfig adds what
 	// its profiles contribute, and so is what Incus actually applies. Both
 	// come back from `incus list --format json` at no extra cost.
@@ -162,6 +178,10 @@ type Instance struct {
 	Devices map[string]map[string]string `json:"devices"`
 	// LastUsedAt is when the instance was last started.
 	LastUsedAt time.Time `json:"last_used_at"`
+	// Unreachable is never Incus's: it marks a pool's machine whose hub
+	// can't be reached, or doesn't say, so Status is what it last was
+	// ("Unknown" when nothing said). It says nothing of whether it runs.
+	Unreachable bool `json:"-"`
 }
 
 type InstanceState struct {
@@ -204,12 +224,24 @@ func (i Instance) IPv4() string {
 }
 
 // Instances lists every instance with its state, in Incus' own order, as
-// `incus list --format json` does.
+// `incus list --format json` does. With Light's ctx, without their state,
+// configuration or devices.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 	if c.Absent != "" {
 		// No Incus has no machines: what lists every runtime's (Placed)
 		// lists the others'.
 		return nil, nil
+	}
+	if ctx.Value(lightKey{}) != nil && !c.cli() {
+		list, err := c.fastList(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Instance, len(list))
+		for i, inst := range list {
+			out[i] = Instance{Name: inst.Name, Status: inst.Status, LastUsedAt: inst.LastUsedAt}
+		}
+		return out, nil
 	}
 	v, err := cachedListing(ctx, listKey{bin: c.Bin}, func(ctx context.Context) (any, error) {
 		return c.listInstances(ctx)
@@ -233,12 +265,44 @@ func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 		}
 		return instances, nil
 	}
+	// Asked for all of it at once (recursion=2), Incus gathers the state of
+	// stopped instances too, which is empty, and runs `btrfs qgroup show` for
+	// each: with 3 of 48 running, 270 ms of CPU a listing, and 47 this way.
 	var instances []Instance
-	if err := c.get(ctx, args, "/instances?recursion=2", &instances); err != nil {
+	err := c.do(ctx, args, func(s incusclient.InstanceServer) error {
+		if err := getFrom(s, "/instances?recursion=1", &instances); err != nil {
+			return err
+		}
+		var g errgroup.Group
+		g.SetLimit(listStates)
+		for i := range instances {
+			inst := &instances[i]
+			if inst.Status == "Stopped" {
+				continue
+			}
+			g.Go(func() error {
+				var st InstanceState
+				err := getFrom(s, "/instances/"+url.PathEscape(inst.Name)+"/state", &st)
+				if err == nil {
+					inst.State = &st
+				} else if !api.StatusErrorCheck(err) {
+					return err // Incus is gone, not this instance's state
+				}
+				// One whose state Incus can't tell (deleted since, or broken)
+				// is listed without it, rather than hiding all the others.
+				return ctx.Err()
+			})
+		}
+		return g.Wait()
+	})
+	if err != nil {
 		return nil, err
 	}
 	return instances, nil
 }
+
+// listStates is how many instances' states a listing asks Incus for at once.
+const listStates = 8
 
 // Statuses is every instance's status (Running, Stopped, Frozen...), by
 // name: Instances without each one's state, which Incus has to gather from
@@ -248,34 +312,68 @@ func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
 	if c.Absent != "" {
 		return map[string]string{}, nil
 	}
+	out := map[string]string{}
+	list, err := c.fastList(ctx)
+	for _, inst := range list {
+		out[inst.Name] = inst.Status
+	}
+	return out, err
+}
+
+// Started is when each running instance was last started, by name: what tells
+// one start of a machine from the next. As cheap as Statuses.
+func (c Client) Started(ctx context.Context) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	if c.Absent != "" {
+		return out, nil
+	}
+	list, err := c.fastList(ctx)
+	for _, inst := range list {
+		if inst.Status == "Running" {
+			out[inst.Name] = inst.LastUsedAt
+		}
+	}
+	return out, err
+}
+
+// fastInstance is what a listing without the instances' state is read for.
+type fastInstance struct {
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	LastUsedAt time.Time `json:"last_used_at"`
+}
+
+// fastList lists the instances without their state. Callers share the
+// answer: it is not to be changed.
+func (c Client) fastList(ctx context.Context) ([]fastInstance, error) {
 	if c.cli() {
 		instances, err := c.Instances(ctx)
-		out := map[string]string{}
+		out := make([]fastInstance, 0, len(instances))
 		for _, inst := range instances {
-			out[inst.Name] = inst.Status
+			out = append(out, fastInstance{inst.Name, inst.Status, inst.LastUsedAt})
 		}
 		return out, err
+	}
+	// A full listing says all of it: while an app is connected the daemon
+	// takes one every two seconds (watch), and each was followed by one of
+	// these from another loop.
+	if full, ok := storedListing(ctx, listKey{bin: c.Bin}); ok {
+		instances := full.([]Instance)
+		out := make([]fastInstance, len(instances))
+		for i, inst := range instances {
+			out[i] = fastInstance{inst.Name, inst.Status, inst.LastUsedAt}
+		}
+		return out, nil
 	}
 	v, err := cachedListing(ctx, listKey{fast: true}, func(ctx context.Context) (any, error) {
-		var list []struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-		}
+		var list []fastInstance
 		err := c.get(ctx, []string{"list", "--format", "json", "--fast"}, "/instances?recursion=1", &list)
-		out := map[string]string{}
-		for _, inst := range list {
-			out[inst.Name] = inst.Status
-		}
-		return out, err
+		return list, err
 	})
-	out := map[string]string{}
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	for k, s := range v.(map[string]string) {
-		out[k] = s
-	}
-	return out, nil
+	return v.([]fastInstance), nil
 }
 
 // Instance returns one instance with its state, or ErrNotFound.
@@ -498,7 +596,9 @@ func (c Client) WaitReady(ctx context.Context, name string, timeout time.Duratio
 	defer cancel()
 	// Fails for a "degraded" system too, which is fine for agents.
 	_, _ = c.Exec(ctx, name, "systemctl", "is-system-running", "--wait")
-	for {
+	// The address is usually there by now or a moment later: a whole second
+	// between looks would often be most of the wait.
+	for pause := 50 * time.Millisecond; ; pause = min(pause*2, time.Second) {
 		inst, err := c.Instance(ctx, name)
 		if err == nil && inst.IPv4() != "" {
 			return inst, nil
@@ -514,7 +614,7 @@ func (c Client) WaitReady(ctx context.Context, name string, timeout time.Duratio
 				return inst, fmt.Errorf("%s did not get an IPv4 address within %s", name, timeout)
 			}
 			return inst, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(pause):
 		}
 	}
 }

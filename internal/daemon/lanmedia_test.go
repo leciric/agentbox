@@ -20,7 +20,7 @@ import (
 )
 
 // A paired phone browses a project's media and plays its videos, seeking
-// with range requests, but changes none of it; and it isn't told where the
+// with range requests; and it isn't told where the
 // items are on the computer's disk.
 func TestPhoneBrowsesMedia(t *testing.T) {
 	t.Parallel()
@@ -155,15 +155,14 @@ func TestPhoneBrowsesMedia(t *testing.T) {
 		t.Errorf("a screenshot's thumbnail from a phone = %d %v", resp.StatusCode, resp.Header)
 	}
 
-	// Nothing changes from a phone, whatever it may do.
+	// Starring or deleting one item is TestPhoneStarsAndDeletesMedia's:
+	// nothing else changes from a phone, whatever it may do.
 	for _, c := range [][2]string{
 		{"POST", "/api/v1/projects/" + project + "/media/delete"},
 		{"POST", "/api/v1/agents/" + project + "/" + agentName + "/media/delete"},
 		{"POST", "/api/v1/agents/" + project + "/" + agentName + "/media/screenshot"},
 		{"POST", "/api/v1/agents/" + project + "/" + agentName + "/media/record/start"},
 		{"POST", "/api/v1/agents/" + project + "/" + agentName + "/media/export"},
-		{"DELETE", "/api/v1/media/rec"},
-		{"PATCH", "/api/v1/media/rec"},
 		{"GET", "/api/v1/media"},
 		{"GET", "/api/v1/media/rec"},
 	} {

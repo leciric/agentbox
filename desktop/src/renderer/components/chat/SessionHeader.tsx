@@ -2,11 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { AlarmClock, Archive, Bot, FileDiff, GitBranch, LoaderCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
-import { language } from '../../../shared/i18n/index.ts';
 import { api } from '../../lib/api';
 import { displayName } from '../../lib/agentName';
 import { useT } from '../../lib/i18n';
-import { snoozeChoices } from '../../lib/sessions';
+import { snoozeChoices, wakeTime } from '../../lib/sessions';
 import { keepWheelVertical } from '../../lib/wheel';
 import { cn } from '../../lib/utils';
 import { PrChip } from '../PrChip';
@@ -29,17 +28,13 @@ export function useSessionOutput(project: string, session: string | undefined) {
   });
 }
 
-// wakeTime is when a snoozed session comes back, short: "Thu 09:00".
-export function wakeTime(iso: string): string {
-  return new Intl.DateTimeFormat(language(), { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
-}
-
 // SessionHeader is the strip above a session's chat that ties it to what it
 // made: its agents, each with a spinner while it works and its pull request's
 // state and checks; Changes, every agent's diff in one view (SessionChanges);
 // and Snooze. Clicking an agent opens it. A session that made nothing yet
-// says so, and can still be snoozed.
-export function SessionHeader({ project, session, onSnooze }: { project: string; session: T.LeadSession; onSnooze: (until: Date) => void }) {
+// says so, and can still be snoozed. With no onSnooze, as on the phone, whose
+// ⋯ has it, there is no Snooze.
+export function SessionHeader({ project, session, onSnooze }: { project: string; session: T.LeadSession; onSnooze?: (until: Date) => void }) {
   const t = useT();
   const output = useSessionOutput(project, session.id);
   const agents = output.data?.agents ?? [];
@@ -66,7 +61,7 @@ export function SessionHeader({ project, session, onSnooze }: { project: string;
           </Button>
         </Tip>
       )}
-      <SnoozeMenu onSnooze={onSnooze} />
+      {onSnooze && <SnoozeMenu onSnooze={onSnooze} />}
       {changes && <SessionChanges topic={session.topic} agents={agents} onClose={() => setChanges(false)} />}
     </div>
   );

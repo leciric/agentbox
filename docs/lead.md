@@ -52,7 +52,8 @@ shows a spinner while its lead works and a dot when it has news you haven't seen
 <kbd>Ctrl</kbd>+<kbd>T</kbd> for a new session and <kbd>Ctrl</kbd>+<kbd>W</kbd> to close the one
 shown into the history. <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> move between sessions. The phone shows them as
-chips above the chat.
+chips above the chat, and the ⋯ on the one shown renames, pins, snoozes, moves, groups or closes it,
+and reopens closed ones.
 
 ```bash
 agentbox chat session list pawly
@@ -78,26 +79,40 @@ agentbox chat --home --session weekly-planning "What is every project doing?"
 
 ## Writing to an agent from the chat
 
-The **To:** chip at the left of the chat's composer says who a message goes to: the lead, which
-is the default, or any agent of the project. It lists the session's own agents first, then the
-project's others, each with a dot for its state.
+Start a message in the project's chat with `@agent-31 ` to send just that message to agent-31;
+"→ agent-31" beside Send says so before it goes. Every other message goes to the lead, and an
+agent named further on in one is a mention for the lead to read. To keep talking to an agent, open
+its own chat.
 
 - A message to an agent goes straight to that agent's chat, the same as typing in it. It shows
-  in the lead's chat as your message tagged "→ agent-31". The lead isn't woken: it reads
-  "User told agent-31: …" at the start of its next turn, so it stays in sync and spends nothing.
-- A message to **another session's** agent asks first, in place of the send: "agent-12 belongs
-  to “Prod incident”. Send anyway?"
-- <kbd>Ctrl</kbd>+<kbd>.</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> move the
-  target to the next and the previous agent (<kbd>⌘</kbd> on a Mac), and <kbd>Esc</kbd> in an
-  empty composer goes back to the lead. Starting a message with `@agent-31 ` sends just that
-  message to agent-31.
-- Each session remembers its target. If that agent is retired, the target goes back to the lead.
+  in the lead's chat as your message tagged "→ agent-31", which starts another when you click it.
+  The lead isn't woken: it reads "User told agent-31: …" at the start of its next turn, so it
+  stays in sync and spends nothing.
 
-The phone has the same chip and `@agent-31 `. From the command line:
+The phone app takes `@agent-31 ` too, and has a **To:** chip that keeps sending to the agent you
+choose. From the command line:
 
 ```bash
 agentbox chat pawly --to agent-31 "Use the new reminders table"
 ```
+
+## Quiet lead (experimental)
+
+By default a project's chat shows everything the lead writes, its running commentary included. With
+**Settings → Experimental → Quiet lead** on (it is off by default), the lead writes to you with a
+tool, `message_user`, and the chat shows those messages. The rest of the turn, its other text, tool
+calls, thoughts and subagents, is behind **Show work**, while it works and after.
+
+- What needs you is never folded away: permission, credential and secret requests, questions, errors,
+  your agents' finish cards, messages from other projects and scheduled runs.
+- If a turn ends without a message to you, however it ends, the last thing the lead wrote is shown.
+- It covers every project's chat, on every AI tool, but not the Home chat or the agents' own chats.
+- A chat already running takes the change up before its next turn: its AI tool restarts and resumes
+  the conversation. Turns from before stay as they were. While the lead has work running in the
+  background, it waits for that to end. An AI tool that can't resume a session keeps going as it was
+  until you choose **Reload now** above the message box, which starts a session that doesn't remember
+  the conversation.
+- `agentbox chat` in a terminal still prints everything.
 
 ## Its MCP tools
 
@@ -124,6 +139,9 @@ is kept short: a family of operations on one thing is one tool, with an `action`
 - `list_agents` — list the project's agents and their status, or its past (archived) ones.
 - `tell_agent` — send a message into a running agent's chat.
 - `read_agent` — read an agent's chat transcript, or (`show`) its diff or the diff's summary.
+- `profiles` — list and change the account profiles: their AI accounts, the [places](places.md) their
+  projects' agents may run, and which projects use them. Allowing a pool or deleting a profile waits
+  for your approval.
 - `run_in_agent` — run a shell command inside an agent's machine.
 - `copy_to_agent` — copy a file or directory into an agent's machine, from another agent's
   machine (`from`) or from one of the user's projects on the host.

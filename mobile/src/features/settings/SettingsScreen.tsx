@@ -15,7 +15,7 @@ import { colors } from '../../ui/theme.ts';
 import { UpdateSettings } from '../updates/UpdateSettings.tsx';
 import { PushSettings } from './PushSettings.tsx';
 
-const scopes = ['read', 'chat', 'answer', 'todos', 'merge'] as const;
+const scopes = ['read', 'chat', 'answer', 'todos', 'merge', 'agents'] as const;
 
 export function SettingsScreen() {
   const t = useT();

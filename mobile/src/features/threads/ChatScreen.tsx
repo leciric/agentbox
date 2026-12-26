@@ -8,8 +8,9 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
+import { pickSession, snoozedOf } from '../../shared/sessions.ts';
 import { api, chatImagePath, isLead, sessionOf, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
@@ -25,15 +26,21 @@ import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
 import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
 import { Composer } from './Composer.tsx';
+import { EditSheet, type Editing } from './EditSheet.tsx';
+import { QueuedBar } from './QueuedBar.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
+import { rowOf, topicOf } from './sessionRules.ts';
 import { Markdown } from './Markdown.tsx';
 import { leadingOwn, stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
-import { cancel, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
+import { ownWords } from '../../shared/chatWords.ts';
+import { Action, WaitingFoot } from './WaitingFoot.tsx';
+import { cancel, hold, retry as sendAgain, useOutbox, useUnsaved } from './outbox.ts';
 import { hideChat, showChat } from './lastChat.ts';
 import type { Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
+import { canEditHere } from './waiting.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -55,11 +62,16 @@ export function ChatScreen() {
   // recently active.
   const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project), enabled: lead });
   const [chosen, setChosen] = useState(() => (parts[1] && parts[1] !== T.LeadName ? sessionOf(parts.join('/')) : undefined));
-  const list = sessions.data ?? [];
+  // Their tab groups; a computer that has none, or won't say, leaves every
+  // session loose. The snoozed ones are off the row until their time.
+  const groupsRead = useQuery({ queryKey: ['leadSessionGroups', project], queryFn: () => api.leadSessionGroups(project), enabled: lead });
+  const open = sessions.data ?? noSessions;
+  const groups = groupsRead.data ?? noGroups;
+  const { row, sessions: list } = rowOf(open, groups);
   // Until the sessions are read, the project's own answer says which was
   // active last, held from the first screen: a round trip less.
   const latest = queryClient.getQueryData<T.ProjectChat>(['projectChat', project]);
-  const shown = list.find((s) => s.id === chosen) ?? latestSession(list) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
+  const shown = pickSession(list, chosen) ?? (lead && !sessions.data ? sessionFrom(project, latest, chosen) : undefined);
   // The one shown first stays, the one kept from before included: another that
   // became active meanwhile doesn't take its place when the sessions are read.
   const shownID = shown?.id;
@@ -93,7 +105,7 @@ export function ChatScreen() {
   const waiting = (questions.data ?? []).filter((q) => isWaiting(q) && (lead || q.ref === agentRef));
 
   const p = projects.data?.find((x) => x.name === project);
-  const title = lead ? shown?.topic || t(home ? 'chat.home.title' : 'web.phone.projectChat') : agent?.title || parts[1];
+  const title = lead ? (shown && topicOf(shown)) || t(home ? 'chat.home.title' : 'web.phone.projectChat') : agent?.title || parts[1];
   const subtitle = home ? t('chat.home.title') : lead ? p?.displayName || project : agent?.title ? agent.name : undefined;
   const status = lead ? (info.data ? leadStatus(info.data.chat, thread.data) : undefined) : agent ? agentStatus(agent, thread.data) : undefined;
   const live = thread.data ? liveStatus(thread.data) : undefined;
@@ -101,7 +113,18 @@ export function ChatScreen() {
   const wake = useMutation({ mutationFn: () => api.startAgent(agentRef!, asleep === 'paused'), onError: (err) => Alert.alert(t('web.phone.couldntStart', { agent: agentRef ?? '' }), err instanceof Error ? err.message : String(err)) });
 
   const held = useRef<Row[]>(undefined);
-  const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data).reverse() : [])), [thread.data]);
+  // The quiet turns whose work you opened (timeline.ts's fold).
+  const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleTurn = useCallback(
+    (turn: string) =>
+      setOpenTurns((open) => {
+        const next = new Set(open);
+        if (!next.delete(turn)) next.add(turn);
+        return next;
+      }),
+    [],
+  );
+  const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data, openTurns).reverse() : [])), [thread.data, openTurns]);
   const tools = useMemo(() => new Map((thread.data?.items ?? []).flatMap((it) => (it.tool ? [[it.tool.callId, it.tool] as const] : []))), [thread.data]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // A page that didn't come says so, with Retry, and scrolling to the end
@@ -142,13 +165,20 @@ export function ChatScreen() {
   // it, are still this chat's.
   useFocusEffect(useCallback(() => void showChat(chatRef), [chatRef]));
   useEffect(() => () => hideChat(chatRef), [chatRef]);
+  // Held here rather than in its row, which goes as the list scrolls and is
+  // another once the message arrives.
+  const [editing, setEditing] = useState<Editing>();
+  const editItem = useCallback((it: T.ChatItem) => setEditing({ ref: chatRef, id: it.id, text: it.text ?? '', here: false }), [chatRef]);
+  const doneEditing = useCallback(() => setEditing(undefined), []);
+  const mayChat = can(session, 'chat');
   const renderRow = useCallback(
     ({ item: row }: { item: ShownRow }) => {
-      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} />;
+      if (row.kind === 'sending') return <SendingRow message={row.message} unkept={row.unkept} onEdit={mayChat ? setEditing : undefined} />;
       if (row.kind === 'gap') return <GapRow busy={filling} error={fillError} onFill={() => fill(chatRef)} />;
-      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />;
+      if (row.kind === 'fold') return <FoldRow open={row.open} onToggle={() => toggleTurn(row.turn)} />;
+      return <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} onEdit={editItem} />;
     },
-    [chatRef, tools, t, filling, fillError, fill],
+    [chatRef, tools, t, filling, fillError, fill, editItem, mayChat, toggleTurn],
   );
 
   const outbox = useOutbox();
@@ -198,7 +228,20 @@ export function ChatScreen() {
         }
       />
       {lead && sessions.data && (
-        <SessionBar sessions={list} current={shown?.id} canAdd={can(session, 'chat')} onChoose={setChosen} onAdd={() => openSession.mutate()} />
+        <SessionBar
+          key={project}
+          project={project}
+          open={open}
+          row={row}
+          sessions={list}
+          groups={groups}
+          snoozed={snoozedOf(open)}
+          current={shown?.id}
+          manage={can(session, 'chat')}
+          adding={openSession.isPending}
+          onChoose={setChosen}
+          onAdd={() => openSession.mutate()}
+        />
       )}
       {lead && !home && shown && <SessionOutput project={project} session={shown.id} />}
       {lead && sessions.data && !shown ? (
@@ -270,6 +313,7 @@ export function ChatScreen() {
         />
       )}
       {!home && !missing && (!lead || shown) && <ChatPeople project={project} on={{ session: lead ? shown?.id : undefined, agent: lead ? undefined : parts[1] }} />}
+      {agent?.state === 'queued' && <QueuedBar agent={agent} />}
       {asleep && (
         <View style={styles.asleep}>
           <Text style={styles.asleepText}>{t('mobile.chat.asleep', { name: agent?.name ?? '', state: asleep })}</Text>
@@ -279,13 +323,22 @@ export function ChatScreen() {
       {!missing && !asleep && (!lead || shown) && (
         <Composer
           chatRef={chatRef}
-          lead={lead && shown ? { project, session: shown.id, sessions: list } : undefined}
+          lead={lead && shown ? { project, session: shown.id, sessions: open } : undefined}
           name={lead ? t('web.phone.projectChat') : agent?.name ?? ''}
           running={!!live}
           chat={thread.data?.session}
           tool={lead ? '' : (agent?.ai ?? '')}
           project={lead ? project : undefined}
           starts={lead && !!info.data && !info.data.started}
+        />
+      )}
+      {editing && (
+        <EditSheet
+          key={editing.id}
+          editing={editing}
+          item={editing.ref === chatRef ? thread.data?.items.findLast((it) => it.id === editing.id) : undefined}
+          message={outbox.find((m) => m.id === editing.id)}
+          onClose={doneEditing}
         />
       )}
     </View>
@@ -296,7 +349,8 @@ export function ChatScreen() {
 const nearEnd = 80;
 const firstRows = 6;
 
-const latestSession = (list: T.LeadSession[]): T.LeadSession | undefined => [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+const noSessions: T.LeadSession[] = [];
+const noGroups: T.LeadSessionGroup[] = [];
 
 // sessionFrom is as much of a session as its chat needs to be read, before
 // the sessions are: the one chosen, or the project's most recently active.
@@ -312,42 +366,51 @@ type ShownRow = Row | { kind: 'sending'; id: string; message: Outgoing; unkept: 
 // RowView is a row drawn again only when it changed (stableRows); a
 // permission's card also when the tool it asks about did.
 const RowView = memo(
-  function RowView({ row, chatRef, tools, label }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; label: string }) {
+  function RowView({ row, chatRef, tools, label, onEdit }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; label: string; onEdit: (item: T.ChatItem) => void }) {
     return (
       <ErrorBoundary label={label} resetKey={row}>
-        <TimelineRow row={row} chatRef={chatRef} tools={tools} />
+        <TimelineRow row={row} chatRef={chatRef} tools={tools} onEdit={onEdit} />
       </ErrorBoundary>
     );
   },
-  (a, b) => a.row === b.row && a.chatRef === b.chatRef && a.label === b.label && (a.row.kind !== 'permission' || a.tools === b.tools),
+  (a, b) => a.row === b.row && a.chatRef === b.chatRef && a.label === b.label && a.onEdit === b.onEdit && (a.row.kind !== 'permission' || a.tools === b.tools),
 );
 
-function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool> }) {
+function TimelineRow({ row, chatRef, tools, onEdit }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; onEdit: (item: T.ChatItem) => void }) {
+  const t = useT();
   switch (row.kind) {
     case 'user': {
       // Someone else's message (from another AgentBox sharing the project) sits
       // on the other side, under their avatar and name, in their colour.
-      const author = row.item.author;
+      const { author, steer } = row.item;
+      const words = ownWords(row.item);
+      if (row.item.delivery === 'withdrawn') return <Text style={styles.withdrawn}>{t('chat.delivery.withdrawn')}</Text>;
       return (
         <View style={[styles.userRow, author && styles.authorRow]}>
           {author && <AuthorName person={author} />}
+          {steer && (
+            <Pressable onPress={() => void Linking.openURL(steer.url)} hitSlop={8} accessibilityRole="link" testID="steer-link">
+              <Text style={styles.steerLink}>{t('chat.steer.from', { number: steer.number })}</Text>
+            </Pressable>
+          )}
           {row.item.to ? <Text style={[styles.toldTag, author && styles.toldTagAuthor]}>→ {row.item.to}</Text> : null}
           <View style={[styles.userBubble, author && [styles.authorBubble, { borderLeftColor: `${personHue(author)}b3` }]]}>
             {row.item.images?.map((img) => (
               <RemoteImage key={img.id} path={chatImagePath(chatRef, img.id)} style={styles.image} contentFit="cover" />
             ))}
-            {row.item.text ? (
+            {words ? (
               <Text selectable style={styles.userText}>
-                {row.item.text}
+                {words}
               </Text>
             ) : null}
           </View>
+          {row.item.delivery ? <WaitingFoot item={row.item} chatRef={chatRef} onEdit={onEdit} /> : null}
         </View>
       );
     }
     case 'assistant':
       return (
-        <View style={styles.assistant}>
+        <View style={[styles.assistant, row.item.work && styles.ownWork]}>
           <Markdown text={row.item.text ?? ''} />
         </View>
       );
@@ -370,8 +433,21 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
     case 'status':
       return <StatusRow item={row.item} chatRef={chatRef} />;
     case 'gap':
-      return null; // GapRow, drawn by the list
+    case 'fold':
+      return null; // GapRow and FoldRow, drawn by the list
   }
+}
+
+// FoldRow opens and closes what a quiet lead did in a turn, beside the
+// messages it sent you (T.ChatItem.quiet).
+function FoldRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const t = useT();
+  return (
+    <Pressable onPress={onToggle} style={[styles.workHead, styles.fold]} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: open }} testID="show-work">
+      <Text style={styles.foldText}>{t(open ? 'chat.fold.hideWork' : 'chat.fold.showWork')}</Text>
+      <ChevronRight size={13} color={colors.faint} style={open ? { transform: [{ rotate: '90deg' }] } : undefined} />
+    </Pressable>
+  );
 }
 
 // GapRow stands for the messages between two stretches of the chat that
@@ -390,15 +466,11 @@ function GapRow({ busy, error, onFill }: { busy: boolean; error: Error | null; o
 
 // SendingRow is a message on its way (outbox.ts): sent as soon as there is a
 // connection, and taken back until then; one that failed says why.
-// unkept is one the phone couldn't keep: closing the app loses it.
-function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean }) {
+// unkept is one the phone couldn't keep: closing the app loses it. One still
+// on the phone is edited here, held meanwhile (EditSheet.tsx).
+function SendingRow({ message: m, unkept, onEdit }: { message: Outgoing; unkept: boolean; onEdit?: (e: Editing) => void }) {
   const t = useT();
   const failed = m.state === 'failed';
-  const action = (label: string, onPress: () => void) => (
-    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
-      <Text style={styles.sendingAction}>{label}</Text>
-    </Pressable>
-  );
   return (
     <View style={styles.userRow} testID="sending">
       {m.to ? <Text style={styles.toldTag}>→ {m.to}</Text> : null}
@@ -422,8 +494,9 @@ function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean
         <Text style={failed ? styles.sendingFailed : styles.sendingText}>
           {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : unkept ? 'mobile.chat.waitingUnkept' : 'mobile.chat.waitingToSend')}
         </Text>
-        {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
-        {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}
+        {failed && <Action label={t('mobile.crash.retry')} onPress={() => sendAgain(m.id)} />}
+        {onEdit && canEditHere(m) && <Action label={t('chat.waiting.edit')} onPress={() => hold(m.id) && onEdit({ ref: m.ref, id: m.id, text: m.text, here: true })} />}
+        {m.state !== 'sending' && <Action label={t(failed ? 'mobile.chat.discard' : 'common.cancel')} onPress={() => cancel(m.id)} />}
       </View>)}
     </View>
   );
@@ -591,6 +664,7 @@ const styles = StyleSheet.create({
   flip: { transform: [Platform.OS === 'android' ? { scale: -1 } : { scaleY: -1 }] },
   empty: { color: colors.subtle, fontSize: 14, textAlign: 'center', padding: 24 },
   userRow: { alignItems: 'flex-end', marginVertical: 8 },
+  steerLink: { color: colors.subtle, fontSize: 12, textDecorationLine: 'underline' },
   authorRow: { alignItems: 'flex-start' },
   toldTag: { color: colors.brand300, fontSize: 11.5, fontWeight: '600', marginBottom: 3, marginRight: 4 },
   toldTagAuthor: { marginRight: 0, marginLeft: 4 },
@@ -602,10 +676,14 @@ const styles = StyleSheet.create({
   sendingFoot: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 12, marginTop: 4, marginRight: 4, maxWidth: '85%' },
   sendingText: { color: colors.subtle, fontSize: 12 },
   sendingFailed: { color: colors.rose, fontSize: 12, flexShrink: 1 },
-  sendingAction: { color: colors.secondary, fontSize: 12, fontWeight: '600', textDecorationLine: 'underline' },
+  withdrawn: { color: colors.subtle, fontSize: 12, fontStyle: 'italic', textAlign: 'right', marginVertical: 8, marginRight: 4 },
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },
+  // A quiet lead's text among its work, not a message to you, reads quieter.
+  ownWork: { opacity: 0.65 },
+  fold: { alignSelf: 'flex-start', gap: 4, marginVertical: 3, paddingVertical: 4 },
+  foldText: { color: colors.subtle, fontSize: 13 },
   work: { marginVertical: 3, paddingVertical: 4, gap: 4 },
   workHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workText: { flex: 1, color: colors.subtle, fontSize: 13 },

@@ -322,7 +322,10 @@ func chArgs(c Config, l Layout, room Room, gpu bool) []string {
 	args := []string{
 		"--api-socket", "path=" + l.APISocket(),
 		"--firmware", l.Bin("CLOUDHV.fd"),
-		"--cpus", fmt.Sprintf("boot=%d,max=%d", max(c.CPUs, 1), room.CPUs),
+		// nested=on: agents' Android emulators run on KVM in the VM. Cloud
+		// Hypervisor turned it off by default in v54; v53, which a VM keeps
+		// when the newer one can't be fetched, takes it too.
+		"--cpus", fmt.Sprintf("boot=%d,max=%d,nested=on", max(c.CPUs, 1), room.CPUs),
 		"--memory", mem,
 		// Free page reporting gives the host back what the guest frees,
 		// within seconds, without a resize.
@@ -351,8 +354,14 @@ func chArgs(c Config, l Layout, room Room, gpu bool) []string {
 	}
 	args = append(args, "--disk")
 	args = append(args, disks...)
+	// The offloads are v53's defaults, off since v54. They bound what passt may
+	// offer the guest: today only GUEST_CSUM (offload_csum), without which
+	// passt sums every TCP segment it hands the VM and the guest sums it
+	// again. offload_tso and offload_ufo change nothing until passt offers
+	// them; they need offload_csum.
 	args = append(args,
-		"--net", "vhost_user=true,socket="+l.PasstSocket()+",vhost_mode=client,mac="+macAddress(c.Name),
+		"--net", "vhost_user=true,socket="+l.PasstSocket()+",vhost_mode=client,mac="+macAddress(c.Name)+
+			",offload_csum=on,offload_tso=on,offload_ufo=on",
 	)
 	if c.Home != "" {
 		args = append(args, "--fs", "tag=home,socket="+l.FSSocket())

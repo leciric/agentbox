@@ -69,6 +69,7 @@ func (w logWriter) Write(p []byte) (int, error) {
 // the hub, which is a program of its own (D44), so a real one runs apart.
 type testHub struct {
 	URL, Token, Secret string
+	Key                string // the pool's runner key; "" in the clear
 	run                string // makes idempotency keys this run's, on a hub that remembers the last
 }
 
@@ -100,7 +101,7 @@ func startRunner(t *testing.T, hub testHub, name string) (ws, secrets string, do
 	go func() {
 		defer close(finished)
 		ch <- runner.Run(ctx, runner.Config{
-			Hub: hub.URL, Secret: hub.Secret, Hostname: name, Version: "test",
+			Key: hub.Key, Hub: hub.URL, Secret: hub.Secret, Hostname: name, Version: "test",
 			Workspace: ws, SecretsDir: secrets, ClaimFor: 20 * time.Second, PushEvery: time.Hour,
 			Log: logWriter{t},
 		})
@@ -129,8 +130,13 @@ func me(t *testing.T) runnerapi.User {
 // TestPoolAgentMachine places a machine on a hub (testHub), has a real runner
 // claim and set it up, works in it through Runtime, saves its work in
 // progress, stops it, and starts it again on another runner with that work
-// back where it was.
+// back where it was. It does so in the clear and encrypted end to end.
 func TestPoolAgentMachine(t *testing.T) {
+	t.Run("clear", func(t *testing.T) { testPoolAgentMachine(t, false) })
+	t.Run("encrypted", func(t *testing.T) { testPoolAgentMachine(t, true) })
+}
+
+func testPoolAgentMachine(t *testing.T, encrypted bool) {
 	if os.Geteuid() == 0 {
 		t.Skip("as root, the runner makes users; this runs it as the test's own")
 	}
@@ -140,10 +146,14 @@ func TestPoolAgentMachine(t *testing.T) {
 	defer cancel()
 
 	hub := newTestHub(t)
+	var connectKey string
+	if encrypted {
+		hub.Key, connectKey = poolKeys(t)
+	}
 	repo, main := origin(t)
 	bare := strings.TrimPrefix(repo, "file://")
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.Token}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.Token, Key: connectKey}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := pool.ClientFor(pools, "team")
@@ -186,6 +196,9 @@ func TestPoolAgentMachine(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if info.Encrypted != encrypted {
+		t.Fatalf("the runner says encrypted = %t, want %t", info.Encrypted, encrypted)
 	}
 	if !info.Ready || info.Head != main || info.Restored {
 		t.Fatalf("set up = %+v, want ready at %s", info, main)

@@ -165,8 +165,10 @@ export class ComputerCache {
       if (kept && kept.at > there.readAt(e.ref)) there.saveChat(e.ref, kept.data, kept.at);
     }
     if (there.lists().length === 0) there.saveLists(this.lists());
-    const last = this.small('chat');
-    if (last !== undefined) there.saveSmall('chat', last);
+    for (const name of ['chat', 'folds']) {
+      const kept = this.small(name);
+      if (kept !== undefined) there.saveSmall(name, kept);
+    }
     this.files.remove(this.folder);
     this.folder = there.folder;
     this.entries = there.entries;

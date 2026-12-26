@@ -275,20 +275,25 @@ func (m *chMachine) granted(ctx context.Context) int64 {
 	return 0
 }
 
-// resident is what Cloud Hypervisor holds of the host's memory, cheaply
-// read, which is about the VM's memory the guest has touched; and what it and
-// the programs beside it hold together, each shared page once (footprint).
-func (m *chMachine) resident() (vm, all int64) {
-	if m.running() {
-		vm = resident(m.cloud.pid())
+// resident is what Cloud Hypervisor holds of the host's memory, which is
+// about the VM's memory the guest has touched. memoryLoop asks every memTick.
+func (m *chMachine) resident() int64 {
+	if !m.running() {
+		return 0
 	}
+	return resident(m.cloud.pid())
+}
+
+// footprint is what Cloud Hypervisor and the programs beside it hold of the
+// host's memory together, each shared page once.
+func (m *chMachine) footprint() int64 {
 	var pids []int
 	for _, c := range []*child{m.cloud, m.gpu, m.passt, m.fs} {
 		if c != nil && !c.exited() {
 			pids = append(pids, c.pid())
 		}
 	}
-	return vm, footprint(pids)
+	return footprint(pids)
 }
 
 // diskRead is what Cloud Hypervisor has read from its disks that the host

@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philipp Schuster <philipp.schuster@cyberus-technology.de>
+Date: Sat, 3 Oct 2026 20:37:51 +0200
+Subject: [PATCH 3/3] vmm: vm: Don't hold the config lock while resizing memory
+
+resize() kept the VM config locked while it took the DeviceManager
+lock to update the memory and to notify the guest. A vCPU ejecting a
+PCI device holds the DeviceManager lock and takes the config lock, so
+both threads could deadlock.
+
+On-behalf-of: SAP philipp.schuster@sap.com
+Signed-off-by: Philipp Schuster <philipp.schuster@cyberus-technology.de>
+---
+ vmm/src/vm.rs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/vmm/src/vm.rs b/vmm/src/vm.rs
+index e1087c12..3fca5835 100644
+--- a/vmm/src/vm.rs
++++ b/vmm/src/vm.rs
+@@ -2113,7 +2113,10 @@ pub fn resize(
+                 .resize(desired_memory)
+                 .map_err(Error::MemoryManager)?;
+ 
+-            let memory_config = &mut self.config.lock().unwrap().memory;
++            // The config lock must not be held while taking the device
++            // manager lock: a vCPU ejecting a device takes them in the
++            // opposite order.
++            let hotplug_method = self.config.lock().unwrap().memory.hotplug_method;
+ 
+             if let Some(new_region) = &new_region {
+                 self.device_manager
+@@ -2122,7 +2125,7 @@ pub fn resize(
+                     .update_memory(new_region)
+                     .map_err(Error::DeviceManager)?;
+ 
+-                match memory_config.hotplug_method {
++                match hotplug_method {
+                     HotplugMethod::Acpi => {
+                         self.device_manager
+                             .lock()
+@@ -2134,6 +2137,8 @@ pub fn resize(
+                 }
+             }
+ 
++            let memory_config = &mut self.config.lock().unwrap().memory;
++
+             // We update the VM config regardless of the actual guest resize
+             // operation result (happened or not), so that if the VM reboots
+             // it will be running with the last configure memory size.

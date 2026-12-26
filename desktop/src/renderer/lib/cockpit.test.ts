@@ -89,3 +89,9 @@ test('a filter that shows every project after the visible one went away toggles 
   // A project gone since it was hidden doesn't count.
   assert.deepEqual([...shownHidden(['a', 'b'], new Set(['x', 'a']))], ['a']);
 });
+
+test('the feed has what a quiet lead sent you, not the rest it wrote', () => {
+  const at = '2026-01-01T10:00:00Z';
+  const rows = feedOf([{ project: 'a', ref: 'a/lead', items: [item('u', 'user', at, { quiet: true }), item('own', 'assistant', at, { work: true }), item('sent', 'assistant', at, { toUser: true })] }]);
+  assert.deepEqual(rows.map((r) => r.item.id), ['u', 'sent']);
+});

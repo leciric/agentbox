@@ -26,6 +26,8 @@ export type Reveal = {
   memory?: { section: MemorySection; project: string; item: T.Memory | T.MemoryEvent | T.AgentReport };
   // pull is the pull request it is, for the list to show it whatever its state.
   pull?: { project: string; number: number };
+  // issue is the GitHub issue it is, for the list to show it whichever filter is on.
+  issue?: { project: string; number: number };
   // line selects a line of a textarea (a project's notes), counted from 1.
   line?: number;
   // setting is the Settings row it is (data-setting-id), for a section to

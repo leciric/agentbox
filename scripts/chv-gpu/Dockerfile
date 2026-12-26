@@ -28,7 +28,7 @@ RUN rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list && \
       wayland-protocols && \
     rm -rf /var/lib/apt/lists/*
 
-# crosvm pins Rust 1.88.0 (the image's); Cloud Hypervisor v53 needs 1.89.
+# crosvm pins Rust 1.88.0 (the image's); Cloud Hypervisor v54 needs 1.89.
 ARG CHV_RUST=1.89.0
 RUN rustup toolchain install "$CHV_RUST" --profile minimal --target x86_64-unknown-linux-musl
 ARG CARGO_BUILD_JOBS=4
@@ -118,7 +118,7 @@ RUN fetch() { curl -fsSL --retry 5 -o "$1" "$2" && echo "$3  $1" | sha256sum -c 
       patch -d cloud-hypervisor -p1 --no-backup-if-mismatch < "$p" || exit 1; \
     done
 # Static (musl), as Cloud Hypervisor's own release builds its
-# cloud-hypervisor-static (v53's .github/workflows/release.yaml: --all
+# cloud-hypervisor-static (v54's .github/workflows/release.yaml: --all
 # --release --features mshv), so that it differs from upstream's binary only by
 # the patches.
 ARG CHV_BUILD

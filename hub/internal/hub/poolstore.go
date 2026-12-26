@@ -114,6 +114,9 @@ type PoolStore interface {
 	// ClaimedRunners are the claimed placements, by id: the pool each is in
 	// and the node its runner reported, if it did.
 	ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner, error)
+	// RunnersClaimed answers which of the runners with these hostnames ever
+	// claimed a placement, ended or not.
+	RunnersClaimed(ctx context.Context, hostnames []string) (map[string]bool, error)
 	// PlacementConnected records that the runner of a claimed placement
 	// connected, answering ErrNotFound when it isn't claimed any more.
 	PlacementConnected(ctx context.Context, id string, now time.Time) error
@@ -133,6 +136,9 @@ type PoolStore interface {
 	// fails those that had maxAttempts runners already. It answers how
 	// many it queued again.
 	RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error)
+	// FailQueued ends a pool's queued placements as failed, with why, and
+	// answers how many.
+	FailQueued(ctx context.Context, pool, why string, now time.Time) (int, error)
 	// MoveQueued moves the placements queued in pool from to pool to's
 	// queue, where they keep their place by age, answering how many.
 	MoveQueued(ctx context.Context, from, to string) (int, error)
@@ -432,6 +438,16 @@ func (s *SQLStore) RequeueClaims(ctx context.Context, claimedBefore, now time.Ti
 	return int(n), nil
 }
 
+func (s *SQLStore) FailQueued(ctx context.Context, pool, why string, now time.Time) (int, error) {
+	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, error = ?, ended_at = ? WHERE pool = ? AND status = ?`,
+		hubapi.PoolFailed, why, millis(now), pool, hubapi.PoolQueued)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 func (s *SQLStore) ReleaseClaim(ctx context.Context, id string) (bool, error) {
 	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, runner = '', runner_version = '', runner_arch = '', runner_token_hash = '',
 		claimed_at = 0 WHERE id = ? AND status = ? AND connected_at = 0`, hubapi.PoolQueued, id, hubapi.PoolClaimed)
@@ -482,6 +498,30 @@ func (s *SQLStore) ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner
 			return nil, err
 		}
 		out[id] = c
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) RunnersClaimed(ctx context.Context, hostnames []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(hostnames) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(hostnames))
+	for i, h := range hostnames {
+		args[i] = h
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT DISTINCT runner FROM pool_placements WHERE runner IN (?`+strings.Repeat(`, ?`, len(args)-1)+`)`), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out[h] = true
 	}
 	return out, rows.Err()
 }

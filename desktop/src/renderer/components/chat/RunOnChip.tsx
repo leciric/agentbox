@@ -7,7 +7,7 @@ import { cn } from '../../lib/utils';
 import { Menu, MenuContent, MenuTrigger } from '../ui/menu';
 import { Tip } from '../ui/tooltip';
 
-// RunOnChip sits beside the To: chip in the chat of a project another
+// RunOnChip sits at the start of the composer in the chat of a project another
 // AgentBox shares with this one, while the message goes to its lead: where
 // the agents the lead makes for you run. On the owner's PC, on their AI
 // accounts and within the slots they gave you; or on yours, cloned with your

@@ -221,7 +221,12 @@ impl AppView {
         self.settings_page.pools.busy = true;
         self.settings_page.pools.error = None;
         let client = self.client.clone();
-        let body = serde_json::to_vec(&PoolConnectRequest { hub, token }).ok();
+        let body = serde_json::to_vec(&PoolConnectRequest {
+            hub,
+            token,
+            ..Default::default()
+        })
+        .ok();
         cx.spawn_in(window, async move |this, cx| {
             let res = client
                 .raw(Method::PUT, &format!("/v1/pools/{}", enc(&name)), body)
@@ -587,6 +592,7 @@ mod tests {
             name: "team".into(),
             hub: "https://hub.acme.dev".into(),
             projects: vec!["app".into()],
+            ..Default::default()
         }];
         let on_github = Project {
             name: "app".into(),
@@ -615,11 +621,13 @@ mod tests {
                 name: "team".into(),
                 hub: "https://hub.acme.dev".into(),
                 projects: vec!["other".into()],
+                ..Default::default()
             },
             Pool {
                 name: "gpu".into(),
                 hub: "https://hub.acme.dev".into(),
                 projects: vec![],
+                ..Default::default()
             },
         ];
         let p = Project {
@@ -649,6 +657,7 @@ mod tests {
             name: "team".into(),
             hub: "https://hub.acme.dev".into(),
             projects: vec![],
+            ..Default::default()
         }];
         let p = Project {
             name: "app".into(),
@@ -667,6 +676,7 @@ mod tests {
             name: "team".into(),
             hub: "https://hub.acme.dev".into(),
             projects: vec!["web".into(), "api".into()],
+            ..Default::default()
         };
         let project = |name: &str, placement: &str| Project {
             name: name.into(),

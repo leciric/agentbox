@@ -69,6 +69,12 @@ type PullRequestComment struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url,omitempty"`
+	// Review is the verdict of a review's own text: approved,
+	// changes_requested, commented or dismissed; "" for any other comment.
+	Review string `json:"review,omitempty"`
+	// Path and Line are where on the diff a review's comment was left.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
 
 // PullRequestComments is `agentbox pr comments`.

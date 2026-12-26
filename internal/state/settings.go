@@ -21,6 +21,10 @@ import (
 // doesn't change from one repository to the next — and the control for it
 // lives on the overview, a page that spans every project.
 const (
+	// SettingUncopiedMigration is the last migration that changed existing data
+	// with no copy of the database made first, and why, as an
+	// api.UncopiedMigration in JSON (copy.go). Empty when the last had its copy.
+	SettingUncopiedMigration = "uncopied_migration"
 	// SettingDefaultClaudeModel is the "model" chat option new Claude Code
 	// agents are seeded with. Empty means DefaultClaudeModel. It is the
 	// agents' half of Settings: the lead's chat has its own,
@@ -190,6 +194,10 @@ const (
 	// (agent.MemoryWorkers). On until turned off, read with FlagOn; off, a
 	// command's workers are its share of the cores alone.
 	SettingFewerWorkersForMemory = "fewer_workers_for_memory"
+	// SettingSlowHeavyWriters says whether an agent that keeps writing a lot
+	// to the disk is slowed (daemon/diskcap.go). On until turned off, read
+	// with FlagOn.
+	SettingSlowHeavyWriters = "slow_heavy_writers"
 	// SettingCreditAITool says whether agents' commits and pull requests may
 	// credit the AI tool that wrote them: its Co-authored-by trailer and its
 	// "Generated with …" line. Off until somebody turns it on (Flag), and
@@ -246,6 +254,9 @@ const (
 	// failing checks, changes requested. On until somebody turns it off
 	// (FlagOn); a project can override it (Project.PRWatch).
 	SettingPRWatch = "pr_watch"
+	// SettingReviewOrder is the order what's ready to review is listed in:
+	// api.ReviewByRisk, which unset means too, or api.ReviewNewest.
+	SettingReviewOrder = "review_order"
 	// SettingMergeWhenGreen says whether the review offers "Resolved — merge
 	// when CI is green" (state.MergeWhenGreen), and whether the daemon acts
 	// on those marks. Off until somebody turns it on (Flag).
@@ -274,6 +285,10 @@ const (
 	// view of every project's lead and agent at once for very wide screens.
 	// Experimental: off until somebody turns it on (Flag).
 	SettingCockpitMode = "cockpit_mode"
+	// SettingQuietLead says whether projects' leads write to the user with a
+	// tool, message_user, and the rest of their turns is folded away
+	// (internal/chat/quiet.go). Experimental, off by default.
+	SettingQuietLead = "quiet_lead"
 	// SettingAdversarialReview says whether an agent's finish with commits
 	// gets an adversarial review (api.AdversarialReview,
 	// daemon/adversarial.go). Experimental: off until somebody turns it on
@@ -285,6 +300,19 @@ const (
 	// SettingAdversarialReviewModel is the model the adversarial reviewer
 	// runs on; empty means the finish review's model for the agent's tool.
 	SettingAdversarialReviewModel = "adversarial_review_model"
+	// SettingAutoApproveBypass says whether AgentBox answers Claude Code's
+	// own permission requests while a chat is on bypass permissions
+	// (chat/autoapprove.go). Experimental: off until somebody turns it on
+	// (Flag).
+	SettingAutoApproveBypass = "auto_approve_bypass"
+	// SettingAutoApproveAgents and SettingAutoApproveLeads are the chats it
+	// covers: the agents' unless turned off (FlagOn), the leads' only once
+	// turned on (Flag).
+	SettingAutoApproveAgents = "auto_approve_agents"
+	SettingAutoApproveLeads  = "auto_approve_leads"
+	// SettingAutoApproveExcluded is the projects it leaves out, a JSON list
+	// of names. RemoveProject takes a removed one off it.
+	SettingAutoApproveExcluded = "auto_approve_excluded"
 	// SettingMediaRetention is how long a removed agent's media is kept: one
 	// of the api.MediaRetention values, empty meaning
 	// DefaultMediaRetention. It belongs to the installation rather than to a
@@ -874,6 +902,19 @@ func ChoiceValues(raw string) []string {
 		}
 	}
 	return values
+}
+
+// AutoApproveExcluded is the projects SettingAutoApproveExcluded names.
+func (s *Store) AutoApproveExcluded(ctx context.Context) ([]string, error) {
+	raw, err := s.Setting(ctx, SettingAutoApproveExcluded)
+	if err != nil || raw == "" {
+		return []string{}, err
+	}
+	names := []string{}
+	if err := json.Unmarshal([]byte(raw), &names); err != nil {
+		return nil, fmt.Errorf("reading the projects left out of automatic approval: %w", err)
+	}
+	return names, nil
 }
 
 // Setting returns a setting's value, or "" when it was never set.

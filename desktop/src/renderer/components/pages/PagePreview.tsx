@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
-import { closePage, isExpired, isLeadRef, pagesKey, useOpenedPage } from '../../lib/pages';
+import { closePage, isExpired, isLeadRef, pageSandbox, pagesKey, useOpenedPage } from '../../lib/pages';
 import { requestReveal } from '../../lib/reveal';
 import { useT } from '../../lib/i18n';
 import { useNow } from '../../lib/useNow';
@@ -94,10 +94,7 @@ function PagePreview({ project, page, onReveal }: { project: string; page: T.Art
           key={`${a.version}#${reloads}`}
           title={a.title}
           src={api.pageUrl(project, a.id)}
-          // No allow-same-origin: the page gets an opaque origin, and can't
-          // reach the app, its storage or the daemon. The daemon's answer
-          // carries Hatch's own sandboxing policy too.
-          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals"
+          sandbox={pageSandbox}
           referrerPolicy="no-referrer"
           onLoad={() => setLoaded(true)}
           className={cn('absolute inset-0 size-full border-0 bg-white transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}

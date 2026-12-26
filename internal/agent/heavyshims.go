@@ -91,13 +91,20 @@ func shimLinks(dir string) string {
 	return script
 }
 
+// shimPath is what goes first in PATH: the shims, then the directory rustup
+// installs cargo to. Agents that installed Rust start their commands with
+// rustup's own `. ~/.cargo/env`, which puts that directory first unless PATH
+// has it: before the shims, so their builds were neither counted nor given
+// their workers.
+const shimPath = `$HOME/` + ShimDir + `:$HOME/.cargo/bin`
+
 // shimPathLine is what puts the shims first in a login shell's PATH.
-const shimPathLine = `case ":$PATH:" in *":$HOME/` + ShimDir + `:"*) ;; *) export PATH="$HOME/` + ShimDir + `:$PATH" ;; esac` + "\n"
+const shimPathLine = `case ":$PATH:" in *":$HOME/` + ShimDir + `:"*) ;; *) export PATH="` + shimPath + `:$PATH" ;; esac` + "\n"
 
 // withShimsFirst is a command line run with the shims first in PATH, after
 // whatever put its own directories in front (mise exec).
 func withShimsFirst(cmdline string) string {
-	return `sh -c 'PATH="$HOME/` + ShimDir + `:$PATH"; exec "$@"' agentbox-shims ` + cmdline
+	return `sh -c 'PATH="` + shimPath + `:$PATH"; exec "$@"' agentbox-shims ` + cmdline
 }
 
 // writeHeavyShims writes the shim and its links into a's machine, every

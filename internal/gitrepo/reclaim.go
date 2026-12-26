@@ -121,9 +121,18 @@ func (r Repo) DatedRefs(prefix string) ([]DatedRef, error) {
 // GCAuto lets git repack and drop unreachable objects if it thinks it's
 // worth it (`git gc --auto`, cheap when it isn't), at the lowest priority.
 // It never prunes worktrees: gc would otherwise run `git worktree prune` on
-// the shared .git.
-func (r Repo) GCAuto() error {
-	_, err := lowOutput(r.Root, nil, "-c", "gc.worktreePruneExpire=never", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet")
+// the shared .git. It is the one clean-up AgentBox's git commands start
+// (gitsafe), and the user's gc.auto=0 turns it off too.
+func (r Repo) GCAuto(ctx context.Context) error {
+	// gc runs gc.recentObjectsHook, and -c adds to those rather than taking
+	// them back: a repository that names one itself is left alone.
+	hooks, _ := run(r.Root, "config", "--show-scope", "--get-all", "gc.recentObjectsHook") // exit 1: none
+	for line := range strings.SplitSeq(hooks, "\n") {
+		if scope, _, _ := strings.Cut(line, "\t"); scope == "local" || scope == "worktree" {
+			return errors.New("its config sets gc.recentObjectsHook, a command git gc would run")
+		}
+	}
+	_, err := outputAt(ctx, true, r.Root, nil, "-c", "gc.worktreePruneExpire=never", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet")
 	return err
 }
 

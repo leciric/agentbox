@@ -8,7 +8,10 @@
 # after it (KVM_CHECK_EXTENSION, as the VM is created) fails, and means the
 # options were parsed and validated. Nothing else on the machine sees the fake
 # /dev/kvm, a real one included. AgentBox's line without the GPU also goes to
-# upstream's v53.0 (downloaded, pinned), which must say exactly what ours does.
+# upstream's v54.2 (downloaded, pinned), which must say exactly what ours does,
+# and both of AgentBox's lines to the build tools.go pins, when that's another
+# one: main runs it until the pin moves, and a VM that can't fetch the new one
+# keeps it.
 #
 #   scripts/chv-gpu/test/chv_args_test.sh [TARBALL]   (default: out/*.tar.gz)
 #
@@ -77,10 +80,10 @@ check "try.sh's command line parses and validates" "$(fake_kvm_run "${chv[@]}")"
 # and a config it parses but refuses (vhost-user needs shared memory).
 bad=("${chv[@]}")
 for i in "${!bad[@]}"; do
-	case "${bad[$i]}" in path="$work/disk.raw") bad[i]+=",image_typo=raw" ;; esac
+	case "${bad[$i]}" in path="$work/disk.raw",*) bad[i]+=",image_typo=raw" ;; esac
 done
 check "an unknown option is refused" "$(fake_kvm_run "${bad[@]}")" no \
-	"unknown option: image_typo"
+	"Unknown option: image_typo"
 bad=("${chv[@]}")
 for i in "${!bad[@]}"; do
 	case "${bad[$i]}" in size=*M,shared=on) bad[i]=${bad[i]%,shared=on} ;; esac
@@ -90,9 +93,9 @@ check "vhost-user without shared memory is refused" "$(fake_kvm_run "${bad[@]}")
 
 # AgentBox's VM's own command line (internal/hostvm/chv chArgs), as
 # TestWriteCHArgs writes it: with the GPU it parses; without, ours and
-# upstream's v53.0 say the same, but for where they were built.
-upstream_url=https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v53.0/cloud-hypervisor-static
-upstream_sha256=448af3d4e59b22c2987f7df94c213ad40fb53a10d437e42b5ee6c4fce7c29ecc
+# upstream's v54.2 say the same, but for where they were built.
+upstream_url=https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v54.2/cloud-hypervisor-static
+upstream_sha256=44bf32c0806710d3581b3c10f8f9818018f54b3012c4a1a4409550eadcd73839
 root=$(cd "$tdir/../../.." && pwd)
 args=$tmp/agentbox
 mkdir -p "$args"
@@ -109,13 +112,28 @@ else
 		theirs=$(fake_kvm_run "$tmp/upstream" "${without[@]}")
 		norm() { sed -E 's/[0-9]+\.[0-9]+s:/T:/; s#ERROR:[^ ]*cloud-hypervisor/src/#ERROR:src/#; s/vm\.rs:[0-9]+:[0-9]+/vm.rs:N/'; }
 		if [ "$(norm <<<"$ours")" = "$(norm <<<"$theirs")" ]; then
-			echo "ok   upstream's v53.0 says the same of it"
+			echo "ok   upstream's v54.2 says the same of it"
 		else
-			echo "FAIL upstream's v53.0 says otherwise:"; diff <(norm <<<"$theirs") <(norm <<<"$ours") | sed 's/^/     /'; failed=1
+			echo "FAIL upstream's v54.2 says otherwise:"; diff <(norm <<<"$theirs") <(norm <<<"$ours") | sed 's/^/     /'; failed=1
 		fi
-		check "upstream's v53.0 has no --gpu" "$(fake_kvm_run "$tmp/upstream" "${with_gpu[@]}")" no "unexpected argument '--gpu'"
+		check "upstream's v54.2 has no --gpu" "$(fake_kvm_run "$tmp/upstream" "${with_gpu[@]}")" no "unexpected argument '--gpu'"
 	else
-		echo "skip upstream's v53.0 (couldn't fetch it)"
+		echo "skip upstream's v54.2 (couldn't fetch it)"
+	fi
+	pinned_url=$(sed -n 's/^\turl: *"\(.*\/chv-[^"]*\.tar\.gz\)",$/\1/p' "$root/internal/hostvm/chv/tools.go")
+	pinned_sha256=$(sed -n '/^var chvBundle/,/^}/s/^\tsha256: *"\(.*\)",$/\1/p' "$root/internal/hostvm/chv/tools.go")
+	pinned=$(basename "$pinned_url" -x86_64.tar.gz)
+	if [ -z "$pinned_url" ] || [ -z "$pinned_sha256" ]; then
+		echo "FAIL no pinned build found in tools.go"; failed=1
+	elif [ "$(sha256sum "$tarball" | cut -d' ' -f1)" = "$pinned_sha256" ]; then
+		echo "ok   it's the build tools.go pins"
+	elif curl -fsSL --retry 3 -o "$tmp/pinned.tar.gz" "$pinned_url" && echo "$pinned_sha256  $tmp/pinned.tar.gz" | sha256sum -c --quiet; then
+		mkdir -p "$tmp/pinned"
+		tar -xzf "$tmp/pinned.tar.gz" -C "$tmp/pinned" --strip-components=1
+		check "the pinned $pinned takes AgentBox's VM's line, with the GPU" "$(fake_kvm_run "$tmp/pinned/bin/cloud-hypervisor" "${with_gpu[@]}")" yes "KVM ioctl 0xae03"
+		check "the pinned $pinned takes it without the GPU" "$(fake_kvm_run "$tmp/pinned/bin/cloud-hypervisor" "${without[@]}")" yes "KVM ioctl 0xae03"
+	else
+		echo "skip the build tools.go pins (couldn't fetch $pinned_url)"
 	fi
 fi
 

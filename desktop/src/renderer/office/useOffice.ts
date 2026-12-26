@@ -5,7 +5,8 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { useReviewHead } from '../lib/inboxPages';
+import { projectChatPoll } from '../lib/chat.ts';
+import { useReviewQueue } from '../lib/inboxPages';
 import { useReviewing } from '../lib/reviewAlert';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { officeModel, type OfficeModel } from './model';
@@ -23,10 +24,10 @@ export function useOffice(): { model: OfficeModel; loaded: boolean; agents: Read
   // the maps below are made again only then, not on every render.
   const fleetData = useQueries({ queries: names.map((name) => ({ queryKey: ['fleet', name], queryFn: () => api.fleet(name), refetchInterval: 30_000 })), combine: dataOf });
   const questionData = useQueries({ queries: names.map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })), combine: dataOf });
-  const leadData = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })), combine: dataOf });
+  const leadData = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: projectChatPoll })), combine: dataOf });
   const reviewing = useReviewing();
-  const head = useReviewHead(reviewing);
-  const review = useMemo(() => (reviewing ? (head.data?.items ?? []) : []), [reviewing, head.data]);
+  const queue = useReviewQueue(reviewing);
+  const review = useMemo(() => (reviewing ? (queue.data?.items ?? []) : []), [reviewing, queue.data]);
   const fleetMap = useMemo(() => new Map(names.map((n, i) => [n, fleetData[i]])), [names, fleetData]);
   const qMap = useMemo(() => new Map(names.map((n, i) => [n, Array.isArray(questionData[i]) ? questionData[i] : undefined])), [names, questionData]);
   const leadMap = useMemo(() => new Map(names.map((n, i) => [n, leadData[i]])), [names, leadData]);

@@ -2,9 +2,10 @@
 // chat events, and the rows the timeline derives from it.
 import type { QueryClient } from '@tanstack/react-query';
 import { diffLines } from 'diff';
+import { isYours, ownWords } from '../../shared/chatWords.ts';
 import type * as T from '../../shared/api';
 import { formatNumber, t } from '../../shared/i18n/index.ts';
-import { api, isProjectChat } from './api.ts';
+import { api, isProjectChat, sessionOfRef } from './api.ts';
 
 export const chatKey = (ref: string) => ['chat', ref];
 
@@ -62,10 +63,46 @@ export function loadErrorMessage(err: unknown, fallback: string): string {
 const recent = new Map<string, T.ChatEvent[]>();
 const keepEvents = 4000;
 
-// resetChatEvents forgets them, when the daemon or the environment changes and
-// its events start counting again.
+// streams counts the event streams followed so far. A read that began under an
+// earlier one may miss what was sent before the stream now followed opened.
+let streams = 0;
+// behindAt is the event each chat's last read stopped at, when that read was
+// still behind the events held (settle).
+const behindAt = new Map<string, number>();
+
+// resetChatEvents forgets them, when the stream opens again: what was sent
+// while it was away is in none of them.
 export function resetChatEvents(): void {
   recent.clear();
+  behindAt.clear();
+  leadStates.clear();
+  streams++;
+}
+
+// settle applies to a chat just read the events that came meanwhile. When the
+// read may still miss something, because it began before the stream opened
+// again (under is the stream it began under) or there is a hole between it and
+// the events held, it is shown as it is and the chat is read once more: the
+// turn may be over, with no event left to come and say so. A read that is no
+// further than the last one that was behind isn't followed by another, so
+// that never loops; the chat's next event asks again.
+function settle(queryClient: QueryClient, ref: string, thread: T.ChatThread, under: number): T.ChatThread {
+  const next = advance(thread, recent.get(ref) ?? []);
+  const hole = next === 'gap';
+  if (under !== streams || (hole && thread.seq > (behindAt.get(ref) ?? -1))) {
+    // Once this read is in the cache; one that took its place is kept.
+    setTimeout(() => readAgain(queryClient, ref), 0);
+  }
+  if (hole) behindAt.set(ref, thread.seq);
+  else behindAt.delete(ref);
+  return hole ? thread : next;
+}
+
+// readAgain reads a chat again, unless it is being read: that read applies the
+// events that came meanwhile (settle). Starting it over at each event, as a
+// chat that streams sends them, kept the text frozen until the turn ended.
+function readAgain(queryClient: QueryClient, ref: string): void {
+  void queryClient.invalidateQueries({ queryKey: chatKey(ref) }, { cancelRefetch: false });
 }
 
 // A chat opens on its latest messages, and older ones come a page at a time as
@@ -75,7 +112,7 @@ export function resetChatEvents(): void {
 export const pageSize = 20;
 
 // isMessage is what counts towards a page, the same as isMessage in package chat.
-export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden;
+export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 'aside' || it.kind === 'assistant') && !it.parent && !it.hidden && !it.work;
 
 // fetchThread reads a chat's latest page. When the chat is already held, it
 // asks for everything from the oldest item it holds, so reading it again —
@@ -86,10 +123,10 @@ export const isMessage = (it: T.ChatItem) => (it.kind === 'user' || it.kind === 
 export async function fetchThread(queryClient: QueryClient, ref: string, from?: string): Promise<T.ChatThread> {
   const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
   const limit = Math.max(pageSize, held?.items.filter(isMessage).length ?? 0);
+  const under = streams;
   const thread = await api.chat(ref, { limit, from: from ?? held?.items[0]?.id });
-  const next = advance(thread, recent.get(ref) ?? []);
-  const now = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
-  return keepHeld(next === 'gap' ? thread : next, now);
+  const next = settle(queryClient, ref, thread, under);
+  return keepHeld(next, queryClient.getQueryData<T.ChatThread>(chatKey(ref)));
 }
 
 // forgetThread lets go of what the app holds of ref's chat, for a session
@@ -108,10 +145,10 @@ export function forgetThread(queryClient: QueryClient, ref: string): void {
 // time to fill its view (ChatTab). A chat already held is read the usual way.
 export async function peekThread(queryClient: QueryClient, ref: string): Promise<T.ChatThread> {
   if (queryClient.getQueryData<T.ChatThread>(chatKey(ref))) return fetchThread(queryClient, ref);
+  const under = streams;
   const thread = await api.chat(ref, { limit: 1 });
-  const next = advance(thread, recent.get(ref) ?? []);
-  const now = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
-  return keepHeld(next === 'gap' ? thread : next, now);
+  const next = settle(queryClient, ref, thread, under);
+  return keepHeld(next, queryClient.getQueryData<T.ChatThread>(chatKey(ref)));
 }
 
 // keepHeld puts back in front of a thread just read the older items the chat
@@ -129,8 +166,9 @@ export function keepHeld(thread: T.ChatThread, held: T.ChatThread | undefined): 
 }
 
 // loadOlder reads the page before the oldest item a chat holds, and puts it in
-// front. It answers whether it added anything.
-export async function loadOlder(queryClient: QueryClient, ref: string): Promise<boolean> {
+// front. It answers whether it added anything. before is called right before
+// it goes in, for the scroller to measure where it is.
+export async function loadOlder(queryClient: QueryClient, ref: string, before?: () => void): Promise<boolean> {
   const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
   const first = held?.items[0];
   if (!held?.older || !first) return false;
@@ -139,8 +177,10 @@ export async function loadOlder(queryClient: QueryClient, ref: string): Promise<
   // Read again or cleared meanwhile: the page no longer goes in front of it.
   if (!now || now.items[0]?.id !== first.id) return false;
   const next = prependPage(now, page, recent.get(ref) ?? []);
-  if (next !== now) queryClient.setQueryData(chatKey(ref), next);
-  return next !== now;
+  if (next === now) return false;
+  before?.();
+  queryClient.setQueryData(chatKey(ref), next);
+  return true;
 }
 
 // A search result in a long chat opens a window on it rather than reading the
@@ -170,7 +210,7 @@ export async function openWindow(queryClient: QueryClient, ref: string, id: stri
 
 // loadWindowOlder reads the page before a window and puts it in front, as
 // loadOlder does for the chat. It answers whether it added anything.
-export async function loadWindowOlder(queryClient: QueryClient, ref: string): Promise<boolean> {
+export async function loadWindowOlder(queryClient: QueryClient, ref: string, before?: () => void): Promise<boolean> {
   const held = queryClient.getQueryData<T.ChatThread | null>(chatWindowKey(ref));
   const first = held?.items[0];
   if (!held?.older || !first) return false;
@@ -179,8 +219,10 @@ export async function loadWindowOlder(queryClient: QueryClient, ref: string): Pr
   // Dropped, or another window opened, meanwhile.
   if (!now || now.items[0]?.id !== first.id) return false;
   const next = prependPage(now, page, recent.get(ref) ?? []);
-  if (next !== now) queryClient.setQueryData(chatWindowKey(ref), next);
-  return next !== now;
+  if (next === now) return false;
+  before?.();
+  queryClient.setQueryData(chatWindowKey(ref), next);
+  return true;
 }
 
 // loadWindowNewer reads the page after a window and puts it at its end,
@@ -287,6 +329,39 @@ export function prependPage(thread: T.ChatThread, page: T.ChatThread, events: T.
   return { ...thread, items: [...catchUp(items, page.seq, events), ...thread.items], older: page.older };
 }
 
+// projectChatPoll is how often a project's chat (GET …/lead) is read again with
+// nothing said to have moved. Events carry what it shows, and a stream that
+// lost any is read again whole (events.ts), so this only catches a daemon from
+// before that. Each project's was read every minute: with 57 of them, 58 of
+// the requests the app sent a minute, for answers it had.
+export const projectChatPoll = 5 * 60_000;
+
+// chatRank orders a chat's states by how much they say it is doing, as the
+// daemon does for a project's chat across its sessions (internal/daemon/lead.go).
+const chatRank: Record<string, number> = { off: 0, error: 1, ready: 2, starting: 3, waiting: 4, running: 5 };
+const rankOf = (state: string | undefined) => chatRank[state ?? ''] ?? 0;
+
+// projectChatMoved puts a lead's state on its project's chat, which is the
+// busiest of its sessions'. One that got busier than the chat is the chat's
+// state. One that was the busiest and calmed down leaves it to the others:
+// known when this is the only one, asked otherwise.
+function projectChatMoved(queryClient: QueryClient, ref: string, state: string): void {
+  const project = ref.split('/')[0];
+  const key = ['projectChat', project];
+  const was = leadStates.get(ref);
+  leadStates.set(ref, state);
+  const info = queryClient.getQueryData<T.ProjectChat>(key);
+  if (!info || info.chat === state) return;
+  const others = queryClient.getQueryData<T.LeadSession[]>(['leadSessions', project]);
+  const only = info.ref === ref && (!others || others.length <= 1);
+  if (only || rankOf(state) > rankOf(info.chat)) queryClient.setQueryData<T.ProjectChat>(key, { ...info, chat: state });
+  else if (was !== state) void queryClient.invalidateQueries({ queryKey: key, exact: true });
+}
+
+// The last state each lead's events gave, by ref: a chat says its state with
+// every change to its session, and most don't move it.
+const leadStates = new Map<string, string>();
+
 export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void {
   const list = recent.get(ev.agent) ?? [];
   list.push(ev);
@@ -303,11 +378,8 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
         ? agents.map((a) => (a.ref === ev.agent ? { ...a, chat: state, stalledSince, background } : a))
         : agents,
     );
-    // The lead isn't in the agents list: its state is on the project's chat,
-    // which the rail's Project chat avatar reads.
-    queryClient.setQueryData<T.ProjectChat>(['projectChat', ev.agent.split('/')[0]], (info) =>
-      info && info.ref === ev.agent && info.chat !== state ? { ...info, chat: state } : info,
-    );
+    // A lead isn't in the agents list: its state is on the project's chat.
+    if (sessionOfRef(ev.agent)) projectChatMoved(queryClient, ev.agent, state);
   }
   // A lead's last message, for UI v2's sidebar row (ProjectChat.last).
   const line = lastLineOf(ev.item);
@@ -324,18 +396,24 @@ export function applyChatEvent(queryClient: QueryClient, ev: T.ChatEvent): void 
   }
   if (!thread) return;
   const next = advance(thread, [ev]);
-  if (next === 'gap') void queryClient.invalidateQueries({ queryKey: chatKey(ev.agent) });
+  if (next === 'gap') readAgain(queryClient, ev.agent);
   else if (next !== thread) queryClient.setQueryData(chatKey(ev.agent), next);
   // A rollback into the window leaves it at the chat's end: it is the chat now.
   const left = queryClient.getQueryData<T.ChatThread | null>(chatWindowKey(ev.agent));
   if (left && !left.newer && next !== 'gap') setWindow(queryClient, ev.agent, left);
 }
 
+// lastOwnMessage is the last message this app's own user sent, which ↑ in an
+// empty composer brings back to send again. Never somebody else's (isYours):
+// sent from here, their words would carry the user's say.
+export const lastOwnMessage = (items: T.ChatItem[]): T.ChatItem | undefined =>
+  items.findLast((it) => it.kind === 'user' && !it.parent && !it.hidden && isYours(it));
+
 // lastLineOf is a chat item as a chat's last line, when it is one: a message
 // the user or the AI tool wrote, finished, that the timeline shows.
 export function lastLineOf(it: T.ChatItem | undefined): T.ChatLine | undefined {
-  if (!it || (it.kind !== 'user' && it.kind !== 'assistant') || !isMessage(it) || it.streaming || it.woken || !it.text?.trim()) return undefined;
-  return { kind: it.kind, text: it.text.trim(), at: it.updatedAt || it.createdAt };
+  if (!it || (it.kind !== 'user' && it.kind !== 'assistant') || !isMessage(it) || it.streaming || it.woken || !ownWords(it).trim()) return undefined;
+  return { kind: it.kind, text: ownWords(it).trim(), at: it.updatedAt || it.createdAt };
 }
 
 // advance applies events in order. Events the thread already includes are
@@ -393,11 +471,14 @@ export type Row =
   | { type: 'user'; key: string; item: T.ChatItem }
   | { type: 'woken'; key: string; item: T.ChatItem }
   | { type: 'background'; key: string; tasks: string[]; items: T.ChatBackgroundTask[]; waiting: boolean }
-  | { type: 'assistant'; key: string; item: T.ChatItem; final: boolean }
+  // work is a quiet lead's own text, shown with the rest of its work.
+  | { type: 'assistant'; key: string; item: T.ChatItem; final: boolean; work?: boolean }
   | { type: 'work'; key: string; items: T.ChatItem[]; live: boolean }
-  | { type: 'fold'; key: string; turn: string; label: string; open: boolean; empty?: boolean }
-  | { type: 'working'; key: string; since: string; stalledSince?: string }
-  | { type: 'thinking'; key: string }
+  // quiet is a quiet lead's turn (ChatItem.quiet): the fold says "Show work".
+  | { type: 'fold'; key: string; turn: string; label: string; open: boolean; empty?: boolean; quiet?: boolean }
+  // work is a running quiet turn's, once it has any: folded until opened.
+  | { type: 'working'; key: string; since: string; stalledSince?: string; quietSince?: string; work?: { turn: string; open: boolean } }
+  | { type: 'thinking'; key: string; quiet?: boolean }
   | { type: 'note'; key: string; item: T.ChatItem }
   | { type: 'subagent'; key: string; item: T.ChatItem; children: T.ChatItem[] }
   | { type: 'compaction'; key: string; item: T.ChatItem }
@@ -553,17 +634,21 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
     const { user } = turn;
     const running = !!user && !user.result;
     const body = turn.items.filter((it) => !isSilent(it) && (it.kind === 'assistant' || it.kind === 'subagent' || isWork(it) || isNote(it) || isAside(it) || isStatus(it)));
-    const final = body.findLast((it) => it.kind === 'assistant');
+    const quiet = !!user?.quiet;
+    const final = body.findLast((it) => it.kind === 'assistant' && !it.work);
     const settled = !!user?.result;
-    const hidden = settled ? body.filter(folds).length : 0;
+    // A quiet lead's work is folded from the turn's start, any other's once
+    // the turn has settled.
+    const tucked = quiet ? isQuietWork : folds;
+    const hidden = settled || quiet ? body.filter(tucked).length : 0;
     const open = hidden === 0 || openTurns.has(turn.id);
 
     // A woken turn has no message at its head: the AI tool's session started
     // it, because work it left running in the background ended.
     if (user?.woken) rows.push({ type: 'woken', key: user.id, item: user });
     else if (user && !isSilent(user)) rows.push({ type: 'user', key: user.id, item: user });
-    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: user.createdAt, stalledSince: thread.session?.stalledSince });
-    if (hidden > 0) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user!), open });
+    if (running) rows.push({ type: 'working', key: `working:${turn.id}`, since: thread.session?.turnStartedAt ?? user.createdAt, stalledSince: thread.session?.stalledSince, quietSince: thread.session?.quietSince, ...(quiet && hidden > 0 && { work: { turn: turn.id, open } }) });
+    else if (hidden > 0) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user!), open, ...(quiet && { quiet }) });
     // Stopped before it did or said anything: its label alone says it was,
     // where the message would otherwise sit there as if never answered.
     else if (user?.result?.state === 'cancelled' && !final) rows.push({ type: 'fold', key: `fold:${turn.id}`, turn: turn.id, label: foldLabel(user), open: true, empty: true });
@@ -574,7 +659,11 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
       group = [];
     };
     for (const it of body) {
-      if (!open && folds(it)) continue;
+      if (!open && tucked(it)) {
+        // What waits on you is never folded away with a running turn's work.
+        if (isCredentialRequest(it) && isActive(it)) rows.push({ type: 'credential', key: `credential:${it.id}`, item: it });
+        continue;
+      }
       if (isWork(it)) {
         group.push(it);
         // A credential request the agent is still blocked on gets its card
@@ -607,15 +696,19 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
         rows.push({ type: 'goal', key: it.id, item: it });
         continue;
       }
-      rows.push(it.kind === 'assistant' ? { type: 'assistant', key: it.id, item: it, final: settled && it === final } : { type: 'note', key: it.id, item: it });
+      rows.push(it.kind === 'assistant' ? { type: 'assistant', key: it.id, item: it, final: settled && it === final, ...(it.work && { work: true }) } : { type: 'note', key: it.id, item: it });
     }
     endGroup(running);
 
-    if (running) {
+    if (running && !open) {
+      // Its work is folded, so what it is doing now is that it is working:
+      // but not while it waits for your answer.
+      if (!turn.items.some((it) => it.kind === 'permission' && !it.permission?.outcome)) rows.push({ type: 'thinking', key: `thinking:${turn.id}`, quiet: true });
+    } else if (running) {
       const last = body.at(-1);
       if (!(last?.kind === 'assistant' && last.streaming) && !isActive(last)) rows.push({ type: 'thinking', key: `thinking:${turn.id}` });
     }
-    if (settled) {
+    if (settled && (!quiet || open)) {
       // What a subagent edited is as much the turn's change as what the agent
       // did, so it counts too.
       const nested = turn.items.filter((it) => it.kind === 'subagent').flatMap((it) => children.get(it.id) ?? []);
@@ -640,12 +733,41 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
 // while the turn ran stays where it was when the turn ends.
 const folds = (it: T.ChatItem) => it.kind !== 'assistant' && !isNote(it) && !isAside(it) && !isStatus(it);
 
+// isQuietWork is folds for a quiet lead's turn: what the daemon marked as its
+// work, and the permissions you answered, which go with the calls they were
+// for. A page you published from the app is a tool call too, but yours.
+const isQuietWork = (it: T.ChatItem) => !!it.work || (it.kind === 'permission' && !!it.permission?.outcome);
+
 function foldLabel(user: T.ChatItem): string {
   const result = user.result!;
-  const took = formatDuration((Date.parse(result.endedAt) - Date.parse(user.createdAt)) / 1000);
-  if (result.state === 'cancelled') return t('chat.fold.stopped', { time: took });
-  if (result.state === 'failed') return t('chat.fold.failed', { time: took });
-  return t('chat.fold.worked', { time: took });
+  const took = formatDuration((Date.parse(result.endedAt) - Date.parse(result.startedAt ?? user.createdAt)) / 1000);
+  const key = result.state === 'cancelled' ? 'chat.fold.stopped' : result.state === 'failed' ? 'chat.fold.failed' : 'chat.fold.worked';
+  return [t(key, { time: took }), ...waitLabels(result.waits)].join(' · ');
+}
+
+// The parts of a turn's time (api.Part…) worth telling: what it waited for.
+const waitKeys = {
+  permission: 'chat.waits.permission',
+  question: 'chat.waits.question',
+  credential: 'chat.waits.credential',
+  silent: 'chat.waits.silent',
+  subagents: 'chat.waits.subagents',
+  background: 'chat.waits.background',
+  compaction: 'chat.waits.compaction',
+  paused: 'chat.waits.paused',
+  asleep: 'chat.waits.asleep',
+  away: 'chat.waits.away',
+  ending: 'chat.waits.ending',
+  other: 'chat.waits.other',
+} as const;
+
+// waitLabels says what a turn waited for longest, two things at most. A part
+// this app doesn't know, from a newer daemon, is left out.
+function waitLabels(waits: T.TimingPart[] | undefined): string[] {
+  return (waits ?? []).flatMap((w) => {
+    const key = waitKeys[w.part as keyof typeof waitKeys];
+    return key ? [t(key, { time: formatDuration(w.ms / 1000) })] : [];
+  }).slice(0, 2);
 }
 
 export function formatDuration(seconds: number): string {
@@ -684,10 +806,14 @@ export function workSummary(items: T.ChatItem[]): string {
   let others = 0;
   let thoughts = 0;
   let answers = 0;
+  let autoApproved = 0;
   const edited = new Set<string>();
   for (const it of items) {
     if (it.kind === 'thought') thoughts++;
-    else if (it.kind === 'permission') answers++;
+    else if (it.kind === 'permission') {
+      if (it.permission?.autoApproved) autoApproved++;
+      else answers++;
+    }
     else {
       const tool = it.tool!;
       switch (tool.kind) {
@@ -720,6 +846,7 @@ export function workSummary(items: T.ChatItem[]): string {
     searches && t('chat.work.searched', { count: searches }),
     fetches && t('chat.work.fetched', { count: fetches }),
     others && t('chat.work.used', { count: others }),
+    autoApproved && t('chat.work.autoApproved', { count: autoApproved }),
   ].filter((part): part is string => !!part);
   const parts =
     actions.length > 0
@@ -739,7 +866,7 @@ export function entryLabel(it: T.ChatItem): string {
   if (it.kind === 'permission') {
     const perm = it.permission!;
     const option = perm.options.find((o) => o.id === perm.outcome);
-    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : 'allowed';
+    const outcome = perm.outcome === 'cancelled' ? 'cancelled' : option?.kind.startsWith('reject') ? 'denied' : perm.autoApproved ? 'auto' : 'allowed';
     return t('chat.work.permission', { outcome, title: perm.title });
   }
   const tool = it.tool!;

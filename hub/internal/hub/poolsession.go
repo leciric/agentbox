@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -18,11 +19,13 @@ import (
 // runner saves the session here after each turn and as it stops, and the
 // agent's next runner fetches it back before the chat resumes
 // (hubapi.PoolRunnerSession). The hub keeps it because the runner always
-// reaches the hub — while its daemon is closed too — and the conversation
-// already passes through the hub's tunnel, so keeping it here tells nobody
-// anything new; the repository (beside the work-in-progress ref) would put
-// the conversation, and whatever secrets a tool printed into it, in the
-// repository's history for everyone who can read it.
+// reaches the hub — while its daemon is closed too; the repository (beside the
+// work-in-progress ref) would put it in the repository's history for good.
+//
+// The hub can't read it: the runner encrypts it first, with a key only the
+// agent's daemon and runners have (internal/poolkey), and one that doesn't
+// say it is encrypted (hubapi.PoolSessionSealed) isn't kept. Those kept in the
+// clear before that, in the table pool_sessions, are deleted.
 //
 // Sessions are an agent's, which the hub knows as its pool token's
 // repository and branch, the placement's: a runner reaches only those of
@@ -42,7 +45,8 @@ type PoolSessionStore interface {
 	SavePoolSession(ctx context.Context, s PoolSession, keep int) error
 	// PoolSession is one, or ErrNotFound.
 	PoolSession(ctx context.Context, tokenID, repo, branch, id string) (PoolSession, error)
-	// PrunePoolSessions forgets the sessions saved before a time.
+	// PrunePoolSessions forgets the sessions saved before a time, and any in
+	// the clear, which an older version of the hub kept.
 	PrunePoolSessions(ctx context.Context, before time.Time) error
 }
 
@@ -56,15 +60,15 @@ func (s *SQLStore) SavePoolSession(ctx context.Context, ps PoolSession, keep int
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO pool_sessions (token_id, repo, branch, id, data, size, saved_at)
+	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO pool_sealed_sessions (token_id, repo, branch, id, data, size, saved_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (token_id, repo, branch, id) DO UPDATE SET data = excluded.data, size = excluded.size, saved_at = excluded.saved_at`),
 		ps.TokenID, ps.Repo, ps.Branch, ps.ID, ps.Data, len(ps.Data), millis(ps.SavedAt)); err != nil {
 		return err
 	}
 	if keep > 0 {
-		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM pool_sessions WHERE token_id = ? AND repo = ? AND branch = ? AND id NOT IN (
-			SELECT id FROM pool_sessions WHERE token_id = ? AND repo = ? AND branch = ? ORDER BY saved_at DESC, id LIMIT ?)`),
+		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM pool_sealed_sessions WHERE token_id = ? AND repo = ? AND branch = ? AND id NOT IN (
+			SELECT id FROM pool_sealed_sessions WHERE token_id = ? AND repo = ? AND branch = ? ORDER BY saved_at DESC, id LIMIT ?)`),
 			ps.TokenID, ps.Repo, ps.Branch, ps.TokenID, ps.Repo, ps.Branch, keep); err != nil {
 			return err
 		}
@@ -75,7 +79,7 @@ func (s *SQLStore) SavePoolSession(ctx context.Context, ps PoolSession, keep int
 func (s *SQLStore) PoolSession(ctx context.Context, tokenID, repo, branch, id string) (PoolSession, error) {
 	out := PoolSession{TokenID: tokenID, Repo: repo, Branch: branch, ID: id}
 	var saved int64
-	err := s.queryRow(ctx, `SELECT data, saved_at FROM pool_sessions WHERE token_id = ? AND repo = ? AND branch = ? AND id = ?`,
+	err := s.queryRow(ctx, `SELECT data, saved_at FROM pool_sealed_sessions WHERE token_id = ? AND repo = ? AND branch = ? AND id = ?`,
 		tokenID, repo, branch, id).Scan(&out.Data, &saved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PoolSession{}, ErrNotFound
@@ -85,7 +89,10 @@ func (s *SQLStore) PoolSession(ctx context.Context, tokenID, repo, branch, id st
 }
 
 func (s *SQLStore) PrunePoolSessions(ctx context.Context, before time.Time) error {
-	_, err := s.exec(ctx, `DELETE FROM pool_sessions WHERE saved_at < ?`, millis(before))
+	_, err := s.exec(ctx, `DELETE FROM pool_sealed_sessions WHERE saved_at < ?`, millis(before))
+	if _, cerr := s.exec(ctx, `DELETE FROM pool_sessions`); err == nil {
+		err = cerr
+	}
 	return err
 }
 
@@ -113,7 +120,7 @@ func (s *Server) runnerSession(w http.ResponseWriter, r *http.Request) error {
 		} else if err != nil {
 			return err
 		}
-		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(ps.Data)
 		return nil
 	}
@@ -126,6 +133,11 @@ func (s *Server) runnerSession(w http.ResponseWriter, r *http.Request) error {
 	}
 	if len(data) == 0 {
 		return httpError{http.StatusBadRequest, "the session is empty"}
+	}
+	if !bytes.HasPrefix(data, []byte(hubapi.PoolSessionSealed)) {
+		// 404, which a runner older than sealing takes for a hub that keeps
+		// no sessions: it stops sending them.
+		return httpError{http.StatusNotFound, "this hub keeps only encrypted sessions: the pool needs a newer runner image"}
 	}
 	if err := s.Store.SavePoolSession(r.Context(), PoolSession{
 		TokenID: p.TokenID, Repo: p.Repo, Branch: p.Branch, ID: id, Data: data, SavedAt: time.Now(),

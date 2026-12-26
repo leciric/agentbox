@@ -21,7 +21,8 @@ import (
 )
 
 // The Work page is every piece of work agents did, live agents' and past
-// ones', newest first: each agent's review item (review.go), its report, its
+// ones', newest first, or what waits for review as the review orders it
+// (revieworder.go): each agent's review item (review.go), its report, its
 // pull request, its changes and how many screenshots and recordings it kept.
 // Live agents come from the same reading as "Ready to review" (liveWork), so
 // what waits for review here is what the review lists; past agents from
@@ -107,9 +108,25 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, projects []st
 			}
 		}
 	}
-	slices.SortFunc(kept, workEntry.compare)
+	cursor := v.Get("cursor")
+	if filter == api.WorkFilterReview {
+		order, err := s.reviewOrder(ctx, r)
+		if err != nil {
+			return err
+		}
+		page.Order = orderOfCursor(cursor, order)
+	}
+	byRisk := page.Order == api.ReviewByRisk
+	if byRisk {
+		var err error
+		if kept, page.Next, err = pageByRisk(kept, func(e workEntry) api.ReviewItem { return e.item.Item }, cursor, limit); err != nil {
+			return err
+		}
+	} else {
+		slices.SortFunc(kept, workEntry.compare)
+	}
 	var after *workKey
-	if cursor := v.Get("cursor"); cursor != "" {
+	if cursor != "" && !byRisk {
 		k, ok := parseWorkCursor(cursor)
 		if !ok {
 			return fmt.Errorf("cursor %q isn't one this list gave", cursor)
@@ -147,16 +164,18 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, projects []st
 		}
 	}
 	page.Total = page.Counts[filter]
-	if after == nil {
+	if cursor == "" {
 		// Behind the first page only: the ones after it are the same list.
 		go s.refreshPastPRs(archived.Project)
 	}
 	for i := range past {
 		kept = append(kept, pastWorkEntry(&past[i], roots[past[i].Project]))
 	}
-	// Each half is in order already; the ref breaks a tie, so a cursor always
-	// names one place in the list.
-	slices.SortStableFunc(kept, workEntry.compare)
+	if !byRisk {
+		// Each half is in order already; the ref breaks a tie, so a cursor
+		// always names one place in the list.
+		slices.SortStableFunc(kept, workEntry.compare)
+	}
 	if len(kept) > limit {
 		page.Next = kept[limit-1].key().cursor()
 		kept = kept[:limit]

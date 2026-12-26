@@ -110,6 +110,13 @@ func (m *Manager) DiskUsage(ctx context.Context, extra ...DiskUsageCategory) (Di
 	if info, err := os.Stat(m.Paths.StateDB()); err == nil {
 		state.Items = append(state.Items, DiskUsageItem{Label: "state.db", Bytes: info.Size(), Kind: api.DiskItemStateDB})
 	}
+	// The copy made before an update that changed it (state's copy.go).
+	copies, _ := filepath.Glob(m.Paths.StateDB() + ".copy-v*")
+	for _, c := range copies {
+		if info, err := os.Stat(c); err == nil {
+			state.Items = append(state.Items, DiskUsageItem{Label: filepath.Base(c), Bytes: info.Size()})
+		}
+	}
 	if info, err := os.Stat(m.Paths.DaemonLog()); err == nil {
 		state.Items = append(state.Items, DiskUsageItem{Label: "daemon.log", Bytes: info.Size(), Kind: api.DiskItemDaemonLog})
 	}

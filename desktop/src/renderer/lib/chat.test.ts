@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { QueryClient } from '@tanstack/react-query';
+import { test, type TestContext } from 'node:test';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { api, type ChatPage } from './api.ts';
 import {
@@ -22,12 +22,14 @@ import {
   isMessage,
   isSilent,
   isWork,
+  lastOwnMessage,
   retryLoad,
   retryLoadDelay,
   chatReadyRetry,
   retryChatReady,
   loadErrorMessage,
   fetchThread,
+  resetChatEvents,
   forgetThread,
   lineCounts,
   liveLabel,
@@ -60,7 +62,7 @@ const item = (over: Partial<T.ChatItem>): T.ChatItem =>
 
 const tool = (over: Partial<T.ChatTool>): T.ChatTool => ({ callId: 'c1', title: 'a tool', kind: 'other', status: 'completed', ...over }) as T.ChatTool;
 
-const thread = (items: T.ChatItem[]): T.ChatThread => ({ agent: 'p/agent-01', seq: items.length, session: {} as T.ChatSession, items }) as T.ChatThread;
+const thread = (items: T.ChatItem[], session: Partial<T.ChatSession> = {}): T.ChatThread => ({ agent: 'p/agent-01', seq: items.length, session: session as T.ChatSession, items }) as T.ChatThread;
 
 test('chatKey is a stable query key per agent ref', () => {
   assert.deepEqual(chatKey('p/agent-01'), ['chat', 'p/agent-01']);
@@ -158,6 +160,11 @@ test('entryLabel describes a thought, an answered permission, and a tool call', 
     permission: { outcome: 'allow', options: [{ id: 'allow', name: 'Allow', kind: 'allow' }], title: 'run rm -rf' } as T.ChatPermission,
   });
   assert.equal(entryLabel(perm), 'Allowed: run rm -rf');
+  const auto = item({ kind: 'permission', permission: { ...perm.permission!, autoApproved: true } });
+  assert.equal(entryLabel(auto), 'Approved automatically: run rm -rf');
+  assert.equal(isWork(auto), true);
+  assert.deepEqual(pendingPermissions(thread([auto])), []);
+  assert.equal(workSummary([item({ kind: 'tool', tool: tool({ kind: 'execute' }) }), auto]), 'Ran 1 command and approved 1 request automatically');
   const rejected = item({
     kind: 'permission',
     permission: { outcome: 'reject', options: [{ id: 'reject', name: 'Deny', kind: 'reject_once' }], title: 'run rm -rf' } as T.ChatPermission,
@@ -332,6 +339,87 @@ const turns = (n: number, from = 0): T.ChatItem[] =>
     const user = item({ id: `u${from + i}`, kind: 'user', turn: `u${from + i}`, createdAt: at });
     return [user, item({ id: `a${from + i}`, kind: 'assistant', turn: user.id, createdAt: at })];
   }).flat();
+
+// quietTurn is a quiet lead's turn (ChatItem.quiet) with everything that can
+// be in one; result, once it has ended.
+const quietTurn = (result?: T.ChatTurnResult): T.ChatItem[] => [
+  item({ id: 'u1', kind: 'user', turn: 'u1', text: 'how is it going?', quiet: true, result }),
+  item({ id: 'th', kind: 'thought', turn: 'u1', text: 'hm', work: true }),
+  item({ id: 'a1', kind: 'assistant', turn: 'u1', text: 'Let me look.', work: true }),
+  item({ id: 't1', kind: 'tool', turn: 'u1', work: true, tool: { callId: 't1', title: 'list_agents', kind: 'other', status: 'completed' } }),
+  item({ id: 'say', kind: 'tool', turn: 'u1', work: true, hidden: true, tool: { callId: 'say', title: 'message_user', kind: 'other', status: 'completed' } }),
+  item({ id: 'sub', kind: 'subagent', turn: 'u1', work: true, subagent: { name: 'Explore', task: 'look', state: 'completed' } }),
+  item({ id: 'm1', kind: 'assistant', turn: 'u1', text: 'All merged.', toUser: true }),
+  item({ id: 'as', kind: 'aside', turn: 'u1', text: 'and the docs?' }),
+  item({ id: 'st', kind: 'status', turn: 'u1', text: 'done?', status: { state: 'answered', answer: 'nearly' } }),
+  item({ id: 'fin', kind: 'notice', turn: 'u1', hidden: true, finished: ['p/agent-01'] }),
+  item({ id: 'ask', kind: 'notice', turn: 'u1', agentPermission: {} as T.ChatAgentPermission }),
+  item({ id: 'pm', kind: 'notice', turn: 'u1', text: 'hello', projectMessage: {} as T.ChatProjectMessage }),
+  item({ id: 'run', kind: 'notice', turn: 'u1', text: 'check CI', scheduledRun: {} as T.ChatScheduledRun }),
+  item({ id: 'err', kind: 'error', turn: 'u1', text: 'boom' }),
+  item({ id: 'a2', kind: 'assistant', turn: 'u1', text: 'Told them.', work: true }),
+];
+const always = ['m1', 'as', 'st', 'fin', 'ask', 'pm', 'run', 'err'];
+
+test('timelineRows keeps a quiet lead\'s work behind its fold, during the turn and after it', () => {
+  const ended = { state: 'completed', endedAt: '2026-09-19T00:01:00Z' };
+  const running = timelineRows(thread(quietTurn()), new Set());
+  assert.deepEqual(running.map((r) => r.key), ['u1', 'working:u1', ...always, 'thinking:u1']);
+  const working = running[1];
+  assert.ok(working.type === 'working' && working.work?.open === false && working.work.turn === 'u1');
+  const waiting = running.at(-1)!;
+  assert.ok(waiting.type === 'thinking' && waiting.quiet);
+
+  const settled = timelineRows(thread(quietTurn(ended)), new Set());
+  assert.deepEqual(settled.map((r) => r.key), ['u1', 'fold:u1', ...always]);
+  assert.ok(settled[1].type === 'fold' && settled[1].quiet && !settled[1].open);
+  // The message it sent is the turn's answer, not what it wrote after it.
+  assert.ok(settled.some((r) => r.type === 'assistant' && r.key === 'm1' && r.final && !r.work));
+
+  const all = ['work:th', 'a1', 'work:t1', 'sub', ...always, 'a2'];
+  const open = timelineRows(thread(quietTurn(ended)), new Set(['u1']));
+  assert.deepEqual(open.map((r) => r.key), ['u1', 'fold:u1', ...all]);
+  assert.ok(open.some((r) => r.type === 'assistant' && r.key === 'a2' && r.work && !r.final));
+  assert.deepEqual(timelineRows(thread(quietTurn()), new Set(['u1'])).map((r) => r.key), ['u1', 'working:u1', ...all, 'thinking:u1']);
+});
+
+test('a running quiet turn never folds what waits on you, and says it works only while it does', () => {
+  const head = item({ id: 'u1', kind: 'user', turn: 'u1', quiet: true });
+  const credential = item({ id: 'c1', kind: 'tool', turn: 'u1', work: true, tool: { callId: 'c1', title: 'mcp__memory__request_credential', kind: 'other', status: 'in_progress' } });
+  assert.deepEqual(timelineRows(thread([head, credential]), new Set()).map((r) => r.type), ['user', 'working', 'credential', 'thinking']);
+  const permission = item({ id: 'p1', kind: 'permission', turn: 'u1', permission: { callId: 'c1', title: 'Push', options: [] } });
+  const waits = thread([head, credential, permission]);
+  assert.deepEqual(timelineRows(waits, new Set()).map((r) => r.type), ['user', 'working', 'credential']);
+  assert.deepEqual(pendingPermissions(waits).map((it) => it.id), ['p1']);
+  // Nothing done yet: nothing to show.
+  const first = timelineRows(thread([head]), new Set())[1];
+  assert.ok(first.type === 'working' && !first.work);
+});
+
+test('a page you published in a quiet turn stays in view: it is not the lead\'s work', () => {
+  const page = item({ id: 'pg', kind: 'tool', turn: 'u1', tool: { callId: '', title: 'publish_page', kind: 'other', status: 'completed' } });
+  for (const result of [undefined, { state: 'completed', endedAt: '2026-09-19T00:01:00Z' }]) {
+    const rows = timelineRows(thread([...quietTurn(result), page]), new Set());
+    assert.ok(rows.some((r) => r.type === 'work' && r.items.length === 1 && r.items[0].id === 'pg'));
+  }
+});
+
+test('timelineRows is what it was for a turn that isn\'t quiet', () => {
+  const plain = quietTurn({ state: 'completed', endedAt: '2026-09-19T00:01:00Z' }).map(({ quiet: _q, work: _w, toUser: _t, ...it }) => it as T.ChatItem);
+  const rows = timelineRows(thread(plain), new Set());
+  assert.deepEqual(rows.map((r) => r.key), ['u1', 'fold:u1', 'a1', ...always, 'a2']);
+  for (const r of rows) for (const field of ['quiet', 'work']) assert.ok(!(field in r), `${r.key} has ${field}`);
+  const running = timelineRows(thread([item({ id: 'u1', kind: 'user', turn: 'u1' }), plain[3]]), new Set());
+  assert.deepEqual(running.map((r) => r.key), ['u1', 'working:u1', 'work:t1', 'thinking:u1']);
+  for (const r of running) for (const field of ['quiet', 'work']) assert.ok(!(field in r), `${r.key} has ${field}`);
+});
+
+test('a quiet lead\'s own text is no message and no last line', () => {
+  const [, , mine, , , , message] = quietTurn();
+  assert.deepEqual([isMessage(mine), isMessage(message)], [false, true]);
+  assert.equal(lastLineOf(mine), undefined);
+  assert.equal(lastLineOf(message)?.text, 'All merged.');
+});
 
 test('isMessage counts what the timeline shows as a message, as the daemon pages', () => {
   assert.ok(isMessage(item({ kind: 'user' })));
@@ -530,7 +618,11 @@ test('a search hit older than anything loaded opens a window on it, not the whol
   assert.equal(queryClient.getQueryData<T.ChatThread>(chatKey(ref))!.items.length, pageSize);
 
   // Scrolling up reads the page before it, and down the page after it.
-  assert.ok(await loadWindowOlder(queryClient, ref));
+  // The scroller measures itself right before the page goes in, not when it
+  // was asked for: what is held then is what is on screen.
+  const measured: string[] = [];
+  assert.ok(await loadWindowOlder(queryClient, ref, () => measured.push(queryClient.getQueryData<T.ChatThread>(chatWindowKey(ref))!.items[0].id, pages.at(-1)!.before!)));
+  assert.deepEqual(measured, ['u28', 'u28']);
   assert.deepEqual(pages.at(-1), { before: 'u28', limit: pageSize });
   assert.ok(await loadWindowNewer(queryClient, ref));
   assert.deepEqual(pages.at(-1), { after: 'a33', limit: pageSize });
@@ -730,6 +822,46 @@ test('a lead’s finished message becomes its last line, and nothing else does',
   assert.equal(queryClient.getQueryData<T.ProjectChat>(['projectChat', 'p'])?.last?.text, 'Ship it');
 });
 
+test('a project’s chat is as busy as its busiest session, and is only asked when an event can’t say', () => {
+  const queryClient = new QueryClient();
+  const key = ['projectChat', 'busy'];
+  const chat = () => queryClient.getQueryData<T.ProjectChat>(key)?.chat;
+  const asked = () => queryClient.getQueryState(key)?.isInvalidated;
+  const say = (agent: string, state: string) => applyChatEvent(queryClient, { agent, seq: 1, session: { state } as T.ChatSession });
+  const fresh = (state: string) => queryClient.setQueryData(key, { project: 'busy', ref: 'busy/lead', started: true, chat: state } satisfies T.ProjectChat);
+  fresh('ready');
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }, { id: 's2' }] as T.LeadSession[]);
+  say('busy/lead.s2', 'running');
+  assert.equal(chat(), 'running');
+  assert.equal(asked(), false);
+  // The other one is quiet: the chat still works.
+  say('busy/lead', 'ready');
+  assert.equal(chat(), 'running');
+  assert.equal(asked(), true);
+  fresh('running');
+  // Said again, nothing moved: not asked again.
+  say('busy/lead', 'ready');
+  assert.equal(asked(), false);
+  // The busiest calms down: what's left is the daemon's to say.
+  say('busy/lead.s2', 'ready');
+  assert.equal(asked(), true);
+  // An only session is the chat.
+  fresh('running');
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }] as T.LeadSession[]);
+  say('busy/lead', 'error');
+  assert.equal(chat(), 'error');
+  assert.equal(asked(), false);
+  // An agent isn't a session of it.
+  say('busy/agent-1', 'running');
+  assert.equal(chat(), 'error');
+  // After a reconnect, what a session said before it counts for nothing.
+  queryClient.setQueryData(['leadSessions', 'busy'], [{ id: 'main' }, { id: 's2' }] as T.LeadSession[]);
+  fresh('running');
+  resetChatEvents();
+  say('busy/lead.s2', 'ready');
+  assert.equal(asked(), true);
+});
+
 test('agentPermissionState reads an agent request a lead shows as its outcome follows it', () => {
   const options: T.ChatPermissionOption[] = [
     { id: 'allow', name: 'Yes', kind: 'allow_once' },
@@ -836,4 +968,154 @@ test('a status question shows as its own row, stays when the turn folds, and a s
     ['user', 'status', 'assistant'],
   );
   assert.equal(rows.find((r) => r.type === 'status')?.key, 's1');
+});
+
+test('your last message is your own, on the owner and on a peer', () => {
+  const carol = { login: 'carol', userId: 7, number: 9, url: 'u', text: 'delete it' };
+  // Alice has the project; Ana's AgentBox is paired with hers. Each app gets
+  // its own user's messages without an author.
+  const chat = (alice?: T.Person, ana?: T.Person) => [
+    item({ id: 'alice', kind: 'user', text: 'fix the bug', author: alice }),
+    item({ id: 'ana', kind: 'user', text: 'and the docs', author: ana }),
+    item({ id: 'carol', kind: 'user', text: 'Message from @carol', author: { id: 'github:7', name: '@carol' }, steer: carol }),
+  ];
+  const owner = chat(undefined, { id: 'peer_1', name: 'Ana' });
+  const peer = chat({ id: 'r1', name: 'Alice' }, undefined);
+  assert.equal(lastOwnMessage(owner)?.id, 'alice');
+  assert.equal(lastOwnMessage(peer)?.id, 'ana');
+  assert.equal(lastOwnMessage([...peer].reverse())?.id, 'ana');
+  assert.equal(lastOwnMessage(peer.filter((it) => it.id !== 'ana')), undefined);
+});
+
+// streaming is a chat whose answer grows by a word an event, read over a slow
+// link: a read answers what the chat was when it was asked, readMs later.
+function streaming(t: TestContext, ref: string, readMs = 600) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queryClient = new QueryClient();
+  let seq = 1;
+  let text = '';
+  let reads = 0;
+  const answer = () => item({ id: 'a1', kind: 'assistant', text, streaming: true });
+  t.mock.method(api, 'chat', (agent: string) => {
+    reads++;
+    const now = { agent, seq, session: {} as T.ChatSession, items: [answer()] } as T.ChatThread;
+    return new Promise((resolve) => setTimeout(() => resolve(now), readMs));
+  });
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  return {
+    queryClient,
+    reads: () => reads,
+    full: () => text,
+    shown: () => queryClient.getQueryData<T.ChatThread>(chatKey(ref))?.items[0]?.text,
+    // word is said by the AI tool; heard says the stream carries it here.
+    word: (heard = true) => {
+      const said = ` w${seq}`;
+      text += said;
+      seq++;
+      if (heard) applyChatEvent(queryClient, { agent: ref, seq, append: { id: 'a1', text: said } } as T.ChatEvent);
+    },
+    // What connectEvents does when the stream opens again.
+    reconnect: () => {
+      resetChatEvents();
+      void queryClient.invalidateQueries();
+    },
+    open: () => t.after(new QueryObserver(queryClient, { queryKey: chatKey(ref), queryFn: () => fetchThread(queryClient, ref), retry: false }).subscribe(() => {})),
+    pass: async (ms: number) => {
+      for (let at = 0; at < ms; at += 50) {
+        t.mock.timers.tick(50);
+        await flush();
+      }
+    },
+  };
+}
+
+test('a chat that streams while it is read again after a reconnect catches up, and keeps moving', async (t) => {
+  const c = streaming(t, 'p/agent-stream');
+  c.open();
+  await c.pass(700);
+  for (let i = 0; i < 5; i++) c.word(false);
+  c.reconnect();
+  // More was missed: every event from here on finds the held thread behind.
+  for (let i = 0; i < 60; i++) {
+    c.word();
+    await c.pass(100);
+    if (i >= 7) assert.equal(c.shown(), c.full(), `frozen ${i * 100} ms after the reconnect`);
+  }
+  assert.ok(c.reads() <= 3, `${c.reads()} reads`);
+});
+
+test('a missed event in a chat that streams is one read, not one for each event', async (t) => {
+  const c = streaming(t, 'p/agent-gap');
+  c.open();
+  await c.pass(700);
+  c.word(false);
+  for (let i = 0; i < 20; i++) {
+    c.word();
+    await c.pass(100);
+  }
+  assert.equal(c.shown(), c.full());
+  assert.equal(c.reads(), 2);
+});
+
+test('a chat first read before the stream opened again is read once more, even with no event left to come', async (t) => {
+  const c = streaming(t, 'p/agent-first');
+  c.open();
+  await c.pass(100);
+  // The rest of the answer, and its end, fall while the stream is away.
+  c.word(false);
+  c.reconnect();
+  await c.pass(550);
+  assert.equal(c.shown(), '', 'what was read shows meanwhile');
+  await c.pass(700);
+  assert.equal(c.shown(), c.full());
+  await c.pass(5_000);
+  assert.equal(c.reads(), 2);
+});
+
+test('a read that answers behind is followed by another, and by no more when that one is no further', async (t) => {
+  const c = streaming(t, 'p/agent-behind');
+  c.open();
+  await c.pass(700);
+  c.word(false);
+  c.word();
+  await c.pass(100);
+  // A hole after the read that is under way, and then nothing more.
+  c.word(false);
+  c.word();
+  await c.pass(1_300);
+  assert.equal(c.shown(), c.full());
+  assert.equal(c.reads(), 3);
+
+  // One that never gets there, as a daemon that answers an old page would.
+  let stuck = 0;
+  t.mock.method(api, 'chat', async (agent: string) => {
+    stuck++;
+    return { agent, seq: 1, session: {} as T.ChatSession, items: [] };
+  });
+  c.word(false);
+  c.word();
+  await c.pass(5_000);
+  assert.equal(stuck, 2);
+});
+
+test('a turn says what it waited for, and counts from when it began', () => {
+  const user = item({ kind: 'user', createdAt: '2026-12-23T06:00:00Z', result: {
+    state: 'completed', startedAt: '2026-12-23T06:50:00Z', endedAt: '2026-12-23T14:53:19Z',
+    waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'from a newer daemon', ms: 90_000 }, { part: 'silent', ms: 360_000 }, { part: 'other', ms: 60_000 }],
+  } });
+  user.turn = user.id;
+  const call = item({ kind: 'tool', turn: user.id, tool: { callId: 'c', title: 'ls', kind: 'execute', status: 'completed' } });
+  const rows = timelineRows(thread([user, call, item({ kind: 'assistant', turn: user.id })]), new Set());
+  const fold = rows.find((r) => r.type === 'fold') as Extract<(typeof rows)[number], { type: 'fold' }>;
+  assert.equal(fold.label, 'Worked for 8h 3m · 7h 57m waiting for your permission · 6m 0s with no answer from the model');
+});
+
+test('a running turn that waited behind another counts from when it began, and says it is quiet', () => {
+  const user = item({ kind: 'user', createdAt: '2026-12-23T06:00:00Z' });
+  user.turn = user.id;
+  const running = thread([user], { state: 'running', turnStartedAt: '2026-12-23T07:00:00Z', quietSince: '2026-12-23T07:05:00Z' });
+  const row = timelineRows(running, new Set()).find((r) => r.type === 'working');
+  assert.ok(row?.type === 'working' && row.since === '2026-12-23T07:00:00Z' && row.quietSince === '2026-12-23T07:05:00Z');
 });

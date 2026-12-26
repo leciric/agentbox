@@ -25,6 +25,8 @@ type PullRequest struct {
 	// or one since deleted): that branch is not one of this repository's, so
 	// nothing can stand on it.
 	Fork bool `json:"fork,omitempty"`
+	// Head is whose repository that is, read for a fork's.
+	Head ForkHead `json:"-"`
 	// HeadSHA is the commit its branch is at, which is what ties it to an
 	// agent: the branch it was pushed to can be called anything.
 	HeadSHA string `json:"headSha,omitempty"`
@@ -35,6 +37,20 @@ type PullRequest struct {
 	AuthorAvatar string `json:"authorAvatar,omitempty"`
 	// Labels are the labels on it, in the forge's order.
 	Labels []Label `json:"labels,omitempty"`
+}
+
+// ForkHead is whose code and words a pull request from a fork carries. The
+// account numbers are what tells people apart: a login can be renamed, and then
+// taken by somebody else.
+type ForkHead struct {
+	// Repo is the fork's owner/name, "" when it was deleted or the forge
+	// didn't name it.
+	Repo string
+	// OwnerID is the account the fork belongs to, and AuthorID the one that
+	// opened the pull request: 0 when the forge didn't say, or the account is
+	// gone.
+	OwnerID  int64
+	AuthorID int64
 }
 
 // Label is one of a repository's labels: its name, its colour as six hex
@@ -81,6 +97,19 @@ func FoldChecks(runs []CheckRun) string {
 	return state
 }
 
+// Reference is a pull request or an issue in brief: what a link to one shows
+// when it's pointed at (Forge.Lookup). Draft and Checks are a pull request's.
+type Reference struct {
+	IsPull bool
+	Number int
+	Title  string
+	State  string // open or closed; a pull request also merged
+	Checks string // passing, failing, pending, or "" when there are none
+	Draft  bool
+	URL    string
+	Author string
+}
+
 // PullFile is one file a pull request changes. Patch is its unified diff,
 // without the file header; left out for a binary file and for a diff too big
 // to send.
@@ -112,6 +141,7 @@ type WatchedPR struct {
 	HeadBranch string
 	BaseBranch string
 	Fork       bool // its head branch is in another repository
+	Head       ForkHead
 	UpdatedAt  time.Time
 	// Mergeable is the forge's word on whether it merges into its base
 	// cleanly: mergeable, conflicting, or unknown while it is still working it
@@ -130,12 +160,44 @@ type WatchedPR struct {
 	Author          string
 	CreatedAt       time.Time
 	ReviewRequested []string
+	// Comments is its newest comments, oldest first: read only for a pull
+	// request asked for by number, when the look asks for them.
+	Comments []WatchedComment
 }
 
 // FailingCheck is one failing check on a pull request's head.
 type FailingCheck struct {
 	Name string
 	URL  string
+}
+
+// WatchedComment is one comment on a watched pull request, for steering its
+// agent (internal/daemon/prsteer.go): in its conversation, a review's own
+// text, or on a line of the diff.
+type WatchedComment struct {
+	// Key names it for good: what it is and the forge's number for it.
+	Key  string
+	URL  string
+	Body string
+	// Path and Line are where on the diff it was left, "" and 0 elsewhere.
+	Path string
+	Line int
+	// Author is the account's login, AuthorID its numeric id, and Person
+	// whether it is somebody's account rather than a bot's, an
+	// organization's or a deleted one.
+	Author   string
+	AuthorID int64
+	Person   bool
+	// Mine is whether the account whose token read it wrote it.
+	Mine bool
+	// Edited is whether its text was ever changed, by anybody who may.
+	Edited bool
+	// Hidden is whether somebody minimized it, or it isn't published yet.
+	Hidden bool
+	// ByEmail is whether it was sent as a reply to a notification email,
+	// which anybody that email was forwarded to can do in the account's name.
+	ByEmail   bool
+	CreatedAt time.Time
 }
 
 // Watch is what one look at a repository found.
@@ -154,6 +216,8 @@ type Watch struct {
 	// it fills up again; Remaining is -1 when the forge didn't say.
 	Remaining int
 	Reset     time.Time
+	// At is the forge's own clock as it answered, zero when it didn't say.
+	At time.Time
 }
 
 // RepoInfo is what a repository allows: whether the token can push to it,
@@ -206,6 +270,12 @@ type Comment struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url,omitempty"`
+	// Review is the verdict of a review's own text: approved,
+	// changes_requested, commented or dismissed; "" for any other comment.
+	Review string `json:"review,omitempty"`
+	// Path and Line are where on the diff a review's comment was left.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
 
 // Issue is one of a repository's issues, as the Issues tab and an agent's

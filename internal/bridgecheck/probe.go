@@ -29,6 +29,9 @@ import (
 
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
+
+	"agentbox/internal/hostos"
+	"agentbox/internal/testguard"
 )
 
 // Spec is the namespace to make, and what to ask from it.
@@ -78,6 +81,9 @@ var Self = os.Executable
 
 // probeAsRoot is Env.Probe: RunProbe here as root, through sudo otherwise.
 func probeAsRoot(ctx context.Context, spec Spec) (Report, error) {
+	if testguard.On() {
+		return Report{}, testguard.Err
+	}
 	self, err := Self()
 	if err != nil {
 		return Report{}, err
@@ -88,7 +94,7 @@ func probeAsRoot(ctx context.Context, spec Spec) (Report, error) {
 	js, _ := json.Marshal(spec)
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	out, err := runCmd(ctx, "sudo", "-n", self, "host", "probe-bridge", string(js))
+	out, err := output(hostos.Sudo(ctx, self, "host", "probe-bridge", string(js)), self)
 	if err != nil {
 		return Report{}, err
 	}
@@ -103,8 +109,12 @@ const probeTimeout = 45 * time.Second
 type Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 func runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return output(exec.CommandContext(ctx, name, args...), name)
+}
+
+// output is cmd's stdout, and its stderr as the error, named after name.
+func output(cmd *exec.Cmd, name string) ([]byte, error) {
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

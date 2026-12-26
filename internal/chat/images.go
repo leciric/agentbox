@@ -169,6 +169,13 @@ type attached struct {
 	// author is who sent it, when someone on a paired AgentBox did
 	// (api.ChatItem.Author).
 	author *api.Person
+	// steer is the pull request comment it came from (api.ChatItem.Steer).
+	steer *api.ChatSteer
+}
+
+// from marks an item with who sent it.
+func (a attached) from(it *api.ChatItem) {
+	it.Author, it.Steer = a.author, a.steer
 }
 
 func (a attached) join(b attached) attached {
@@ -197,7 +204,7 @@ func (c *conversation) saveAttached(msg api.ChatMessageRequest) (attached, error
 		}
 		return attached{}, err
 	}
-	return attached{images: images, files: files, author: msg.Author}, nil
+	return attached{images: images, files: files, author: msg.Author, steer: msg.Steer}, nil
 }
 
 // setImageSupport records whether the running adapter takes images, for the

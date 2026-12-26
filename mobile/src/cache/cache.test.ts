@@ -5,6 +5,7 @@ import type * as T from '../shared/api.ts';
 import { chatKey } from '../features/threads/thread.ts';
 import { clearRead, ComputerCache, folderOf, sweep, type Files } from './cache.ts';
 import { bytesOf, cacheFormat, decode, decodeChat, decodeLists, encode, encodeLists, evict, isList, limits, trimThread, whole } from './cacheRules.ts';
+import { decodeFolds, homeRows } from '../features/home/homeRows.ts';
 import { persist, restore } from './persist.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 11, 22, 12, 0, s)).toISOString();
@@ -149,6 +150,7 @@ test('a cache closed for a computer being forgotten writes nothing more', () => 
 
 test('only the lists of the first screens are kept, made safe, the big ones left out', () => {
   assert.equal(isList(['projects']), true);
+  assert.equal(isList(['skills', 'web']), true);
   assert.equal(isList(['projectChat', 'web', undefined]), false);
   assert.equal(isList(['changes', 'web']), false);
   assert.equal(isList(['toString']), false);
@@ -194,6 +196,47 @@ test('a client is given back its lists as old as they are, and its changes are w
   next.clear();
 });
 
+test("Home opens grouped from what was kept: the folders, what is hidden and what is folded, and no media", () => {
+  const files = memory();
+  const cache = new ComputerCache(files, 'k1');
+  const qc = new QueryClient();
+  const p = persist(qc, cache, () => 1, () => {});
+  const at = { updatedAt: 50 };
+  qc.setQueryData(['projects'], [{ name: 'web', section: 's1' }, { name: 'old' }], at);
+  qc.setQueryData(['sections'], [{ id: 's1', name: 'Work', color: 'mint', iconKind: 'image', iconVersion: 2 }], at);
+  qc.setQueryData(['sidebarLayout'], { hidden: ['old'] }, at);
+  qc.setQueryData(['sectionIcon', 's1', 2], { kind: 'image', image: 'data:image/png;base64,AA' }, at);
+  qc.setQueryData(['sectionIcon', 's2', 1], { kind: 'image', image: 'x'.repeat(limits.iconBytes) }, at);
+  qc.setQueryData(['mediaPages', { project: 'web' }], { pages: [{ items: [{ id: 'm1' }] }], pageParams: [''] }, at);
+  qc.setQueryData(['mediaText', 'm1'], ['a log'], at);
+  cache.saveSmall('folds', ['s:s1']);
+  p.stop();
+  const next = new QueryClient();
+  const reopened = new ComputerCache(files, 'k1');
+  restore(next, reopened);
+  const rows = homeRows({
+    projects: next.getQueryData<T.Project[]>(['projects'])!,
+    sections: next.getQueryData<T.Section[]>(['sections']),
+    hidden: next.getQueryData<T.SidebarLayout>(['sidebarLayout'])?.hidden,
+    active: new Set(),
+    needs: new Set(),
+    shown: ['web', 'old'],
+    searching: false,
+    sidebarOrder: true,
+    toggled: decodeFolds(reopened.small('folds')),
+  });
+  assert.deepEqual(rows.map((r) => (r.kind === 'folder' ? [r.group.id, r.folded] : r.project.name)), [['s:s1', true], ['hidden', true]]);
+  assert.equal(next.getQueryData<T.SectionIcon>(['sectionIcon', 's1', 2])?.image, 'data:image/png;base64,AA');
+  assert.equal(next.getQueryData(['sectionIcon', 's2', 1]), undefined, 'an image too big is read again');
+  assert.deepEqual([isList(['mediaPages', 'web']), isList(['mediaCounts', 'web']), isList(['mediaText', 'm1'])], [false, false, false]);
+  assert.equal(next.getQueryCache().getAll().length, 4);
+  // A computer that turns out to be one known by another key keeps its folds.
+  assert.equal(reopened.moveTo('k2', (_, here) => here ?? []), true);
+  assert.deepEqual(new ComputerCache(files, 'k2').small('folds'), ['s:s1']);
+  qc.clear();
+  next.clear();
+});
+
 test('an agent the computer no longer has takes its chat along', async () => {
   const cache = new ComputerCache(memory(), 'k1');
   for (const ref of ['web/a', 'web/b', 'web/lead', 'web/lead.prod']) cache.saveChat(ref, thread(messages(3)));
@@ -209,6 +252,21 @@ test('sizes are counted as written, in UTF-8', () => {
   for (const text of ['plain', 'ação', '界界', '👋 hi', '']) assert.equal(bytesOf(text), Buffer.byteLength(text));
   const wide = encodeLists([{ key: ['projects'], at: 1, data: '界'.repeat(100) }], 1, JSON.stringify, { ...limits, listBytes: 200 });
   assert.deepEqual(decodeLists(wide), [], 'a hundred characters, three hundred bytes');
+});
+
+test("a chat's tab groups are kept with its sessions, and its closed ones are not", () => {
+  const group = { id: 'g1', project: 'web', name: 'Design', color: 'mint', collapsed: true, position: 0 };
+  const raw = encodeLists(
+    [
+      { key: ['leadSessions', 'web'], at: 1, data: [{ id: 'a', ref: 'web/lead.a', topic: 'A', group: 'g1' }] },
+      { key: ['leadSessionGroups', 'web'], at: 1, data: [group] },
+    ],
+    1,
+  );
+  const [sessions, groups] = decodeLists(raw);
+  assert.equal((sessions.data as T.LeadSession[])[0].group, 'g1');
+  assert.deepEqual(groups.data, [group]);
+  assert.equal(isList(['closedLeadSessions', 'web']), false);
 });
 
 test('lists kept with nonsense in them are made safe to draw', () => {

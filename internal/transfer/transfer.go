@@ -119,8 +119,8 @@ var tables = map[string][]tableSpec{
 	// OAuth registration and tokens stay behind, so each is signed in to
 	// again.
 	Connectors: {
-		{table: "connectors", where: "agent = '' AND (project = ? OR project = '')", omit: connectorSignIn},
-		{table: "connector_projects", where: "project = ?"},
+		{table: "connectors", where: "agent = '' AND (project = ? OR project = '') AND command IS NULL", omit: connectorSignIn},
+		{table: "connector_projects", where: "project = ? AND " + notACommand},
 	},
 }
 
@@ -129,7 +129,13 @@ const (
 	chatsOf  = "project = ? AND (agent = '" + state.LeadName + "' OR agent IN (SELECT name FROM archived_agents WHERE project = ?))"
 )
 
-var connectorSignIn = []string{"client_id", "client_secret", "token_auth", "redirect_uri", "access_token", "refresh_token", "expires_at", "error", "connected_at"}
+// notACommand leaves out the connectors that run a command on the user's
+// computer, and where they are on: each computer's user adds, approves and
+// turns on its own (internal/hostcmd). An archive with one anyway is read
+// without it (commandRow).
+const notACommand = "connector NOT IN (SELECT name FROM connectors WHERE project = '' AND command IS NOT NULL)"
+
+var connectorSignIn = []string{"client_id", "client_secret", "token_auth", "redirect_uri", "access_token", "refresh_token", "expires_at", "error", "connected_at", "command", "command_env"}
 
 // Errors an export refuses with.
 var (

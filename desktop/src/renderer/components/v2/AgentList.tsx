@@ -6,7 +6,8 @@
 // out its state, its AI tool's mark on the screen; an agent using its desktop
 // has it there, small and live. The rows are grouped by state, read where every count is
 // (lib/useAgentCounts.ts): needs you, failed, ready to review, working, and
-// idle, which folds; Past agents is at its foot. The repository, the lead's
+// idle, which folds; Past agents is at its foot. Those ready to review are in
+// the review's order, riskiest or newest first, each with why (ReviewOrder.tsx). The repository, the lead's
 // checkout, is the panel's other tab, Files (RightPanel's LeadSwitch).
 //
 // A row opens the agent's chat, with its Desktop in the panel; the panel's
@@ -20,7 +21,8 @@ import { Archive, ArrowRightLeft, ChevronRight, ChevronsLeft, HardDrive, Laptop,
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
-import { avatarMood, chatLabel, isAsking, machineHold, onHold, rank, settled, statusTip } from '../../lib/agentStatus';
+import { avatarMood, chatLabel, isAsking, rank, settled, statusTip } from '../../lib/agentStatus';
+import { doingNow } from '../../lib/doingNow';
 import { groupRows, tileLabels, type PanelGroup } from '../../lib/agentCounts';
 import { chatKey, peekThread } from '../../lib/chat';
 import { choiceName } from '../../lib/modelChoices';
@@ -44,12 +46,17 @@ import { RemoveRemoteDialog } from '../RemoveRemoteDialog';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
 import { PrChip } from '../PrChip';
+import { StuckBadge } from '../StuckBadge';
 import { LiveDesktop } from '../pip/LiveDesktop';
 import { useInUse } from '../pip/inUse';
 import { Tip } from '../ui/tooltip';
 import { GoalChip } from '../GoalChip';
 import { AdversarialChip } from '../AdversarialReview';
 import { latestAdversarial } from '../../lib/review';
+import { inQueueOrder } from '../../lib/reviewQueue';
+import { riskText } from '../../../shared/reviewRisk';
+import { ReviewOrderSwitch, RiskReason } from '../ReviewOrder';
+import { useProjectReview } from './ReviewV2';
 import { FrozenBadge } from '../FrozenBadge';
 import { monitorScreen, typingPace } from '../../../shared/monitor';
 import { AgentMonitor } from './AgentMonitor';
@@ -81,9 +88,13 @@ function useListAgents(project: string) {
   const usage = new Map<string, { cpu?: number; memory?: number }>();
   for (const a of cpu.data?.agents ?? []) usage.set(a.ref, { cpu: a.cpu });
   for (const a of memory.data?.agents ?? []) usage.set(a.ref, { ...usage.get(a.ref), memory: a.memory });
-  // Every agent of the project, in the rail's order, grouped by state.
-  const groups = groupRows(rail.mine.map((agent) => ({ agent, st: st(agent) })));
-  return { rail, live, st, usage, groups, hostMemory: memory.data?.hostTotal };
+  // Every agent of the project, in the rail's order, grouped by state; those
+  // ready to review in the review's.
+  const review = useProjectReview(project).data;
+  const waiting = review?.items ?? [];
+  const risks = new Map(waiting.map((i) => [i.ref, i.risk]));
+  const groups = groupRows(rail.mine.map((agent) => ({ agent, st: st(agent) }))).map((g) => (g.group === 'review' ? { ...g, rows: inQueueOrder(g.rows, (r) => r.agent.ref, waiting) } : g));
+  return { rail, live, st, usage, groups, risks, reviewOrder: review?.order, hostMemory: memory.data?.hostTotal };
 }
 
 // useSeenRows is which of the list's rows (or the strip's tiles) are on
@@ -123,7 +134,7 @@ function useSeenRows() {
 
 export function AgentList({ project, chat, onSelect, onNewAgent }: { project: string; chat: string; onSelect: (view: View) => void; onNewAgent: (project: string) => void }) {
   const t = useT();
-  const { rail, live, usage, groups, hostMemory } = useListAgents(project);
+  const { rail, live, usage, groups, risks, reviewOrder, hostMemory } = useListAgents(project);
   const { seen, watch } = useSeenRows();
   const past = useQuery({ queryKey: [...pastAgentsKey, 'panel', project], queryFn: () => api.archivedAgents({ project, limit: 50 }), staleTime: 30_000 });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -145,6 +156,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
         at={rail.lastReport.get(agent.ref)}
         report={rail.lastSummary.get(agent.ref)}
         adversarial={latestAdversarial(rail.events, agent.ref)}
+        risk={st === 'review' ? risks.get(agent.ref) : undefined}
         question={rail.question(agent.ref)}
         usage={agent.state === 'running' ? usage.get(agent.ref) : undefined}
         hostMemory={hostMemory}
@@ -192,7 +204,10 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
                 {head}
               </button>
             ) : (
-              <h3 className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-caption font-normal text-muted">{head}</h3>
+              <h3 className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-caption font-normal text-muted">
+                {head}
+                {group === 'review' && <ReviewOrderSwitch order={reviewOrder} className="-mr-1 ml-auto h-6 px-1.5 text-caption" />}
+              </h3>
             )}
             {open && <div className="flex flex-col gap-px">{rows.map(row)}</div>}
           </section>
@@ -298,24 +313,6 @@ const heldOff = (agent: T.Agent) => !!agent.hold && agent.state !== 'running' &&
 // memShort is memory in a few characters: "1.4G", "820M".
 const memShort = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)}G` : `${Math.round(n / 1024 ** 2)}M`);
 
-// doingNow is the row's second line: the question it waits on you for, its
-// permission request, its tool call or what it's writing while its turn
-// runs, else what it last reported. tone colours what needs you.
-function doingNow(t: ReturnType<typeof useT>, agent: T.Agent, st: AgentSt, last: T.ChatItem | undefined, question: string | undefined, report: string | undefined): { text?: string; tone?: 'needs' | 'error' } {
-  if (question) return { text: question, tone: 'needs' };
-  if (agent.chat === 'waiting') return { text: t('v2.tag.approval'), tone: 'needs' };
-  if (agent.chat === 'running' && last) {
-    if (last.tool) return { text: last.tool.command ? t('panel.list.running', { command: last.tool.command }) : last.tool.title };
-    if (last.kind === 'assistant' && last.text) return { text: last.text.split('\n').find((l) => l.trim())?.trim() };
-  }
-  if (st === 'error') return { text: chatLabel(agent).text, tone: 'error' };
-  // On hold, for memory with its place in line or after sitting idle: what
-  // it is doing now, before what it last reported.
-  const hold = machineHold(agent) ?? onHold(agent);
-  if (hold) return { text: hold.text };
-  return { text: report };
-}
-
 // SlotPreview is the live desktop on a row's monitor shown large beside the
 // list after a short hover. While the pointer is on the monitor, it is the
 // only tip: the row's own (its title=) is on the rest of the row.
@@ -344,14 +341,14 @@ function SlotPreview({ children, preview }: { children: ReactNode; preview: Reac
 // in the panel); a right-click, its menu (AgentContextMenu). Its chat's
 // latest items and session are read as the phone's list reads them
 // (peekThread), kept current by the chat's events.
-function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; adversarial?: T.AdversarialReview; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
+function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial, risk, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; adversarial?: T.AdversarialReview; risk?: T.ReviewRisk; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: chatKey(agent.ref), queryFn: () => peekThread(queryClient, agent.ref), staleTime: 30_000 });
   const session = thread.data?.session;
   const title = agent.title || displayName(agent);
   const number = /^agent-(\d+)$/.exec(displayName(agent))?.[1];
-  const now = doingNow(t, agent, st, thread.data?.items?.at(-1), question, report);
+  const now = doingNow(agent, st, thread.data?.items?.at(-1), question, report);
   // With nothing more to say, the row says its state.
   const reason = now.text || (st === 'review' ? t('panel.group.review') : chatLabel(agent).text);
   const load = usage && (usage.cpu !== undefined || usage.memory !== undefined) ? usage : undefined;
@@ -363,9 +360,10 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const owner = useAgentSession(agent);
   const changes = fleet?.changes && fleet.changes.files > 0 ? fleet.changes : undefined;
   const when = fleet?.lastActive ?? at;
-  const tip = [title, owner && t('sessions.owner', { topic: owner.session.topic }), statusTip(agent), pr && `#${pr.number} ${pr.title}`, live && t('panel.list.desktopLive'), loadTip, model, context, changes && `+${changes.insertions} −${changes.deletions} · ${t('panel.list.files', { count: changes.files })}`, disk !== undefined && `${t('agent.rail.machineDisk')}: ${humanBytes(disk)}`].filter(Boolean).join('\n');
+  const why = riskText(t, risk, true);
+  const tip = [title, why && t('review.risk.hint', { why }), owner && t('sessions.owner', { topic: owner.session.topic }), statusTip(agent), pr && `#${pr.number} ${pr.title}`, live && t('panel.list.desktopLive'), loadTip, model, context, changes && `+${changes.insertions} −${changes.deletions} · ${t('panel.list.files', { count: changes.files })}`, disk !== undefined && `${t('agent.rail.machineDisk')}: ${humanBytes(disk)}`].filter(Boolean).join('\n');
   // On hold, its machine stopped: its screen is off, whatever group it is in.
-  const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live, running: agent.state === 'running' });
+  const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live, running: agent.state === 'running', unreachable: agent.unreachable });
   const pace = typingPace((thread.data?.items ?? []).filter((it) => it.tool).map((it) => it.createdAt));
   const monitor = (
     <span className="block shrink-0 pt-0.5" data-list-slot data-list-screen={screen}>
@@ -417,10 +415,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
               </span>
             )}
           </span>
-          <span className={cn('flex min-w-0 items-center gap-1 text-caption leading-4', now.tone === 'needs' ? stTone('needs') : now.tone === 'error' ? stTone('error') : stTone(st))} data-list-now>
+          <span className={cn('flex min-w-0 items-center gap-1 text-caption leading-4', now.tone === 'needs' ? stTone('needs') : now.tone === 'error' ? stTone('error') : now.tone === 'away' ? 'text-amber-400' : stTone(st))} data-list-now>
             {st === 'needs' && awaitsApproval(agent) && <ShieldAlert className="size-3 shrink-0" />}
             <span className="min-w-0 truncate">{reason}</span>
           </span>
+          <RiskReason risk={risk} className="text-caption leading-4" />
           {agent.overlaps?.map((o) => {
             const text = t('agent.overlap', { agent: o.agent, files: o.files.join(', ') });
             return (
@@ -432,6 +431,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
           })}
           <span className="mt-1 flex min-w-0 items-center gap-1.5 overflow-x-clip whitespace-nowrap text-micro leading-4 text-faint empty:hidden" data-list-meta>
             {agent.computer && <OnComputerBadge computer={agent.computer} />}
+            {agent.stuck && (
+              <span className="relative z-10 flex">
+                <StuckBadge stuck={agent.stuck} />
+              </span>
+            )}
             {pr && (
               <span className="relative z-10 flex">
                 <PrChip pr={pr} dataAttr="data-list-pr" />
@@ -581,8 +585,8 @@ export function AgentStrip({ project, chat, onSelect, onUnfold }: { project: str
         </button>
       </Tip>
       {rows.map(({ agent, st }) => {
-        const label = `${agent.title || agent.name} · ${t(stName[st])}`;
-        const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live: live.has(agent.ref), running: agent.state === 'running' });
+        const label = `${agent.title || agent.name} · ${agent.unreachable ? chatLabel(agent).text : t(stName[st])}`;
+        const screen = heldOff(agent) ? 'idle' : monitorScreen(st, { live: live.has(agent.ref), running: agent.state === 'running', unreachable: agent.unreachable });
         return (
           <Tip key={agent.ref} label={label} side="left">
             <button

@@ -6,20 +6,26 @@
 // (desktop/src/renderer/components/chat/Composer.tsx), RunnerPicker.tsx and
 // lib/leadRunner.ts and lib/modelChoices.ts, which the phone can't import:
 // Metro only watches desktop/src/shared.
-import type * as T from '../../shared/api.ts';
+import * as T from '../../shared/api.ts';
 import { t } from '../../shared/i18n.ts';
 
 export interface Pickers {
   model?: T.ChatOption;
   contextWindow?: T.ChatOption;
   effort?: T.ChatOption;
+  // Whether the chat plans first, a toggle rather than a menu
+  // (internal/chat/plan.go); none for a tool that has no plan mode.
+  plan?: T.ChatOption;
 }
 
-// pickers finds the session's model, context window and effort menus.
+// pickers finds the session's model, context window and effort menus, and its
+// plan toggle.
 export function pickers(session?: T.ChatSession): Pickers {
   const find = (category: string) => session?.options.find((o) => o.category === category && o.type === 'select');
-  return { model: find('model'), contextWindow: find('context_window'), effort: find('thought_level') };
+  return { model: find('model'), contextWindow: find('context_window'), effort: find('thought_level'), plan: session?.options.find((o) => o.id === T.ChatOptionPlan && o.type === 'boolean') };
 }
+
+export const planning = (p: Pickers): boolean => p.plan?.value === 'true';
 
 // choiceName is a choice's name without the "(recommended)" the row's badge
 // says instead.
