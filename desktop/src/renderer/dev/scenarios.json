@@ -4209,7 +4209,7 @@
   },
   {
     "id": "composer-wide-states-light",
-    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: both shown on its one control — light",
+    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: Plan on the setup chip, the mode in its own — light",
     "query": "app=project&composer=plan,ask&theme=light",
     "width": 1440,
     "height": 900
@@ -4223,7 +4223,7 @@
   },
   {
     "id": "composer-wide-menu-dark",
-    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort, permissions and Plan — dark",
+    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort and Plan, the permission mode in its chip beside it — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 1440,
     "height": 900,
@@ -4231,13 +4231,13 @@
   },
   {
     "id": "composer-narrow-menu-page-dark",
-    "description": "At 480×800, the setup menu's permissions, in the menu's place — dark",
+    "description": "At 480×800, the setup menu's models, in the menu's place — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 480,
     "height": 800,
     "click": [
       "[data-chat-setup]",
-      "[data-chat-setup-row=\"mode\"]"
+      "[data-chat-setup-row=\"model\"]"
     ]
   },
   {

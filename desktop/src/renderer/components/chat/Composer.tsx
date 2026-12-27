@@ -1386,22 +1386,23 @@ function ModeChip({ mode, onPick }: { mode: T.ChatOption; onPick: (value: string
   const label = t('chat.options.modeLabel', { mode: name });
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          className={cn(
-            'flex h-7 min-w-7 items-center justify-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised',
-            unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-muted',
-          )}
-          data-chat-mode={mode.value}
-        >
-          <Icon className="size-3.5 shrink-0" />
-          <span className="truncate @max-[30rem]/composer:hidden">{name}</span>
-          <ChevronDown className="size-3.5 shrink-0 text-faint @max-[30rem]/composer:hidden" />
-        </button>
-      </MenuTrigger>
+      <Tip label={label} side="top">
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(
+              'flex h-7 min-w-7 items-center justify-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised',
+              unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-muted',
+            )}
+            data-chat-mode={mode.value}
+          >
+            <Icon className="size-3.5 shrink-0" />
+            <span className="truncate @max-[30rem]/composer:hidden">{name}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-faint @max-[30rem]/composer:hidden" />
+          </button>
+        </MenuTrigger>
+      </Tip>
       <MenuContent align="start" side="top" className="max-h-[min(24rem,75dvh)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto">
         <OptionChoices option={mode} onPick={onPick} />
       </MenuContent>
