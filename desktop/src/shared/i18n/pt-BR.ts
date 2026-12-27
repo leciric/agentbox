@@ -3659,6 +3659,7 @@ export const ptBR: Messages = {
   'chat.runner.notInMachine': 'Não está na máquina deste agente: {tool} não estava na imagem da qual ela foi criada',
   'chat.options.loadingTip': 'Carregando as configurações de {tool}',
   'chat.options.loading': 'Carregando configurações',
+  'chat.options.modeLabel': 'Modo de permissão: {mode}',
   'chat.options.plan': 'Planejar',
   'chat.options.planTip': 'Planejar antes: ler e propor, sem mudar nada até você aprovar. Mantém o modo de permissão ao lado',
   'chat.options.planHint': 'Propõe primeiro e não muda nada até você aprovar',

@@ -3659,6 +3659,7 @@ export const enUS = {
   'chat.runner.notInMachine': "Not in this agent's machine: {tool} wasn't in the image it was made from",
   'chat.options.loadingTip': 'Loading {tool}’s settings',
   'chat.options.loading': 'Loading settings',
+  'chat.options.modeLabel': 'Permission mode: {mode}',
   'chat.options.plan': 'Plan',
   'chat.options.planTip': 'Plan first: read and propose, change nothing until you approve. Keeps the permission mode beside it',
   'chat.options.planHint': 'Propose first, and change nothing until you approve',

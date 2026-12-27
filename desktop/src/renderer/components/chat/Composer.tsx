@@ -1298,9 +1298,10 @@ function modeIcon(option: T.ChatOption): LucideIcon {
   return modeIcons[option.choices.find((c) => c.value === option.value)?.kind ?? ''] ?? Lock;
 }
 
-// SessionOptions are the tool's settings, all in the setup chip's menu: its
-// model, context window, reasoning effort and permission mode, Plan, and
-// anything else it offers. The context window is AgentBox's own option, not
+// SessionOptions are the tool's settings: the permission mode in a chip of its
+// own (ModeChip), so it can always be read, and the rest in the setup chip's
+// menu: its model, context window, reasoning effort, Plan, and anything else it
+// offers. The context window is AgentBox's own option, not
 // the tool's (D91): the daemon only sends it when the model has more than one
 // window to choose from, and sends it whether or not a session is running.
 function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSession }) {
@@ -1343,6 +1344,8 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
   // Plan is a toggle, not one of the mode's choices (internal/chat/plan.go):
   // the chat plans, then runs on the mode chosen.
   const plan = options.find((o) => o.id === ChatOptionPlan && o.type === 'boolean');
+  // A mode with one choice, beside Plan, sets nothing.
+  const offeredMode = mode && (!plan || mode.choices.length > 1) ? mode : undefined;
   const others = options.filter((o) => o !== model && o !== contextWindow && o !== effort && o !== mode && o !== plan);
   const pick = (option: T.ChatOption) => (value: string) => value !== option.value && set.mutate({ id: option.id, value });
   const contextSize = model ? confirmed.current.get(model.value) : undefined;
@@ -1361,33 +1364,63 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
         model={model}
         contextWindow={contextWindow}
         effort={effort}
-        // A mode with one choice, beside Plan, sets nothing.
-        mode={mode && (!plan || mode.choices.length > 1) ? mode : undefined}
         plan={plan}
         others={others}
         contextSize={contextSize}
         pending={pending}
         pick={pick}
       />
+      {offeredMode && <ModeChip mode={offeredMode} onPick={pick(offeredMode)} />}
       {loadingMark}
     </div>
   );
 }
 
-// SetupChip is the composer's one control for what runs the chat: the tool and
-// its model, read as "Claude Code · Opus". Everything it is set to is in its
-// menu, a submenu each: the AI tool and account, the model, the context
-// window, the effort, the tool's other settings, and the permission mode, with
-// Plan's toggle last. What the chip adds to the tool and model is only what is
-// out of the ordinary: Plan on, a permission mode other than the chat's
-// default, and a setting the tool no longer offers.
+// ModeChip is the permission mode, beside the setup chip and read at all
+// times, the default mode too: its icon and name, opening the choices. In a
+// narrow composer it folds to the icon, and its tooltip says the rest.
+function ModeChip({ mode, onPick }: { mode: T.ChatOption; onPick: (value: string) => void }) {
+  const t = useT();
+  const Icon = modeIcon(mode);
+  const name = valueName(mode);
+  const label = t('chat.options.modeLabel', { mode: name });
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          className={cn(
+            'flex h-7 min-w-7 items-center justify-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised',
+            unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-muted',
+          )}
+          data-chat-mode={mode.value}
+        >
+          <Icon className="size-3.5 shrink-0" />
+          <span className="truncate @max-[30rem]/composer:hidden">{name}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-faint @max-[30rem]/composer:hidden" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="start" side="top" className="max-h-[min(24rem,75dvh)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto">
+        <OptionChoices option={mode} onPick={onPick} />
+      </MenuContent>
+    </Menu>
+  );
+}
+
+// SetupChip is the composer's control for what runs the chat: the tool and its
+// model, read as "Claude Code · Opus". What it is set to is in its menu, a
+// submenu each: the AI tool and account, the model, the context window, the
+// effort and the tool's other settings, with Plan's toggle last (the permission
+// mode is ModeChip's). What the chip adds to the tool and model is only what is
+// out of the ordinary: Plan on, and a setting the tool no longer offers.
 function SetupChip({
   agent,
   runner,
   model,
   contextWindow,
   effort,
-  mode,
   plan,
   others,
   contextSize,
@@ -1399,7 +1432,6 @@ function SetupChip({
   model?: T.ChatOption;
   contextWindow?: T.ChatOption;
   effort?: T.ChatOption;
-  mode?: T.ChatOption;
   plan?: T.ChatOption;
   others: T.ChatOption[];
   contextSize?: number;
@@ -1433,12 +1465,11 @@ function SetupChip({
   const planning = plan?.value === 'true';
   const marks = [
     ...(planning ? [{ id: 'plan', Icon: PencilRuler, text: t('chat.options.plan'), tone: 'text-brand-200' }] : []),
-    ...(mode && mode.value !== mode.default ? [{ id: 'mode', Icon: modeIcon(mode), text: valueName(mode), tone: unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-primary' }] : []),
     ...(effort && unavailableValue(effort.choices, effort.value) ? [{ id: 'effort', Icon: CircleAlert, text: valueName(effort), tone: 'text-amber-300' }] : []),
   ];
-  const parts = [toolName, modelName, size, effort && `${effort.name}: ${valueName(effort)}`, mode && valueName(mode), planning && t('chat.options.plan')].filter(Boolean).join(' · ');
+  const parts = [toolName, modelName, size, effort && `${effort.name}: ${valueName(effort)}`, planning && t('chat.options.plan')].filter(Boolean).join(' · ');
   const label = t('chat.setup.labelAll', { setup: parts });
-  const nothing = !runner && !model && !contextWindow && !effort && !mode && !plan && others.length === 0;
+  const nothing = !runner && !model && !contextWindow && !effort && !plan && others.length === 0;
   const chip = (
     <span className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-ui [&_svg]:size-4 [&_svg]:shrink-0', missing ? 'text-amber-300' : 'text-muted')}>
       {missing ? <CircleAlert className="text-amber-400" /> : <ToolMark ai={tool} />}
@@ -1509,7 +1540,6 @@ function SetupChip({
       content: <OptionChoices option={{ ...option, choices: [on, off] }} onPick={pick(option)} />,
     });
   }
-  if (mode) choices(mode, mode.id, modeIcon(mode));
   const open = items.find((it) => it.id === page);
   return (
     <Menu
