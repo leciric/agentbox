@@ -716,8 +716,13 @@ func orSlash(s string) string {
 // one.
 func translateArgs(args []string) []string {
 	out := make([]string, len(args))
+	connector := len(args) > 0 && args[0] == "connector"
 	for i, a := range args {
 		out[i] = a
+		// What a connector runs is for Windows as it is written.
+		if connector && i > 0 && (args[i-1] == "--command" || args[i-1] == "--arg") {
+			continue
+		}
 		if hostos.IsWindowsPath(a) {
 			if p, ok := LinuxPath(a, env("AGENTBOX_WSL_DISTRO", DefaultName)); ok {
 				out[i] = p
@@ -795,6 +800,7 @@ var daemonStartWait = 10 * time.Minute
 // is kept (hostos.InstallIDFileEnv), beside the distro's directory rather than
 // in it, so a new distro is still the same install; the Windows user's
 // home (hostos.WindowsHomeEnv), where their own AI tools keep their skills;
+// this program (hostos.WindowsFrontEnv), which runs connectors' Windows programs;
 // and the base image's prefetch, while there is one (image.PrefetchDirEnv).
 func (d *Distro) daemonEnv() []string {
 	var env []string
@@ -806,6 +812,11 @@ func (d *Distro) daemonEnv() []string {
 	if home, err := os.UserHomeDir(); err == nil {
 		if p, ok := LinuxPath(home, d.Name); ok {
 			env = append(env, hostos.WindowsHomeEnv+"="+p)
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if p, ok := LinuxPath(exe, d.Name); ok {
+			env = append(env, hostos.WindowsFrontEnv+"="+p)
 		}
 	}
 	// The base image init began downloading on Windows (prefetch.go), for the

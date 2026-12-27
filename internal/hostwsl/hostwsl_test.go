@@ -160,3 +160,14 @@ func TestNoVirtualization(t *testing.T) {
 		t.Error("explainImport changed an unrelated error")
 	}
 }
+
+// What a connector runs is Windows', and reaches the daemon as it was typed.
+func TestTranslateArgsLeavesAConnectorsCommand(t *testing.T) {
+	in := []string{"connector", "add", "--global", "chrome", "--command", `C:\Program Files\nodejs\npx.cmd`, "--arg", `C:\x`}
+	if got := translateArgs(in); !slices.Equal(got, in) {
+		t.Errorf("translateArgs = %q", got)
+	}
+	if got := translateArgs([]string{"add", `C:\src\app`}); got[1] != "/mnt/c/src/app" {
+		t.Errorf("a project's folder = %q", got)
+	}
+}

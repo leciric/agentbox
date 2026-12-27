@@ -23,6 +23,9 @@ import (
 
 func TestMain(m *testing.M) {
 	connectorstest.MaybeStdio()
+	if len(os.Args) == 2 && os.Args[1] == hostcmd.WindowsRunArg {
+		os.Exit(hostcmd.RunWindows(os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }
 
@@ -41,13 +44,30 @@ type rig struct {
 
 func newRig(t *testing.T, times CommandTimes, how ...string) *rig {
 	t.Helper()
+	return newRigOn(t, nil, times, how...)
+}
+
+// newWindowsRig is a rig whose computer is a WSL distro and whose connector is
+// a Windows program, both ends of it: "agentbox.exe" and "studio.exe" are this
+// test binary, with scripts for the .exe.
+func newWindowsRig(t *testing.T, times CommandTimes, how ...string) *rig {
+	t.Helper()
+	dir := t.TempDir()
+	return newRigOn(t, &hostcmd.Windows{
+		Front: func() string { return filepath.Join(dir, "agentbox.exe") }, Home: dir, Interop: func() error { return nil },
+		Path: func(p string) (string, bool) { return p, true },
+	}, times, how...)
+}
+
+func newRigOn(t *testing.T, windows *hostcmd.Windows, times CommandTimes, how ...string) *rig {
+	t.Helper()
 	s := newService(t)
 	s.CommandTimes = times
 	link := &hostcmd.Link{Lookup: s.SpecOf}
 	s.Commands = link
 	r := &rig{t: t, s: s, dir: t.TempDir()}
 	r.sock = filepath.Join(t.TempDir(), "d.sock")
-	r.host = &hostcmd.Host{Approvals: filepath.Join(t.TempDir(), "approvals.json"), Home: t.TempDir(),
+	r.host = &hostcmd.Host{Windows: windows, Approvals: filepath.Join(t.TempDir(), "approvals.json"), Home: t.TempDir(),
 		StopGrace: time.Second, TermGrace: 300 * time.Millisecond, QuitGrace: 300 * time.Millisecond}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+hostcmd.LinkPath, func(w http.ResponseWriter, req *http.Request) {
@@ -81,6 +101,15 @@ func newRig(t *testing.T, times CommandTimes, how ...string) *rig {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if windows != nil {
+		script := "#!/bin/sh\nexec '" + exe + "' \"$@\"\n"
+		exe = filepath.Join(windows.Home, "studio.exe")
+		for _, f := range []string{windows.Front(), exe} {
+			if err := os.WriteFile(f, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	value := "hunter2-secret"
 	if _, err := s.Set(t.Context(), "", "", "studio", api.SetConnectorRequest{Command: &api.SetConnectorCommand{
@@ -742,3 +771,44 @@ func TestCommandConnectorsAreOffAndAgentBoxWide(t *testing.T) {
 }
 
 func second[T any](_ T, err error) error { return err }
+
+// A Windows program goes through agentbox.exe: its MCP traffic, its secret,
+// its errors and its end are as a Linux one's.
+func TestWindowsCommand(t *testing.T) {
+	t.Parallel()
+	r := newWindowsRig(t, CommandTimes{}).approve()
+	a := r.chat("pawly", "agent-1")
+	a.want(a.call("echo", "hi", 0), "hi")
+	const n = 1 << 20
+	if got, _ := a.says(a.call("big", strings.Repeat("y", n), n)); got != strings.Repeat("x", n)+fmt.Sprint(n) {
+		t.Errorf("a 1 MB call answered %d bytes", len(got))
+	}
+	env, _ := a.says(a.call("env", "", 0))
+	for _, want := range []string{"FAKE_KEY=hunter2-secret", api.ForChatEnv + "=connector studio", "WSLENV=FAKE_KEY:" + api.ForChatEnv} {
+		if !strings.Contains("\n"+env+"\n", "\n"+want+"\n") {
+			t.Errorf("no %s in its environment:\n%s", want, env)
+		}
+	}
+	a.wantError(a.call("crash", "", 0), "exit status 3", "the fake fell over with ***")
+}
+
+func TestWindowsCommandLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(r *rig){
+		"off": off, "lost": dropHost,
+		"removed": func(r *rig) { _ = r.s.Remove(context.Background(), "", "", "studio") },
+		"host":    func(r *rig) { r.stop(); <-r.done },
+	} {
+		for _, how := range [][]string{nil, {"stubborn"}} {
+			t.Run(name+strings.Join(how, ""), func(t *testing.T) {
+				t.Parallel()
+				r := newWindowsRig(t, CommandTimes{Grace: 200 * time.Millisecond, Sweep: 50 * time.Millisecond}, how...).approve()
+				a := r.chat("pawly", "agent-1")
+				a.want(a.call("echo", "hi", 0), "hi")
+				pid := connectorstest.Lines(r.dir, "starts")[0]
+				end(r)
+				r.until("the command to end", func() bool { return !alive(pid) })
+			})
+		}
+	}
+}

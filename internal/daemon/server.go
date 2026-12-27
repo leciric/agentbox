@@ -344,7 +344,7 @@ type Server struct {
 	// (connectors.go, internal/connectors).
 	connectors *connectors.Service
 	// commandHost runs connectors' commands where the daemon is on the
-	// user's computer itself (startCommandHost).
+	// user's computer itself, or in its WSL distro (startCommandHost).
 	commandHost *hostcmd.Host
 	// pageLinks are the links to the HTML of the Hatch artifacts last
 	// previewed (artifacts.go).

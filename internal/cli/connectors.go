@@ -54,13 +54,17 @@ sent one of the project's secrets as a header instead:
   agentbox secrets set pawly FIGMA_TOKEN
   agentbox connector add pawly figma --url https://mcp.figma.com/mcp --secret FIGMA_TOKEN --header X-Figma-Token
 
-A connector can instead run a command on your computer (on Linux): a stdio MCP
-server, like Roblox Studio's. It is off until you approve it here and turn it
+A connector can instead run a command on your computer (Linux or Windows, not
+yet a Mac): a stdio MCP server, like Roblox Studio's. It is off until you approve it here and turn it
 on for a project, whose agents then control that program:
 
   agentbox connector add --global roblox --command ~/.local/bin/roblox-studio-mcp
   agentbox connector approve roblox
-  agentbox connector override pawly roblox on`,
+  agentbox connector override pawly roblox on
+
+On Windows it can be a Windows program, by its full path:
+
+  agentbox connector add --global chrome --command "C:\Program Files\nodejs\npx.cmd" --arg -y --arg chrome-devtools-mcp@latest`,
 	}
 	cmd.AddCommand(newConnectorAddCmd(a), newConnectorListCmd(a), newConnectorConnectCmd(a),
 		newConnectorDisconnectCmd(a), newConnectorRemoveCmd(a), newConnectorOverrideCmd(a), newConnectorMCPCmd(a),
@@ -125,7 +129,9 @@ from stdin with --value-stdin, and gives it to no agent as a variable.
 --arg is one argument, given as often as it has any, and --env the name of a
 variable to give it, whose value is asked for, or read from stdin, a line each.
 It runs without a shell, once you approve it (agentbox connector approve), and
-needs approving again after any change.`,
+needs approving again after any change. On Windows, PROGRAM is a Windows
+program's full path (C:\...), run in your Windows home folder, or a program of
+AgentBox's Linux distro; stopping it ends everything it started.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, name, err := connectorArgs(global, args)
