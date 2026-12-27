@@ -556,6 +556,14 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, sharePeerKey{}, p))
 	defer cancel()
+	// Subscribed before its stream counts as open, so nothing published once
+	// it does is missed.
+	var events <-chan api.Event
+	if route.global == "events" {
+		var unsubscribe func()
+		events, unsubscribe = s.events.subscribe()
+		defer unsubscribe()
+	}
 	record, untrack := s.peering.track(p.ID, shareOpen{project: route.project, events: route.global == "events"}, &cancel)
 	defer untrack()
 	if record {
@@ -568,7 +576,7 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		// Settings → Other AgentBoxes shows it connected while its stream is open
 		// (untrack again is harmless).
 		s.publishShare(ctx)
-		s.shareEvents(w, r.WithContext(ctx), p)
+		s.shareEvents(w, r.WithContext(ctx), p, events)
 		untrack()
 		s.publishShare(ctx)
 		return
@@ -690,11 +698,7 @@ func eventProject(data json.RawMessage) string {
 // Cloudflare's docs say): a lead's reply, a few hundred bytes a word, reached
 // a peer seconds late, in bursts, while a WebSocket through the same tunnel
 // takes milliseconds.
-func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.SharePeer) {
-	// Subscribed first, so nothing published once the peer sees the
-	// stream open is missed.
-	events, unsubscribe := s.events.subscribe()
-	defer unsubscribe()
+func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.SharePeer, events <-chan api.Event) {
 	ctx := r.Context()
 	var send func(api.Event) error
 	var beat func() error
