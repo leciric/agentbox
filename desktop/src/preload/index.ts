@@ -40,6 +40,9 @@ export interface HostSetupStatus {
   // `agentbox wsl init`: what `agentbox wsl status --json` says about that
   // distro. null elsewhere.
   wsl: WSLStatus | null;
+  // On Windows, what this launch of the app has done about the distro, which
+  // decides whether setting it up starts by itself (startsWSLSetup).
+  wslLaunch?: WSLLaunch;
   // On Linux, where AgentBox runs: in a VM of its own (`agentbox vm init`),
   // or, on a machine set up before that, on the machine itself until it moves
   // (`agentbox vm migrate`); and whether it can run the VM. null elsewhere;
@@ -153,6 +156,10 @@ export interface WSLSetup {
   fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
   restart?: boolean; // a restart of Windows is pending for the fix
   resume?: boolean; // setup was started before Windows restarted: carry on
+  // Why the distro is AgentBox's to make: there's none, or one half set up.
+  // Missing while that isn't known (wsl.exe failed).
+  distro?: 'missing' | 'unfinished';
+  manual?: boolean; // the user asked for it not to start by itself (`agentbox wsl auto-setup off`)
   wslFeature?: 'enabled' | 'disabled' | 'pending';
   vmpFeature?: 'enabled' | 'disabled' | 'pending';
   firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
@@ -161,6 +168,16 @@ export interface WSLSetup {
   firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
   build?: number;
   message?: string; // the step, said in English (the CLI's)
+}
+
+export interface WSLLaunch {
+  // Its setup was started since the app opened, by itself or by a click: it
+  // never starts by itself twice, whatever became of it.
+  attempted: boolean;
+  // The distro was there, or its daemon answered, since the app opened: one
+  // missing now was removed, on purpose, and doesn't come back by itself.
+  seen: boolean;
+  fixing: boolean; // `agentbox wsl fix` is running
 }
 
 export interface WSLStatus {
@@ -320,6 +337,10 @@ const bridge = {
     // Windows restarted to finish setting up (`agentbox wsl restart`), into
     // the BIOS/UEFI settings with firmware. Setup carries on after it.
     restartWindows: (firmware: boolean): Promise<void> => ipcRenderer.invoke('hostsetup:wsl-restart', firmware),
+    // On Windows, asks to start the distro's setup by itself: true once per
+    // launch of the app, for one window, and never while the app shows
+    // another computer's AgentBox. The caller then calls run.
+    claimAuto: (): Promise<boolean> => ipcRenderer.invoke('hostsetup:claim-auto'),
     onOutput: (fn: (text: string) => void) => listen('hostsetup:output', fn),
   },
   // On Linux, `agentbox vm migrate`: this machine's own AgentBox moved into

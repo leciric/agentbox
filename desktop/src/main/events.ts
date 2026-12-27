@@ -4,6 +4,7 @@
 import type http from 'node:http';
 import { isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { daemonAnswers, DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { noteDistroSeen } from './hostsetup';
 import { onWindows } from './relay';
 import { parseEvents } from './sse';
 import { waitUntil } from './waituntil';
@@ -108,6 +109,7 @@ export class EventStream {
         return;
       }
       failures = 0;
+      if (isLocal(this.target)) noteDistroSeen();
       this.setState({ state: 'connected' });
       let buf = '';
       res.setEncoding('utf8');

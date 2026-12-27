@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import type http from 'node:http';
 import { agentboxBin, daemonVersion } from './cli';
 import { currentTarget, isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
-import { canUseIncus, vmInitDone } from './hostsetup';
+import { canUseIncus, noteDistroSeen, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
 import { agent, laneFor } from './pool';
 import { resendAfter } from './staleSocket';
@@ -113,6 +113,7 @@ async function probe(): Promise<Probe> {
     found = probeOf(undefined, err);
   }
   reached ||= found === 'up';
+  if (reached) noteDistroSeen();
   return found;
 }
 

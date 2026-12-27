@@ -27,7 +27,7 @@ import {
   stopStartingDaemon,
   unreachable,
 } from './daemon';
-import { fixWSL, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
+import { claimAutoSetup, fixWSL, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
 import { startHomeHost, stopHomeHost } from './homehost';
 import { handleMedia, registerMediaScheme } from './media';
 import { registerBrowserKeys } from './browserkeys';
@@ -388,6 +388,7 @@ ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 
 // On Linux, AgentBox's VM needs /dev/kvm: this gives it to the user, through
 // the desktop's password dialog, without a new login.
 ipcMain.handle('hostsetup:kvm', () => grantKVM((text) => broadcast('hostsetup:output', text)));
+ipcMain.handle('hostsetup:claim-auto', () => claimAutoSetup());
 ipcMain.handle('hostsetup:wsl-fix', () => fixWSL((text) => broadcast('hostsetup:output', text)));
 ipcMain.handle('hostsetup:wsl-restart', (_e, firmware: unknown) => restartWindows(firmware === true, (text) => broadcast('hostsetup:output', text)));
 

@@ -1,4 +1,5 @@
 import type { ConnectionState, HostSetupStatus, LinuxSetup, VMStatus, WSLStatus } from '../../preload';
+import type { MachineRun } from './firstRun';
 
 // SetupCard is what the app shows above the page while there's no daemon on a
 // Mac, on Windows or on Linux: the VM or the WSL distro to set up, when that's
@@ -23,4 +24,20 @@ export function setupCard(connection: ConnectionState, status: HostSetupStatus |
   if (status.wsl?.problem) return { kind: 'wsl', wsl: status.wsl };
   if (status.linux?.mode === 'vm' && status.chv?.state === 'missing') return { kind: 'linux', linux: status.linux };
   return null;
+}
+
+// startsWSLSetup is whether the setup of AgentBox's WSL distro starts by
+// itself now: there is no distro, or one half set up, nothing is left for
+// Windows or the user to do first (step), and this launch of the app hasn't
+// tried yet. A failure is the user's to retry. A distro that is there but
+// stopped, or a wsl.exe that couldn't say, has no `distro`, and is left
+// alone; so is one removed since the app opened, and one the user asked to
+// start themselves (manual).
+export function startsWSLSetup(connection: ConnectionState, status: HostSetupStatus | undefined, run: MachineRun): boolean {
+  if (connection.state === 'connected' || !status || status.running || run.state !== 'idle') return false;
+  const { wslLaunch: launch } = status;
+  const setup = status.wsl?.setup;
+  if (!setup || setup.step !== '' || setup.manual) return false;
+  if (!launch || launch.attempted || launch.fixing) return false;
+  return setup.distro === 'unfinished' || (setup.distro === 'missing' && !launch.seen);
 }

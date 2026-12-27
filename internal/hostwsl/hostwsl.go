@@ -36,6 +36,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -59,6 +60,11 @@ const (
 
 // ErrNotCreated is a distro `agentbox wsl init` hasn't made yet.
 var ErrNotCreated = errors.New("AgentBox's WSL distro isn't set up: run agentbox wsl init")
+
+// ErrUnfinished is a distro whose setup stopped half-way. Its daemon isn't
+// started until `agentbox wsl init` finishes: it would run with no Incus, or
+// as root.
+var ErrUnfinished = errors.New("AgentBox's WSL distro is only half set up: run agentbox wsl init, which finishes it")
 
 // Front reports whether this process is the front end of a WSL distro rather
 // than AgentBox itself: always on Windows, and on Linux when
@@ -328,14 +334,18 @@ func lastLine(s string) string {
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 
+// versionLine is the line of `wsl --version` with WSL's own.
+var versionLine = regexp.MustCompile(`^[^:：]*WSL[^:：]*[:：]\s*([0-9][0-9.]*)`)
+
 // Version is WSL's own version, from `wsl --version`, which only the Store
 // WSL has. The WSL built into older Windows doesn't, and has no systemd.
 func (d *Distro) Version(ctx context.Context) (string, error) {
 	out, err := d.runWithin(ctx, listTimeout, nil, "--version")
 	if err == nil {
 		for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
-			// "WSL version: 2.4.13.0"; the label is translated, the number isn't.
-			if m := regexp.MustCompile(`^[^:]*WSL[^:]*:\s*([0-9][0-9.]*)`).FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			// "WSL version: 2.4.13.0"; the label is translated, and its
+			// colon is full-width in Chinese; the number isn't.
+			if m := versionLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 				return m[1], nil
 			}
 		}
@@ -350,6 +360,9 @@ type State struct {
 	Version int    `json:"version,omitempty"` // 1 or 2
 }
 
+// State fails when wsl.exe couldn't say, which isn't there being no distro:
+// what makes one must not go by it. The State it returns then is still
+// Exists when Windows' registry has the distro.
 func (d *Distro) State(ctx context.Context) (State, error) {
 	out, err := d.runWithin(ctx, listTimeout, nil, "--list", "--verbose")
 	if err != nil {
@@ -357,6 +370,15 @@ func (d *Distro) State(ctx context.Context) (State, error) {
 		// language of Windows, above an error code that's the same in every one.
 		var w *wslError
 		if errors.As(err, &w) && noDistros(w.said) {
+			return State{}, nil
+		}
+		// An older WSL says it with no error code, in Windows' language only:
+		// the registry, where WSL keeps its distros, says it in none.
+		if names, ok := registeredDistros(); ok {
+			there := slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, d.Name) })
+			if there || w == nil {
+				return State{Exists: there}, err
+			}
 			return State{}, nil
 		}
 		return State{}, err
@@ -406,6 +428,7 @@ type Status struct {
 
 func (d *Distro) Status(ctx context.Context) (s Status) {
 	s = Status{Name: d.Name, User: d.User}
+	distro := ""
 	defer func() {
 		// Only while there's no distro to use: it asks Windows, which takes
 		// a PowerShell, and the app asks for the status every few seconds.
@@ -413,6 +436,7 @@ func (d *Distro) Status(ctx context.Context) (s Status) {
 			return
 		}
 		setup := d.Diagnose(ctx)
+		setup.Distro = distro
 		s.Setup = &setup
 		if blocks(setup.Step) {
 			s.Problem = setup.Message
@@ -431,9 +455,12 @@ func (d *Distro) Status(ctx context.Context) (s Status) {
 	if s.State, err = d.State(ctx); err != nil {
 		s.Problem = err.Error()
 	} else if !s.Exists {
-		s.Problem = ErrNotCreated.Error()
+		s.Problem, distro = ErrNotCreated.Error(), DistroMissing
 	} else if s.Version == 1 {
-		s.Problem = fmt.Sprintf("%s is a WSL 1 distro, and Incus needs WSL 2's kernel: wsl --set-version %s 2", d.Name, d.Name)
+		distro = DistroUnfinished
+		s.Problem = fmt.Sprintf("%s is a WSL 1 distro, and Incus needs WSL 2's kernel: run agentbox wsl init, which converts it (wsl --set-version %s 2)", d.Name, d.Name)
+	} else if d.readMarks().Unfinished {
+		s.Problem, distro = ErrUnfinished.Error(), DistroUnfinished
 	}
 	return s
 }
@@ -549,6 +576,9 @@ func (d *Distro) Forward(ctx context.Context, args []string) (int, error) {
 	st, err := d.readyState(ctx)
 	if err != nil {
 		return 1, err
+	}
+	if needsDaemon(args) && d.readMarks().Unfinished {
+		return 1, ErrUnfinished
 	}
 	// The first command in a stopped distro boots it, systemd and all.
 	if st.State != "Running" {

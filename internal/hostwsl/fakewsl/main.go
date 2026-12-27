@@ -11,6 +11,7 @@
 //	FAKEWSL_DAEMON_EXIT the daemon the front end starts exits at once
 //	FAKEWSL_NO_MOUNT the distro can't see Windows' files (no automount)
 //	FAKEWSL_LANG     pt-BR: wsl.exe's messages in Portuguese
+//	                 (pt-BR-old: with no error code under them)
 //	FAKEWSL_STRICT_TAR an imported .tar without /etc/os-release is refused, as newer WSL does
 //	FAKEWSL_IMPORT_FAIL --import fails with an error that isn't about virtualization
 //	FAKEWSL_NOT_INSTALLED WSL isn't installed until --install has run: --version
@@ -139,7 +140,9 @@ func run(args []string) int {
 		if len(entries) == 0 {
 			// As wsl.exe says it, to stdout, in the language of Windows
 			// (FAKEWSL_LANG=pt-BR), above its error code.
-			if os.Getenv("FAKEWSL_LANG") == "pt-BR" {
+			if os.Getenv("FAKEWSL_LANG") == "pt-BR-old" {
+				say("O Subsistema do Windows para Linux não tem distribuições instaladas.\r\n")
+			} else if os.Getenv("FAKEWSL_LANG") == "pt-BR" {
 				say("O Subsistema do Windows para Linux não tem distribuições instaladas.\r\nVocê pode resolver isso instalando uma distribuição com as instruções abaixo:\r\n\r\nUse 'wsl.exe --list --online' para listar as distribuições disponíveis\r\ne 'wsl.exe --install <Distro>' para instalar.\r\nCódigo de erro: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n")
 			} else {
 				say("Windows Subsystem for Linux has no installed distributions.\r\nYou can resolve this by installing a distribution with the instructions below:\r\n\r\nUse 'wsl.exe --list --online' to list available distributions\r\nand 'wsl.exe --install <Distro>' to install.\r\nError code: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n")
@@ -177,6 +180,12 @@ func run(args []string) int {
 		}
 		_ = os.MkdirAll(filepath.Join(root(), "distros"), 0o755)
 		_ = os.WriteFile(marker(args[1]), []byte("2"), 0o644)
+		return 0
+	case "--set-version":
+		if len(args) != 3 {
+			return fail("fakewsl: --set-version Name Version")
+		}
+		_ = os.WriteFile(marker(args[1]), []byte(args[2]), 0o644)
 		return 0
 	case "--terminate":
 		if len(args) < 2 {

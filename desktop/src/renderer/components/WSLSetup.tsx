@@ -1,11 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleDashed, CircleX, Clock, LoaderCircle, MonitorCog, RotateCcw, ShieldCheck } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import type { WSLSetup as Setup, WSLStatus } from '../../preload';
+import type { WSLLaunch, WSLSetup as Setup, WSLStatus } from '../../preload';
 import { useT } from '../lib/i18n';
-import { startMachine, useMachineRun } from '../lib/machineRun';
+import { downloadProgress, lastLine } from '../lib/firstRun';
+import { useMachineRun } from '../lib/machineRun';
 import { appendOutput, cn, errorMessage } from '../lib/utils';
+import { runWSLSetup } from '../lib/wslSetup';
+import { DownloadBar } from './SetupProgress';
 import { CommandBox, SetupLog } from './SettingsView';
 import { Button } from './ui/button';
 import { Kbd, Notice, Panel } from './ui/card';
@@ -24,23 +27,22 @@ import { Kbd, Notice, Panel } from './ui/card';
 // nested virtualization), a pending restart. The card shows them as a list,
 // and the first that fails with what to do about it: one button behind one
 // administrator prompt for everything Windows can fix (`agentbox wsl fix`),
-// a restart, or the steps for the BIOS/UEFI or the VM's host. A restart
-// started from here is remembered, and after it the card carries on by
-// itself: nothing to click through again.
-export function WSLSetup({ wsl }: { wsl: WSLStatus }) {
+// a restart, or the steps for the BIOS/UEFI or the VM's host. With nothing in
+// the way the distro's setup starts by itself (lib/wslSetup, from the App),
+// after a restart too, and the card shows it going on; its button is for
+// trying again after a failure, and for a distro that isn't to come back by
+// itself: one removed while the app was open, or a setup the user put off.
+export function WSLSetup({ wsl, launch, running }: { wsl: WSLStatus; launch?: WSLLaunch; running?: boolean }) {
   const t = useT();
   const queryClient = useQueryClient();
   const machine = useMachineRun();
-  const pending = machine.state === 'running';
+  // running is the main process's: a run this window didn't start.
+  const pending = machine.state === 'running' || (machine.state === 'idle' && !!running);
   const lines = machine.lines;
   const error = machine.state === 'failed' ? machine.error : undefined;
   const setup: Setup = wsl.setup ?? { step: wsl.wsl === '' ? 'wsl-missing' : '' };
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['host-setup'] });
-  const run = () =>
-    void startMachine(undefined, () => {
-      toast(t('vm.wsl.toast'), { description: t('vm.setup.toastDescription') });
-      void queryClient.invalidateQueries();
-    }).finally(() => void refresh());
+  const run = () => runWSLSetup(queryClient);
 
   // Everything Windows can fix, behind its one administrator prompt. When
   // WSL 2 works at once the distro's setup starts by itself; when Windows
@@ -63,15 +65,6 @@ export function WSLSetup({ wsl }: { wsl: WSLStatus }) {
   }, [fix.isPending]);
   const restart = useMutation({
     mutationFn: (firmware: boolean) => window.agentbox.hostSetup.restartWindows(firmware),
-  });
-
-  // After a restart setup started, carry on: once, and only with nothing
-  // left in the way.
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (resumed.current || !setup.resume || setup.step !== '' || machine.state !== 'idle') return;
-    resumed.current = true;
-    run();
   });
 
   const fixButton = (
@@ -112,6 +105,14 @@ export function WSLSetup({ wsl }: { wsl: WSLStatus }) {
     </details>
   );
 
+  const download = downloadProgress(lines);
+  const line = lastLine(lines);
+  const removed = setup.distro === 'missing' && !!launch?.seen;
+  // Why it waits for a click, when nothing failed.
+  const why = setup.manual ? t('vm.wsl.manual') : removed ? t('vm.wsl.removed') : '';
+  // Tried and failed, here or before the window was reloaded, or a WSL that
+  // couldn't say whether there's a distro.
+  const retry = !!error || (!!launch?.attempted && !removed) || setup.distro === undefined;
   let action: ReactNode;
   switch (setup.step) {
     case 'windows-old':
@@ -158,22 +159,32 @@ export function WSLSetup({ wsl }: { wsl: WSLStatus }) {
       action = <NestedSteps vm={setup.vm ?? ''} />;
       break;
     default:
-      action = (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={pending} onClick={() => run()} data-wsl-init>
-            {pending ? <LoaderCircle className="animate-spin" /> : <MonitorCog />}
-            {wsl.exists ? t('vm.wsl.finish') : t('vm.wsl.setUp')}
-          </Button>
-          <span className="text-xs text-subtle">
-            {pending ? t('vm.wsl.takesAWhile') : setup.resume ? t('vm.wsl.resuming') : t('vm.wsl.noPassword')}
-          </span>
+      action = pending ? (
+        <div className="grid gap-2" data-wsl-running>
+          <p className="flex min-w-0 items-center gap-2 text-ui text-secondary" role="status">
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-sky-300" />
+            {setup.resume ? t('vm.wsl.resuming') : t('vm.wsl.running')}
+          </p>
+          {download ? <DownloadBar download={download} /> : line && <p className="break-words text-xs text-subtle">{line}</p>}
+          <p className="text-xs text-subtle">{t('vm.wsl.takesAWhile')}</p>
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          {!error && why && <p className="text-ui text-muted">{why}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" onClick={() => run()} data-wsl-init>
+              {retry ? <RotateCcw /> : <MonitorCog />}
+              {retry ? t('vm.wsl.retry') : wsl.exists ? t('vm.wsl.finish') : t('vm.wsl.setUp')}
+            </Button>
+            <span className="text-xs text-subtle">{retry ? t('vm.wsl.retryNote') : t('vm.wsl.noPassword')}</span>
+          </div>
         </div>
       );
   }
   const ready = setup.step === '' || setup.step === 'wsl2-unavailable';
-  // "Not set up" is what this whole card says; anything else (a WSL 1
-  // distro, a missing Linux binary) is worth showing on its own.
-  const otherProblem = ready && wsl.problem && !(!wsl.exists && wsl.problem.includes("isn't set up")) ? wsl.problem : '';
+  // Missing or half set up is what this whole card says; a WSL that couldn't
+  // say is worth showing on its own.
+  const otherProblem = ready && wsl.problem && setup.distro === undefined ? wsl.problem : '';
   return (
     <Panel className="grid gap-3 p-4" data-wsl-setup={setup.step || (wsl.exists ? 'repair' : 'create')}>
       <div className="flex items-start gap-3">
@@ -187,10 +198,10 @@ export function WSLSetup({ wsl }: { wsl: WSLStatus }) {
       </div>
       <Checklist wsl={wsl} setup={setup} />
       {action}
-      {(lines.length > 0 || pending) && <SetupLog lines={lines} label={t('vm.wsl.log')} />}
       {error && <Notice>{error}</Notice>}
+      {(lines.length > 0 || pending) && <SetupLog lines={lines} label={t('vm.wsl.log')} />}
       {otherProblem && !pending && !error && lines.length === 0 && <Notice tone="warning">{otherProblem}</Notice>}
-      {ready && (
+      {ready && !pending && (
         <div className="grid gap-2">
           <p className="text-ui text-muted">{t('vm.wsl.orTerminal')}</p>
           <CommandBox command="agentbox wsl init" />

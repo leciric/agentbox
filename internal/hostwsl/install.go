@@ -271,7 +271,12 @@ func (d *Distro) Fix(ctx context.Context) error {
 	if d.WSL != "" {
 		_, _ = d.run(ctx, nil, "--set-default-version", "2")
 	}
+	// Running it is asking for setup, whatever was said before.
+	d.editMarks(func(m *setupMarks) { m.Manual = false })
 	if d.works(ctx) {
+		// An earlier try's marks would still ask for a restart, or say WSL 2
+		// can't start.
+		d.editMarks(func(m *setupMarks) { m.RestartFrom, m.NoWSL2 = "", "" })
 		return nil
 	}
 	// Whatever restarts Windows from here, setup carries on after it.
