@@ -33,12 +33,18 @@ func pairSharedChat(t *testing.T) sharedPair {
 }
 
 // setOwnerReachable opens or closes the owner's phone page, which its share
-// gateway is on: closed, the peer can't reach it at all.
+// gateway is on: closed, the peer can't reach it at all; open again, it returns
+// once the peer has.
 func (sp sharedPair) setOwnerReachable(t *testing.T, on bool) {
 	t.Helper()
 	port := sp.port
 	if _, err := sp.owner.client.UpdateLAN(context.Background(), api.UpdateLANRequest{Enabled: &on, Port: &port}); err != nil {
 		t.Fatal(err)
+	}
+	if on {
+		// The peer tries again after 1s, then 2s, up to 30s apart: a slow
+		// machine has it waiting longer than waitFor does.
+		waitLong(t, "the peer to reach the owner again", 45*time.Second, func() bool { return !remoteAway(sp.peer, sp.remote.ID) })
 	}
 }
 
