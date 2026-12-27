@@ -1,6 +1,7 @@
 package hostcmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
+	"unicode/utf8"
 
 	"agentbox/internal/api"
 	"agentbox/internal/hostos"
@@ -127,7 +131,7 @@ func (w *Windows) check(p string, args, env []string) error {
 	}
 	win, ok := w.Path(p)
 	if !ok {
-		return fmt.Errorf("%s is a Windows program inside AgentBox's Linux distro: put it on a Windows drive, like C:", p)
+		return fmt.Errorf("%s is a Windows program inside AgentBox's Linux distro: put it on C: or another Windows drive", p)
 	}
 	for _, name := range env {
 		if strings.EqualFold(name, hostos.WSLEnv) {
@@ -232,7 +236,11 @@ func RunWindows(in io.Reader, out, stderr *os.File) int {
 	if err != nil {
 		return fail(err)
 	}
-	cmd.Stdout, cmd.Stderr = out, stderr
+	cmd.Env = currentEnv(os.Environ())
+	said := &utf8Lines{to: stderr, decode: decodeConsole}
+	cmd.Stdout, cmd.Stderr = out, said
+	// Its stderr is read here, and what it leaves behind may hold it open.
+	cmd.WaitDelay = time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fail(err)
@@ -260,5 +268,99 @@ func RunWindows(in io.Reader, out, stderr *os.File) int {
 	}()
 	go feed(input, stdin.Write, func() { _ = stdin.Close() })
 	_ = cmd.Wait()
+	said.flush()
 	return cmd.ProcessState.ExitCode()
+}
+
+// freshEnv is have, an environment WSL's interop gave, brought up to date with
+// fresh, which is the user's in Windows now. Interop's was read when WSL
+// started: a program installed since, as Node is before its npx is run, isn't
+// on its PATH. Whatever have has stays as it is, a connector's own variables
+// among them, except for PATH, whose folders follow fresh's, unless the
+// connector gives one.
+func freshEnv(have, fresh []string) []string {
+	get := func(env []string, name string) (int, string) {
+		for i, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, name) {
+				return i, v
+			}
+		}
+		return -1, ""
+	}
+	out := slices.Clone(have)
+	for _, kv := range fresh {
+		name, _, _ := strings.Cut(kv, "=")
+		if i, _ := get(out, name); i < 0 && name != "" {
+			out = append(out, kv)
+		}
+	}
+	_, crossed := get(have, hostos.WSLEnv)
+	if slices.ContainsFunc(strings.Split(crossed, ":"), func(n string) bool {
+		n, _, _ = strings.Cut(n, "/")
+		return strings.EqualFold(n, "PATH")
+	}) {
+		return out
+	}
+	i, inherited := get(have, "PATH")
+	_, now := get(fresh, "PATH")
+	if i < 0 || now == "" {
+		return out
+	}
+	var dirs []string
+	seen := map[string]bool{}
+	for _, dir := range strings.Split(now+";"+inherited, ";") {
+		key := strings.ToLower(strings.TrimRight(dir, `\`))
+		if key != "" && !seen[key] {
+			seen[key] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	name, _, _ := strings.Cut(have[i], "=")
+	out[i] = name + "=" + strings.Join(dirs, ";")
+	return out
+}
+
+// utf8Lines passes lines on in UTF-8. Windows' own programs write in the
+// console's code page (cmd.exe's errors in Portuguese, say) and Node's in
+// UTF-8, to the same stderr: a line that isn't UTF-8 is taken for the former.
+type utf8Lines struct {
+	to     io.Writer
+	decode func([]byte) []byte
+	mu     sync.Mutex
+	rest   []byte
+}
+
+func (u *utf8Lines) Write(b []byte) (int, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.rest = append(u.rest, b...)
+	end := bytes.LastIndexAny(u.rest, "\r\n") + 1
+	if end == 0 && len(u.rest) > 64<<10 {
+		end = len(u.rest)
+	}
+	if end == 0 {
+		return len(b), nil
+	}
+	err := u.pass(u.rest[:end])
+	u.rest = append([]byte(nil), u.rest[end:]...)
+	return len(b), err
+}
+
+func (u *utf8Lines) flush() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	_ = u.pass(u.rest)
+	u.rest = nil
+}
+
+func (u *utf8Lines) pass(b []byte) error {
+	var out []byte
+	for line := range bytes.Lines(b) {
+		if !utf8.Valid(line) {
+			line = u.decode(line)
+		}
+		out = append(out, line...)
+	}
+	_, err := u.to.Write(out)
+	return err
 }

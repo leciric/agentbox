@@ -84,6 +84,10 @@ that has it closes, or after half an hour with nothing asked of it. All the agen
 copy. Each gets only its own answers, but anything the program itself remembers, such as a
 selection made with one of its tools, is shared.
 
+**A first start can be slow**, when it downloads what it runs, as `npx` does. After a minute you, or
+the agent, are told it is still starting; it goes on for up to ten minutes, and the next try finds it
+up.
+
 **When it doesn't work**, because Roblox Studio is closed, say, the agent is told why, with the last
 lines the program printed, and Settings → Connectors shows the same. Fix the cause and the agent's
 next call starts it again; its chat doesn't need restarting. **Try it** in Settings starts it at

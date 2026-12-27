@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -42,4 +43,34 @@ func ownTree() error {
 		return err
 	}
 	return windows.AssignProcessToJobObject(job, windows.CurrentProcess())
+}
+
+// currentEnv is have with what the user's environment in Windows has now
+// (freshEnv): Windows makes it from the registry, as for a new session, the
+// machine's PATH before the user's, expanded.
+func currentEnv(have []string) []string {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &token); err != nil {
+		return have
+	}
+	defer func() { _ = token.Close() }()
+	fresh, err := token.Environ(false)
+	if err != nil {
+		return have
+	}
+	return freshEnv(have, fresh)
+}
+
+// decodeConsole is b, in the console's code page, in UTF-8.
+func decodeConsole(b []byte) []byte {
+	page, err := windows.GetConsoleOutputCP()
+	if err != nil || page == 0 {
+		page = 1 // CP_OEMCP, what a console starts with
+	}
+	wide := make([]uint16, 2*len(b)+1)
+	n, err := windows.MultiByteToWideChar(page, 0, &b[0], int32(len(b)), &wide[0], int32(len(wide)))
+	if err != nil {
+		return b
+	}
+	return []byte(string(utf16.Decode(wide[:n])))
 }

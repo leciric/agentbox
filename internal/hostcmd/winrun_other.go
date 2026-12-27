@@ -11,3 +11,7 @@ func windowsCommand(path string, args []string) (*exec.Cmd, error) {
 }
 
 func ownTree() error { return nil }
+
+func currentEnv(have []string) []string { return have }
+
+func decodeConsole(b []byte) []byte { return b }

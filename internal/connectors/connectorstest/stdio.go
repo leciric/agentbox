@@ -20,7 +20,7 @@ import (
 const StdioArg = "fake-stdio-mcp"
 
 // MaybeStdio runs the fake stdio MCP server and exits, when this process was
-// started as one: <binary> fake-stdio-mcp <dir> [stubborn] [mute] [textids]. Like Roblox
+// started as one: <binary> fake-stdio-mcp <dir> [stubborn] [mute] [late] [textids]. Like Roblox
 // Studio's, it says why on stderr and exits 1 while it can't work (dir/down is
 // there), and writes warnings there all the while. It keeps dir/starts and
 // dir/ends, a line each; stubborn doesn't end when it is told to, and mute
@@ -40,6 +40,12 @@ func MaybeStdio() {
 	}
 	if slices.Contains(how, "stubborn") {
 		signal.Ignore(syscall.SIGTERM)
+	}
+	for slices.Contains(how, "late") { // until dir/ready is there
+		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	f := &stdio{dir: dir, mute: slices.Contains(how, "mute"), textIDs: slices.Contains(how, "textids"), answers: map[string]chan json.RawMessage{}, cancelled: map[string]chan struct{}{}}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)

@@ -1,6 +1,7 @@
 package hostcmd
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -74,5 +75,32 @@ func TestWindowsPrograms(t *testing.T) {
 	got := w.crossing([]string{"WSLENV=PATH/l", "WSL_INTEROP=/run/WSL/8_interop", "TOKEN=x"}, []string{"API_KEY"})
 	if !slices.Equal(got, []string{"WSLENV=API_KEY:AGENTBOX_FOR_CHAT", "WSL_INTEROP=/run/WSL/8_interop"}) {
 		t.Errorf("crossing = %q", got)
+	}
+}
+
+func TestFreshEnv(t *testing.T) {
+	t.Parallel()
+	fresh := []string{`Path=C:\Windows\system32;C:\Program Files\nodejs\;C:\Users\ana\bin`, "NEW=1", "KEY=windows", "windir=C:\\Windows"}
+	have := []string{`PATH=C:\WINDOWS\System32\;D:\only here`, "KEY=secret", "WSLENV=KEY:AGENTBOX_FOR_CHAT", "AGENTBOX_FOR_CHAT=connector x"}
+	want := []string{`PATH=C:\Windows\system32;C:\Program Files\nodejs\;C:\Users\ana\bin;D:\only here`, "KEY=secret", "WSLENV=KEY:AGENTBOX_FOR_CHAT", "AGENTBOX_FOR_CHAT=connector x", "NEW=1", "windir=C:\\Windows"}
+	if got := freshEnv(have, fresh); !slices.Equal(got, want) {
+		t.Errorf("freshEnv\n %q\nwant\n %q", got, want)
+	}
+	own := []string{`Path=D:\mine`, "WSLENV=Path:AGENTBOX_FOR_CHAT"}
+	if got := freshEnv(own, fresh); got[0] != own[0] {
+		t.Errorf("the connector's own PATH became %s", got[0])
+	}
+}
+
+func TestUTF8Lines(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	u := &utf8Lines{to: &out, decode: func(b []byte) []byte { return bytes.ReplaceAll(b, []byte{0xc6}, []byte("ã")) }}
+	for _, part := range []string{"\"node\" n\xc6", "o\r\nj\xc3", "\xa1 \u00e9\nend"} {
+		_, _ = u.Write([]byte(part))
+	}
+	u.flush()
+	if got := out.String(); got != "\"node\" não\r\njá é\nend" {
+		t.Errorf("wrote %q", got)
 	}
 }

@@ -4910,6 +4910,7 @@ export const ptBR: Messages = {
   'project.connectors.command.notNow': 'Agora não',
   'project.connectors.command.works': '{name} funciona: {count, plural, one {# ferramenta} other {# ferramentas}}',
   'project.connectors.command.turnOnNext': 'Fica desligado até você ligá-lo nas Configurações de um projeto, em Conectores.',
+  'project.connectors.command.stillStarting': '{name} ainda está iniciando',
   'project.connectors.command.approvedNotWorking': '{name} foi aprovado, mas não iniciou',
   'project.connectors.command.status.approval': 'precisa da sua aprovação',
   'project.connectors.command.status.starting': 'iniciando',

@@ -4910,6 +4910,7 @@ export const enUS = {
   'project.connectors.command.notNow': 'Not now',
   'project.connectors.command.works': '{name} works: {count, plural, one {# tool} other {# tools}}',
   'project.connectors.command.turnOnNext': 'It’s off until you turn it on in a project’s Settings, under Connectors.',
+  'project.connectors.command.stillStarting': '{name} is still starting',
   'project.connectors.command.approvedNotWorking': '{name} is approved, but didn’t start',
   'project.connectors.command.status.approval': 'needs your approval',
   'project.connectors.command.status.starting': 'starting',

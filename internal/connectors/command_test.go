@@ -568,11 +568,61 @@ func TestCommandThatHangs(t *testing.T) {
 // One that never answers initialize, nor ends when it is told to.
 func TestCommandThatHangsAtStart(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, CommandTimes{Start: 3 * time.Second}, "mute", "stubborn").approve()
+	r := newRig(t, CommandTimes{StartLimit: 3 * time.Second}, "mute", "stubborn").approve()
 	a := r.chat("pawly", "agent-1")
 	a.wantError(a.call("echo", "", 0), "didn't answer within 3s of starting", "WARN fake: starting")
 	pid := connectorstest.Lines(r.dir, "starts")[0]
 	r.until("it to be killed", func() bool { return !alive(pid) })
+}
+
+// One whose first start takes long, as npx's download does: whoever waits is
+// told, it isn't stopped, and the next try finds it up.
+func TestCommandSlowFirstStart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, CommandTimes{Start: 300 * time.Millisecond}, "late").approve()
+	c, err := r.s.State.Connector(t.Context(), "", "", "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.s.CheckCommand(t.Context(), c); err == nil || !strings.Contains(err.Error(), "still starting") || !strings.Contains(err.Error(), "WARN fake: starting") {
+			t.Errorf("checked while it starts: %v", err)
+		}
+	}
+	if status, why := r.status(); status != api.ConnectorConnected {
+		t.Errorf("Settings has %s: %s", status, why)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "ready"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.until("it to be up", func() bool { return r.s.CheckCommand(t.Context(), c) == nil })
+	if r.starts() != 1 {
+		t.Errorf("%d starts, want the first to have gone on", r.starts())
+	}
+}
+
+// Turned off or removed while it starts, it ends then, not once it is up.
+func TestCommandStoppedWhileItStarts(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(r *rig){
+		"off": off, "removed": func(r *rig) { _ = r.s.Remove(context.Background(), "", "", "studio") }, "daemon": func(r *rig) { r.s.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, CommandTimes{Start: 100 * time.Millisecond}, "late").approve()
+			c, _ := r.s.State.Connector(t.Context(), "", "", "studio")
+			_ = r.s.CheckCommand(t.Context(), c)
+			r.until("it to run", func() bool { return r.starts() == 1 })
+			pid := connectorstest.Lines(r.dir, "starts")[0]
+			end(r)
+			r.until("it to end", func() bool { return !alive(pid) })
+			if name == "off" {
+				if status, why := r.status(); status != api.ConnectorConnected {
+					t.Errorf("turned off, Settings has %s: %s", status, why)
+				}
+			}
+		})
+	}
 }
 
 func TestCommandLargeMessagesAndNoise(t *testing.T) {

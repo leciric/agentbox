@@ -42,9 +42,11 @@ import (
 
 // CommandTimes are how long things are given; zero is the default.
 type CommandTimes struct {
-	// Start is for the command to answer initialize; List for a chat that
+	// Start is how long a call waits for the command to answer initialize, and
+	// StartLimit how long that may take: npx downloads a server the first time,
+	// and would start over if it was stopped at it. List is for a chat that
 	// asks for the tools of one that never ran.
-	Start, List time.Duration
+	Start, StartLimit, List time.Duration
 	// Call is how long a call goes without an answer or progress.
 	Call time.Duration
 	// Grace is how long it runs on once no chat has it, Idle how long while
@@ -59,7 +61,7 @@ type CommandTimes struct {
 
 func (t CommandTimes) orDefaults() CommandTimes {
 	return CommandTimes{
-		Start: cmp.Or(t.Start, time.Minute), List: cmp.Or(t.List, 20*time.Second), Call: cmp.Or(t.Call, 10*time.Minute),
+		Start: cmp.Or(t.Start, time.Minute), StartLimit: cmp.Or(t.StartLimit, 10*time.Minute), List: cmp.Or(t.List, 20*time.Second), Call: cmp.Or(t.Call, 10*time.Minute),
 		Grace: cmp.Or(t.Grace, 5*time.Minute), Idle: cmp.Or(t.Idle, 30*time.Minute),
 		Sweep: cmp.Or(t.Sweep, 15*time.Second), Settle: cmp.Or(t.Settle, 3*time.Second),
 	}
@@ -106,7 +108,14 @@ type attempt struct {
 	done chan struct{}
 	proc *process
 	err  error
+	// giveUp ends it, stopping the command.
+	giveUp context.CancelCauseFunc
+	// trying is the process that hasn't answered yet, under the command's mu.
+	trying *process
 }
+
+// errStopped is why an attempt was given up on when nothing is wrong.
+type errStopped struct{ error }
 
 func specOf(c state.Connector) hostcmd.Spec {
 	return hostcmd.Spec{ID: c.Command.ID, Name: c.Name, Command: c.Command.Command, Args: c.Command.Args, Env: c.Command.Env, Revision: c.Command.Revision}
@@ -309,23 +318,34 @@ func (c *command) ensure(ctx context.Context) (*process, error) {
 			return nil, fmt.Errorf("%s was started %d times in the last minute and keeps stopping: AgentBox starts it again in %s at the earliest. %s", c.name, maxStarts, wait, why)
 		}
 		c.starts = append(c.starts, now)
-		a = &attempt{done: make(chan struct{})}
-		c.starting = a
-		go c.start(a, c.spec, c.sealed, c.ending)
+		started, giveUp := context.WithCancelCause(context.Background())
+		a = &attempt{done: make(chan struct{}), giveUp: giveUp}
+		c.starting, c.why = a, ""
+		go c.start(started, a, c.spec, c.sealed, c.ending)
 		c.mu.Unlock()
 		c.changed()
 	} else {
 		c.mu.Unlock()
 	}
+	patience := time.NewTimer(c.times.Start)
+	defer patience.Stop()
 	select {
 	case <-a.done:
 		return a.proc, a.err
+	case <-patience.C:
 	case <-ctx.Done():
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s is still starting on the user's computer: try again in a moment", c.name)
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, ctx.Err()
 		}
-		return nil, ctx.Err()
 	}
+	c.mu.Lock()
+	p := a.trying
+	c.mu.Unlock()
+	said := ""
+	if p != nil {
+		said = p.wrote()
+	}
+	return nil, fmt.Errorf("%s is still starting on the user's computer, and goes on: the first time, it may be downloading what it runs (npx does), which can take minutes. Try again in a moment%s", c.name, said)
 }
 
 func (c *command) refused(err error) error {
@@ -339,14 +359,22 @@ func (c *command) refused(err error) error {
 }
 
 // start is one attempt, ending in a.
-func (c *command) start(a *attempt, spec hostcmd.Spec, sealed []byte, before *process) {
-	ctx, cancel := context.WithTimeout(context.Background(), c.times.Start)
+func (c *command) start(ctx context.Context, a *attempt, spec hostcmd.Spec, sealed []byte, before *process) {
+	defer a.giveUp(nil)
+	ctx, cancel := context.WithTimeout(ctx, c.times.StartLimit)
 	defer cancel()
-	p, err := c.launch(ctx, spec, sealed, before)
+	p, err := c.launch(ctx, a, spec, sealed, before)
+	var stopped errStopped
+	given := errors.As(context.Cause(ctx), &stopped)
 	c.mu.Lock()
 	if err == nil {
 		// Ended already: its reader found nobody to tell.
 		err = p.why()
+	}
+	if err == nil && given {
+		// Given up on as it answered.
+		err, c.ending = stopped, p
+		go p.end()
 	}
 	if err == nil && c.spec.Fingerprint() != spec.Fingerprint() {
 		err = fmt.Errorf("%s was changed while it started: try again", c.name)
@@ -355,8 +383,9 @@ func (c *command) start(a *attempt, spec hostcmd.Spec, sealed []byte, before *pr
 	}
 	c.starting = nil
 	if err != nil {
-		c.why = err.Error()
-		a.err = err
+		if a.err = err; !given {
+			c.why = err.Error()
+		}
 	} else {
 		c.why, c.proc, a.proc = "", p, p
 		c.used = time.Now()
@@ -376,7 +405,7 @@ func (c *command) start(a *attempt, spec hostcmd.Spec, sealed []byte, before *pr
 	}()
 }
 
-func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, before *process) (*process, error) {
+func (c *command) launch(ctx context.Context, a *attempt, spec hostcmd.Spec, sealed []byte, before *process) (*process, error) {
 	if before != nil {
 		select {
 		case <-before.ended:
@@ -396,6 +425,7 @@ func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, 
 	go p.read()
 	capabilities := map[string]any{}
 	c.mu.Lock()
+	a.trying = p
 	for _, s := range c.sessions {
 		for _, k := range []string{"sampling", "elicitation"} {
 			if v, ok := s.capabilities[k]; ok {
@@ -417,8 +447,12 @@ func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, 
 	if err == nil {
 		return p, nil
 	}
-	if ctx.Err() != nil {
-		err = fmt.Errorf("%s didn't answer within %s of starting%s", c.name, c.times.Start, p.wrote())
+	var stopped errStopped
+	switch {
+	case errors.As(context.Cause(ctx), &stopped):
+		err = stopped
+	case ctx.Err() != nil:
+		err = fmt.Errorf("%s didn't answer within %s of starting%s", c.name, c.times.StartLimit, p.wrote())
 	}
 	c.mu.Lock()
 	c.ending = p
@@ -427,12 +461,15 @@ func (c *command) launch(ctx context.Context, spec hostcmd.Spec, sealed []byte, 
 	return nil, err
 }
 
-// stop ends the command, if it runs, failing what it was working on with why;
+// stop ends the command, if it runs or is starting, failing what it was working on with why;
 // failed says that is something wrong with it, for Settings to show.
 func (c *command) stop(why string, failed bool) {
 	err := fmt.Errorf("%s stopped: %s", c.name, why)
 	c.mu.Lock()
 	p := c.proc
+	if p == nil && c.starting != nil {
+		c.starting.giveUp(errStopped{err})
+	}
 	if p != nil {
 		c.proc, c.ending = nil, p
 		if failed {
@@ -1190,8 +1227,8 @@ func (s *Service) closeCommands() {
 		c.mu.Lock()
 		p := c.proc
 		c.mu.Unlock()
+		c.stop("AgentBox is stopping", false)
 		if p != nil {
-			c.stop("AgentBox is stopping", false)
 			wg.Go(func() {
 				select {
 				case <-p.ended:
