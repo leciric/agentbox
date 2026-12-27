@@ -72,7 +72,8 @@ func (s Spec) Validate() error {
 		return errors.New("say what to run: a program, like npx or /usr/bin/npx")
 	case s.Command != strings.TrimSpace(s.Command):
 		return errors.New("the command starts or ends with a space")
-	case strings.Contains(s.Command, "/") && !strings.HasPrefix(s.Command, "/") && !strings.HasPrefix(s.Command, "~/"):
+	case strings.Contains(s.Command, "/") && !strings.HasPrefix(s.Command, "/") && !strings.HasPrefix(s.Command, "~/") &&
+		!driveCommand.MatchString(s.Command): // C:/x, which only a Host in WSL finds
 		return fmt.Errorf("give %s's full path, or only its name when it is on your PATH", s.Command)
 	case len(s.Args) > 200:
 		return errors.New("more than 200 arguments")

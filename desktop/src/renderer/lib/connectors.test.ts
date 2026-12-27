@@ -270,6 +270,7 @@ test('the command form says what is wrong with each field', () => {
   assert.deepEqual(commandFormProblems(ok), {});
   assert.deepEqual(commandFormProblems({ ...ok, command: '/opt/my app/run' }), {});
   assert.deepEqual(commandFormProblems({ ...ok, command: 'C:\\Program Files\\nodejs\\npx.cmd' }), {});
+  assert.deepEqual(commandFormProblems({ ...ok, command: 'C:/Program Files/nodejs/npx.cmd' }), {});
   assert.equal(commandFormProblems({ ...ok, command: '' }).command?.empty, true);
   // What the daemon would refuse, or run as one program's name.
   for (const command of ['./run', 'bin/run', 'npx -y server']) assert.ok(commandFormProblems({ ...ok, command }).command?.message, command);

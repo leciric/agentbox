@@ -89,7 +89,7 @@ func isBatch(p string) bool {
 	return ext == ".bat" || ext == ".cmd"
 }
 
-var driveCommand = regexp.MustCompile(`^[A-Za-z]:\\`)
+var driveCommand = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
 // resolve finds the program command names: a Windows path (C:\...), with or
 // without its extension, or what resolve takes.

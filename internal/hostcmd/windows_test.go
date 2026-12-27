@@ -43,6 +43,7 @@ func TestWindowsPrograms(t *testing.T) {
 	}
 	for command, want := range map[string]string{
 		`C:\no\such\npx.cmd`: "/mnt/c/no/such/npx.cmd",
+		`C:/no/such/npx.cmd`: "/mnt/c/no/such/npx.cmd",
 		"no-such-program-x":  `like C:\Program Files\nodejs\npx.cmd`,
 	} {
 		if p, err := w.resolve(command, home); err == nil || !strings.Contains(err.Error(), want) {
