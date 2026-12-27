@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -36,7 +37,14 @@ func peerPID(c net.Conn) (int, bool) {
 // processEnv is the HOME a process was started with, and whether a project's
 // chat started it (api.LeadEnv), or AgentBox did for one (api.ForChatEnv).
 func processEnv(pid int) (home string, lead bool) {
-	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	file := "/proc/" + strconv.Itoa(pid) + "/environ"
+	env, err := os.ReadFile(file)
+	// Empty while the process is replacing its program (execve), which would
+	// hide a chat's mark: one that has none stays empty.
+	for try := 0; err == nil && len(env) == 0 && try < 20; try++ {
+		time.Sleep(time.Millisecond)
+		env, err = os.ReadFile(file)
+	}
 	if err != nil {
 		return "", false
 	}
