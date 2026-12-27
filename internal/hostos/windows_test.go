@@ -49,6 +49,12 @@ func TestInterop(t *testing.T) {
 	old := binfmt
 	binfmt = t.TempDir()
 	t.Cleanup(func() { binfmt = old })
+	if err := Interop(); err != nil {
+		t.Errorf("where the kernel can't be asked: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(binfmt, "status"), []byte("enabled\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if Interop() == nil {
 		t.Error("nothing registered, and it's on")
 	}

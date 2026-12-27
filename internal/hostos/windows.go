@@ -130,8 +130,12 @@ var binfmt = testguard.Path("/proc/sys/fs/binfmt_misc")
 // ErrInterop is WSL not starting Windows programs.
 var ErrInterop = errors.New("AgentBox's Linux distro can't start Windows programs: WSL's interop is off. Take enabled=false out from under [interop] in its /etc/wsl.conf (agentbox wsl shell opens it), then run wsl --shutdown in PowerShell and open AgentBox again")
 
-// Interop is nil when WSL starts Windows programs from this distro.
+// Interop is ErrInterop when the kernel says that WSL doesn't start Windows
+// programs. Where it can't be asked, starting one tells.
 func Interop() error {
+	if _, err := os.Stat(filepath.Join(binfmt, "status")); err != nil {
+		return nil // not mounted
+	}
 	found, _ := filepath.Glob(filepath.Join(binfmt, "WSLInterop*"))
 	for _, f := range found {
 		if b, err := os.ReadFile(f); err == nil && strings.HasPrefix(string(b), "enabled") {
