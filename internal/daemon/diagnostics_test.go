@@ -264,10 +264,13 @@ func TestDiagnosticsAPI(t *testing.T) {
 	if len(spans.Slowest) == 0 || spans.Slowest[0].Name != "app long task" || spans.Slowest[0].Source != api.SpanSourceApp {
 		t.Errorf("slowest = %+v", spans.Slowest)
 	}
-	stalls, err := d.client.DiagnosticsStalls(ctx, 24*time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var stalls api.DiagnosticsStalls
+	waitFor(t, "the stall to be written, in a file of its own", func() bool {
+		if stalls, err = d.client.DiagnosticsStalls(ctx, 24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		return len(stalls.Stalls) > 0
+	})
 	if len(stalls.Stalls) != 1 || stalls.Stalls[0].Name != "app long task" {
 		t.Errorf("stalls = %+v", stalls.Stalls)
 	}

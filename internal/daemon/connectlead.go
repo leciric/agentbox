@@ -258,6 +258,11 @@ func (s *Server) connectDo(ctx context.Context, p connect.Peer, method, path str
 			_ = resp.Body.Close()
 			s.endConnectSession(ctx, p.ID, sess)
 			continue
+		case resp.StatusCode == http.StatusUnauthorized && try == 0:
+			// Ended since it was opened, by another request replacing it say:
+			// connectSession finds that out, or the one that took its place.
+			_ = resp.Body.Close()
+			continue
 		case resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == 530:
 			_ = resp.Body.Close()
 			return nil, errConnectOff{p.Name, fmt.Errorf("its address answered %d", resp.StatusCode)}

@@ -325,9 +325,16 @@ func TestLeadDirectsAgentsOnAConnectComputer(t *testing.T) {
 		if err := m.desk.srv.saveConnectPeers(ctx, peers); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.lead.OnMachine("Laptop").ProjectFleet(ctx); err != nil {
-			t.Fatalf("list_agents with an old session: %v", err)
+		// By several at once: one replaces it under the others.
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				if _, err := m.lead.OnMachine("Laptop").ProjectFleet(ctx); err != nil {
+					t.Errorf("list_agents with an old session: %v", err)
+				}
+			})
 		}
+		wg.Wait()
 		if _, err := m.laptop.srv.store.PhoneByToken(ctx, token); !errors.Is(err, state.ErrNotFound) {
 			t.Errorf("the old session is still on laptop: %+v %v", old, err)
 		}
