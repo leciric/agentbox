@@ -295,6 +295,9 @@ func TestCodexOffKeepsClaudeVersions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), imageIncus(image.Version, image.Components{}))
+	// The daemon's first checks write these rows as they read them: over.
+	waitToolUpdate(t, d)
+	waitToolUpdateOf(t, d, codexOf)
 	rows := map[string]string{"claude": "99.1.0", "codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}
 	for name, v := range rows {
 		if err := d.srv.store.SetToolVersion(ctx, state.ToolVersion{Name: name, Version: v}); err != nil {
