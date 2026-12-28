@@ -567,6 +567,9 @@ type Server struct {
 	// cloning is every folder a clone is underway into, from cloneRequest
 	// to the end of cloneAndAdd (clone.go).
 	cloning sync.Map
+	// repoLists is every repository each GitHub account reaches, as last read
+	// (githubrepos.go).
+	repoLists repoLists
 	// remotePairing is a connection to a hub waiting for approval, and
 	// remotePairStop stops waiting (remote.go).
 	remotePairing  *api.RemotePairing
@@ -1539,6 +1542,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/limits", s.claudeLimits)
 	h("GET /v1/github/usage", s.githubUsage)
 	h("GET /v1/github/repos", s.githubRepos)
+	h("GET /v1/github/repos/search", s.searchGitHubRepos)
 
 	// The app's search palette: everything, in every project, in one call.
 	h("GET /v1/search", s.search)

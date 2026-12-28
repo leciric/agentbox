@@ -189,7 +189,7 @@ export function App({ initial }: { initial?: View } = {}) {
   // Where cockpit mode was entered from, which leaving it returns to.
   const beforeCockpit = useRef<View>({ kind: "home" });
   const [tabs, setTabs] = useState<Record<string, AgentPlaceName>>({});
-  // "clone" opens the dialog on its Clone from link tab.
+  // "clone" opens the dialog on its Clone a repository tab.
   const [addingProject, setAddingProject] = useState<boolean | "clone">(false);
   const [newAgentProject, setNewAgentProject] = useState<string | null>(null);
   const [whatsNew, setWhatsNew] = useState(false);

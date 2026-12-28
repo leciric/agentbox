@@ -3851,6 +3851,41 @@ pub struct GitHubRepo {
     pub pushed_at: String,
     #[serde(rename = "cloneUrl")]
     pub clone_url: String,
+    #[serde(rename = "readOnly", skip_serializing_if = "is_empty")]
+    pub read_only: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitHubRepoSearch {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub account: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub login: String,
+    #[serde(deserialize_with = "nullable")]
+    pub repos: Vec<GitHubRepo>,
+    pub matches: i64,
+    pub read: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reading: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub truncated: bool,
+    #[serde(
+        rename = "ssoOrgs",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub sso_orgs: Vec<String>,
+    #[serde(rename = "ssoUnnamed", skip_serializing_if = "is_empty")]
+    pub sso_unnamed: i64,
+    #[serde(rename = "accessUrl", skip_serializing_if = "is_empty")]
+    pub access_url: String,
+    #[serde(rename = "fineGrained", skip_serializing_if = "is_empty")]
+    pub fine_grained: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<GitHubError>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

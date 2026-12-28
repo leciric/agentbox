@@ -662,6 +662,7 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/transfer/export", ""},
 		{"GET", "/v1/diagnostics/spans", ""},
 		{"GET", "/v1/github/repos", ""},
+		{"GET", "/v1/github/repos/search", ""},
 		{"GET", "/v1/media", ""},
 		{"GET", "/v1/agents/p/a/ios/view", ""},
 		{"GET", "/v1/a-route-added-later", ""},

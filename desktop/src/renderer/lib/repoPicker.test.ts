@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type * as T from '../../shared/api';
+import { looksLikeLink, missingRepos, moveActive, projectOf, repoName, startsLink } from './repoPicker.ts';
+
+test('a link is told from a name to search for', () => {
+  for (const link of ['https://github.com/acme/app', 'git@github.com:acme/app.git', 'ssh://git@git.example.com/acme/app', 'https://gitlab.com/group/sub/app.git']) {
+    assert.ok(looksLikeLink(link), link);
+    assert.ok(startsLink(link), link);
+  }
+  for (const name of ['', 'app', 'acme/app', 'acme app', 'https']) {
+    assert.ok(!looksLikeLink(name), name);
+    assert.ok(!startsLink(name), name);
+  }
+  // Not whole yet, but nothing to search for either.
+  for (const part of ['https://', 'https://github.com', 'git@github.com']) {
+    assert.ok(!looksLikeLink(part), part);
+    assert.ok(startsLink(part), part);
+  }
+});
+
+test('a repository is named by the end of its link', () => {
+  assert.equal(repoName('https://github.com/acme/my-app.git'), 'my-app');
+  assert.equal(repoName('git@host:my-app/'), 'my-app');
+});
+
+test('a repository that is a project already is recognised, whatever the case', () => {
+  const projects = [{ name: 'local' }, { name: 'pawly', githubRepo: 'Acme/Pawly' }] as T.Project[];
+  assert.equal(projectOf({ fullName: 'acme/pawly', private: false, cloneUrl: '' }, projects)?.name, 'pawly');
+  assert.equal(projectOf({ fullName: 'me/pawly', private: false, cloneUrl: '' }, projects), undefined);
+});
+
+test('the arrows go round the list', () => {
+  assert.equal(moveActive(-1, 1, 3), 0);
+  assert.equal(moveActive(-1, -1, 3), 2);
+  assert.equal(moveActive(2, 1, 3), 0);
+  assert.equal(moveActive(0, -1, 3), 2);
+  assert.equal(moveActive(0, 1, 0), -1);
+});
+
+test('what may be missing is said only when GitHub lets it be told', () => {
+  const none: T.GitHubRepoSearch = { repos: [], matches: 0, read: 12 };
+  assert.equal(missingRepos(none), undefined);
+  assert.equal(missingRepos({ ...none, accessUrl: 'https://github.com/x' }), 'app');
+  assert.equal(missingRepos({ ...none, fineGrained: true }), 'token');
+  assert.equal(missingRepos({ ...none, accessUrl: 'https://github.com/x', reading: true }), undefined, 'the rest may have it');
+  assert.equal(missingRepos({ ...none, accessUrl: 'https://github.com/x', matches: 3 }), undefined);
+  assert.equal(missingRepos({ ...none, matches: 3, ssoOrgs: ['acme'] }), 'sso', 'GitHub said so');
+  assert.equal(missingRepos({ ...none, ssoUnnamed: 1 }), 'sso');
+});

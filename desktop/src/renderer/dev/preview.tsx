@@ -156,6 +156,9 @@
 //                           that limits its Claude Code accounts, beside
 //                           Settings' GitHub accounts with a rename the dev
 //                           bridge answers
+//   ?repos=signed-out|expired|limited|reading|sso with ?addproject=clone or
+//                           ?firstrun=project: no GitHub account to find a
+//                           repository in, or what is wrong with the one there
 //   ?firstrun=tool|image|login|github|project|check
 //                           with ?app=home, a new installation's first run at
 //                           that step, its daemon up (fixtures.ts seedFirstRun);
@@ -503,7 +506,7 @@ import { AddProjectDialog } from '../components/AddProjectDialog';
 import type { EncryptedPool } from '../components/PoolEncryption';
 import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
-import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedNoGitHub, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -1441,6 +1444,7 @@ if (composer) {
   api.speech = async () => ({ dictation: true }) as T.SpeechStatus;
   seedSignedIn(queryClient);
 }
+if (params.get('repos') === 'signed-out') seedNoGitHub(queryClient);
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);
 if (params.get('enforce') === '1') { seedDefaults(queryClient); queryClient.setQueryData<T.Settings>(['settings'], (s) => s && { ...s, enforceAgentDefaults: true }); }

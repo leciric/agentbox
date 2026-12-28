@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CircleCheck, CircleDashed, FolderGit2, GitFork, Info, Lock, LoaderCircle, Plus, Search } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleDashed, GitFork, Info, LoaderCircle, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConnectionState, HostSetupStatus } from "../../preload";
 import * as T from "../../shared/api";
 import { api } from "../lib/api";
 import {
-  filterRepos,
   firstRunStep,
   firstRunSteps,
   firstRunTools,
@@ -22,19 +21,21 @@ import {
 } from "../lib/firstRun";
 import { useT, type MessageKey } from "../lib/i18n";
 import { useMachineRun } from "../lib/machineRun";
+import { looksLikeLink, repoName } from "../lib/repoPicker";
 import type { SetupCard } from "../lib/setup";
-import { cn, errorMessage, timeAgo } from "../lib/utils";
+import { cn, errorMessage } from "../lib/utils";
 import { DoctorPanel } from "./DoctorPanel";
 import { JobProgress } from "./JobProgress";
 import { LinuxVMSetup } from "./RunInVM";
 import { GitHubAccounts, StepIcon, usable, useSetupSteps, type Step } from "./SettingsView";
 import { BackgroundWork, MachineWait } from "./SetupProgress";
+import { RepoPicker } from "./RepoPicker";
 import { useServer } from "./ServerOff";
 import { StartingNotice } from "./StartingNotice";
 import { aiLabel, ToolMark } from "./state";
 import { Button } from "./ui/button";
 import { Notice, Panel } from "./ui/card";
-import { Input } from "./ui/input";
+import { Label } from "./ui/input";
 import { VMSetup } from "./VMSetup";
 import { WSLSetup } from "./WSLSetup";
 
@@ -333,7 +334,8 @@ function Connected({
           }
         >
           <ProjectStep
-            github={!!auth.data?.github}
+            github={auth.data?.github}
+            onSignIn={() => setViewing("github")}
             projects={projects.data ?? []}
             onCloned={(name) => {
               setCloned(name);
@@ -599,17 +601,30 @@ function LoginStep({ tool, step }: { tool: FirstRunTool; step?: Step }) {
   );
 }
 
-// ProjectStep clones one of the GitHub account's repositories as the first
-// project; without a GitHub account it says that's what lists them.
-function ProjectStep({ github, projects, onCloned }: { github: boolean; projects: T.Project[]; onCloned: (name: string) => void }) {
+// ProjectStep clones a repository as the first project: one found among the
+// GitHub account's, or any link.
+function ProjectStep({
+  github,
+  projects,
+  onCloned,
+  onSignIn,
+}: {
+  github: boolean | undefined;
+  projects: T.Project[];
+  onCloned: (name: string) => void;
+  onSignIn: () => void;
+}) {
   const t = useT();
   const queryClient = useQueryClient();
-  const repos = useQuery({ queryKey: ["githubRepos"], queryFn: api.githubRepos, enabled: github, staleTime: 60_000 });
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<T.GitHubRepo>();
+  const [url, setURL] = useState("");
+  const [pickedRepo, setPickedRepo] = useState<T.GitHubRepo>();
+  const link = url.trim();
+  const picked = pickedRepo?.cloneUrl === link ? pickedRepo : undefined;
+  const repo = picked?.fullName ?? (looksLikeLink(link) ? repoName(link) : "");
   const [job, setJob] = useState<string>();
   const clone = useMutation({
-    mutationFn: (repo: T.GitHubRepo) => api.cloneProject({ url: repo.cloneUrl, path: "" }),
+    // Agents can't push to a repository that is read-only to the account.
+    mutationFn: () => api.cloneProject({ url: link, path: "", agentPRs: picked?.readOnly ? false : undefined }),
     onSuccess: (started) => setJob(started.id),
   });
   const done = async (finished: T.Job) => {
@@ -629,70 +644,47 @@ function ProjectStep({ github, projects, onCloned }: { github: boolean; projects
       </ul>
     );
   }
-  if (!github) return <p className="text-ui text-muted">{t("firstRun.project.noGitHub")}</p>;
-  if (job && picked) {
+  if (job) {
     return (
       <div className="grid gap-2">
-        <p className="text-ui text-secondary">{t("firstRun.project.cloning", { repo: picked.fullName })}</p>
+        <p className="text-ui text-secondary">{t("firstRun.project.cloning", { repo })}</p>
         <JobProgress jobId={job} onDone={(j) => void done(j)} />
       </div>
     );
   }
-  const shown = filterRepos(repos.data ?? [], query);
   return (
-    <div className="grid gap-3">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-subtle" />
-        <Input
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t("firstRun.project.search")}
-          aria-label={t("firstRun.project.search")}
-          className="pl-9"
-        />
-      </div>
-      {repos.isLoading ? (
-        <p className="flex items-center gap-2 text-ui text-subtle">
-          <LoaderCircle className="size-4 animate-spin" /> {t("firstRun.project.loading")}
-        </p>
-      ) : repos.error ? (
-        <Notice>{errorMessage(repos.error)}</Notice>
-      ) : shown.length === 0 ? (
-        <p className="text-ui text-subtle">{query ? t("firstRun.project.noMatch") : t("firstRun.project.none")}</p>
-      ) : (
-        <ul className="grid max-h-80 gap-1 overflow-y-auto pr-1" aria-label={t("firstRun.project.repos")} role="listbox">
-          {shown.map((r) => (
-            <li key={r.fullName}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={picked?.fullName === r.fullName}
-                data-repo={r.fullName}
-                onClick={() => setPicked(r)}
-                className={cn(
-                  "flex w-full min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition",
-                  picked?.fullName === r.fullName ? "border-brand-400/70 bg-brand-500/10" : "border-transparent hover:bg-surface",
-                )}
-              >
-                {r.private ? <Lock className="mt-0.5 size-4 shrink-0 text-subtle" /> : <FolderGit2 className="mt-0.5 size-4 shrink-0 text-subtle" />}
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate text-body font-medium text-primary">{r.fullName}</span>
-                  {r.description && <span className="truncate text-xs text-muted">{r.description}</span>}
-                </span>
-                {r.pushedAt && <span className="shrink-0 text-xs text-faint">{timeAgo(r.pushedAt)}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+    <form
+      className="grid grid-cols-[minmax(0,1fr)] gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (repo && !clone.isPending) clone.mutate();
+      }}
+    >
+      <Label htmlFor="first-run-repo">{t("project.add.urlLabel")}</Label>
+      <RepoPicker
+        id="first-run-repo"
+        value={url}
+        onChange={setURL}
+        onPick={(r) => {
+          setPickedRepo(r);
+          setURL(r.cloneUrl);
+        }}
+        signedIn={github}
+        account=""
+        projects={projects}
+        onSignIn={onSignIn}
+        listClassName="max-h-80"
+      />
+      {picked?.readOnly && (
+        <Notice tone="info">{t("project.add.readOnlyRepo", { repo: picked.fullName, archived: String(!!picked.archived) })}</Notice>
       )}
       {clone.error && <Notice>{errorMessage(clone.error)}</Notice>}
       <div>
-        <Button variant="primary" disabled={!picked || clone.isPending} onClick={() => picked && clone.mutate(picked)}>
+        <Button type="submit" variant="primary" disabled={!repo || clone.isPending}>
           {clone.isPending ? <LoaderCircle className="animate-spin" /> : <GitFork />}
-          {picked ? t("firstRun.project.clone", { repo: picked.fullName }) : t("firstRun.project.pick")}
+          {repo ? t("firstRun.project.clone", { repo }) : t("firstRun.project.pick")}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }

@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import type { HostSetupStatus } from '../../preload';
 import type * as T from '../../shared/api';
 import {
-  filterRepos,
   firstRunStep,
   firstRunTools,
   imageState,
@@ -57,17 +56,6 @@ test('the first run shows on a new installation until it is done, never on one t
   assert.equal(showFirstRun({ connected: false, settings: undefined, host: noVM, mark: null }), true, 'no daemon yet');
   assert.equal(showFirstRun({ connected: false, settings: undefined, host: vm, mark: 'started' }), true, 'the VM made, its daemon not up yet');
   assert.equal(showFirstRun({ connected: false, settings: undefined, host: vm, mark: null }), false, 'a VM with a problem');
-});
-
-test('a search keeps the repositories with every word, in GitHub\'s order', () => {
-  const repos = [
-    { fullName: 'acme/pawly', description: 'Pet reminders', private: true, cloneUrl: '' },
-    { fullName: 'acme/site', description: '', private: false, cloneUrl: '' },
-    { fullName: 'me/pawly-api', private: false, cloneUrl: '' },
-  ];
-  assert.deepEqual(filterRepos(repos, '').map((r) => r.fullName), ['acme/pawly', 'acme/site', 'me/pawly-api']);
-  assert.deepEqual(filterRepos(repos, 'PAWLY').map((r) => r.fullName), ['acme/pawly', 'me/pawly-api']);
-  assert.deepEqual(filterRepos(repos, 'acme reminders').map((r) => r.fullName), ['acme/pawly']);
 });
 
 test('the first run offers every AI tool, Claude Code first', () => {

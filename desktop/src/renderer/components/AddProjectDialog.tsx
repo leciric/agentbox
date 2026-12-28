@@ -6,12 +6,14 @@ import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, t as translate, useT } from '../lib/i18n';
 import { joinPath, nameOf, parentOf } from '../lib/paths';
+import { looksLikeLink, repoName, startsLink } from '../lib/repoPicker';
 import { errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input } from './ui/input';
 import { JobProgress } from './JobProgress';
+import { RepoPicker } from './RepoPicker';
 import { Select, SelectOption } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -23,8 +25,9 @@ import { openSettingsSection } from './SettingsPage';
 
 // A project is a repository that's already there, one AgentBox starts (a
 // new folder, git init on main and an initial commit, so agents have
-// something to branch from: AddProjectRequest.create), or one it clones from
-// a link (CloneProjectRequest), in a job whose log the dialog shows.
+// something to branch from: AddProjectRequest.create), or one it clones, found
+// among a GitHub account's (RepoPicker) or from any link (CloneProjectRequest),
+// in a job whose log the dialog shows.
 export type AddProjectMode = 'existing' | 'new' | 'clone';
 type Mode = AddProjectMode;
 
@@ -69,6 +72,9 @@ export function AddProjectDialog({
   const cloning = mode === 'clone';
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled: open });
   const [url, setURL] = useState('');
+  // The repository picked from GitHub's list, while its link is the one there.
+  const [pickedRepo, setPickedRepo] = useState<T.GitHubRepo>();
+  const picked = pickedRepo?.cloneUrl === url.trim() ? pickedRepo : undefined;
   const [cloneParent, setCloneParent] = useState('');
   const [cloneJob, setCloneJob] = useState<string>();
   // Only a link has a folder to show; anything else is the daemon's to refuse.
@@ -81,13 +87,21 @@ export function AddProjectDialog({
   const [agentTool, setAgentTool] = useState('');
   // Whether its agents push and open their own pull requests: on, and the
   // daemon keeps it off for a repository with no remote (Project.agentPRs).
-  const [agentPRs, setAgentPRs] = useState(true);
+  // Off for one the account can't push to, until the user says otherwise.
+  const [chosenAgentPRs, setAgentPRs] = useState<boolean>();
+  const agentPRs = chosenAgentPRs ?? !(cloning && picked?.readOnly);
   const codexAccounts = accountsOf(auth.data, 'codex');
   const cursorAccounts = accountsOf(auth.data, 'cursor');
   const geminiAccounts = accountsOf(auth.data, 'gemini');
   const copilotAccounts = accountsOf(auth.data, 'copilot');
   const openCodeAll = accountsOf(auth.data, 'opencode');
   const providers = [...new Set(openCodeAll.map((a) => a.provider ?? ''))].filter(Boolean);
+  // The account the repositories are searched with: the project's, so what is
+  // found is what it can clone.
+  const searchedAccount = githubAccounts.find((a) => (githubAccount ? a.name === githubAccount : a.default));
+  // With an account, a name in the field is a search, not a link to submit;
+  // without one, anything there is the daemon's to refuse.
+  const cloneable = githubAccounts.length > 0 ? startsLink(url.trim()) : url.trim();
   const signedOut = [
     claudeAccounts.length === 0 && aiLabel('claude'),
     codexAccounts.length === 0 && aiLabel('codex'),
@@ -158,6 +172,8 @@ export function AddProjectDialog({
     if (!open) return;
     setMode(initialMode);
     setURL('');
+    setPickedRepo(undefined);
+    setAgentPRs(undefined);
     setCloneParent('');
     setCloneJob(undefined);
     clone.reset();
@@ -221,7 +237,13 @@ export function AddProjectDialog({
           window less a margin by DialogContent's width). The one column is
           minmax(0,1fr) so nothing wider can stretch it: an auto column grows
           to its widest child, and overflow-x-hidden then cuts every row. */}
-      <DialogContent className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden">
+      <DialogContent
+        className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden"
+        // Escape in the repository field closes its list first.
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.getAttribute('aria-expanded') === 'true') event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{server ? t('project.add.serverTitle') : t('project.add.title')}</DialogTitle>
           <DialogDescription>
@@ -274,15 +296,29 @@ export function AddProjectDialog({
           {cloning ? (
             <fieldset className="grid min-w-0 gap-4" disabled={cloneRunning && !cloneFailed}>
               <Field label={t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
-                <Input
+                <RepoPicker
                   id="project-url"
-                  autoFocus
-                  className="font-mono text-ui"
-                  placeholder="https://github.com/owner/repo"
-                  spellCheck={false}
                   value={url}
-                  onChange={(event) => setURL(event.target.value)}
+                  onChange={setURL}
+                  onPick={(repo) => {
+                    setPickedRepo(repo);
+                    setURL(repo.cloneUrl);
+                  }}
+                  signedIn={auth.data && githubAccounts.length > 0}
+                  account={searchedAccount?.name ?? ''}
+                  named={githubAccounts.length > 1 && searchedAccount ? githubLabel(searchedAccount) : undefined}
+                  projects={projects.data ?? []}
+                  onSignIn={() => {
+                    onOpenChange(false);
+                    openSettingsSection('accounts');
+                  }}
+                  disabled={cloneRunning && !cloneFailed}
                 />
+                {picked?.readOnly && (
+                  <Notice tone="info">
+                    <span data-add-project-read-only>{t('project.add.readOnlyRepo', { repo: picked.fullName, archived: String(!!picked.archived) })}</span>
+                  </Notice>
+                )}
                 {badLink && <Notice>{errorMessage(clone.error)}</Notice>}
               </Field>
               {!server && <Field
@@ -307,7 +343,7 @@ export function AddProjectDialog({
                 </div>
               </Field>}
               <Field label={t('project.add.nameLabel')} htmlFor="project-clone-name" hint={t('project.add.cloneNameHint')}>
-                <Input id="project-clone-name" placeholder={repoName(url.trim()) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
+                <Input id="project-clone-name" placeholder={(startsLink(url.trim()) && repoName(url.trim())) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
               </Field>
             </fieldset>
           ) : creating ? (
@@ -464,7 +500,7 @@ export function AddProjectDialog({
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" variant="primary" disabled={!(cloning ? url.trim() : creating ? newPath : path.trim()) || submitting}>
+            <Button type="submit" variant="primary" disabled={!(cloning ? cloneable : creating ? newPath : path.trim()) || submitting}>
               {submitting && <LoaderCircle className="animate-spin" />}
               {submitLabel({ mode, notEmpty, notARepo, folderExists, onWindowsDrive, pending: submitting, retry: cloneFailed })}
             </Button>
@@ -527,20 +563,6 @@ function submitLabel({
   if (notARepo) return pending ? translate('project.add.initializing') : translate('project.add.initAndAdd');
   if (onWindowsDrive) return pending ? translate('project.add.copying') : translate('project.add.copyAndAdd');
   return translate('project.add.submit');
-}
-
-// repoName is the repository's name in a link, the folder git clone makes
-// for it: https://github.com/acme/my-app.git and git@host:acme/my-app are both
-// my-app. The daemon's repoName does the same.
-export function repoName(url: string): string {
-  const trimmed = url.replace(/\/+$/, '');
-  return trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf(':')) + 1).replace(/\.git$/, '');
-}
-
-// looksLikeLink is whether text could be a repository's link, as the
-// daemon's cloneable has it: scheme://… or user@host:path.
-function looksLikeLink(url: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\/\S+\/\S/i.test(url) || /^[^\s/:\\]{2,}:[^\s]+\/?[^\s]*$/.test(url);
 }
 
 // windowsDrive is where WSL mounts Windows's drives, as the daemon's

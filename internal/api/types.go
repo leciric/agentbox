@@ -6427,6 +6427,47 @@ type GitHubRepo struct {
 	PushedAt string `json:"pushedAt,omitempty"`
 	// CloneURL is its https:// URL, what CloneProjectRequest.URL takes.
 	CloneURL string `json:"cloneUrl"`
+	// ReadOnly is whether the account can't push to it: it has no write
+	// access, or the repository is archived (Archived). It can be cloned and
+	// worked in, but its agents can't push their branches there.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	Archived bool `json:"archived,omitempty"`
+}
+
+// GitHubRepoSearch is the repositories one GitHub account can reach whose
+// name or description matches a query, or its most recently pushed ones for
+// no query (GET /v1/github/repos/search?account=&q=&refresh=1). The daemon
+// reads every repository of the account and keeps the list, so asking again
+// as someone types costs GitHub nothing. A failure to read GitHub is in
+// Error, beside whatever was read before it.
+type GitHubRepoSearch struct {
+	// Account is the stored account they were read with, the one asked for or
+	// the default, and Login who that is on GitHub, when it is known.
+	Account string       `json:"account,omitempty"`
+	Login   string       `json:"login,omitempty"`
+	Repos   []GitHubRepo `json:"repos"`
+	// Matches is how many match in all; Repos is only the first of them.
+	Matches int `json:"matches"`
+	// Read is how many repositories have been read, and Reading whether the
+	// rest are still being read: ask again in a moment.
+	Read    int  `json:"read"`
+	Reading bool `json:"reading,omitempty"`
+	// Truncated is whether the account has more than AgentBox reads.
+	Truncated bool `json:"truncated,omitempty"`
+	// SSOOrgs are the organisations GitHub said it left out until the login is
+	// authorised for their single sign-on, and SSOUnnamed how many more it
+	// left out whose names it doesn't tell.
+	SSOOrgs    []string `json:"ssoOrgs,omitempty"`
+	SSOUnnamed int      `json:"ssoUnnamed,omitempty"`
+	// AccessURL is where, on GitHub, the user asks an organisation to approve
+	// the app this login is from. GitHub says nothing when an organisation
+	// hides its private repositories from an app, so this only says that one
+	// could; absent for a token that isn't an app's.
+	AccessURL string `json:"accessUrl,omitempty"`
+	// FineGrained is whether the token is a fine-grained one, which reaches
+	// only the repositories it was given.
+	FineGrained bool         `json:"fineGrained,omitempty"`
+	Error       *GitHubError `json:"error,omitempty"`
 }
 
 // DebugStats is what `agentbox debug stats` prints: the daemon's process and
