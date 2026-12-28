@@ -20,6 +20,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -605,6 +606,15 @@ func TestATurnWithToolCallsAndAPermissionRequest(t *testing.T) {
 		return acp.PromptResponse{StopReason: "end_turn"}
 	})
 	m, rec := newManager(t, store, f)
+	var metered struct {
+		sync.Mutex
+		kinds []meter.Kind
+	}
+	m.Activity = func(_ state.Agent, e meter.Event) {
+		metered.Lock()
+		defer metered.Unlock()
+		metered.kinds = append(metered.kinds, e.Kind)
+	}
 
 	user, err := m.Send(testAgent, "  Write hello.txt ")
 	if err != nil {
@@ -674,6 +684,14 @@ func TestATurnWithToolCallsAndAPermissionRequest(t *testing.T) {
 	if len(s.Options) != 3 || s.Options[2].ID != state.ChatOptionContextWindow || len(s.Commands) != 1 || s.Commands[0].Hint != "[files]" {
 		t.Errorf("session options %+v, commands %+v", s.Options, s.Commands)
 	}
+
+	// What the meter is told: the turn, its two calls and the permission.
+	metered.Lock()
+	wantMeter := []meter.Kind{meter.TurnBegin, meter.ToolBegin, meter.WaitBegin, meter.WaitEnd, meter.ToolEnd, meter.ToolBegin, meter.ToolEnd, meter.TurnEnd}
+	if !slices.Equal(metered.kinds, wantMeter) {
+		t.Errorf("the meter was told %v, want %v", metered.kinds, wantMeter)
+	}
+	metered.Unlock()
 
 	// What the app rebuilds from the events is the same thread.
 	rebuilt := replay(t, rec.all())

@@ -26,6 +26,7 @@ var tsTypes = []any{
 	StopAgentsRequest{}, StopAgentsResult{}, StoppedAgent{}, StopAgentFailure{},
 	MemoryHold{}, PressureStatus{}, HeavyRun{}, HeavyWorkers{}, HeavyEnd{}, HostLoad{}, AgentsMemory{},
 	TimingTotals{}, AgentTiming{}, ToolTiming{}, TimedCall{}, TimedCommand{}, TimingPart{}, TimedWait{}, TimingReport{},
+	ResourceSplit{}, ResourceStall{}, ResourceStalls{}, ResourceCall{}, AgentResourceTime{}, AgentResourceReport{}, ProjectResourceReport{}, VMResourceReport{},
 	Job{}, HostUsage{}, HostPressure{}, AgentUsage{}, PodResources{}, PodProcess{}, Usage{}, DiskUsageItem{}, DiskUsageCategory{}, DiskTrim{}, DatabaseSpace{}, DatabaseReclaimed{}, DiskUsage{}, ReclaimItem{}, ReclaimKept{}, ReclaimPlan{}, ReclaimRequest{}, ReclaimResult{}, AgentDisk{}, ProcessTree{}, ProcessMember{}, AgentProcesses{}, ProcessList{}, KillProcessResult{}, StoppedMachine{}, StoppedMachines{}, RemoveStoppedRequest{}, RemoveStoppedResult{}, ToolCredential{}, DiskGuard{}, DiskGuardDisk{}, RestartHold{}, ResumeAllResult{},
 	MemoryUsageAgent{}, ZramUsage{}, MemoryUsage{}, HostMemory{}, CPUUsageAgent{}, CPUUsage{}, TerminalTail{}, TerminalTails{}, ClaudeAccount{}, GitHubAccount{}, AuthStatus{},
 	Event{}, JobLogLine{}, AgentChange{}, FileOverlap{}, AgentContext{}, AgentStuck{}, QueuedAgentRequest{}, Theme{}, UpdateThemeRequest{}, Customization{}, CustomTheme{}, CustomColors{}, CustomFonts{}, CustomSidebar{}, CustomizationStatus{}, UpdateStatus{}, UpdateAvailable{}, UpdateRelease{}, ReleaseAsset{}, IncusStatus{}, ProjectChange{}, PullsChange{}, Self{}, Error{}, TerminalResize{},

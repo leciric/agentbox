@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -332,10 +334,12 @@ func (c *conversation) clockPending(what string) {
 	switch waiting := len(c.pending) > 0; {
 	case waiting && t.permFrom.IsZero():
 		t.permFrom, t.permFor = wall(time.Now()), what
+		c.measure(meter.Event{Kind: meter.WaitBegin, ID: "permission"})
 	case !waiting && !t.permFrom.IsZero():
 		s := span{from: t.permFrom, to: wall(time.Now()), what: t.permFor}
 		t.permFrom, t.permFor = time.Time{}, ""
 		t.perms = append(t.perms, s)
+		c.measure(meter.Event{Kind: meter.WaitEnd, ID: "permission"})
 		if long := s.to.Sub(s.from); long >= longWait {
 			c.m.logf("chat %s: its turn waited %s for the user to answer a permission request (%s)", c.agent.Ref(), long.Round(time.Second), s.what)
 		}
@@ -372,11 +376,16 @@ func (m *Manager) Waits(a state.Agent, part string) (over func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	w := c.waitFor(part)
+	id := fmt.Sprintf("%s-%p", part, w)
+	if w != nil {
+		c.measure(meter.Event{Kind: meter.WaitBegin, ID: id, Question: part == api.PartQuestion || part == api.PartCredential})
+	}
 	return func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if w != nil && w.to.IsZero() {
 			w.to = time.Now()
+			c.measure(meter.Event{Kind: meter.WaitEnd, ID: id})
 		}
 	}
 }
@@ -424,8 +433,10 @@ func (m *Manager) Paused(a state.Agent, paused bool) {
 	switch {
 	case paused && open == nil:
 		c.waitFor(api.PartPaused)
+		c.measure(meter.Event{Kind: meter.PauseBegin})
 	case !paused && open != nil:
 		open.to = time.Now()
+		c.measure(meter.Event{Kind: meter.PauseEnd})
 		c.progressed() // it has a fresh start: it wasn't silent, it was stopped
 	}
 }

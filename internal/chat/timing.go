@@ -5,6 +5,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -88,12 +89,14 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	if k == nil {
 		k = &toolClock{wrote: now}
 		clocks[tool.CallID] = k
+		c.measureTool(meter.ToolBegin, tool, time.Time{})
 	}
 	switch toolPhase(u) {
 	case toolDone:
 		delete(clocks, tool.CallID)
 		ran := span{from: k.from(), to: now}
 		c.recordTool(tool, sub, turn, ran, tool.Status)
+		c.measureTool(meter.ToolEnd, tool, ran.from)
 		// The turn's tools have it from when the model handed it over: what
 		// is between that and running is the call's, but for the permission
 		// it waited for, which is a part of its own.
@@ -132,6 +135,7 @@ func (c *conversation) stopClock(t *turn, tool *api.ChatTool, now time.Time) {
 	delete(t.clocks, tool.CallID)
 	t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(tool)})
 	c.recordTool(tool, "", t.id, span{from: k.from(), to: now}, "stopped")
+	c.measureTool(meter.ToolEnd, tool, k.from())
 }
 
 // leaveCall ends the timing of a main-loop tool call whose work went to the
@@ -153,6 +157,7 @@ func (c *conversation) leaveCall(callID string) {
 		delete(t.clocks, callID)
 		t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(it.Tool)})
 		c.recordTool(it.Tool, "", t.id, span{from: k.from(), to: now}, "background")
+		c.measureTool(meter.ToolEnd, it.Tool, k.from())
 	}
 	if t.left == nil {
 		t.left = map[string]bool{}

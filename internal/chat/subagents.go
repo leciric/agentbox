@@ -6,6 +6,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 )
 
 // A subagent is shown as what it is (D86): a card in the conversation, with
@@ -221,6 +222,11 @@ func (c *conversation) stopTools(tools map[string]*api.ChatItem) {
 func (c *conversation) stopSubagents(ad *adapter) {
 	for _, sa := range ad.subagents {
 		sa.closeOpen(c)
+		for callID := range sa.clocks {
+			if it := sa.tools[callID]; it != nil {
+				c.measureTool(meter.ToolEnd, it.Tool, time.Time{})
+			}
+		}
 		c.stopTools(sa.tools)
 		if sa.card.Subagent.State == subagentRunning {
 			sa.card.Subagent.State = subagentStopped

@@ -2698,6 +2698,30 @@ var migrations = []string{
 	`ALTER TABLE agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE agents ADD COLUMN given_files TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE archived_agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
+	// Where agents' time goes (resources.go): a row per agent and hour, the
+	// VM's own with no agent, and one per tool call that waited for
+	// resources.
+	`CREATE TABLE resource_time (
+		agent_id TEXT NOT NULL,
+		hour     INTEGER NOT NULL,
+		project  TEXT NOT NULL,
+		agent    TEXT NOT NULL,
+		model_us INTEGER NOT NULL, compute_us INTEGER NOT NULL, resource_wait_us INTEGER NOT NULL,
+		waiting_us INTEGER NOT NULL, idle_us INTEGER NOT NULL, unmeasured_us INTEGER NOT NULL,
+		cpu_some_us INTEGER NOT NULL, cpu_full_us INTEGER NOT NULL, cpu_measured_us INTEGER NOT NULL,
+		io_some_us INTEGER NOT NULL, io_full_us INTEGER NOT NULL, io_measured_us INTEGER NOT NULL,
+		memory_some_us INTEGER NOT NULL, memory_full_us INTEGER NOT NULL, memory_measured_us INTEGER NOT NULL,
+		steal_us INTEGER NOT NULL, steal_measured_us INTEGER NOT NULL,
+		PRIMARY KEY (agent_id, hour)
+	) WITHOUT ROWID;
+	CREATE INDEX resource_time_by_hour ON resource_time (hour);
+	CREATE TABLE resource_calls (
+		project TEXT NOT NULL, agent TEXT NOT NULL, agent_id TEXT NOT NULL,
+		turn TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL,
+		started_at INTEGER NOT NULL, ms INTEGER NOT NULL, waited_us INTEGER NOT NULL,
+		cpu_us INTEGER NOT NULL, io_us INTEGER NOT NULL, memory_us INTEGER NOT NULL
+	);
+	CREATE INDEX resource_calls_by_time ON resource_calls (started_at)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3733,6 +3757,9 @@ var projectOwned = []string{
 	"agent_groups",
 	"pr_watches",
 	"pr_merge_when_green",
+	// Where its agents' time went (resources.go).
+	"resource_time",
+	"resource_calls",
 	"pr_steering",
 	"pr_steer_users",
 	"pr_steers",
