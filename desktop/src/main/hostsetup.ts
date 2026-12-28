@@ -37,11 +37,11 @@ import { cpus as hostCPUs, totalmem, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { app, ipcMain } from "electron";
 import { agentboxBin } from "./cli";
-import { isLocal } from "./connection";
 import { onWindows } from "./relay";
 import type * as T from "../shared/api";
 import { kvmProblem, systemKVM, type KVMProblem } from "./kvm";
 import { learnMode, linuxVM } from "./vmmode";
+import { WSLLaunchState } from "./wslLaunch";
 import { t } from '../shared/i18n/index.ts';
 
 export interface HostSetupStatus {
@@ -338,18 +338,23 @@ export async function stopVM(): Promise<void> {
   }
 }
 
-const wslLaunch: WSLLaunch = { attempted: false, seen: false, fixing: false };
+const wslState = new WSLLaunchState();
+const wslLaunch = wslState.launch;
 
 // noteDistroSeen is told when the distro's daemon answers (daemon.ts).
 export function noteDistroSeen(): void {
   wslLaunch.seen = true;
 }
 
-// claimAutoSetup lets the distro's setup start by itself, once per launch.
-export function claimAutoSetup(): boolean {
-  if (!onWindows || !isLocal() || running || wslLaunch.attempted || wslLaunch.fixing) return false;
-  wslLaunch.attempted = true;
-  return true;
+// startAutoSetup starts the distro's setup (start, a runHostSetup) by itself,
+// once per launch, for a window that shows this computer (local).
+export function startAutoSetup(local: boolean, start: () => Promise<void>): boolean {
+  return onWindows && wslState.startAuto(local, running !== undefined, start);
+}
+
+// followAutoSetup settles as the setup startAutoSetup started does.
+export function followAutoSetup(): Promise<void> {
+  return wslState.followAuto();
 }
 
 let lastWSL: { at: number; value: WSLStatus; parsed: boolean } | undefined;
@@ -615,13 +620,10 @@ function initWSL(onOutput: (text: string) => void): Promise<void> {
 // left being the user's outside Windows, in the BIOS/UEFI or a VM's host
 // (exit status 4): `agentbox wsl status` then says which.
 export function fixWSL(onOutput: (text: string) => void): Promise<{ restart: boolean; manual: boolean }> {
-  // WSL starts working part-way through it: nothing starts on its own then.
-  wslLaunch.fixing = true;
-  return runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4])
-    .then((code) => ({ restart: code === 3, manual: code === 4 }))
-    .finally(() => {
-      wslLaunch.fixing = false;
-    });
+  return wslState.whileFixing(async () => {
+    const code = await runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4]);
+    return { restart: code === 3, manual: code === 4 };
+  });
 }
 
 // restartWindows restarts Windows to finish setting up, into the BIOS/UEFI

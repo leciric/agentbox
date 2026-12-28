@@ -56,7 +56,7 @@ function Find-AgentBoxCli {
     } catch { }
     if ($exe -and (Test-Path $exe)) { return $exe }
     foreach ($dir in @('agentbox-desktop', 'AgentBox', 'agentbox-native')) {
-        $p = Join-Path $env:LOCALAPPDATA "Programs\$dir\resources\bin\agentbox.exe"
+        $p = "$env:LOCALAPPDATA\Programs\$dir\resources\bin\agentbox.exe"
         if (Test-Path $p) { return $p }
     }
     return $null
@@ -70,7 +70,7 @@ function Set-AutoSetup {
 
     if ($Machine.calls) {
         Add-Content -Path $Machine.calls -Value "agentbox.exe wsl auto-setup $Value"
-        return $true
+        return (-not $Machine.autoSetupFails)
     }
     $exe = Find-AgentBoxCli -Shortcut $Shortcut
     if (-not $exe) { return $false }
@@ -84,9 +84,10 @@ function Set-AutoSetup {
 # the app's Setup button, behind the same one administrator prompt. It says
 # what's left, and returns whether Windows has to restart. A fake machine
 # (AGENTBOX_INSTALL_FAKE) gives the step in wslStep and fix's exit status in
-# wslFix, and what would run goes to its calls.
+# wslFix, and what would run goes to its calls. The native app has no setup that
+# starts by itself, so it is never said to carry on.
 function Initialize-WSL {
-    param($Machine, [string]$Shortcut)
+    param($Machine, [string]$Shortcut, [bool]$Native)
 
     if ($Machine.calls) {
         $step = [string]$Machine.wslStep
@@ -110,7 +111,11 @@ function Initialize-WSL {
     }
     switch ($code) {
         0 { Write-Host '==> WSL 2 is ready' }
-        3 { Write-Host "==> WSL is set up, and Windows has to restart to finish. Restart it, and AgentBox opens and carries on by itself." }
+        3 {
+            $then = 'AgentBox opens and carries on by itself.'
+            if ($Native) { $then = 'AgentBox opens: go on with the button in its Setup.' }
+            Write-Host "==> WSL is set up, and Windows has to restart to finish. Restart it, and $then"
+        }
         4 { Write-Host "==> WSL is set up as far as Windows can. What's left is outside Windows: AgentBox's Setup shows how." }
         default { Write-Host "==> Setting up WSL didn't finish (exit status $code): AgentBox's Setup can try again, with the same button." }
     }
@@ -304,15 +309,22 @@ function Install-AgentBox {
 
         # What the app's Setup does first, with the agentbox.exe beside it.
         $does = 'it downloads and sets up the WSL distro your agents run in by itself (about 2 GB).'
+        if ($Native) { $does = "press the button in its Setup to make the WSL distro your agents run in (about 2 GB)." }
         if ($NoSetup) {
             $does = "nothing is set up until you start it in AgentBox's Setup."
             if (-not (Set-AutoSetup -Machine $machine -Shortcut $shortcut -Value 'off')) {
-                Write-Host "Couldn't turn AgentBox's own setup off: it starts by itself when AgentBox opens."
-                $does = "its Setup makes the WSL distro your agents run in."
+                # Opened now, it could start the setup that was asked not to.
+                $cli = Find-AgentBoxCli -Shortcut $shortcut
+                if (-not $cli) { $cli = "$env:LOCALAPPDATA\Programs\agentbox-desktop\resources\bin\agentbox.exe" }
+                Write-Host "AgentBox $version is installed, but -NoSetup couldn't be saved, so it wasn't opened: opening it can start setting up the WSL distro. Before you open it, run this in PowerShell, and again if it says a setup is running:"
+                Write-Host "  & '$($cli -replace "'", "''")' wsl auto-setup off"
+                return 0
             }
         } else {
-            [void](Set-AutoSetup -Machine $machine -Shortcut $shortcut -Value 'on')
-            $restart = Initialize-WSL -Machine $machine -Shortcut $shortcut
+            if (-not (Set-AutoSetup -Machine $machine -Shortcut $shortcut -Value 'on') -and -not $Native) {
+                $does = "if it doesn't start setting up the WSL distro your agents run in, press the button in its Setup (about 2 GB)."
+            }
+            $restart = Initialize-WSL -Machine $machine -Shortcut $shortcut -Native $Native
             if ($restart -and (Test-Path $shortcut) -and -not $machine.calls) {
                 # Open AgentBox once you sign in again, where setup carries on.
                 try {

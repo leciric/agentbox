@@ -19,6 +19,7 @@
 //	FAKEWSL_INSTALL  how --install ends: "restart" turns the Virtual Machine
 //	                 Platform on from the next boot only (FAKEWSL_NO_VMP stays
 //	                 the caller's to set), "fail" fails
+//	FAKEWSL_LIST_FAIL --list fails, saying this
 //	FAKEWSL_HANG     never answer a wsl.exe command line starting with this
 //	FAKEWSL_EXEC_TIMEOUT a command run in the distro fails as WSL's own
 //	                 timeout does under heavy CPU load (Wsl/Service/0x8007274c)
@@ -136,6 +137,10 @@ func run(args []string) int {
 		say("WSL version: 2.4.13.0\r\nKernel version: 6.6.87.2-1\r\n")
 		return 0
 	case "--list":
+		if said := os.Getenv("FAKEWSL_LIST_FAIL"); said != "" {
+			say("%s\r\n", said)
+			return 1
+		}
 		entries, _ := os.ReadDir(filepath.Join(root(), "distros"))
 		if len(entries) == 0 {
 			// As wsl.exe says it, to stdout, in the language of Windows

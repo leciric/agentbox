@@ -676,14 +676,18 @@ function windowsBeforeSetupBridge(): void {
     return () => clearInterval(timer);
   };
   const run = machineRunBridge(windowsInit, "Couldn't set up AgentBox's WSL distro: downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz: connection reset by peer");
+  let auto: ReturnType<typeof run.run> | undefined;
   bridge.hostSetup = {
     // The main process's: once per launch, here per page load.
-    claimAuto: async () => {
+    startAuto: async () => {
       const launch = windowsBeforeSetup.wslLaunch!;
       if (launch.attempted) return false;
       launch.attempted = true;
+      auto = run.run();
+      auto.catch(() => {});
       return true;
     },
+    followAuto: async () => void (await auto),
     status: async () => windowsBeforeSetup,
     ...run,
     // What `agentbox wsl fix` says around Windows' administrator prompt.

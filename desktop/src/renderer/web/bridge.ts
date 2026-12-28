@@ -204,7 +204,8 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
     grantKVM: unavailable('web.bridge.hostSetup'),
     fixWSL: unavailable('web.bridge.hostSetup'),
     restartWindows: unavailable('web.bridge.hostSetup'),
-    claimAuto: () => Promise.resolve(false),
+    startAuto: () => Promise.resolve(false),
+    followAuto: unavailable('web.bridge.hostSetup'),
     onOutput: () => () => {},
   },
   // A phone has no app to update.

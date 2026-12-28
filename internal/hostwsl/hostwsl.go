@@ -373,18 +373,22 @@ func (d *Distro) State(ctx context.Context) (State, error) {
 			return State{}, nil
 		}
 		// An older WSL says it with no error code, in Windows' language only:
-		// the registry, where WSL keeps its distros, says it in none.
-		if names, ok := registeredDistros(); ok {
-			there := slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, d.Name) })
-			if there || w == nil {
-				return State{Exists: there}, err
-			}
+		// it is that when the registry, where WSL keeps its distros, has none
+		// at all. A failure with a code of its own (access denied, the service
+		// not answering) stays one, whatever the registry has.
+		names, ok := registeredDistros()
+		if ok && len(names) == 0 && w != nil && !wslErrorCode.MatchString(w.said) {
 			return State{}, nil
 		}
-		return State{}, err
+		there := slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, d.Name) })
+		return State{Exists: ok && there}, err
 	}
 	return parseList(out, d.Name), nil
 }
+
+// wslErrorCode is an error code in what wsl.exe said: "Wsl/Service/E_ACCESSDENIED",
+// "0x80070005". They aren't translated, unlike the words around them.
+var wslErrorCode = regexp.MustCompile(`(?i)\bwsl/\w|\b0x[0-9a-f]{8}\b|\b(WSL_)?E_[A-Z]`)
 
 // noDistros reports whether a failed `wsl --list` said there are no distros
 // at all: in English in either of the wordings WSL has had, or by its error

@@ -190,11 +190,23 @@ type setupMarks struct {
 	Manual bool `json:"manual,omitempty"`
 }
 
-// editMarks changes the marks there are.
-func (d *Distro) editMarks(change func(*setupMarks)) {
-	m := d.readMarks()
+// editMarks changes the marks there are, and fails when they can't be saved.
+func (d *Distro) editMarks(change func(*setupMarks)) error {
+	was := d.readMarks()
+	m := was
 	change(&m)
-	d.writeMarks(m)
+	if m == was {
+		return nil
+	}
+	return d.writeMarks(m)
+}
+
+// noteMarks says marks weren't saved, where going on without them is better
+// than stopping.
+func (d *Distro) noteMarks(err error) {
+	if err != nil {
+		d.progress("note: %v", err)
+	}
 }
 
 // sameBoot reports whether two of Windows' boot times are the same boot's.
@@ -220,16 +232,20 @@ func (d *Distro) readMarks() setupMarks {
 	return m
 }
 
-func (d *Distro) writeMarks(m setupMarks) {
+func (d *Distro) writeMarks(m setupMarks) error {
+	var err error
 	if m == (setupMarks{}) {
-		_ = os.Remove(d.marksPath())
-		return
+		if err = os.Remove(d.marksPath()); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else if err = os.MkdirAll(d.Dir, 0o755); err == nil {
+		b, _ := json.Marshal(m)
+		err = os.WriteFile(d.marksPath(), b, 0o644)
 	}
-	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
-		return
+	if err != nil {
+		return fmt.Errorf("couldn't save how far setup got: %w", err)
 	}
-	b, _ := json.Marshal(m)
-	_ = os.WriteFile(d.marksPath(), b, 0o644)
+	return nil
 }
 
 // markRestart remembers that setup goes on after Windows restarts.
@@ -237,7 +253,7 @@ func (d *Distro) markRestart(boot string) {
 	if boot == "" {
 		return
 	}
-	d.editMarks(func(m *setupMarks) { m.RestartFrom = boot })
+	d.noteMarks(d.editMarks(func(m *setupMarks) { m.RestartFrom = boot }))
 }
 
 // markNoWSL2 remembers that WSL 2 couldn't start a distro in this boot.
@@ -246,7 +262,7 @@ func (d *Distro) markNoWSL2(ctx context.Context) {
 	if err != nil || f.BootTime == "" {
 		return
 	}
-	d.editMarks(func(m *setupMarks) { m.NoWSL2 = f.BootTime })
+	d.noteMarks(d.editMarks(func(m *setupMarks) { m.NoWSL2 = f.BootTime }))
 }
 
 // Diagnose finds what stands between this computer and AgentBox's distro, in

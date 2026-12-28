@@ -272,11 +272,19 @@ func (d *Distro) Fix(ctx context.Context) error {
 		_, _ = d.run(ctx, nil, "--set-default-version", "2")
 	}
 	// Running it is asking for setup, whatever was said before.
-	d.editMarks(func(m *setupMarks) { m.Manual = false })
-	if d.works(ctx) {
+	d.noteMarks(d.editMarks(func(m *setupMarks) { m.Manual = false }))
+	works, proven := d.works(ctx)
+	switch {
+	case proven:
 		// An earlier try's marks would still ask for a restart, or say WSL 2
 		// can't start.
-		d.editMarks(func(m *setupMarks) { m.RestartFrom, m.NoWSL2 = "", "" })
+		d.noteMarks(d.editMarks(func(m *setupMarks) { m.RestartFrom, m.NoWSL2 = "", "" }))
+		return nil
+	case works:
+		// Nothing says it doesn't, which doesn't undo a restart asked for.
+		if d.Diagnose(ctx).Step == StepRestart {
+			return ErrRestartWindows
+		}
 		return nil
 	}
 	// Whatever restarts Windows from here, setup carries on after it.
@@ -291,18 +299,20 @@ func (d *Distro) Fix(ctx context.Context) error {
 	return ErrRestartWindows
 }
 
-// works reports whether WSL answers and can start a WSL 2 distro now.
-func (d *Distro) works(ctx context.Context) bool {
+// works reports whether WSL answers and nothing says it can't start a WSL 2
+// distro now, and whether that is proven: a probe distro was made.
+func (d *Distro) works(ctx context.Context) (works, proven bool) {
 	if d.WSL == "" {
-		return false
+		return false, false
 	}
 	if _, err := d.Version(ctx); err != nil {
-		return false
+		return false, false
 	}
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
-		return true
+		return true, false
 	}
-	return d.checkVirtualization(ctx) == nil
+	proven, err := d.probeWSL2(ctx)
+	return err == nil, proven
 }
 
 func (d *Distro) bootTime(ctx context.Context) string {

@@ -27,7 +27,7 @@ import {
   stopStartingDaemon,
   unreachable,
 } from './daemon';
-import { claimAutoSetup, fixWSL, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
+import { fixWSL, followAutoSetup, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, startAutoSetup, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
 import { startHomeHost, stopHomeHost } from './homehost';
 import { handleMedia, registerMediaScheme } from './media';
 import { registerBrowserKeys } from './browserkeys';
@@ -371,7 +371,7 @@ ipcMain.handle('hostsetup:status', () => sharedHostSetup());
 // stopping the daemon this machine ran itself. On a Mac, { driver: 'vz' }
 // makes the experimental vz driver's VM instead of Lima's.
 ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 'vm' | 'cpus' | 'memoryCap' | 'driver' | 'krunkit'>) => {
-  await runHostSetup((text) => broadcast('hostsetup:output', text), {
+  return setUpHost({
     vm: options?.vm === true,
     driver: options?.driver === 'vz' ? 'vz' : undefined,
     krunkit: options?.krunkit === true,
@@ -379,16 +379,21 @@ ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 
     memoryCap: typeof options?.memoryCap === 'string' ? options.memoryCap : undefined,
     before: stopHostDaemon,
   });
+});
+
+async function setUpHost(options: HostSetupOptions): Promise<{ restarted: boolean }> {
+  await runHostSetup((text) => broadcast('hostsetup:output', text), options);
   // A daemon that started before this ran found no Incus; the one started now
   // does, and the Setup page turns green without anyone logging out.
   const restarted = await restartDaemon().catch(() => false);
   return { restarted };
-});
+}
 
 // On Linux, AgentBox's VM needs /dev/kvm: this gives it to the user, through
 // the desktop's password dialog, without a new login.
 ipcMain.handle('hostsetup:kvm', () => grantKVM((text) => broadcast('hostsetup:output', text)));
-ipcMain.handle('hostsetup:claim-auto', () => claimAutoSetup());
+ipcMain.handle('hostsetup:auto-start', (event) => startAutoSetup(isLocal(targetOf(event)), async () => void (await setUpHost({}))));
+ipcMain.handle('hostsetup:auto-follow', () => followAutoSetup());
 ipcMain.handle('hostsetup:wsl-fix', () => fixWSL((text) => broadcast('hostsetup:output', text)));
 ipcMain.handle('hostsetup:wsl-restart', (_e, firmware: unknown) => restartWindows(firmware === true, (text) => broadcast('hostsetup:output', text)));
 

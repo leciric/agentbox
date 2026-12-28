@@ -337,10 +337,12 @@ const bridge = {
     // Windows restarted to finish setting up (`agentbox wsl restart`), into
     // the BIOS/UEFI settings with firmware. Setup carries on after it.
     restartWindows: (firmware: boolean): Promise<void> => ipcRenderer.invoke('hostsetup:wsl-restart', firmware),
-    // On Windows, asks to start the distro's setup by itself: true once per
-    // launch of the app, for one window, and never while the app shows
-    // another computer's AgentBox. The caller then calls run.
-    claimAuto: (): Promise<boolean> => ipcRenderer.invoke('hostsetup:claim-auto'),
+    // On Windows, starts the distro's setup by itself: true when it did, once
+    // per launch of the app, and never for a window that shows another
+    // computer's AgentBox. followAuto then settles as that setup does, and
+    // starts nothing.
+    startAuto: (): Promise<boolean> => ipcRenderer.invoke('hostsetup:auto-start'),
+    followAuto: (): Promise<void> => ipcRenderer.invoke('hostsetup:auto-follow'),
     onOutput: (fn: (text: string) => void) => listen('hostsetup:output', fn),
   },
   // On Linux, `agentbox vm migrate`: this machine's own AgentBox moved into

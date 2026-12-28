@@ -52,7 +52,9 @@ func (d *Distro) Init(ctx context.Context) error {
 	}
 	defer unlock()
 	// Running it is asking for setup, whatever was said before.
-	d.editMarks(func(m *setupMarks) { m.Manual = false })
+	if err := d.editMarks(func(m *setupMarks) { m.Manual = false }); err != nil {
+		return err
+	}
 	st, err := d.State(ctx)
 	if err != nil {
 		return err
@@ -71,7 +73,10 @@ func (d *Distro) Init(ctx context.Context) error {
 			return err
 		}
 		// From here a setup cut short leaves a distro to finish, not to use.
-		d.editMarks(func(m *setupMarks) { m.Unfinished = true })
+		// Not saved, it would be taken for a complete one: stop before making it.
+		if err := d.editMarks(func(m *setupMarks) { m.Unfinished = true }); err != nil {
+			return err
+		}
 		if err := d.Import(ctx); err != nil {
 			if errors.Is(err, ErrNoVirtualization) {
 				d.markNoWSL2(ctx)
@@ -81,7 +86,9 @@ func (d *Distro) Init(ctx context.Context) error {
 			}
 			return err
 		}
-		d.editMarks(func(m *setupMarks) { m.NoWSL2 = "" })
+		if err := d.editMarks(func(m *setupMarks) { m.NoWSL2 = "" }); err != nil {
+			return err
+		}
 	} else if st.Version == 1 {
 		if err := d.explainSetup(ctx, nil); err != nil {
 			return err
@@ -127,14 +134,15 @@ func (d *Distro) Init(ctx context.Context) error {
 	if err := d.StartDaemon(ctx); err != nil {
 		return err
 	}
-	d.writeMarks(setupMarks{}) // nothing left to resume
-	return nil
+	return d.writeMarks(setupMarks{}) // nothing left to resume
 }
 
 // convert moves the distro from WSL 1 to WSL 2, which is what the user would
 // be told to do. Nothing of AgentBox's has run in it: Incus can't in WSL 1.
 func (d *Distro) convert(ctx context.Context) error {
-	d.editMarks(func(m *setupMarks) { m.Unfinished = true })
+	if err := d.editMarks(func(m *setupMarks) { m.Unfinished = true }); err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(d.Log, "==> Converting %s from WSL 1 to WSL 2\n", d.Name)
 	_ = d.Shutdown(ctx) // a running one can't be converted
 	if _, err := d.run(ctx, nil, "--set-version", d.Name, "2"); err != nil {
@@ -423,8 +431,8 @@ func (d *Distro) Unregister(ctx context.Context) error {
 	if _, err := d.run(ctx, nil, "--unregister", d.Name); err != nil {
 		return err
 	}
-	d.writeMarks(setupMarks{}) // they were about the distro that's gone
-	return nil
+	// They were about the distro that's gone, but for Manual, the user's choice.
+	return d.editMarks(func(m *setupMarks) { *m = setupMarks{Manual: m.Manual} })
 }
 
 // Shell opens a login shell in the distro, in this console.
@@ -521,24 +529,32 @@ func probeTar(path string) error {
 // told before the 300 MB Ubuntu image is downloaded. It returns an error only
 // for that; any other failure is the real import's to meet and say.
 func (d *Distro) checkVirtualization(ctx context.Context) error {
+	_, err := d.probeWSL2(ctx)
+	return err
+}
+
+// probeWSL2 is checkVirtualization, and whether the probe was made: false with
+// no error is a probe that failed for another reason, which says nothing of
+// whether WSL 2 works.
+func (d *Distro) probeWSL2(ctx context.Context) (bool, error) {
 	probe := d.Name + "-probe"
 	dir, err := os.MkdirTemp(d.Dir, "probe-")
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	tarball := filepath.Join(dir, "probe.tar")
 	if err := probeTar(tarball); err != nil {
-		return nil
+		return false, nil
 	}
 	_, err = d.run(ctx, nil, "--import", probe, filepath.Join(dir, "disk"), tarball, "--version", "2")
 	if err == nil {
 		_, _ = d.run(ctx, nil, "--unregister", probe)
-		return nil
+		return true, nil
 	}
 	var we *wslError
 	if errors.As(err, &we) && noVirtualization(we.said) {
-		return explainImport(err)
+		return false, explainImport(err)
 	}
-	return nil
+	return false, nil
 }
