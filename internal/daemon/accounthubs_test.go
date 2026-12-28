@@ -27,12 +27,16 @@ import (
 	"agentbox/internal/state"
 )
 
+// hubBinaryDir holds hubBinary, for TestMain to remove.
+var hubBinaryDir string
+
 // hubBinary is agentbox-hub, built once for the tests that run a real one.
 var hubBinary = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "abhub")
 	if err != nil {
 		return "", err
 	}
+	hubBinaryDir = dir
 	bin := filepath.Join(dir, "agentbox-hub")
 	cmd := exec.Command("go", "build", "-o", bin, "./hub/cmd/agentbox-hub")
 	cmd.Dir = filepath.Join("..", "..")

@@ -163,6 +163,9 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cleanup()
+	if hubBinaryDir != "" {
+		_ = os.RemoveAll(hubBinaryDir)
+	}
 	os.Exit(code)
 }
 

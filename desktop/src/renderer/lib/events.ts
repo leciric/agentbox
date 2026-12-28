@@ -320,6 +320,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // AgentBox Connect: signed in or out, its tunnel, a device waiting
         // for approval (Settings, Connect).
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        void queryClient.invalidateQueries({ queryKey: ['connect-hubs'] });
         void queryClient.invalidateQueries({ queryKey: ['places'] });
         break;
       case T.EventShare:
