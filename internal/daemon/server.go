@@ -360,7 +360,8 @@ type Server struct {
 	hookRuns sync.WaitGroup
 
 	// firstSweeps is done once the sweeps Run starts have each made their
-	// first pass, and dropOldLimits its one, the ones at startup: what a test waits for, so that pass
+	// first pass, dropOldLimits its one, and the turns to carry on were read:
+	// what a test waits for, so that what the daemon does at startup
 	// can't land in the middle of what it is checking.
 	firstSweeps sync.WaitGroup
 
@@ -1121,7 +1122,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		s.killReclaimWriters()
 	}
-	s.firstSweeps.Add(4)
+	s.firstSweeps.Add(5)
 	// Before anything lists past agents or makes one.
 	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
@@ -1214,7 +1215,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// The turns the last daemon left running carry on (restart.go), once the
 	// API that their chats' tools call back is up; those of the pool chats
 	// reattached to are running still.
-	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
+	loops.Go(func() {
+		s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats), sync.OnceFunc(s.firstSweeps.Done))
+	})
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
 	// Queued agents start as running ones make room (queue.go), and what an
