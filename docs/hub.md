@@ -140,6 +140,21 @@ Each is shown once.
   all their new ones (see [Where agents run](places.md)). A token sees and ends only the agents it placed.
   Revoking it ends them all: their runners push their work in progress and exit.
 
+If the pool is yours, for your own computers, skip the tokens: put the hub on your AgentBox Connect
+account with `agentbox connect hub add https://hub.example.com`, and each computer signed in to the
+account gets a pool token of its own, listed under the computer's name. See
+[A hub on your account](connect.md#a-hub-on-your-account).
+
+- The hub must be reachable from the internet over `https`, at the address it is told it has (`--url`),
+  and must itself reach `https://connect.useagentbox.dev`: it asks it as it starts, and every five
+  minutes, which computers may still use the hub. If it can't ask, it goes on with those it knew.
+- **Secrets** lists the accounts the hub is on, and takes it off one, which ends the tokens of all its
+  computers. Revoking one computer's token there keeps that computer out until you add the hub to the
+  account again. Removing a user takes the hub off the accounts they added.
+- The hub trusts only AgentBox's own Connect service to say who an account is. For a service of your
+  own, name it with `--connect-services https://connect.example.com` (or
+  `AGENTBOX_HUB_CONNECT_SERVICES`), a list separated by commas that replaces the default.
+
 The hub's owner sees the pool in the hub's console. **Overview** counts what runs, starts and waits,
 against the pool's size when the hub knows it (`--pool-max 40`, or `AGENTBOX_HUB_POOL_MAX`; the Helm
 chart sets it from `keda.maxReplicaCount`). Its **Pool** panel shows the runners active against that
@@ -200,6 +215,9 @@ agentbox pool key connect ana-laptop < runner.key   # a connect key (abx_ck_…)
   ```bash
   agentbox pool connect team https://hub.example.com --token-stdin --key-file connect.key
   ```
+
+  A pool that came with a hub on your AgentBox Connect account has its token already, and takes only the
+  key: `agentbox pool key use team connect.key`.
 
 Your computer then takes only machines with an identity made from that runner key, and a machine
 serves only the first computer that proves it has a connect key, the one that started its agent. A hub

@@ -183,6 +183,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   keepAwake: async () => {},
   // A browser has no tray.
   tray: { settings: async () => null, set: unavailable('web.bridge.tray'), reviewing: () => {}, onOpen: () => () => {} },
+  overview: undefined,
   request: (method: string, path: string, body?: unknown): Promise<ApiResponse> => requests.send(method, apiBase() + path, body),
   connection: () => Promise.resolve(connection),
   onConnection: (fn) => listen(connectionListeners, fn),
@@ -204,6 +205,9 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
     grantKVM: unavailable('web.bridge.hostSetup'),
     fixWSL: unavailable('web.bridge.hostSetup'),
     restartWindows: unavailable('web.bridge.hostSetup'),
+    startAuto: () => Promise.resolve(false),
+    lastRun: () => Promise.resolve(null),
+    followRun: unavailable('web.bridge.hostSetup'),
     onOutput: () => () => {},
   },
   // A phone has no app to update.

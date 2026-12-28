@@ -42,6 +42,9 @@ func (c *conversation) measureTool(kind meter.Kind, tool *api.ChatTool, from tim
 // carryCall takes on a tool call of an adopted turn: one still running is tool
 // time from now, not from its next update, which may be its last. One that had
 // gone to the background stays out. Caller holds c.mu.
+//
+// Only a pool agent's chat is adopted today (internal/daemon/pooldetached.go),
+// and pool agents aren't measured, so this changes no report yet.
 func (c *conversation) carryCall(t *turn, tool *api.ChatTool) {
 	if !toolOpen(tool) {
 		return

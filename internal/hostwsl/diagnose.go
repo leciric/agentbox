@@ -46,6 +46,13 @@ const (
 	StepWSL2Unavailable = "wsl2-unavailable"
 )
 
+// Setup.Distro's values. Unfinished is a distro whose setup started and never
+// got to the end (setupMarks.Unfinished), or one on WSL 1, which init converts.
+const (
+	DistroMissing    = "missing"
+	DistroUnfinished = "unfinished"
+)
+
 // minWSL is the oldest Store WSL with systemd, which AgentBox's distro boots.
 var minWSL = []int{0, 67, 6}
 
@@ -62,6 +69,14 @@ type Setup struct {
 	// Resume is setup started before Windows restarted: the app carries on
 	// with it when it opens, with nothing to click.
 	Resume bool `json:"resume,omitempty"`
+	// Distro is why the distro is AgentBox's to make: DistroMissing,
+	// DistroUnfinished, or "" when that isn't known (wsl.exe failed) or it is
+	// complete. Only the first two have the app start `agentbox wsl init` by
+	// itself: one that's merely stopped, or a WSL that didn't answer, never.
+	Distro string `json:"distro,omitempty"`
+	// Manual is the user having asked for that not to start by itself
+	// (`agentbox wsl auto-setup off`, install.ps1 -NoSetup).
+	Manual bool `json:"manual,omitempty"`
 	// The two optional features: "enabled", "disabled", "pending" (turned on
 	// for the next boot), or "" when Windows didn't say.
 	WSLFeature string `json:"wslFeature,omitempty"`
@@ -167,6 +182,44 @@ type setupMarks struct {
 	RestartFrom string `json:"restartFrom,omitempty"`
 	// NoWSL2 is the boot WSL 2 failed to start even a probe distro in.
 	NoWSL2 string `json:"noWSL2,omitempty"`
+	// Unfinished is init having started on a distro and not got to the end,
+	// from just before it makes it until its daemon answers. A distro set up
+	// before there was this mark has none, and counts as complete.
+	Unfinished bool `json:"unfinished,omitempty"`
+	// Manual is Setup.Manual, until the user starts setup themselves.
+	Manual bool `json:"manual,omitempty"`
+}
+
+// editMarks changes the marks there are, and fails when they can't be saved.
+func (d *Distro) editMarks(change func(*setupMarks)) error {
+	was := d.readMarks()
+	m := was
+	change(&m)
+	if m == was {
+		return nil
+	}
+	return d.writeMarks(m)
+}
+
+// noteMarks says marks weren't saved, where going on without them is better
+// than stopping.
+func (d *Distro) noteMarks(err error) {
+	if err != nil {
+		d.progress("note: %v", err)
+	}
+}
+
+// sameBoot reports whether two of Windows' boot times are the same boot's.
+// Windows works its boot time out from the clock, so setting the clock, which
+// it does by itself soon after a first start, moves it a little: read as
+// another boot, a pending restart would turn into the fix to do again.
+func sameBoot(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ta, errA := time.Parse(time.RFC3339Nano, a)
+	tb, errB := time.Parse(time.RFC3339Nano, b)
+	return errA == nil && errB == nil && ta.Sub(tb).Abs() < time.Minute
 }
 
 func (d *Distro) marksPath() string { return filepath.Join(d.Dir, "setup.json") }
@@ -179,16 +232,20 @@ func (d *Distro) readMarks() setupMarks {
 	return m
 }
 
-func (d *Distro) writeMarks(m setupMarks) {
+func (d *Distro) writeMarks(m setupMarks) error {
+	var err error
 	if m == (setupMarks{}) {
-		_ = os.Remove(d.marksPath())
-		return
+		if err = os.Remove(d.marksPath()); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else if err = os.MkdirAll(d.Dir, 0o755); err == nil {
+		b, _ := json.Marshal(m)
+		err = os.WriteFile(d.marksPath(), b, 0o644)
 	}
-	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
-		return
+	if err != nil {
+		return fmt.Errorf("couldn't save how far setup got: %w", err)
 	}
-	b, _ := json.Marshal(m)
-	_ = os.WriteFile(d.marksPath(), b, 0o644)
+	return nil
 }
 
 // markRestart remembers that setup goes on after Windows restarts.
@@ -196,9 +253,7 @@ func (d *Distro) markRestart(boot string) {
 	if boot == "" {
 		return
 	}
-	m := d.readMarks()
-	m.RestartFrom = boot
-	d.writeMarks(m)
+	d.noteMarks(d.editMarks(func(m *setupMarks) { m.RestartFrom = boot }))
 }
 
 // markNoWSL2 remembers that WSL 2 couldn't start a distro in this boot.
@@ -207,9 +262,7 @@ func (d *Distro) markNoWSL2(ctx context.Context) {
 	if err != nil || f.BootTime == "" {
 		return
 	}
-	m := d.readMarks()
-	m.NoWSL2 = f.BootTime
-	d.writeMarks(m)
+	d.noteMarks(d.editMarks(func(m *setupMarks) { m.NoWSL2 = f.BootTime }))
 }
 
 // Diagnose finds what stands between this computer and AgentBox's distro, in
@@ -239,11 +292,12 @@ func diagnose(f windowsFacts, haveWSL bool, version string, versionErr error, m 
 		VM:               hypervisorOf(f.Manufacturer, f.Model),
 		CPU:              cpuMaker(f.CPU),
 		FirmwareSettings: f.UEFI,
+		Manual:           m.Manual,
 	}
 	thisBoot := f.BootTime != ""
-	s.Restart = thisBoot && m.RestartFrom == f.BootTime
-	s.Resume = thisBoot && m.RestartFrom != "" && m.RestartFrom != f.BootTime
-	noWSL2 := thisBoot && m.NoWSL2 == f.BootTime
+	s.Restart = thisBoot && sameBoot(m.RestartFrom, f.BootTime)
+	s.Resume = thisBoot && m.RestartFrom != "" && !s.Restart
+	noWSL2 := thisBoot && sameBoot(m.NoWSL2, f.BootTime)
 	// A feature turned on for the next boot reads as off until then.
 	for _, st := range []*string{&s.WSLFeature, &s.VMPFeature} {
 		if *st == "disabled" && s.Restart {

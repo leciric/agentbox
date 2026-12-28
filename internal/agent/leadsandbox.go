@@ -40,7 +40,7 @@ func (m *Manager) LeadShellCommand(ctx context.Context, a state.Agent, cmd *exec
 		if cmd.Env == nil {
 			cmd.Env = os.Environ()
 		}
-		cmd.Env = append(cmd.Env, forChat(a))
+		cmd.Env = hostos.CrossWSL(append(cmd.Env, forChat(a)), api.ForChatEnv)
 		return cmd, nil
 	}
 	if cmd.Env == nil {

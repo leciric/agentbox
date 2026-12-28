@@ -173,7 +173,8 @@ export function ApproveCommandDialog({ connector, onClose }: { connector: T.Conn
       if (now.status === A.ConnectorConnected) {
         toast.success(t('project.connectors.command.works', { name: now.name, count: now.command?.tools ?? 0 }), { description: t('project.connectors.command.turnOnNext') });
       } else {
-        toast.warning(t('project.connectors.command.approvedNotWorking', { name: now.name }), { description: now.error });
+        const why = now.command?.state === A.CommandStarting ? 'project.connectors.command.stillStarting' : 'project.connectors.command.approvedNotWorking';
+        toast.warning(t(why, { name: now.name }), { description: now.error });
       }
       onClose();
     },

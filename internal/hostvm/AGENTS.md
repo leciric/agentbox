@@ -29,7 +29,10 @@ AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's fro
   virtualization, a pending restart: `diagnose.go`); `agentbox wsl fix` does everything Windows can
   behind one administrator prompt (exit 3: restart; 4: the rest is the BIOS's or the host's),
   `agentbox wsl restart [--firmware]` restarts and setup resumes after it, and `agentbox wsl init`
-  makes the distro; both apps' Setup and `install.ps1` run them.
+  makes the distro; both apps' Setup and `install.ps1` run them. The app starts `wsl init` by itself,
+  once per launch, when nothing is in the way and the distro is known to be missing or half made
+  (`startsWSLSetup` in `desktop/src/renderer/lib/setup.ts`, on `setup.distro`), unless `agentbox wsl
+  auto-setup off` (`install.ps1 -NoSetup`) said not to.
 - **Installing** is one line per system, both scripts in `internal/installsh` (tested against fake
   machines, attached to each stable GitHub release by `release.yml`, served from
   `releases/latest/download/`): `install.sh` on Linux

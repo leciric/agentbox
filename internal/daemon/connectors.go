@@ -41,21 +41,29 @@ func (s *Server) newConnectors() *connectors.Service {
 }
 
 // commandsRefused says why this daemon can't have connectors that run a
-// command on the user's computer: a server has no such computer, and only a
-// Linux one runs them yet.
+// command on the user's computer: a server has no such computer, and a Mac
+// doesn't run them yet. In AgentBox's WSL distro only the installation's own
+// daemon does: any other there (a test's, one started by hand) is a guest.
 func (s *Server) commandsRefused() error {
 	switch on := hostos.OS(); {
 	case s.onServer():
 		return s.notOnServer(api.ServerFeatureHostCommands, "A connector that runs a command on your computer", "")
-	case on == hostos.Windows, on == "darwin", !hostos.InVM() && !hostcmd.Supported():
-		return errors.New("a connector that runs a command on your computer needs AgentBox on Linux for now: it isn't there yet on a Mac or Windows")
+	case on == hostos.Windows && !hostos.OwnsVM():
+		return errors.New("a connector that runs a command on your computer is for the AgentBox installed on it: this is another daemon in the same distro")
+	case on == "darwin", !hostos.InVM() && !hostcmd.Supported():
+		return errors.New("a connector that runs a command on your computer needs AgentBox on Linux or Windows for now: it isn't there yet on a Mac")
 	}
 	return nil
 }
 
+// commandsHere is whether this daemon is itself the computer's side
+// (hostcmd.Host): it runs on the computer or, on Windows, in the WSL distro,
+// where no supervisor stands outside it and Windows programs start from.
+func commandsHere() bool { return !hostos.InVM() || hostos.OS() == hostos.Windows }
+
 // noCommandHost is what to do about a computer that isn't attached.
 func noCommandHost() string {
-	if hostos.InVM() {
+	if !commandsHere() {
 		return "the AgentBox that runs the VM is from before it could run commands on your computer: restart the VM (agentbox vm stop, then agentbox vm start)"
 	}
 	return "AgentBox is still starting: try again in a moment"
@@ -77,20 +85,38 @@ func (s *Server) commandHostChanged() {
 
 func (s *Server) newCommandHost() *hostcmd.Host {
 	home, _ := os.UserHomeDir()
-	return &hostcmd.Host{Approvals: s.cfg.Paths.ConnectorApprovals(), Home: home, Logf: s.logf}
+	h := &hostcmd.Host{Approvals: s.cfg.Paths.ConnectorApprovals(), Home: home, Logf: s.logf}
+	if hostos.OS() == hostos.Windows {
+		h.Windows = hostcmd.InWSL()
+	}
+	return h
 }
 
-// startCommandHost runs connectors' commands from here, where the daemon runs
-// on the user's computer itself. In a VM, whatever runs the VM does, over the
-// same routes (internal/hostcmd).
+// startCommandHost runs connectors' commands from here, where the daemon is
+// the computer's side (commandsHere). In any other VM, whatever runs the VM
+// does, over the same routes (internal/hostcmd).
 func (s *Server) startCommandHost(ctx context.Context) {
-	if hostos.InVM() || s.commandsRefused() != nil {
+	if !commandsHere() || s.commandsRefused() != nil {
 		return
 	}
 	s.commandHost.Serve(ctx, func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", s.cfg.Paths.Socket())
 	})
+}
+
+// errApproveUserOnly refuses a project's chat what lets a program run on the
+// user's computer.
+var errApproveUserOnly = errors.New("only the user approves what a connector runs on their computer, in AgentBox's Settings → Connectors or with agentbox connector approve in their own terminal: ask them to")
+
+// ownHost lets only this process attach as the computer in WSL: the project
+// chats' shells reach the same socket there, and whoever attaches is sent the
+// variables' values and says what is approved.
+func ownHost(r *http.Request) error {
+	if pid, _ := r.Context().Value(peerKey{}).(int); hostos.OS() == hostos.Windows && pid != os.Getpid() {
+		return errors.New("on Windows AgentBox's daemon runs connectors' commands itself: nothing else attaches here")
+	}
+	return nil
 }
 
 // hostConnectorRoutes are the user's computer's side: where it attaches, and
@@ -101,9 +127,15 @@ func (s *Server) hostConnectorRoutes(h func(string, func(http.ResponseWriter, *h
 		if err := s.commandsRefused(); err != nil {
 			return err
 		}
+		if err := ownHost(r); err != nil {
+			return err
+		}
 		return s.connectors.Commands.ServeLink(w, r)
 	})
 	h("GET "+hostcmd.LinkPath+"/{run}", func(w http.ResponseWriter, r *http.Request) error {
+		if err := ownHost(r); err != nil {
+			return err
+		}
 		return s.connectors.Commands.ServeRun(w, r, r.PathValue("run"))
 	})
 	onHost := func(fn func(context.Context, *http.Request) (api.HostConnector, error)) func(http.ResponseWriter, *http.Request) error {
@@ -111,8 +143,14 @@ func (s *Server) hostConnectorRoutes(h func(string, func(http.ResponseWriter, *h
 			if err := s.commandsRefused(); err != nil {
 				return err
 			}
-			if hostos.InVM() {
+			if !commandsHere() {
 				return errors.New("this is approved on your computer, not in AgentBox's VM: in the app there, or with agentbox connector approve in a terminal there")
+			}
+			// The project chats' shells reach this socket too. (They do on a
+			// Linux machine from before AgentBox ran in a VM, which this
+			// leaves as it was.)
+			if hostos.OS() == hostos.Windows && s.fromLead(r.Context()) {
+				return errApproveUserOnly
 			}
 			c, err := fn(r.Context(), r)
 			if err != nil {

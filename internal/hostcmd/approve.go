@@ -98,7 +98,10 @@ func (h *Host) Show(ctx context.Context, id string) (api.HostConnector, error) {
 }
 
 func (h *Host) describe(s Spec, values map[string]string) (api.HostConnector, error) {
-	path, err := resolve(s.Command, h.Home)
+	path, err := h.resolve(s.Command)
+	if err == nil && h.Windows != nil && isWindowsProgram(path) {
+		err = h.Windows.check(path, s.Args, s.Env)
+	}
 	if err != nil {
 		return api.HostConnector{}, err
 	}

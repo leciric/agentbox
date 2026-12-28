@@ -32,7 +32,7 @@ func (s *Server) listPools(w http.ResponseWriter, r *http.Request) error {
 	out := make([]api.Pool, len(pools))
 	var wg sync.WaitGroup
 	for i, p := range pools {
-		out[i] = api.Pool{Name: p.Name, Hub: p.Hub, Projects: append([]string{}, allowed[p.Name]...)}
+		out[i] = apiPool(p, allowed[p.Name])
 		wg.Go(func() { s.poolInfo(r.Context(), p, &out[i]) })
 	}
 	wg.Wait()
@@ -77,9 +77,51 @@ func (s *Server) pool(ctx context.Context, name string) (api.Pool, error) {
 	if err != nil {
 		return api.Pool{}, err
 	}
-	out := api.Pool{Name: cfg.Name, Hub: cfg.Hub, Projects: append([]string{}, allowed[cfg.Name]...)}
+	out := apiPool(cfg, allowed[cfg.Name])
 	s.poolInfo(ctx, cfg, &out)
 	return out, nil
+}
+
+func apiPool(p pool.Config, projects []string) api.Pool {
+	out := api.Pool{Name: p.Name, Hub: p.Hub, Projects: append([]string{}, projects...), FromAccount: p.Account != ""}
+	if err := p.Usable(); err != nil {
+		out.Problem = err.Error()
+	}
+	return out
+}
+
+// setPoolKey gives a pool this machine's connect key, or takes away the one it
+// has: a pool of the account's comes without, as the key never goes through the
+// service or the hub.
+func (s *Server) setPoolKey(w http.ResponseWriter, r *http.Request) error {
+	var req api.PoolKeyRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	name := r.PathValue("name")
+	cfg, err := pool.Find(s.poolsPath(), name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", state.ErrNotFound, err)
+	}
+	if cfg.Key = strings.TrimSpace(req.Key); cfg.Key == "" && cfg.Account == "" {
+		return errors.New("disconnect the pool, and connect it again without a key, to use it without encryption")
+	}
+	if err := cfg.Check(); err != nil {
+		return err
+	}
+	if err := s.checkPoolRekey(r.Context(), cfg); err != nil {
+		return err
+	}
+	if err := pool.SetKey(s.poolsPath(), name, cfg.Key); err != nil {
+		return err
+	}
+	s.forgetPoolInfo()
+	s.profilesChanged()
+	out, err := s.pool(r.Context(), name)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 // setPoolProjects replaces the projects a pool serves.
@@ -189,6 +231,9 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.forgetPoolInfo()
+	// It may be one the account brought already, which this one replaces.
+	s.useAccountPools()
+	s.kickAccountHubs()
 	s.profilesChanged()
 	out, err := s.pool(r.Context(), cfg.Name)
 	if err != nil {
@@ -206,7 +251,7 @@ func (s *Server) checkPoolRekey(ctx context.Context, cfg pool.Config) error {
 	if err != nil || old.Key == cfg.Key {
 		return nil // a new pool, or the same key
 	}
-	if old.Encrypted() && !cfg.Encrypted() {
+	if old.Encrypted() && !cfg.Encrypted() && cfg.Account == "" {
 		return nil // which pool.Save refuses, saying why
 	}
 	agents, err := s.store.Agents(ctx, "")
@@ -279,8 +324,12 @@ func (s *Server) checkPoolUnused(ctx context.Context, name, how string) error {
 // uses it, and takes it out of every profile's and project's places.
 func (s *Server) disconnectPool(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
-	if _, err := pool.Find(s.poolsPath(), name); err != nil {
+	cfg, err := pool.Find(s.poolsPath(), name)
+	if err != nil {
 		return fmt.Errorf("%w: %w", state.ErrNotFound, err)
+	}
+	if cfg.Account != "" && !cfg.Gone {
+		return fmt.Errorf("the pool %s comes with a hub on your AgentBox Connect account, and would only come back: take the hub off the account, for every computer (agentbox connect hub remove), or leave the pool out of the profiles that shouldn't use it", name)
 	}
 	if err := s.checkPoolUnused(r.Context(), name, "move them off it first"); err != nil {
 		return err
@@ -291,6 +340,9 @@ func (s *Server) disconnectPool(w http.ResponseWriter, r *http.Request) error {
 	if err := s.store.ForgetPlace(r.Context(), pool.PoolPrefix+name); err != nil {
 		return err
 	}
+	s.useAccountPools()
+	// Its hub may be on the account too, which brings it back as one of its.
+	s.kickAccountHubs()
 	s.profilesChanged()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -350,8 +402,11 @@ func (s *Server) checkPool(placement string) (string, error) {
 	if err != nil || name == "" {
 		return "", err
 	}
-	_, err = pool.Find(s.poolsPath(), name)
-	return name, err
+	cfg, err := pool.Find(s.poolsPath(), name)
+	if err != nil {
+		return "", err
+	}
+	return name, cfg.Usable()
 }
 
 func onGitHub(p state.Project) error {

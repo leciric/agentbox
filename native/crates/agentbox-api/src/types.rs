@@ -316,6 +316,18 @@ pub struct AddPRSteerUserRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct OverviewItem {
+    pub project: String,
+    pub part: String,
+    pub status: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub body: serde_json::Value,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub late: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProjectActivity {
     pub project: String,
     #[serde(rename = "lastActivity", skip_serializing_if = "Option::is_none")]
@@ -4125,6 +4137,10 @@ pub struct Place {
     pub projects: Vec<PlaceProject>,
     #[serde(rename = "canOpen")]
     pub can_open: bool,
+    #[serde(rename = "accountHub", skip_serializing_if = "is_empty")]
+    pub account_hub: String,
+    #[serde(rename = "accountName", skip_serializing_if = "is_empty")]
+    pub account_name: String,
     #[serde(deserialize_with = "nullable")]
     pub pools: Vec<PlacePool>,
 }
@@ -4147,6 +4163,8 @@ pub struct PlacePool {
     pub profiles: Vec<PlaceProfile>,
     #[serde(deserialize_with = "nullable")]
     pub projects: Vec<PlaceProject>,
+    #[serde(rename = "fromAccount", skip_serializing_if = "is_empty")]
+    pub from_account: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4185,6 +4203,12 @@ pub struct ProfilePlaces {
     #[serde(deserialize_with = "nullable")]
     pub allowed: Vec<String>,
     pub default: String,
+    #[serde(
+        rename = "accountPools",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub account_pools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4201,6 +4225,12 @@ pub struct ProjectPlaces {
     pub own_default: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub problem: String,
+    #[serde(
+        rename = "accountPools",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub account_pools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6517,6 +6547,8 @@ pub struct HubInfo {
     pub claimed: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub passwords: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub accounts: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6711,6 +6743,10 @@ pub struct Pool {
     pub info_error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encryption: Option<PoolEncryption>,
+    #[serde(rename = "fromAccount", skip_serializing_if = "is_empty")]
+    pub from_account: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7313,6 +7349,59 @@ pub struct ConnectOpen {
     pub token: String,
     #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
     pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectHubs {
+    #[serde(deserialize_with = "nullable")]
+    pub hubs: Vec<ConnectHub>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adding: Option<ConnectHubAdding>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unsupported: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectHub {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub online: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub pools: Vec<String>,
+    pub added: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectHubAdding {
+    pub url: String,
+    pub name: String,
+    #[serde(rename = "approveUrl")]
+    pub approve_url: String,
+    pub expires: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddConnectHubRequest {
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolKeyRequest {
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -10752,6 +10841,11 @@ pub const AGENT_MODEL_AUTO: &str = "auto";
 pub const DEFAULT_FINISH_CHECK: &str = "scripts/check.sh";
 pub const CONSOLIDATION_MODEL_CHEAP: &str = "cheap";
 pub const CONSOLIDATION_MODEL_CHAT: &str = "";
+pub const OVERVIEW_LEAD: &str = "lead";
+pub const OVERVIEW_SESSIONS: &str = "sessions";
+pub const OVERVIEW_QUESTIONS: &str = "questions";
+pub const OVERVIEW_ICON: &str = "icon";
+pub const OVERVIEW_FLEET: &str = "fleet";
 pub const EVENT_GROUP: &str = "group";
 pub const EVENT_CHAT: &str = "chat";
 pub const EVENT_CHAT_CACHE: &str = "chat.cache";
