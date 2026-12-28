@@ -138,9 +138,10 @@ func TestStatus(t *testing.T) {
 // TestNoDistros: WSL with no distros at all, in English and in another
 // language, is a distro to set up, not an error.
 func TestNoDistros(t *testing.T) {
-	for _, lang := range []string{"en-US", "pt-BR"} {
+	for _, lang := range []string{"en-US", "pt-BR", "pt-BR-old"} {
 		d := fakeDistro(t)
 		d.Env = append(d.Env, "FAKEWSL_LANG="+lang)
+		registered(t, lang == "pt-BR-old")
 		if st := d.Status(context.Background()); st.Problem != ErrNotCreated.Error() {
 			t.Errorf("%s: %+v", lang, st)
 		}

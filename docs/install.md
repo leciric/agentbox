@@ -61,6 +61,13 @@ it's run from a file:
 | `-Native` | `$env:AGENTBOX_INSTALL_NATIVE = 1` | The [native app](#the-native-app-experimental) instead |
 | `-Channel nightly` | `$env:AGENTBOX_CHANNEL = 'nightly'` | The newest nightly |
 | `-NoOpen` | `$env:AGENTBOX_INSTALL_NO_OPEN = 1` | Don't open AgentBox afterwards |
+| `-NoSetup` | `$env:AGENTBOX_INSTALL_NO_SETUP = 1` | Don't set up WSL or its distro: both wait until you start them in Setup |
+
+When it opens, AgentBox downloads and sets up its WSL distro by itself (about 2 GB). To have it
+wait for you instead, install with `-NoSetup`, or run `agentbox wsl auto-setup off` before you
+open it. It then waits until you press the button in Setup, run `agentbox wsl init` or `agentbox
+wsl fix`, turn it back on with `agentbox wsl auto-setup on`, or run `install.ps1` again without
+`-NoSetup`. The native app always waits for its button.
 
 Each runs only once it has downloaded completely: a connection cut half-way runs nothing.
 
@@ -256,8 +263,9 @@ same [downloads](https://github.com/leciric/agentbox/releases/latest) page, or l
 On Windows, Setup first needs WSL 2. When it isn't installed, or Windows' Virtual Machine Platform
 is off, Setup offers **Install WSL** (or **Turn it on**): one administrator prompt from Windows,
 then a window of WSL's own shows its progress. When Windows has to restart to finish, Setup says
-so, and carries on from the same place afterwards; when it doesn't, Setup goes straight on to
-making AgentBox's distro. From a terminal the same is `agentbox wsl install`, then `agentbox wsl
+so, and carries on from the same place afterwards. Once WSL 2 works, the app downloads and sets up
+AgentBox's distro by itself (about 2 GB), with nothing to click, unless you
+[asked it to wait](#installing-agentbox). If that fails, it shows why, with **Try again**. From a terminal the same is `agentbox wsl install`, then `agentbox wsl
 init`. Only virtualization turned off in the firmware (BIOS/UEFI) is left for you to turn on.
 
 ### The native app (experimental)

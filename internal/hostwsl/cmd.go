@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -98,7 +99,7 @@ Projects live on the distro's disk: clone them there (agentbox wsl shell).`,
 		SilenceErrors: true,
 		Version:       version,
 	}
-	root.AddCommand(newFixCmd(), newRestartCmd(), newInitCmd(), newStartCmd(), newStopCmd(), newStatusCmd(), newShellCmd(), newUpgradeCmd(), newDeleteCmd())
+	root.AddCommand(newFixCmd(), newRestartCmd(), newInitCmd(), newAutoSetupCmd(), newStartCmd(), newStopCmd(), newStatusCmd(), newShellCmd(), newUpgradeCmd(), newDeleteCmd())
 	return root
 }
 
@@ -185,6 +186,45 @@ func newInitCmd() *cobra.Command {
 	}
 }
 
+// newAutoSetupCmd is `agentbox wsl auto-setup on|off`: whether the app starts
+// `agentbox wsl init` by itself when there's no distro. install.ps1 runs it,
+// off with -NoSetup.
+func newAutoSetupCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "auto-setup on|off",
+		Short: "Say whether the app makes the distro by itself when there is none (it does)",
+		Long: `When WSL 2 works and AgentBox's distro isn't there, or is half made, the app downloads and
+sets it up as it opens, about 2 GB. "off" has it wait for you to press its button instead, until
+you do, or run agentbox wsl init or agentbox wsl fix.`,
+		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		ValidArgs: []string{"on", "off"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			d, _ := distro()
+			return d.setAutoSetup(cmd.Context(), args[0] == "on")
+		},
+	}
+}
+
+// autoSetupWait is how long auto-setup waits for a running init, which takes
+// minutes: install.ps1 waits for it. A variable for tests.
+var autoSetupWait = 10 * time.Second
+
+// setAutoSetup saves whether the app starts setup by itself, keeping init out
+// meanwhile: written from marks read before init's own, it would erase them.
+func (d *Distro) setAutoSetup(ctx context.Context, on bool) error {
+	wait, cancel := context.WithTimeout(ctx, autoSetupWait)
+	defer cancel()
+	unlock, err := d.lockSetup(wait)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%s is being set up right now: run this again when that ends", d.Name)
+		}
+		return err
+	}
+	defer unlock()
+	return d.editMarks(func(m *setupMarks) { m.Manual = !on })
+}
+
 func newStartCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "start",
@@ -197,6 +237,9 @@ func newStartCmd() *cobra.Command {
 			}
 			if err := d.ready(cmd.Context()); err != nil {
 				return err
+			}
+			if d.readMarks().Unfinished {
+				return ErrUnfinished
 			}
 			if _, err := d.EnsureBinary(cmd.Context()); err != nil {
 				return err

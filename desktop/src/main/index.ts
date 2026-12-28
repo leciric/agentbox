@@ -28,7 +28,7 @@ import {
   stopStartingDaemon,
   unreachable,
 } from './daemon';
-import { fixWSL, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
+import { fixWSL, followSetup, grantKVM, heardSetup, hostSetupStatus, lastSetup, onMac, restartWindows, runHostSetup, runVMMigration, startAutoSetup, stopVM, trackSetup, vmMigration, type HostSetupOptions } from './hostsetup';
 import { startHomeHost, stopHomeHost } from './homehost';
 import { handleMedia, registerMediaScheme } from './media';
 import { registerBrowserKeys } from './browserkeys';
@@ -385,23 +385,35 @@ ipcMain.handle('hostsetup:status', () => sharedHostSetup());
 // stopping the daemon this machine ran itself. On a Mac, { driver: 'vz' }
 // makes the experimental vz driver's VM instead of Lima's.
 ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 'vm' | 'cpus' | 'memoryCap' | 'driver' | 'krunkit'>) => {
-  await runHostSetup((text) => broadcast('hostsetup:output', text), {
+  const chosen: HostSetupOptions = {
     vm: options?.vm === true,
     driver: options?.driver === 'vz' ? 'vz' : undefined,
     krunkit: options?.krunkit === true,
     cpus: typeof options?.cpus === 'number' ? options.cpus : undefined,
     memoryCap: typeof options?.memoryCap === 'string' ? options.memoryCap : undefined,
     before: stopHostDaemon,
-  });
+  };
+  return trackSetup(() => setUpHost(chosen));
+});
+
+async function setUpHost(options: HostSetupOptions): Promise<{ restarted: boolean }> {
+  const heard = (text: string) => {
+    heardSetup(text);
+    broadcast('hostsetup:output', text);
+  };
+  await runHostSetup(heard, options);
   // A daemon that started before this ran found no Incus; the one started now
   // does, and the Setup page turns green without anyone logging out.
   const restarted = await restartDaemon().catch(() => false);
   return { restarted };
-});
+}
 
 // On Linux, AgentBox's VM needs /dev/kvm: this gives it to the user, through
 // the desktop's password dialog, without a new login.
 ipcMain.handle('hostsetup:kvm', () => grantKVM((text) => broadcast('hostsetup:output', text)));
+ipcMain.handle('hostsetup:auto-start', (event) => startAutoSetup(isLocal(targetOf(event)), () => setUpHost({})));
+ipcMain.handle('hostsetup:last-run', (event) => (isLocal(targetOf(event)) ? lastSetup() : null));
+ipcMain.handle('hostsetup:follow-run', () => followSetup());
 ipcMain.handle('hostsetup:wsl-fix', () => fixWSL((text) => broadcast('hostsetup:output', text)));
 ipcMain.handle('hostsetup:wsl-restart', (_e, firmware: unknown) => restartWindows(firmware === true, (text) => broadcast('hostsetup:output', text)));
 
