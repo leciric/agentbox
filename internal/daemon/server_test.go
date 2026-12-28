@@ -24,8 +24,8 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
-	"agentbox/internal/connectors/connectorstest"
 	"agentbox/internal/bridgecheck"
+	"agentbox/internal/connectors/connectorstest"
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
 	"agentbox/internal/image"
