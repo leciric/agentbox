@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,7 +60,11 @@ func reachEachOther(t *testing.T, from testDaemon, ffrom *fakeConnect, fromID, f
 			}
 			dev := connect.Device{ID: connectMachineDevice + fromID, Name: fromName, JKT: proof.JKT}
 			msg, _ := connect.TestRelay(fto.key, fto.link(), "mint", &dev, time.Now())
-			resp, body := connectPost(t, toOrigin, "/connect/relay", msg, nil)
+			resp, body, err := connectSend(toOrigin, "/connect/relay", msg, nil)
+			if err != nil {
+				w.WriteHeader(502)
+				return
+			}
 			var reply connect.Reply
 			if resp.StatusCode != 200 || connect.Verify(body, connect.TypReply, fto.machine, &reply) != nil {
 				w.WriteHeader(502)
@@ -111,6 +116,37 @@ func startConnectPair(t *testing.T) connectPair {
 	}
 	return connectPair{desk: desk, laptop: laptop, lead: api.NewClient(desk.srv.leadSocketPath("hello-stack")), off: off,
 		laptopOrigin: originLaptop, fl: fl}
+}
+
+// Whoever needs a computer at the same moment, the lead and a sync say, gets
+// one session with it between them.
+func TestOpeningAConnectComputerAtOnce(t *testing.T) {
+	t.Parallel()
+	m := startConnectPair(t)
+	ctx := context.Background()
+	for round := range 5 {
+		if err := m.desk.srv.saveConnectPeers(ctx, map[string]connectPeer{}); err != nil {
+			t.Fatal(err)
+		}
+		var tokens [6]string
+		var wg sync.WaitGroup
+		for i := range tokens {
+			wg.Go(func() {
+				open, err := m.desk.srv.openConnectPeer(ctx, "mB")
+				if err != nil {
+					t.Errorf("round %d: %v", round, err)
+				}
+				tokens[i] = open.Token
+			})
+		}
+		wg.Wait()
+		for _, tok := range tokens {
+			if tok == "" || tok != tokens[0] {
+				t.Errorf("round %d: more than one session: %q", round, tokens)
+				break
+			}
+		}
+	}
 }
 
 // TestLeadDirectsAgentsOnAConnectComputer is desk's lead making and directing
