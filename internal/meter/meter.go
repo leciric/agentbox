@@ -76,7 +76,8 @@ type Event struct {
 	// ID is the turn's, the tool call's or the wait's.
 	ID       string
 	Question bool
-	// ToolEnd's: the tool's name, what it ran, and when it started running.
+	// ToolEnd's: the tool's name, what it ran, and when it started running
+	// (for a call that never said it ran, when it was last written).
 	Tool, Command string
 	From          time.Time
 }
@@ -280,7 +281,12 @@ func (m *Meter) handle(t Target, e Event) {
 				return
 			}
 			// It never said it ran: it did since it was last written.
-			a.ranSince(c.from)
+			// The end says when that was: not every write is sent.
+			if wrote := e.From.Round(0); wrote.After(c.from) {
+				a.ranSince(wrote)
+			} else {
+				a.ranSince(c.from)
+			}
 		}
 		delete(a.tools, e.ID)
 		delete(a.writing, e.ID)
@@ -323,9 +329,19 @@ func (a *tracked) wentOn(at time.Time) {
 func (a *tracked) ranSince(from time.Time) {
 	kept := a.held[:0]
 	for _, p := range a.held {
-		if p.from.Before(from) {
-			kept = append(kept, p)
-			continue
+		if before := from.Sub(p.from); before > 0 {
+			if before >= p.long {
+				kept = append(kept, p)
+				continue
+			}
+			// from falls inside p: only the rest of it was the call's.
+			head := p
+			head.long = before
+			p.from, p.long = from, p.long-before
+			p.waited = min(p.waited, p.long)
+			head.waited -= p.waited
+			head.waited = max(head.waited, 0)
+			kept = append(kept, head)
 		}
 		r := a.bucket(p.from)
 		r.Model -= p.long

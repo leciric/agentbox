@@ -358,7 +358,7 @@ func (c *conversation) callAnswered(callID string) {
 		}
 		k.ran = time.Now()
 		if it := tools[callID]; it != nil && it.Tool != nil {
-			c.measureTool(meter.ToolBegin, it.Tool, time.Time{})
+			c.measureTool(meter.ToolBegin, it.Tool, time.Time{}, k.ran)
 		}
 	}
 	if c.turn != nil {

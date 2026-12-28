@@ -220,9 +220,9 @@ func (c *conversation) stopTools(tools map[string]*api.ChatItem) {
 // stopSubagentTools marks sa's unfinished calls as stopped. Nothing more will
 // time them, so the meter is told they ended.
 func (c *conversation) stopSubagentTools(sa *subagent) {
-	for callID := range sa.clocks {
+	for callID, k := range sa.clocks {
 		if it := sa.tools[callID]; it != nil {
-			c.measureTool(meter.ToolEnd, it.Tool, time.Time{})
+			c.measureTool(meter.ToolEnd, it.Tool, k.from(), time.Time{})
 		}
 		delete(sa.clocks, callID)
 	}

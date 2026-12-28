@@ -35,7 +35,7 @@ func TestResourceTimeReports(t *testing.T) {
 			IO: state.ResourceStall{Some: sec(4), Full: sec(3), Measured: sec(15)}},
 		{Hour: now.Truncate(time.Hour), Steal: sec(1), StealMeasured: sec(60),
 			CPU: state.ResourceStall{Some: sec(2), Measured: sec(60)}},
-	}, []state.ResourceCall{{Project: "p", Agent: "agent-1", AgentID: "id-agent-1", Tool: "Bash", Command: "go test", At: now, Wall: sec(9), Waited: sec(6)}})
+	}, []state.ResourceCall{{Project: "p", Agent: "agent-1", AgentID: "id-agent-1", Tool: "Bash", Command: "go test", At: now.Add(-time.Second), Wall: sec(9), Waited: sec(6)}})
 
 	split := api.ResourceSplit{ModelMS: 1000, ComputeMS: 2000, ResourceWaitMS: 3000, WaitingMS: 4000, IdleMS: 5000, MeasuredMS: 15000, UnmeasuredMS: 6000}
 	q := api.ResourceQuery{Since: now.Add(-time.Hour)}
