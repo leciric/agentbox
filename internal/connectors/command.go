@@ -1216,26 +1216,39 @@ func (c *command) resubscribe(p *process) {
 }
 
 // closeCommands ends every command, as the daemon stops, waiting a little for
-// them to.
+// them to, those still starting too.
 func (s *Service) closeCommands() {
 	s.mu.Lock()
 	all := slices.Collect(maps.Values(s.commands))
 	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	var wg sync.WaitGroup
 	for _, c := range all {
 		c.endSessions(func(string) bool { return true })
 		c.mu.Lock()
-		p := c.proc
+		p, a := c.proc, c.starting
 		c.mu.Unlock()
 		c.stop("AgentBox is stopping", false)
-		if p != nil {
-			wg.Go(func() {
+		wg.Go(func() {
+			if a != nil {
+				select {
+				case <-a.done:
+				case <-ctx.Done():
+					return
+				}
+				// What it had started, which is only told to end by now.
+				c.mu.Lock()
+				p = a.trying
+				c.mu.Unlock()
+			}
+			if p != nil {
 				select {
 				case <-p.ended:
-				case <-time.After(3 * time.Second):
+				case <-ctx.Done():
 				}
-			})
-		}
+			}
+		})
 	}
 	wg.Wait()
 }

@@ -615,6 +615,10 @@ func TestCommandStoppedWhileItStarts(t *testing.T) {
 			r.until("it to run", func() bool { return r.starts() == 1 })
 			pid := connectorstest.Lines(r.dir, "starts")[0]
 			end(r)
+			// The daemon exits once Close returns: it has to have ended by then.
+			if name == "daemon" && alive(pid) {
+				t.Error("closed while it still runs")
+			}
 			r.until("it to end", func() bool { return !alive(pid) })
 			if name == "off" {
 				if status, why := r.status(); status != api.ConnectorConnected {
