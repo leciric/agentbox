@@ -579,7 +579,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if change.Project != "hello-stack" || change.GitHub != "acme/hello-stack" || change.FetchedAt.IsZero() || change.Unchanged {
 			t.Errorf("first event = %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the first read never announced itself")
 	}
 
@@ -593,7 +593,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if !change.Unchanged {
 			t.Errorf("nothing moved, but the event says something did: %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("a refresh that found nothing new never said it ended")
 	}
 
@@ -608,7 +608,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if change.Unchanged {
 			t.Errorf("a new pull request was announced as nothing new: %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("a new pull request never announced itself")
 	}
 }

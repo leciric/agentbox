@@ -25,7 +25,7 @@ func TestEventStreamKeepalive(t *testing.T) {
 	defer srv.Close()
 
 	beat := func(query string) string {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/events"+query, nil)
 		res, err := http.DefaultClient.Do(req)
@@ -94,7 +94,7 @@ func TestEventStreamThatMissedEventsEnds(t *testing.T) {
 	w, ended := stream(t.Context(), 400)
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the stream went on, missing events")
 	}
 	if n := strings.Count(w.Body.String(), "event: "+api.EventSettings+"\n"); n < 200 {

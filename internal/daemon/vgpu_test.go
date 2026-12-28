@@ -53,7 +53,7 @@ touch ` + dir + `/restart
 	if _, err := patchSettings(t, d, `{"agentGPU":true}`); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for setup().Setup != api.VMGPUSetupRunning && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

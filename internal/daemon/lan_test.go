@@ -81,7 +81,7 @@ type phoneClient struct {
 
 func newPhone(t *testing.T, base string, transport http.RoundTripper) *phoneClient {
 	jar, _ := cookiejar.New(nil)
-	return &phoneClient{t: t, base: base, http: &http.Client{Jar: jar, Transport: transport, Timeout: 10 * time.Second}}
+	return &phoneClient{t: t, base: base, http: &http.Client{Jar: jar, Transport: transport, Timeout: patience}}
 }
 
 func (p *phoneClient) do(method, path, body string, header ...string) (int, string) {
@@ -339,7 +339,7 @@ func TestPhoneOnTheLocalNetwork(t *testing.T) {
 	}
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Error("revoking the phone didn't end its event stream")
 	}
 	_ = stream.Body.Close()
@@ -870,7 +870,7 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "iPhone", Bearer: bearer})
-		phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+		phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 		code, out := phone.do("POST", "/lan/pair", string(body))
 		if code != http.StatusOK {
 			t.Fatalf("pairing = %d %s", code, out)
@@ -889,7 +889,7 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 		t.Fatal("a pairing that asked for its token didn't get it")
 	}
 	// A client with no cookie jar: only the header says who it is.
-	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 	auth := []string{"Authorization", "Bearer " + session.Token}
 	// It says too that a message may be sent again (ChatMessageRequest.ID).
 	if code, body := app.do("GET", "/lan/session", "", auth...); code != http.StatusOK || !strings.Contains(body, session.Phone.ID) || !strings.Contains(body, `"sendOnce":true`) {

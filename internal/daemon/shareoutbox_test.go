@@ -44,7 +44,7 @@ func (sp sharedPair) setOwnerReachable(t *testing.T, on bool) {
 	if on {
 		// The peer tries again after 1s, then 2s, up to 30s apart: a slow
 		// machine has it waiting longer than waitFor does.
-		waitLong(t, "the peer to reach the owner again", 45*time.Second, func() bool { return !remoteAway(sp.peer, sp.remote.ID) })
+		waitLong(t, "the peer to reach the owner again", patience, func() bool { return !remoteAway(sp.peer, sp.remote.ID) })
 	}
 }
 

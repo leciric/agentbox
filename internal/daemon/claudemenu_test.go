@@ -68,7 +68,7 @@ func (f *fakeClaudeMenu) install(s *Server) {
 func refreshMenu(t *testing.T, d testDaemon) {
 	t.Helper()
 	d.srv.refreshClaudeMenu(context.Background())
-	for deadline := time.Now().Add(10 * time.Second); d.srv.claudeMenuAsked.Load() > 0; {
+	for deadline := time.Now().Add(patience); d.srv.claudeMenuAsked.Load() > 0; {
 		if time.Now().After(deadline) {
 			t.Fatal("the refresh never ended")
 		}
@@ -268,7 +268,7 @@ func TestNoticesAreAnsweredWhileTheMenuIsRead(t *testing.T) {
 	}()
 	select {
 	case <-answered:
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Error("answering a notice waited for Claude Code")
 	}
 	select {
@@ -483,7 +483,7 @@ func TestAnHourlyCheckWithNothingNewIsCheap(t *testing.T) {
 		testConfig{npmRegistry: npm.serve(t), setup: claude.install})
 	waitToolUpdate(t, d)
 	// The daemon's own loop reads the menu, once.
-	for deadline := time.Now().Add(10 * time.Second); claude.count() == 0 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(patience); claude.count() == 0 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	reads := claude.count()

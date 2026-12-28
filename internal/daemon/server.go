@@ -366,7 +366,8 @@ type Server struct {
 
 	// bgChecks tracks the background Claude account checks refreshClaudeTokens
 	// starts, so Run doesn't return - and a test doesn't tear its temp dir down
-	// - while one is still about to write its answer beside the token.
+	// - while one is still about to write its answer beside the token. Other
+	// work that ends with Run's context and uses the store is in it too.
 	bgChecks sync.WaitGroup
 	// skillSyncs tracks the skill installs syncSkills starts in the
 	// background, for the same reason: one may still be writing an agent's
@@ -1089,10 +1090,10 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}
 	s.applyLAN(ctx)
 	s.startShareRemotes(ctx)
-	go s.sweepHere(ctx)
-	go s.maskStoredSecrets(ctx)
+	s.bgChecks.Go(func() { s.sweepHere(ctx) })
+	s.bgChecks.Go(func() { s.maskStoredSecrets(ctx) })
 	s.bgChecks.Go(func() { s.learnGitHubIdentities(ctx) })
-	go s.shareMeter(ctx)
+	s.bgChecks.Go(func() { s.shareMeter(ctx) })
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)
 	defer s.closeMCPLocal()

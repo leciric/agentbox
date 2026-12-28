@@ -47,7 +47,7 @@ func waitToolUpdate(t *testing.T, d testDaemon) api.ToolAutoUpdate {
 // waitToolUpdateOf is waitToolUpdate for the tool pick reads from Settings.
 func waitToolUpdateOf(t *testing.T, d testDaemon, pick func(api.Settings) api.ToolAutoUpdate) api.ToolAutoUpdate {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		s, err := d.client.Settings(context.Background())
 		if err != nil {
@@ -375,7 +375,7 @@ func TestKeepCodexUpToDateMovesLeads(t *testing.T) {
 	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{CodexAutoUpdate: &off}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		s, err := d.client.Settings(ctx)
 		if err != nil {

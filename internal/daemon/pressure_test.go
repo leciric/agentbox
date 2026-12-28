@@ -694,7 +694,7 @@ func TestHostLoadHoldsNoHeavyCommand(t *testing.T) {
 	if ps, err := p.client.Pressure(ctx); err != nil || ps.Host == nil || ps.Host.Why != "memory" || ps.Why != "" {
 		t.Fatalf("GET /v1/pressure = %+v, %v", ps, err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(patience)
 	for drops.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

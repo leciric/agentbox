@@ -45,7 +45,7 @@ func redeemFrom(t *testing.T, origin, addr, htu string, dev *connect.TestDevice,
 
 func waitLog(t *testing.T, log *syncBuffer, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !strings.Contains(log.String(), want) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the log never said %q:\n%s", want, log.String())

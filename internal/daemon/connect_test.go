@@ -121,7 +121,7 @@ func linkedDaemonOn(t *testing.T, incus string, config ...testConfig) (testDaemo
 	if st.Link == nil || st.Link.UserCode != "BCDF-GHJK" || st.Linked {
 		t.Fatalf("a sign-in in progress: %+v", st)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		st, err = d.client.Connect(ctx)
 		if err != nil {

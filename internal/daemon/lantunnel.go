@@ -187,7 +187,7 @@ func (s *Server) hubTunnelConfig(ctx context.Context, c lanTunnelSettings, hub *
 		return c
 	}
 	if !asked {
-		go s.askHubForTunnel(ctx, *hub, key)
+		s.bgChecks.Go(func() { s.askHubForTunnel(ctx, *hub, key) })
 	}
 	hubFor, err := s.store.Setting(ctx, state.SettingLANTunnelHubFor)
 	if err != nil {

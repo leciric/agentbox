@@ -394,9 +394,15 @@ func (d testDaemon) setInstances(t *testing.T, instances string) {
 	}
 }
 
+// patience is how long a test waits for something that must happen before it
+// says it didn't. Only a failing test waits it out, so it is far more than a
+// machine shared with other agents' work takes: 10 seconds weren't enough
+// for one to create an agent.
+const patience = time.Minute
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
 			return
 		}
@@ -754,7 +760,7 @@ func TestFailedCreateJobRollsBack(t *testing.T) {
 			if ev.Type == api.EventJob && json.Unmarshal(ev.Data, &info) == nil && info.ID == j.ID {
 				statuses = append(statuses, info.Status)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(patience):
 			t.Fatalf("job events so far: %v", statuses)
 		}
 	}
