@@ -169,7 +169,7 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 		SUM(waiting_us), SUM(idle_us), SUM(unmeasured_us), SUM(cpu_some_us), SUM(cpu_full_us), SUM(cpu_measured_us),
 		SUM(io_some_us), SUM(io_full_us), SUM(io_measured_us), SUM(memory_some_us), SUM(memory_full_us),
 		SUM(memory_measured_us), SUM(steal_us), SUM(steal_measured_us)
-		FROM resource_time WHERE `+where+` GROUP BY agent_id ORDER BY project, agent`, args...)
+		FROM resource_time WHERE `+where+` GROUP BY agent_id ORDER BY project, agent, agent_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,7 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 }
 
 // ResourceCalls is the top calls that waited most, of those that started in
-// the range.
+// the hours the range touches, as ResourceSums counts them.
 func (s *Store) ResourceCalls(ctx context.Context, f ResourceFilter, top int) ([]ResourceCall, error) {
 	where, args := `1`, []any{}
 	if f.Project != "" {
@@ -205,10 +205,14 @@ func (s *Store) ResourceCalls(ctx context.Context, f ResourceFilter, top int) ([
 		where, args = where+` AND agent_id = ?`, append(args, f.AgentID)
 	}
 	if !f.Since.IsZero() {
-		where, args = where+` AND started_at >= ?`, append(args, f.Since.UnixMilli())
+		where, args = where+` AND started_at >= ?`, append(args, f.Since.Truncate(time.Hour).UnixMilli())
 	}
 	if !f.Until.IsZero() {
-		where, args = where+` AND started_at < ?`, append(args, f.Until.UnixMilli())
+		end := f.Until.Truncate(time.Hour)
+		if end.Before(f.Until) {
+			end = end.Add(time.Hour)
+		}
+		where, args = where+` AND started_at < ?`, append(args, end.UnixMilli())
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, agent_id, turn, tool, command, started_at, ms, waited_us, cpu_us, io_us, memory_us
 		FROM resource_calls WHERE `+where+` ORDER BY waited_us DESC LIMIT ?`, append(args, top)...)

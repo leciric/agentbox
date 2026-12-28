@@ -78,6 +78,23 @@ func TestResourceTimeReports(t *testing.T) {
 	if a.Split != split || len(a.Commands) != 1 || a.Commands[0].Command != "go test" {
 		t.Errorf("with a namesake: %+v, commands %+v", a.Split, a.Commands)
 	}
+	p, err = d.client.ProjectResourceReport(ctx, "p", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine, gone []api.ResourceSplit
+	for _, at := range p.Agents {
+		switch {
+		case at.Agent != "agent-1":
+		case at.Removed:
+			gone = append(gone, at.Split)
+		default:
+			mine = append(mine, at.Split)
+		}
+	}
+	if len(mine) != 1 || mine[0] != split || len(gone) != 1 || gone[0].ModelMS != 100_000 || p.Split.ModelMS != 101_000 {
+		t.Errorf("project with a namesake: %+v, agents %+v", p.Split, p.Agents)
+	}
 	if _, err := d.client.AgentResourceReport(ctx, "p", "nobody", q); err == nil {
 		t.Error("a report of an agent there isn't")
 	}

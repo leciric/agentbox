@@ -74,3 +74,24 @@ func TestAFailedWriteKeepsItsResourceRows(t *testing.T) {
 		t.Errorf("calls = %+v, %v", calls, err)
 	}
 }
+
+// The calls listed are of the same hours as the time added up.
+func TestResourceCallsCoverTheSameHoursAsTheSums(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	hour := time.Now().Truncate(time.Hour)
+	st.RecordResources(nil, []state.ResourceCall{
+		{AgentID: "id1", Command: "in", At: hour.Add(30 * time.Minute), Waited: time.Second},
+		{AgentID: "id1", Command: "next", At: hour.Add(time.Hour), Waited: time.Second},
+	})
+	if err := st.FlushTiming(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []state.ResourceFilter{{Since: hour.Add(45 * time.Minute), Until: hour.Add(time.Hour)}, {Since: hour, Until: hour.Add(15 * time.Minute)}} {
+		calls, err := st.ResourceCalls(ctx, f, 5)
+		if err != nil || len(calls) != 1 || calls[0].Command != "in" {
+			t.Errorf("%v to %v: calls = %+v, %v", f.Since, f.Until, calls, err)
+		}
+	}
+}

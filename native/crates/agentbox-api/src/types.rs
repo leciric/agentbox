@@ -2140,6 +2140,8 @@ pub struct ResourceCall {
 pub struct AgentResourceTime {
     pub project: String,
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: bool,
     #[serde(rename = "notMeasured", skip_serializing_if = "is_empty")]
     pub not_measured: String,
     pub split: ResourceSplit,
@@ -2151,6 +2153,8 @@ pub struct AgentResourceTime {
 pub struct AgentResourceReport {
     pub project: String,
     pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: bool,
     #[serde(rename = "notMeasured", skip_serializing_if = "is_empty")]
     pub not_measured: String,
     pub split: ResourceSplit,
