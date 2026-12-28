@@ -16,12 +16,17 @@
 //    the machine answers with a signed one-time credential bound to that
 //    key. The device redeems it with the machine directly, proving the key,
 //    for an ordinary paired session. The service never sees that session.
+//  - A hub its owner registered on an account is an entry of its own (hubs),
+//    called at its own URL (hubs.ts). A computer of the account gets a
+//    credential for it the same way, and redeems it with the hub for a pool
+//    token of its own, which the service never sees either.
 //
 // The client API is described in connect/README.md.
 
 import {
   CLOCK_SKEW,
   RELAY_TTL,
+  TYP_HUB_AUTH,
   TYP_MACHINE_AUTH,
   TYP_RELAY,
   TYP_REPLY,
@@ -40,6 +45,7 @@ import {
 } from './crypto';
 import { createTunnel, deleteTunnel, tunnelToken } from './cloudflare';
 import type { Env } from './env';
+import { HUB_APPROVE, HUB_INFO, HUB_REDEEM, HUB_RELAY, HubOffline, HubURLError, hubFetch, hubURL, type HubAnswer } from './hubs';
 import { errorPage, esc, form, page, signInPage, when } from './pages';
 import { PROVIDERS, authorizeURL, exchange, providerEnabled, type Provider, type ProviderUser } from './providers';
 
@@ -54,6 +60,7 @@ const SESSION_TTL = 30 * 24 * 3600;
 const LINK_TTL = 15 * 60;
 const CODE_TTL = 5 * 60;
 const MAX_BODY = 16 * 1024;
+const MAX_HUBS = 20;
 
 export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -74,6 +81,7 @@ export async function cleanup(db: D1Database, t: number): Promise<void> {
     db.prepare('DELETE FROM auth_codes WHERE expires_at < ?').bind(t),
     db.prepare('DELETE FROM link_requests WHERE expires_at < ?').bind(t - 3600),
     db.prepare('DELETE FROM web_sessions WHERE expires_at < ?').bind(t),
+    db.prepare('DELETE FROM hub_links WHERE expires_at < ?').bind(t),
   ]);
 }
 
@@ -142,6 +150,7 @@ async function route(req: Request, url: URL, env: Env, ctx: Ctx, fetcher: Fetch)
   if (p === '/oauth/done' && m === 'GET') return codePage(url);
   if ((match = p.match(/^\/machines\/([a-z0-9]+)\/unlink$/)) && m === 'POST') return webUnlink(req, env, ctx, fetcher, match[1]);
   if ((match = p.match(/^\/devices\/([A-Za-z0-9_]+)\/revoke$/)) && m === 'POST') return webRevoke(req, env, ctx, fetcher, match[1]);
+  if ((match = p.match(/^\/hubs\/(hub_[a-z0-9]+)\/remove$/)) && m === 'POST') return webRemoveHub(req, env, ctx, fetcher, match[1]);
 
   // Machines.
   if (p === '/v1/link' && m === 'POST') return linkStart(req, env);
@@ -152,6 +161,16 @@ async function route(req: Request, url: URL, env: Env, ctx: Ctx, fetcher: Fetch)
   if (p === '/v1/machine' && m === 'DELETE') return machineUnlinkSelf(req, env, ctx, fetcher);
   if (p === '/v1/machine/machines' && m === 'GET') return machinePeers(req, env);
   if ((match = p.match(/^\/v1\/machine\/machines\/([a-z0-9]+)\/bootstrap$/)) && m === 'POST') return machineBootstrap(req, env, fetcher, match[1]);
+  if (p === '/v1/machine/hubs' && m === 'GET') return machineHubs(req, env);
+  if (p === '/v1/machine/hubs' && m === 'POST') return hubLinkStart(req, env, fetcher);
+  if ((match = p.match(/^\/v1\/machine\/hubs\/(hub_[a-z0-9]+)$/)) && m === 'DELETE') return machineRemoveHub(req, env, ctx, fetcher, match[1]);
+  if ((match = p.match(/^\/v1\/machine\/hubs\/(hub_[a-z0-9]+)\/bootstrap$/)) && m === 'POST') return hubBootstrap(req, env, fetcher, match[1]);
+
+  // Hubs.
+  if (p === '/v1/hub/link' && m === 'POST') return hubLinkInfo(req, env);
+  if (p === '/v1/hub/link/claim' && m === 'POST') return hubLinkClaim(req, env);
+  if (p === '/v1/hub/computers' && m === 'GET') return hubComputers(req, env);
+  if (p === '/v1/hub' && m === 'DELETE') return hubRemoveSelf(req, env);
 
   // Devices (the client API).
   if (p === '/oauth/token' && m === 'POST') return token(req, env);
@@ -340,6 +359,15 @@ async function accountPage(req: Request, env: Env): Promise<Response> {
   if (!acct) return signInPage('/', enabledProviders(env));
   const machines = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ? ORDER BY created_at').bind(acct.id).all<MachineRow>()).results;
   const devices = (await env.DB.prepare('SELECT * FROM devices WHERE account_id = ? ORDER BY created_at').bind(acct.id).all<DeviceRow>()).results;
+  const hubs = await hubsOf(env, acct.id);
+  const hlist = hubs.length
+    ? hubs
+        .map(
+          (h) => `<li><div class="grow"><strong>${esc(h.name)}</strong><br><span class="muted">${esc(h.url)} · added ${when(h.created_at)}</span></div>
+${form(`/hubs/${h.id}/remove`, {}, 'Remove', 'danger')}</li>`,
+        )
+        .join('')
+    : '<li class="muted">None yet. On a computer signed in to this account, run <code>agentbox connect hub add https://hub.example.com</code> or add it in Settings → Places.</li>';
   const mlist = machines.length
     ? machines
         .map(
@@ -360,6 +388,7 @@ ${form(`/devices/${d.id}/revoke`, {}, 'Sign out', 'danger')}</li>`,
     'Your account',
     `<div class="row"><div class="grow"><h1>${esc(acct.name || acct.email)}</h1><p class="muted">${esc(acct.email)}</p></div>${form('/logout', {}, 'Sign out')}</div>
 <h2>Computers</h2><div class="card"><ul class="list">${mlist}</ul></div>
+<h2>Hubs</h2><div class="card"><ul class="list">${hlist}</ul></div>
 <h2>Phones and other devices</h2><div class="card"><ul class="list">${dlist}</ul></div>`,
   );
 }
@@ -381,7 +410,7 @@ async function linkPage(req: Request, env: Env, url: URL): Promise<Response> {
     `<h1>Link ${esc(lr.name)} to your account?</h1>
 <p class="muted">Signed in as ${esc(acct.email)}.</p>
 <div class="card"><p>Check that this is the code on that computer's screen:</p><div class="code">${esc(lr.user_code)}</div>
-<p class="warn">Only approve a code you see on your own computer. Whoever runs that computer will be able to reach what you sign in to with this account.</p>
+<p class="warn">Only approve a code you see on your own computer. Whoever runs that computer will be able to reach what you sign in to with this account, and place agents on the hubs added to it.</p>
 <div class="row">${form('/link', { code: lr.user_code, action: 'approve' }, 'Link this computer', 'primary')}${form('/link', { code: lr.user_code, action: 'deny' }, 'Deny')}</div></div>`,
   );
 }
@@ -726,14 +755,18 @@ async function mint(env: Env, fetcher: Fetch, x: MachineRow, d: { id: string; na
   });
 }
 
+async function signRelay(env: Env, x: { id: string; account_id: string }, op: string, extra: Record<string, unknown>): Promise<{ jti: string; body: string }> {
+  const { key } = await signingKey(env.SIGNING_KEY);
+  const jti = randomToken(18);
+  const iat = now();
+  return { jti, body: await signEd25519(key, TYP_RELAY, { iss: env.PUBLIC_URL, aud: x.id, sub: x.account_id, op, jti, iat, exp: iat + RELAY_TTL, ...extra }) };
+}
+
 // relay sends the machine a signed, short-lived, single-use request naming
 // itself, the linked account and the operation, over its tunnel, and checks
 // the machine's signed answer is to this very request.
 export async function relay(env: Env, fetcher: Fetch, x: MachineRow, op: string, extra: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { key } = await signingKey(env.SIGNING_KEY);
-  const jti = randomToken(18);
-  const iat = now();
-  const body = await signEd25519(key, TYP_RELAY, { iss: env.PUBLIC_URL, aud: x.id, sub: x.account_id, op, jti, iat, exp: iat + RELAY_TTL, ...extra });
+  const { jti, body } = await signRelay(env, x, op, extra);
   let res: Response;
   try {
     res = await fetcher(`https://${x.hostname}/connect/relay`, {
@@ -757,17 +790,23 @@ export async function relay(env: Env, fetcher: Fetch, x: MachineRow, op: string,
     } catch {}
     throw new HTTPError(res.status === 403 ? 403 : 502, 'machine_refused', msg);
   }
+  const reply = await checkReply(env, text, jti, x);
+  await env.DB.prepare('UPDATE machines SET last_seen_at = ? WHERE id = ?').bind(now(), x.id).run();
+  return reply;
+}
+
+// checkReply is the answer in text, once it is signed by x, and to the request
+// jti.
+async function checkReply(env: Env, text: string, jti: string, x: { id: string; name: string; public_key: string }): Promise<Record<string, unknown>> {
   let reply: Record<string, unknown>;
   try {
     reply = await verifyEd25519(text, TYP_REPLY, x.public_key);
   } catch {
-    throw new HTTPError(502, 'bad_machine_reply', `The answer from ${x.hostname} isn't signed by ${x.name}.`);
+    throw new HTTPError(502, 'bad_machine_reply', `The answer isn't signed by ${x.name}.`);
   }
-  const t = now();
-  if (reply.in_reply_to !== jti || reply.iss !== x.id || reply.aud !== env.PUBLIC_URL || typeof reply.iat !== 'number' || Math.abs(t - reply.iat) > CLOCK_SKEW) {
-    throw new HTTPError(502, 'bad_machine_reply', `The answer from ${x.hostname} isn't to this request.`);
+  if (reply.in_reply_to !== jti || reply.iss !== x.id || reply.aud !== env.PUBLIC_URL || typeof reply.iat !== 'number' || Math.abs(now() - reply.iat) > CLOCK_SKEW) {
+    throw new HTTPError(502, 'bad_machine_reply', `The answer from ${x.name} isn't to this request.`);
   }
-  await env.DB.prepare('UPDATE machines SET last_seen_at = ? WHERE id = ?').bind(t, x.id).run();
   return reply;
 }
 
@@ -784,6 +823,10 @@ async function unlinkMachine(env: Env, ctx: Ctx, fetcher: Fetch, x: MachineRow, 
     const others = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ?').bind(x.account_id).all<MachineRow>()).results;
     ctx.waitUntil(Promise.allSettled(others.map((o) => relay(env, fetcher, o, 'revoke', { device: { id: machineClientId(x.id), jkt: x.client_jkt } }))));
   }
+  // And the hubs, its pool tokens. One that is off finds out when it is back
+  // (hubComputers).
+  const hubs = await hubsOf(env, x.account_id);
+  ctx.waitUntil(Promise.allSettled(hubs.map((h) => relayHub(env, fetcher, h, 'revoke', { device: { id: machineClientId(x.id), jkt: x.client_jkt } }))));
   ctx.waitUntil(
     deleteTunnel(env, fetcher, { tunnelId: x.tunnel_id, dnsRecordId: x.dns_record_id }).catch((err) =>
       console.error(`connect: removing machine ${x.id}'s tunnel:`, err instanceof Error ? err.message : err),
@@ -901,19 +944,27 @@ async function machineAuth(req: Request, env: Env): Promise<MachineRow> {
   }
   const x = await env.DB.prepare('SELECT * FROM machines WHERE id = ?').bind(claimed).first<MachineRow>();
   if (!x) throw new HTTPError(404, 'unlinked', 'This computer is no longer linked to an AgentBox Connect account.');
+  await checkOwnRequest(req, env, compact, TYP_MACHINE_AUTH, x.public_key, `machine:${x.id}`, 'computer');
+  return x;
+}
+
+// checkOwnRequest checks compact is a fresh, single-use signature of kind typ,
+// by publicKey, over this very request, and returns its claims. scope keeps
+// one signer's jtis apart from another's.
+async function checkOwnRequest(req: Request, env: Env, compact: string, typ: string, publicKey: string, scope: string, who: 'computer' | 'hub'): Promise<Record<string, unknown>> {
+  const unauth = (msg: string) => new HTTPError(401, 'invalid_token', msg);
   let p: Record<string, unknown>;
   try {
-    p = await verifyEd25519(compact, TYP_MACHINE_AUTH, x.public_key);
+    p = await verifyEd25519(compact, typ, publicKey);
   } catch {
-    throw unauth("That isn't this computer's signature.");
+    throw unauth(`That isn't this ${who}'s signature.`);
   }
   const url = env.PUBLIC_URL + new URL(req.url).pathname;
-  const t = now();
   if (p.aud !== env.PUBLIC_URL || p.htm !== req.method || p.htu !== url) throw unauth('That signature is for another request.');
-  if (typeof p.iat !== 'number' || Math.abs(t - p.iat) > CLOCK_SKEW) throw unauth("That signature is too old, or this computer's clock is wrong.");
+  if (typeof p.iat !== 'number' || Math.abs(now() - p.iat) > CLOCK_SKEW) throw unauth(`That signature is too old, or this ${who}'s clock is wrong.`);
   if (typeof p.jti !== 'string' || p.jti.length < 8 || p.jti.length > 128) throw unauth('That signature needs a jti.');
-  await rememberNonce(env, `machine:${x.id}:${p.jti}`, p.iat + CLOCK_SKEW * 2);
-  return x;
+  await rememberNonce(env, `${scope}:${p.jti}`, p.iat + CLOCK_SKEW * 2);
+  return p;
 }
 
 async function machineSelf(req: Request, env: Env, heartbeat: boolean): Promise<Response> {
@@ -960,4 +1011,218 @@ async function machineUnlinkSelf(req: Request, env: Env, ctx: Ctx, fetcher: Fetc
   const x = await machineAuth(req, env);
   await unlinkMachine(env, ctx, fetcher, x, false);
   return new Response(null, { status: 204 });
+}
+
+// ---------------------------------------------------------------- hubs
+
+// A hub on an account. Adding one takes both sides: a computer signed in to
+// the account asks (hubLinkStart), and the hub's admin, on a page of the hub
+// that names the account, allows it (hubLinkInfo, hubLinkClaim).
+interface HubRow {
+  id: string;
+  account_id: string;
+  name: string;
+  url: string;
+  public_key: string;
+  created_at: number;
+}
+
+interface HubLinkRow {
+  account_id: string;
+  url: string;
+  name: string;
+  computer: string;
+  expires_at: number;
+}
+
+async function hubsOf(env: Env, accountId: string): Promise<HubRow[]> {
+  return (await env.DB.prepare('SELECT * FROM hubs WHERE account_id = ? ORDER BY created_at, id').bind(accountId).all<HubRow>()).results;
+}
+
+async function hubOf(env: Env, accountId: string, id: string): Promise<HubRow> {
+  const h = await env.DB.prepare('SELECT * FROM hubs WHERE id = ? AND account_id = ?').bind(id, accountId).first<HubRow>();
+  if (!h) throw new HTTPError(404, 'not_found', "That hub isn't on this account.");
+  return h;
+}
+
+function hubJSON(h: HubRow) {
+  return { id: h.id, name: h.name, url: h.url, createdAt: h.created_at };
+}
+
+// callHub is hubFetch with its failures as this API's errors.
+async function callHub(env: Env, fetcher: Fetch, name: string, url: string, path: string, init?: RequestInit): Promise<HubAnswer> {
+  try {
+    return await hubFetch(env, fetcher, url, path, init);
+  } catch (err) {
+    if (err instanceof HubURLError) throw new HTTPError(400, 'bad_hub_url', err.message);
+    if (err instanceof HubOffline) throw new HTTPError(503, 'hub_offline', `${name} can't be reached from the internet: is it on, at ${url}?`);
+    throw err;
+  }
+}
+
+// relayHub is relay for a hub, at its own URL.
+async function relayHub(env: Env, fetcher: Fetch, h: HubRow, op: string, extra: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { jti, body } = await signRelay(env, h, op, extra);
+  const res = await callHub(env, fetcher, h.name, h.url, HUB_RELAY, { method: 'POST', headers: { 'Content-Type': 'application/jwt' }, body });
+  if (res.status >= 500 && res.status !== 501) throw new HTTPError(503, 'hub_offline', `${h.name} can't answer right now (${res.status}).`);
+  if (res.status !== 200) {
+    let msg = `${h.name} refused (${res.status}).`;
+    try {
+      const why = (JSON.parse(res.text) as { error?: unknown }).error;
+      if (typeof why === 'string' && why) msg = `${h.name} refused: ${why.slice(0, 300)}`;
+    } catch {}
+    throw new HTTPError(res.status === 403 ? 403 : 502, 'hub_refused', msg);
+  }
+  return checkReply(env, res.text, jti, h);
+}
+
+async function machineHubs(req: Request, env: Env): Promise<Response> {
+  const x = await machineAuth(req, env);
+  return json({ hubs: (await hubsOf(env, x.account_id)).map(hubJSON) });
+}
+
+// hubLinkStart is a computer asking to put the hub at an address on its
+// account. The hub is asked first whether it is one, and new enough: nothing
+// of what it answers is repeated.
+async function hubLinkStart(req: Request, env: Env, fetcher: Fetch): Promise<Response> {
+  const x = await machineAuth(req, env);
+  const b = await readBody(req);
+  let url: string;
+  try {
+    url = hubURL(b.url ?? '', env);
+  } catch (err) {
+    throw new HTTPError(400, 'bad_hub_url', err instanceof Error ? err.message : String(err));
+  }
+  const host = new URL(url).host;
+  const name = (b.name ?? '').trim().slice(0, 64) || host;
+  const t = now();
+  const pending = await env.DB.prepare('SELECT COUNT(*) AS n FROM hub_links WHERE account_id = ? AND expires_at > ?').bind(x.account_id, t).first<{ n: number }>();
+  if ((pending?.n ?? 0) >= 10) throw new HTTPError(429, 'busy', 'Too many hubs are waiting to be allowed on this account: try again in a few minutes.');
+  await checkHubRoom(env, x.account_id, url);
+  // Counted before the hub is called, so that the calls are limited too.
+  const code = randomToken(24);
+  await env.DB.prepare('INSERT INTO hub_links (code_hash, account_id, url, name, computer, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(await sha256(code), x.account_id, url, name, x.name, t + LINK_TTL)
+    .run();
+  const res = await callHub(env, fetcher, host, url, HUB_INFO);
+  let info: { version?: unknown; claimed?: unknown; accounts?: unknown } | null = null;
+  try {
+    info = JSON.parse(res.text);
+  } catch {}
+  if (res.status !== 200 || !info || typeof info !== 'object' || typeof info.version !== 'string') throw new HTTPError(400, 'not_a_hub', `There is no AgentBox hub at ${url}.`);
+  if (info.accounts !== true) throw new HTTPError(409, 'hub_too_old', `The hub at ${url} is too old to be on an account: update it (agentbox-hub), then add it again.`);
+  return json({ approveUrl: `${url}${HUB_APPROVE}?${new URLSearchParams({ service: env.PUBLIC_URL, code })}`, url, name, expiresIn: LINK_TTL });
+}
+
+async function checkHubRoom(env: Env, accountId: string, url: string): Promise<void> {
+  const hubs = await hubsOf(env, accountId);
+  if (hubs.length >= MAX_HUBS && !hubs.some((h) => h.url === url)) {
+    throw new HTTPError(409, 'too_many_hubs', `An account can have ${MAX_HUBS} hubs: remove one first.`);
+  }
+}
+
+const badHubCode = () => new HTTPError(404, 'expired_token', 'That request to add the hub has expired or was used already: add the hub again on your computer.');
+
+// hubLinkInfo tells the hub, for its admin, which account a code would let in.
+async function hubLinkInfo(req: Request, env: Env): Promise<Response> {
+  const b = await readBody(req);
+  const l = await env.DB.prepare('SELECT l.*, a.email, a.name AS account_name FROM hub_links l JOIN accounts a ON a.id = l.account_id WHERE l.code_hash = ? AND l.expires_at > ?')
+    .bind(await sha256(b.code ?? ''), now())
+    .first<HubLinkRow & { email: string; account_name: string }>();
+  if (!l) throw badHubCode();
+  return json({ url: l.url, name: l.name, computer: l.computer, account: { email: l.email, name: l.account_name } });
+}
+
+// hubLinkClaim is the hub, its admin having allowed the account, becoming an
+// entry of it with its key, which signs this request. Adding the same address
+// again replaces the entry: a hub set up anew has another key.
+async function hubLinkClaim(req: Request, env: Env): Promise<Response> {
+  const [scheme, compact] = (req.headers.get('Authorization') ?? '').split(' ');
+  const b = await readBody(req);
+  const publicKey = b.publicKey ?? '';
+  if (scheme !== 'AgentBox-Hub' || !compact) throw new HTTPError(401, 'invalid_token', "This needs the hub's signature.");
+  await checkOwnRequest(req, env, compact, TYP_HUB_AUTH, publicKey, `hub:${publicKey}`, 'hub');
+  const l = await env.DB.prepare('DELETE FROM hub_links WHERE code_hash = ? AND expires_at > ? RETURNING *')
+    .bind(await sha256(b.code ?? ''), now())
+    .first<HubLinkRow>();
+  if (!l) throw badHubCode();
+  const acct = await env.DB.prepare('SELECT id, email, name, avatar_url FROM accounts WHERE id = ?').bind(l.account_id).first<Account>();
+  if (!acct) throw badHubCode();
+  await checkHubRoom(env, acct.id, l.url);
+  const had = (await hubsOf(env, acct.id)).find((x) => x.url === l.url);
+  const kept = had?.public_key === publicKey ? had : undefined;
+  const h: HubRow = kept ? { ...kept, name: l.name } : { id: `hub_${randomId(16)}`, account_id: acct.id, name: l.name, url: l.url, public_key: publicKey, created_at: now() };
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM hubs WHERE account_id = ? AND url = ?').bind(acct.id, l.url),
+    env.DB.prepare('INSERT INTO hubs (id, account_id, name, url, public_key, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(h.id, h.account_id, h.name, h.url, h.public_key, h.created_at),
+  ]);
+  const key = await signingKey(env.SIGNING_KEY);
+  return json({ hub: hubJSON(h), account: accountJSON(acct), serviceKey: key.publicKey, service: env.PUBLIC_URL });
+}
+
+// hubAuth is the registered hub a request comes from, as machineAuth is a
+// machine.
+async function hubAuth(req: Request, env: Env): Promise<HubRow> {
+  const [scheme, compact] = (req.headers.get('Authorization') ?? '').split(' ');
+  if (scheme !== 'AgentBox-Hub' || !compact) throw new HTTPError(401, 'invalid_token', 'This needs a hub on an account.');
+  let claimed: string;
+  try {
+    claimed = String(parseJWS(compact).payload.iss ?? '');
+  } catch {
+    throw new HTTPError(401, 'invalid_token', 'That signature is malformed.');
+  }
+  const h = await env.DB.prepare('SELECT * FROM hubs WHERE id = ?').bind(claimed).first<HubRow>();
+  if (!h) throw new HTTPError(404, 'unlinked', 'This hub is no longer on that AgentBox Connect account.');
+  await checkOwnRequest(req, env, compact, TYP_HUB_AUTH, h.public_key, `hub:${h.id}`, 'hub');
+  return h;
+}
+
+// hubComputers is which computers may have a pool token of the hub: it ends
+// those of any other, which is how one that was off when a computer was
+// unlinked finds out.
+async function hubComputers(req: Request, env: Env): Promise<Response> {
+  const h = await hubAuth(req, env);
+  const rows = (await env.DB.prepare('SELECT id, name FROM machines WHERE account_id = ? ORDER BY created_at').bind(h.account_id).all<{ id: string; name: string }>()).results;
+  return json({ computers: rows.map((x) => ({ id: machineClientId(x.id), name: x.name })) });
+}
+
+async function hubRemoveSelf(req: Request, env: Env): Promise<Response> {
+  const h = await hubAuth(req, env);
+  await env.DB.prepare('DELETE FROM hubs WHERE id = ?').bind(h.id).run();
+  return new Response(null, { status: 204 });
+}
+
+// removeHub takes a hub off its account. The entry goes first, so that nothing
+// is minted through it; a hub that can't be told finds out by asking.
+async function removeHub(env: Env, ctx: Ctx, fetcher: Fetch, h: HubRow): Promise<void> {
+  await env.DB.prepare('DELETE FROM hubs WHERE id = ?').bind(h.id).run();
+  ctx.waitUntil(relayHub(env, fetcher, h, 'unlink', {}).catch(() => {}));
+}
+
+async function machineRemoveHub(req: Request, env: Env, ctx: Ctx, fetcher: Fetch, id: string): Promise<Response> {
+  const x = await machineAuth(req, env);
+  await removeHub(env, ctx, fetcher, await hubOf(env, x.account_id, id));
+  return new Response(null, { status: 204 });
+}
+
+async function webRemoveHub(req: Request, env: Env, ctx: Ctx, fetcher: Fetch, id: string): Promise<Response> {
+  sameSite(req, env);
+  const acct = await webAccount(req, env);
+  if (!acct) return toLogin('/');
+  await removeHub(env, ctx, fetcher, await hubOf(env, acct.id, id));
+  return new Response(null, { status: 303, headers: { Location: '/' } });
+}
+
+// hubBootstrap asks a hub for a one-time credential for this computer's key,
+// which it spends with the hub itself for a pool token.
+async function hubBootstrap(req: Request, env: Env, fetcher: Fetch, id: string): Promise<Response> {
+  const x = await machineAuth(req, env);
+  const proof = await dpop(req, env);
+  const h = await hubOf(env, x.account_id, id);
+  if (x.client_jkt !== proof.jkt) await env.DB.prepare('UPDATE machines SET client_jkt = ? WHERE id = ?').bind(proof.jkt, x.id).run();
+  const reply = await relayHub(env, fetcher, h, 'mint', { device: { id: machineClientId(x.id), name: x.name, jkt: proof.jkt } });
+  if (reply.jkt !== proof.jkt || typeof reply.credential !== 'string' || typeof reply.expires_at !== 'number') {
+    throw new HTTPError(502, 'bad_machine_reply', `${h.name} answered something that isn't a credential for this computer.`);
+  }
+  return json({ hub: hubJSON(h), credential: reply.credential, expiresAt: reply.expires_at, redeemUrl: h.url + HUB_REDEEM });
 }
