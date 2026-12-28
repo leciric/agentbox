@@ -7,6 +7,7 @@ import { agentboxBin, daemonVersion } from './cli';
 import { currentTarget, isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
+import { lineReader } from './lines';
 import { agent, laneFor } from './pool';
 import { resendAfter } from './staleSocket';
 import { DaemonTimeoutError, idleTimeout, timedOut } from './requesttimeout';
@@ -47,10 +48,18 @@ export async function request(method: string, path: string, body?: unknown, targ
   }
 }
 
+// requestLines sends a GET whose answer comes a line at a time (GET
+// /v1/overview), and hands its lines on as they come. The answer it resolves
+// to has none of them; an error's has its body, as any other's. It takes no
+// lane (pool.ts): it stands for a hundred reads, and the daemon spreads them.
+export function requestLines(path: string, target: Target, onLines: (lines: string[]) => void): Promise<ApiResponse> {
+  return send('GET', path, undefined, target, throughLocalDaemon(target) ? agent : undefined, 1, onLines);
+}
+
 // answeredAt is when a daemon last answered anything.
 let answeredAt = 0;
 
-function send(method: string, path: string, body: unknown, target: Target, agent?: http.Agent, tries = 1): Promise<ApiResponse> {
+function send(method: string, path: string, body: unknown, target: Target, agent?: http.Agent, tries = 1, onLines?: (lines: string[]) => void): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const { module, options } = requestOptions(path, target);
   const headers: Record<string, string | number> = {
@@ -60,7 +69,7 @@ function send(method: string, path: string, body: unknown, target: Target, agent
   return new Promise((resolve, reject) => {
     const req = module.request({ ...options, method, headers, agent }, (res) => {
       const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('data', onLines && res.statusCode === 200 ? lineReader(onLines) : (chunk: Buffer) => chunks.push(chunk));
       res.on('error', reject);
       res.on('end', () => {
         // On Windows the relay answers for a daemon it couldn't reach.
@@ -87,7 +96,7 @@ function send(method: string, path: string, body: unknown, target: Target, agent
     req.on('error', (err) => {
       const wait = resendAfter(method, err, req.reusedSocket, tries, Date.now() - answeredAt < 5_000);
       if (wait === undefined) reject(err);
-      else setTimeout(() => resolve(send(method, path, body, target, agent, tries + 1)), wait);
+      else setTimeout(() => resolve(send(method, path, body, target, agent, tries + 1, onLines)), wait);
     });
     req.end(payload);
   });
