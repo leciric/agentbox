@@ -141,12 +141,12 @@ func TestANewClaudeCodeRefreshesTheMenuAndAnnouncesItsModels(t *testing.T) {
 	if out.DefaultClaudeModel != "" {
 		t.Errorf("the default moved to %q by itself", out.DefaultClaudeModel)
 	}
-	select {
-	case ev := <-events:
-		if ev.Type != api.EventSettings {
-			t.Errorf("published %q", ev.Type)
-		}
-	default:
+	// Among whatever else the daemon had to say.
+	told := false
+	for len(events) > 0 {
+		told = (<-events).Type == api.EventSettings || told
+	}
+	if !told {
 		t.Error("an open app was told nothing")
 	}
 

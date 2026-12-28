@@ -279,12 +279,15 @@ func TestAScheduleRunsInTheSessionThatMadeIt(t *testing.T) {
 	}
 	// The run's own turn ends first (there is no AI tool here, so it fails):
 	// what it writes then would make its session the last active again.
-	waitFor(t, "the scheduled run's turn to end", func() bool { return d.srv.chat.State(main.Ref()) == api.ChatError })
+	waitFor(t, "the scheduled run's turn to end", func() bool {
+		return d.srv.chat.State(main.Ref()) == api.ChatError && !d.srv.chat.Busy(main)
+	})
 	// The user's goes to whichever session was last active.
 	saidLast(t, d, otherLead, "Still on the cookie.")
 	d.srv.fireDueSchedules(ctx, mine.NextRun.Add(time.Second))
 	if got := chipsIn(t, d, otherLead); len(got) != 1 || got[0].ScheduledRun.Schedule != mine.ID {
-		t.Fatalf("the last active session shows %d runs; want the user's", len(got))
+		activity, _ := d.srv.store.LeadSessionActivity(ctx, "web")
+		t.Fatalf("the last active session shows %d runs; want the user's (last active: %v)", len(got), activity)
 	}
 
 	// Closed, its schedule's runs go to the session most recently active.
