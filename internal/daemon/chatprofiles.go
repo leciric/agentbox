@@ -70,12 +70,15 @@ func (s *Server) chatCreateProfile(w http.ResponseWriter, r *http.Request) error
 		if from, err = s.store.AccountProfile(ctx, req.From); err != nil {
 			return err
 		}
-		if err := s.approvePools(ctx, r, from.Places.Pools(), "a new profile "+req.Name, "It is a copy of "+from.Name+", which may."); err != nil {
+		// Those named in it: the account's go with every computer, which a new
+		// profile allows anyway.
+		named := func(p state.Places) []string { return state.Places{Allowed: p.Allowed}.Pools() }
+		if err := s.approvePools(ctx, r, named(from.Places), "a new profile "+req.Name, "It is a copy of "+from.Name+", which may."); err != nil {
 			return err
 		}
 		if now, err := s.store.AccountProfile(ctx, req.From); err != nil {
 			return err
-		} else if !slices.Equal(now.Places.Pools(), from.Places.Pools()) {
+		} else if !slices.Equal(named(now.Places), named(from.Places)) {
 			return errProfileChanged(from.Name)
 		}
 	}
@@ -105,7 +108,9 @@ func (s *Server) chatUpdateProfile(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if req.Places != nil && req.Places.Allowed != nil {
+	// Every computer brings the pools of the hubs on the account with it.
+	everyComputer := req.Places != nil && req.Places.AllComputers != nil && *req.Places.AllComputers
+	if req.Places != nil && (req.Places.Allowed != nil || everyComputer) {
 		if err := s.placesFixed(); err != nil {
 			return err
 		}
@@ -115,7 +120,14 @@ func (s *Server) chatUpdateProfile(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		req.Places.Allowed = change.Allowed
-		added := slices.DeleteFunc(state.Places{Allowed: *change.Allowed}.Pools(), func(name string) bool {
+		want := a.Places
+		if change.Allowed != nil {
+			want.Allowed = *change.Allowed
+		}
+		if req.Places.AllComputers != nil {
+			want.AllComputers = *req.Places.AllComputers
+		}
+		added := slices.DeleteFunc(want.Pools(), func(name string) bool {
 			return a.Places.Allows(state.PlacePoolPrefix + name)
 		})
 		if len(added) > 0 {

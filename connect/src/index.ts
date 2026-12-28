@@ -1151,7 +1151,7 @@ async function hubLinkClaim(req: Request, env: Env): Promise<Response> {
   await checkHubRoom(env, acct.id, l.url);
   const had = (await hubsOf(env, acct.id)).find((x) => x.url === l.url);
   const kept = had?.public_key === publicKey ? had : undefined;
-  const h: HubRow = kept ? { ...kept, name: l.name } : { id: `hub_${randomId(16)}`, account_id: acct.id, name: l.name, url: l.url, public_key: publicKey, created_at: now() };
+  const h: HubRow = kept ? { ...kept, name: l.name, created_at: now() } : { id: `hub_${randomId(16)}`, account_id: acct.id, name: l.name, url: l.url, public_key: publicKey, created_at: now() };
   await env.DB.batch([
     env.DB.prepare('DELETE FROM hubs WHERE account_id = ? AND url = ?').bind(acct.id, l.url),
     env.DB.prepare('INSERT INTO hubs (id, account_id, name, url, public_key, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(h.id, h.account_id, h.name, h.url, h.public_key, h.created_at),

@@ -205,3 +205,70 @@ func (c *Client) OpenConnectMachine(ctx context.Context, id string) (ConnectOpen
 	err := c.do(ctx, http.MethodPost, "/v1/connect/machines/"+url.PathEscape(id)+"/open", nil, &out)
 	return out, err
 }
+
+// ConnectHubs is GET /v1/connect/hubs: the hubs on the AgentBox Connect account
+// this machine is signed in to, whose pools are places of every computer on it.
+type ConnectHubs struct {
+	Hubs []ConnectHub `json:"hubs"`
+	// Adding is one waiting for its admin to allow the account.
+	Adding *ConnectHubAdding `json:"adding,omitempty"`
+	// Unsupported is why no hub can be on the account from here: not signed in
+	// to AgentBox Connect, or its service is too old.
+	Unsupported string `json:"unsupported,omitempty"`
+	// Error is why the account's hubs couldn't be listed just now.
+	Error string `json:"error,omitempty"`
+}
+
+// ConnectHub is one hub on the account.
+type ConnectHub struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Online is whether it answered this machine last time.
+	Online bool   `json:"online"`
+	Error  string `json:"error,omitempty"`
+	// Pools are the names of its pools that came with the account here.
+	Pools []string  `json:"pools"`
+	Added time.Time `json:"added,omitzero"`
+}
+
+// ConnectHubAdding is a hub on its way onto the account: one of its admins
+// allows it at ApproveURL, a page of the hub.
+type ConnectHubAdding struct {
+	URL        string    `json:"url"`
+	Name       string    `json:"name"`
+	ApproveURL string    `json:"approveUrl"`
+	Expires    time.Time `json:"expires"`
+	// Error is why it stopped: nobody allowed it in time.
+	Error string `json:"error,omitempty"`
+}
+
+// AddConnectHubRequest is POST /v1/connect/hubs: the hub's address, and what
+// the account calls it, by default its host.
+type AddConnectHubRequest struct {
+	URL  string `json:"url"`
+	Name string `json:"name,omitempty"`
+}
+
+// ConnectHubs lists the hubs on the account.
+func (c *Client) ConnectHubs(ctx context.Context) (ConnectHubs, error) {
+	var out ConnectHubs
+	return out, c.do(ctx, http.MethodGet, "/v1/connect/hubs", nil, &out)
+}
+
+// AddConnectHub starts putting a hub on the account.
+func (c *Client) AddConnectHub(ctx context.Context, req AddConnectHubRequest) (ConnectHubs, error) {
+	var out ConnectHubs
+	return out, c.do(ctx, http.MethodPost, "/v1/connect/hubs", req, &out)
+}
+
+// CancelConnectHub stops waiting for the hub being added.
+func (c *Client) CancelConnectHub(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/v1/connect/hubs", nil, nil)
+}
+
+// RemoveConnectHub takes a hub off the account, for every computer on it.
+func (c *Client) RemoveConnectHub(ctx context.Context, id string) (ConnectHubs, error) {
+	var out ConnectHubs
+	return out, c.do(ctx, http.MethodDelete, "/v1/connect/hubs/"+url.PathEscape(id), nil, &out)
+}
