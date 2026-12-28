@@ -2,8 +2,9 @@ import type { Mermaid } from 'mermaid';
 
 // drawMermaid draws a ```mermaid block as SVG, in the window's mode. mermaid
 // is a megabyte or two of JavaScript, so it loads the first time a chat has a
-// diagram to draw. It runs at securityLevel strict (its own DOMPurify, no
-// click handlers or HTML in labels), and the chat shows what it draws as an
+// diagram to draw. It runs at securityLevel strict (no click handlers), which a
+// diagram's text can't change; labels are SVG text, never HTML, since mermaid
+// 13 has HTML labels only in a plugin we don't install; and the chat shows what it draws as an
 // <img>, where nothing in it runs or loads.
 //
 // One diagram is drawn at a time, since mermaid keeps one configuration, and
@@ -71,13 +72,11 @@ export function drawMermaid(source: string, mode: 'dark' | 'light'): Promise<str
       ...(mode === 'dark' ? { theme: 'base' as const, darkMode: true, themeVariables: darkTheme } : { theme: 'default' as const }),
       // A font every machine has: the SVG is measured here and drawn as an
       // <img>, which can't use the app's own fonts.
-      // mermaid 12 defaults to a "neo" look (gradients, new colours) on the
-      // base theme; classic with dagre draws diagrams as 11 did.
-      look: 'classic',
       layout: 'dagre',
       fontFamily: 'ui-sans-serif, system-ui, sans-serif',
-      htmlLabels: false,
-      flowchart: { htmlLabels: false },
+      // Colours written out, not as CSS variables and color(from …): nothing
+      // can restyle an <img>, and an older phone's browser can't read those.
+      output: { cssVariables: false },
     });
     const { svg } = await m.render(`agentbox-mermaid-${next++}`, source);
     return svg;
