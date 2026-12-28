@@ -21,7 +21,7 @@ import {
 } from "../lib/firstRun";
 import { useT, type MessageKey } from "../lib/i18n";
 import { useMachineRun } from "../lib/machineRun";
-import { looksLikeLink, pickedFrom, repoName, searchedAccount, typed, type RepoChoice } from "../lib/repoPicker";
+import { linkOf, looksLikeLink, pickedFrom, repoName, searchedAccount, typed, type RepoChoice } from "../lib/repoPicker";
 import { useChoiceFollowsAccount } from "../lib/useRepoChoice";
 import type { SetupCard } from "../lib/setup";
 import { cn, errorMessage } from "../lib/utils";
@@ -626,7 +626,7 @@ function ProjectStep({
   // The account searched and cloned with, which becomes the project's: "" is the default one.
   const [account, setAccount] = useState("");
   const searched = searchedAccount(accounts, account);
-  const link = url.trim();
+  const link = linkOf(url);
   const repo = picked?.fullName ?? (looksLikeLink(link) ? repoName(link) : "");
   const [job, setJob] = useState<string>();
   const [failed, setFailed] = useState(false);

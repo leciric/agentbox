@@ -6,7 +6,7 @@ import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, t as translate, useT } from '../lib/i18n';
 import { joinPath, nameOf, parentOf } from '../lib/paths';
-import { looksLikeLink, pickedFrom, repoName, searchedAccount, startsLink, typed, type RepoChoice } from '../lib/repoPicker';
+import { linkOf, looksLikeLink, pickedFrom, repoName, searchedAccount, startsLink, typed, type RepoChoice } from '../lib/repoPicker';
 import { useChoiceFollowsAccount } from '../lib/useRepoChoice';
 import { errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
@@ -75,10 +75,11 @@ export function AddProjectDialog({
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled: open });
   const [choice, setChoice] = useState<RepoChoice>({ url: '' });
   const { url, picked } = choice;
+  const link = linkOf(url);
   const [cloneParent, setCloneParent] = useState('');
   const [cloneJob, setCloneJob] = useState<string>();
   // Only a link has a folder to show; anything else is the daemon's to refuse.
-  const clonePath = !server && looksLikeLink(url.trim()) ? joinPath(cloneParent.trim(), repoName(url.trim())) : '';
+  const clonePath = !server && looksLikeLink(link) ? joinPath(cloneParent.trim(), repoName(link)) : '';
   // "" is this machine's default account, which is what a project gets until
   // it picks one; the accounts only show up when there is a choice to make.
   const [githubAccount, setGitHubAccount] = useState('');
@@ -101,7 +102,7 @@ export function AddProjectDialog({
   const searched = searchedAccount(githubAccounts, githubAccount);
   // With an account, a name in the field is a search, not a link to submit;
   // without one, anything there is the daemon's to refuse.
-  const cloneable = githubAccounts.length > 0 ? startsLink(url.trim()) : url.trim();
+  const cloneable = githubAccounts.length > 0 ? startsLink(link) : link;
   const signedOut = [
     claudeAccounts.length === 0 && aiLabel('claude'),
     codexAccounts.length === 0 && aiLabel('codex'),
@@ -151,7 +152,7 @@ export function AddProjectDialog({
     onSuccess: added,
   });
   const clone = useMutation({
-    mutationFn: () => api.cloneProject({ url: url.trim(), path: clonePath, name: name.trim() || undefined, ...accounts }),
+    mutationFn: () => api.cloneProject({ url: link, path: clonePath, name: name.trim() || undefined, ...accounts }),
     onSuccess: (job) => setCloneJob(job.id),
   });
   const cloneDone = async (job: T.Job) => {
@@ -351,7 +352,7 @@ export function AddProjectDialog({
                 </div>
               </Field>}
               <Field label={t('project.add.nameLabel')} htmlFor="project-clone-name" hint={t('project.add.cloneNameHint')}>
-                <Input id="project-clone-name" placeholder={(startsLink(url.trim()) && repoName(url.trim())) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
+                <Input id="project-clone-name" placeholder={(startsLink(link) && repoName(link)) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
               </Field>
             </fieldset>
           ) : creating ? (

@@ -19,9 +19,19 @@ export function looksLikeLink(url: string): boolean {
 }
 
 // startsLink is whether text is a link being typed or pasted, which isn't
-// worth searching for: it has a scheme or a user@host before it is whole.
+// worth searching for: it has a scheme, a user@host or github.com/ before it
+// is whole.
 export function startsLink(text: string): boolean {
-  return looksLikeLink(text) || /^(?:[a-z][a-z0-9+.-]*:\/|[^\s/]+@)/i.test(text);
+  return looksLikeLink(text) || /^(?:[a-z][a-z0-9+.-]*:\/|[^\s/]+@|(?:www\.)?github\.com\/)/i.test(text);
+}
+
+// linkOf is the link the field's text stands for: itself, or the https:// one
+// of a GitHub repository's address without a scheme (github.com/owner/repo,
+// as a browser shows it).
+export function linkOf(text: string): string {
+  const link = text.trim();
+  const bare = /^(?:www\.)?github\.com\/([\w-]+)\/([\w.-]+?)(?:\.git)?\/*$/i.exec(link);
+  return bare ? `https://github.com/${bare[1]}/${bare[2]}` : link;
 }
 
 // searchedAccount is the stored account a choice comes to: chosen, or the

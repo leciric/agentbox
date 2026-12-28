@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { choiceFor, looksLikeLink, missingRepos, moveActive, pickedFrom, projectOf, repoName, searchedAccount, startsLink, typed } from './repoPicker.ts';
+import { choiceFor, linkOf, looksLikeLink, missingRepos, moveActive, pickedFrom, projectOf, repoName, searchedAccount, startsLink, typed } from './repoPicker.ts';
 
 test('a link is told from a name to search for', () => {
   for (const link of ['https://github.com/acme/app', 'git@github.com:acme/app.git', 'ssh://git@git.example.com/acme/app', 'https://gitlab.com/group/sub/app.git']) {
@@ -17,6 +17,24 @@ test('a link is told from a name to search for', () => {
     assert.ok(!looksLikeLink(part), part);
     assert.ok(startsLink(part), part);
   }
+});
+
+test('a GitHub address without a scheme is its https link', () => {
+  for (const text of ['github.com/acme/my.app', 'www.github.com/acme/my.app', 'GitHub.com/acme/my.app/', 'github.com/acme/my.app.git', ' www.github.com/acme/my.app.git/ ']) {
+    assert.ok(startsLink(text.trim()), text);
+    assert.equal(linkOf(text), 'https://github.com/acme/my.app', text);
+  }
+  // Not whole yet: not searched for, and not a link to clone either.
+  for (const part of ['github.com/', 'github.com/acme', 'www.github.com/acme/']) {
+    assert.ok(startsLink(part), part);
+    assert.ok(!looksLikeLink(linkOf(part)), part);
+  }
+  // Names to search for, and links that are whole already, stay as they are.
+  for (const name of ['github.com', 'acme/github.com', 'mygithub.com/acme/app', 'github.community/acme/app']) {
+    assert.ok(!startsLink(name), name);
+    assert.equal(linkOf(name), name);
+  }
+  for (const link of ['https://www.github.com/acme/app.git', 'git@github.com:acme/app.git', 'https://gitlab.com/group/app']) assert.equal(linkOf(link), link);
 });
 
 test('a repository is named by the end of its link', () => {
