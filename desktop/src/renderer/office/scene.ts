@@ -11,10 +11,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+// three's own until 0.188 removed it (gtao/README.md).
+import { GTAOPass } from './gtao/GTAOPass.js';
 import { bake, hash, mascot, walker as makeWalker, type Figure } from './figures.ts';
 import { loadKit, piece } from './furniture.ts';
 import { player } from './kenney.ts';
