@@ -44,3 +44,33 @@ func TestResourceRows(t *testing.T) {
 		t.Errorf("calls = %+v, %v", calls, err)
 	}
 }
+
+func TestAFailedWriteKeepsItsResourceRows(t *testing.T) {
+	t.Parallel()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	failing, cancel := context.WithCancel(context.Background())
+	cancel()
+	hour := time.Now().Truncate(time.Hour)
+	st.RecordResources([]state.ResourceTime{{Project: "acme", Agent: "agent-1", AgentID: "id1", Hour: hour, Model: time.Second}},
+		[]state.ResourceCall{{Project: "acme", Agent: "agent-1", AgentID: "id1", Command: "a", At: hour, Waited: 6 * time.Second}})
+	// Failing on the resource rows themselves, then on the timing ones
+	// written before them.
+	if err := st.FlushTiming(failing); err == nil {
+		t.Fatal("a write with no time to happen in succeeded")
+	}
+	st.RecordTiming(state.TimingRow{Kind: state.TimingTurn, At: hour})
+	if err := st.FlushTiming(failing); err == nil {
+		t.Fatal("a write with no time to happen in succeeded")
+	}
+	if err := st.FlushTiming(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sums, err := st.ResourceSums(context.Background(), state.ResourceFilter{})
+	if err != nil || len(sums) != 1 || sums[0].Model != time.Second {
+		t.Errorf("sums = %+v, %v", sums, err)
+	}
+	calls, err := st.ResourceCalls(context.Background(), state.ResourceFilter{}, 5)
+	if err != nil || len(calls) != 1 {
+		t.Errorf("calls = %+v, %v", calls, err)
+	}
+}

@@ -307,3 +307,22 @@ func TestTheVMsTotals(t *testing.T) {
 		t.Errorf("a reboot's totals counted: %+v", r)
 	}
 }
+
+// A piece cut in the next hour is still taken from the row it was filed in.
+func TestAPieceAcrossTheHourIsMovedInItsOwnRow(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	b.at(3580, Event{Kind: TurnBegin, ID: "turn"})
+	b.at(3590, Event{Kind: ToolWrite, ID: "w"})
+	b.at(3620, Event{Kind: ToolEnd, ID: "w", From: t0.Add(sec(3605))})
+	b.m.Flush()
+	for _, r := range b.rows {
+		want := [2]time.Duration{}
+		if r.Hour.Equal(t0) {
+			want = [2]time.Duration{sec(25), sec(15)}
+		}
+		if got := [2]time.Duration{r.Model, r.Compute}; got != want {
+			t.Errorf("hour %v: model, compute = %v, want %v", r.Hour, got, want)
+		}
+	}
+}

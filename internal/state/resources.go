@@ -57,6 +57,27 @@ func (s *Store) RecordResources(times []ResourceTime, calls []ResourceCall) {
 	s.scheduleTiming()
 }
 
+// requeueResources puts back the rows of a write that failed, ahead of any
+// queued since, for the next one: they are sums, so a lost row is time gone
+// from its hour. A closing store has no next one.
+func (s *Store) requeueResources(times []ResourceTime, calls []ResourceCall) {
+	b := &s.timing
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || len(times)+len(calls) == 0 {
+		return
+	}
+	b.resources = append(times, b.resources...)
+	b.resourceCalls = append(calls, b.resourceCalls...)
+	if over := len(b.resources) - maxTimingQueue; over > 0 {
+		b.resources, b.dropped = b.resources[:maxTimingQueue], b.dropped+over
+	}
+	if over := len(b.resourceCalls) - maxTimingQueue; over > 0 {
+		b.resourceCalls, b.dropped = b.resourceCalls[:maxTimingQueue], b.dropped+over
+	}
+	s.scheduleTiming()
+}
+
 const resourceColumns = `model_us, compute_us, resource_wait_us, waiting_us, idle_us, unmeasured_us,
 	cpu_some_us, cpu_full_us, cpu_measured_us, io_some_us, io_full_us, io_measured_us,
 	memory_some_us, memory_full_us, memory_measured_us, steal_us, steal_measured_us`
@@ -116,12 +137,13 @@ func (s *Store) pruneResources(ctx context.Context, cutoff time.Time) error {
 }
 
 // ResourceFilter says whose time to read, and from when to when (zero is
-// unbounded). Project "" is every project, Agent "" every agent of them. VM
-// reads the VM's own rows instead.
+// unbounded). Project "" is every project, AgentID "" every agent of them: an
+// id, as a later agent may take a removed one's name. VM reads the VM's own
+// rows instead.
 type ResourceFilter struct {
-	Project, Agent string
-	Since, Until   time.Time
-	VM             bool
+	Project, AgentID string
+	Since, Until     time.Time
+	VM               bool
 }
 
 // ResourceSums is each agent's time in the hours the range touches, added
@@ -134,8 +156,8 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 	if f.Project != "" {
 		where, args = where+` AND project = ?`, append(args, f.Project)
 	}
-	if f.Agent != "" {
-		where, args = where+` AND agent = ?`, append(args, f.Agent)
+	if f.AgentID != "" {
+		where, args = where+` AND agent_id = ?`, append(args, f.AgentID)
 	}
 	if !f.Since.IsZero() {
 		where, args = where+` AND hour >= ?`, append(args, f.Since.Truncate(time.Hour).Unix())
@@ -179,8 +201,8 @@ func (s *Store) ResourceCalls(ctx context.Context, f ResourceFilter, top int) ([
 	if f.Project != "" {
 		where, args = where+` AND project = ?`, append(args, f.Project)
 	}
-	if f.Agent != "" {
-		where, args = where+` AND agent = ?`, append(args, f.Agent)
+	if f.AgentID != "" {
+		where, args = where+` AND agent_id = ?`, append(args, f.AgentID)
 	}
 	if !f.Since.IsZero() {
 		where, args = where+` AND started_at >= ?`, append(args, f.Since.UnixMilli())

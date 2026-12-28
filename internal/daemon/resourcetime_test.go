@@ -68,6 +68,16 @@ func TestResourceTimeReports(t *testing.T) {
 	if vm.Agents != split || vm.StealMS == nil || *vm.StealMS != 1000 || vm.Stalls.CPU == nil || vm.Stalls.CPU.SomeMS != 2000 || vm.Stalls.Disk != nil {
 		t.Errorf("vm = %+v", vm)
 	}
+	// A removed agent had agent-1's name before it: its time isn't this one's.
+	store.RecordResources([]state.ResourceTime{{Project: "p", Agent: "agent-1", AgentID: "id-gone", Hour: now.Truncate(time.Hour), Model: sec(100)}},
+		[]state.ResourceCall{{Project: "p", Agent: "agent-1", AgentID: "id-gone", Command: "old", At: now.Add(-time.Second), Waited: sec(60)}})
+	a, err = d.client.AgentResourceReport(ctx, "p", "agent-1", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Split != split || len(a.Commands) != 1 || a.Commands[0].Command != "go test" {
+		t.Errorf("with a namesake: %+v, commands %+v", a.Split, a.Commands)
+	}
 	if _, err := d.client.AgentResourceReport(ctx, "p", "nobody", q); err == nil {
 		t.Error("a report of an agent there isn't")
 	}

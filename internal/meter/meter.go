@@ -329,6 +329,7 @@ func (a *tracked) wentOn(at time.Time) {
 func (a *tracked) ranSince(from time.Time) {
 	kept := a.held[:0]
 	for _, p := range a.held {
+		filed := p.from // its hour is the row the whole piece was filed in
 		if before := from.Sub(p.from); before > 0 {
 			if before >= p.long {
 				kept = append(kept, p)
@@ -337,13 +338,13 @@ func (a *tracked) ranSince(from time.Time) {
 			// from falls inside p: only the rest of it was the call's.
 			head := p
 			head.long = before
-			p.from, p.long = from, p.long-before
+			p.long -= before
 			p.waited = min(p.waited, p.long)
 			head.waited -= p.waited
 			head.waited = max(head.waited, 0)
 			kept = append(kept, head)
 		}
-		r := a.bucket(p.from)
+		r := a.bucket(filed)
 		r.Model -= p.long
 		if p.known {
 			r.ResourceWait += p.waited

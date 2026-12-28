@@ -100,7 +100,7 @@ func (s *Server) agentResourceTime(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	f.Project, f.Agent = a.Project, a.Name
+	f.Project, f.AgentID = a.Project, a.ID
 	sums, calls, err := s.resourceRows(r.Context(), f, top)
 	if err != nil {
 		return err
