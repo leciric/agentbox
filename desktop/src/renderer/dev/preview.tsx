@@ -94,6 +94,7 @@
 //                           message to an agent
 //   ?chat=awaiting          agent-41's chat: its turn ended on a CI watch still
 //                           running, so its header and its rail row say Awaiting
+//                           (&tasks=many: fifteen of them, a row too long for a line)
 //   ?chat=untracked         agent-97's (OpenCode) chat, whose header warns that
 //                           background work isn't tracked there
 //   ?chat=imagewait         agent-100 asked for while the first base image

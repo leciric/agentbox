@@ -1300,8 +1300,30 @@ export function asleepChat(ref: string): T.ChatThread {
 // rest of what it left in the background, item by item
 // (ChatSession.backgroundTasks): a monitor, a subagent, a build that failed.
 const awaitingSince = Date.now();
+// &tasks=many adds commands and tasks to the four, for a row too long for a line.
 export function awaitingTasks(): T.ChatBackgroundTask[] {
   const at = (ago: number) => new Date(awaitingSince - ago).toISOString();
+  const many = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tasks') === 'many';
+  const titles = [
+    'Dev server on :5173',
+    'Type-check the desktop app',
+    'Watch the deploy of the hub to aks-organic-dev',
+    'Pull the base image',
+    'go test ./internal/daemon',
+    'Lint',
+    'Record the walkthrough',
+    'Index the project memory',
+    'Tail the daemon log',
+    'Build the Android app',
+    'Wait for CodeRabbit’s review',
+  ];
+  const more: T.ChatBackgroundTask[] = (many ? titles : []).map((title, i) => ({
+    id: `x${i}`,
+    kind: i % 4 === 3 ? 'task' : 'command',
+    title,
+    status: i % 3 === 2 ? 'done' : 'running',
+    startedAt: at(50_000 - i * 1000),
+  }));
   return [
     {
       id: 'b0',
@@ -1319,6 +1341,7 @@ export function awaitingTasks(): T.ChatBackgroundTask[] {
     { id: 'b1', kind: 'command', title: 'Watch CI run 42', command: 'gh run watch 42 --exit-status --interval 30', status: 'running', startedAt: at(62_000), item: 'w1c', hasOutput: true },
     { id: 'm1', kind: 'monitor', title: 'Errors in the deploy log', status: 'running', startedAt: at(61_500), summary: '2 events so far' },
     { id: 'subagent-w1s', kind: 'subagent', title: 'general-purpose', command: 'Run the desktop test suite and report what fails', status: 'running', startedAt: at(70_000), item: 'w1s' },
+    ...more,
   ];
 }
 

@@ -3196,6 +3196,8 @@ export const ptBR: Messages = {
   'chat.timeline.background': 'Aguardando trabalho em segundo plano: {tasks}',
   'chat.background.heading': 'Trabalho em segundo plano:',
   'chat.background.awaiting': 'Aguardando trabalho em segundo plano:',
+  'chat.background.collapse': 'Mostrar tudo em uma linha',
+  'chat.background.expand': 'Mostrar tudo',
   'chat.background.open': 'Mostrar o estado e a saída',
   'chat.background.openSubagent': 'Ir para este subagente na conversa',
   'chat.background.kind.command': 'Comando de shell',
