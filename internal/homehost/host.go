@@ -19,6 +19,8 @@ import (
 
 	"github.com/hashicorp/yamux"
 
+	"agentbox/internal/api"
+	"agentbox/internal/hostos"
 	"agentbox/internal/shim"
 )
 
@@ -247,6 +249,10 @@ func (h *Host) command(ctx context.Context, spec Spec, status func(string)) (*ex
 		return nil, err
 	}
 	env := append(os.Environ(), spec.Env...)
+	if runtime.GOOS == "windows" {
+		// It says who an agentbox started through wsl.exe is for, too.
+		env = hostos.AddWSLEnv(env, api.ForChatEnv)
+	}
 	if !tool.Login {
 		env = append(env, spec.LoginEnv...)
 	}

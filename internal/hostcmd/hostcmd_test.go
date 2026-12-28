@@ -34,7 +34,7 @@ func TestSpec(t *testing.T) {
 			t.Errorf("%.80q is fine", bad)
 		}
 	}
-	for _, good := range []Spec{{Command: "npx", Args: []string{"-y", "é"}}, {Command: "~/bin/x"}, {Command: "/x y"}} {
+	for _, good := range []Spec{{Command: "npx", Args: []string{"-y", "é"}}, {Command: "~/bin/x"}, {Command: "/x y"}, {Command: "C:/Program Files/x.exe"}} {
 		if err := good.Validate(); err != nil {
 			t.Errorf("%+v: %v", good, err)
 		}

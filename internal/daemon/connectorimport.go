@@ -272,7 +272,7 @@ func (s *Server) importSecret(ctx context.Context, project string, c connectors.
 func problemText(problem string) string {
 	switch problem {
 	case api.ConnectorProblemStdio:
-		return "it is a command, and this AgentBox can't run one on your computer: that needs AgentBox on Linux for now"
+		return "it is a command, and this AgentBox can't run one on your computer: that needs AgentBox on Linux or Windows for now"
 	case api.ConnectorProblemCommand:
 		return "its command has something in it that can't be run, or shown, as it is"
 	case api.ConnectorProblemSSE:

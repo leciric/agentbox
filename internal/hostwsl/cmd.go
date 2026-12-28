@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agentbox/internal/homehost"
+	"agentbox/internal/hostcmd"
 )
 
 // Main is the agentbox command on Windows: the `wsl` commands and the relay
@@ -25,6 +26,10 @@ func Main(args []string, version string) int {
 	// The Home chat's tool runs here on Windows, for the daemon in the distro.
 	if len(args) > 0 && args[0] == "home-host" {
 		return homehost.Main(args[1:], version)
+	}
+	// The daemon runs a connector's Windows program through this.
+	if len(args) > 0 && args[0] == hostcmd.WindowsRunArg {
+		return hostcmd.RunWindows(os.Stdin, os.Stdout, os.Stderr)
 	}
 	// Editors' SSH connections to agents' machines (agentbox ssh-config) are a
 	// Mac's and Linux's so far: here the ssh config would have to be Windows',

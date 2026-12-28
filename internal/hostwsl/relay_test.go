@@ -406,10 +406,12 @@ func TestRelay(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	file, _ := LinuxPath(filepath.Join(filepath.Dir(d.Dir), "install-id"), d.Name)
 	home, _ = LinuxPath(home, d.Name)
+	exe, _ := os.Executable()
+	exe, _ = LinuxPath(exe, d.Name)
 	if runtime.GOOS == "windows" && (!strings.HasPrefix(file, "/mnt/") || !strings.HasPrefix(home, "/mnt/")) {
 		t.Fatalf("LinuxPath gave %q and %q, not paths under /mnt", file, home)
 	}
-	if want := hostos.InstallIDFileEnv + "=" + file + "\n" + hostos.WindowsHomeEnv + "=" + home; string(env) != want {
+	if want := hostos.InstallIDFileEnv + "=" + file + "\n" + hostos.WindowsHomeEnv + "=" + home + "\n" + hostos.WindowsFrontEnv + "=" + exe; string(env) != want {
 		t.Errorf("the daemon was started with %q, want %q", env, want)
 	}
 
