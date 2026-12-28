@@ -714,7 +714,8 @@ function Body({ project, chat, whose, view, width, focus, onSelect }: { project:
       {body}
     </>
   );
-  if (whose.kind === 'agent' && needsMachine(view) && machineOf(whose.agent) === 'asleep') return <Stopped agent={whose.agent} view={view} />;
+  // Resources opens on a sleeping machine: its time is history.
+  if (whose.kind === 'agent' && view !== 'resources' && needsMachine(view) && machineOf(whose.agent) === 'asleep') return <Stopped agent={whose.agent} view={view} />;
   switch (view) {
     case 'desktop':
       return whose.kind === 'agent' ? <PanelDesktop chat={chat} agent={whose.agent} /> : null;
