@@ -46,6 +46,20 @@ const darkTheme = {
   pieLegendTextColor: '#d4d4d8',
 };
 
+// withoutOutsideImages takes the address off every image a drawing would load:
+// a flowchart's `@{ img: … }` node writes one. The chat's <img> loads nothing,
+// but a published page holds the SVG itself, where a viewer's browser would.
+// An image inside the drawing (data:) stays, and so do links, which load
+// nothing until they are clicked. Attributes are read whole, so one's text
+// can't pass for another.
+function withoutOutsideImages(svg: string): string {
+  return svg.replace(/<(?!a[\s>])[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) =>
+    tag.replace(/\s+([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g, (attr, name: string, value: string) =>
+      /^(xlink:)?href$/i.test(name) && !/^["'](#|data:image\/)/i.test(value) ? '' : attr,
+    ),
+  );
+}
+
 export function drawMermaid(source: string, mode: 'dark' | 'light'): Promise<string> {
   const key = `${mode}\0${source}`;
   const had = drawn.get(key);
@@ -70,16 +84,19 @@ export function drawMermaid(source: string, mode: 'dark' | 'light'): Promise<str
       // base theme, dark, with the app's colours, keeps every slice and
       // label readable on the chat's background.
       ...(mode === 'dark' ? { theme: 'base' as const, darkMode: true, themeVariables: darkTheme } : { theme: 'default' as const }),
+      // Pinned, so a new default in mermaid can't rearrange every diagram. It
+      // is also a layout mermaid has built in: the others are packages we
+      // don't install.
+      layout: 'dagre',
       // A font every machine has: the SVG is measured here and drawn as an
       // <img>, which can't use the app's own fonts.
-      layout: 'dagre',
       fontFamily: 'ui-sans-serif, system-ui, sans-serif',
       // Colours written out, not as CSS variables and color(from …): nothing
       // can restyle an <img>, and an older phone's browser can't read those.
       output: { cssVariables: false },
     });
     const { svg } = await m.render(`agentbox-mermaid-${next++}`, source);
-    return svg;
+    return withoutOutsideImages(svg);
   });
   queue = svg.catch(() => {});
   drawn.set(key, svg);

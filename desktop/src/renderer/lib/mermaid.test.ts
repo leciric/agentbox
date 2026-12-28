@@ -1,6 +1,7 @@
 // Run with `npm test`. mermaid draws without a DOM, so these are its real drawings.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import mermaid from 'mermaid';
 import { drawMermaid } from './mermaid.ts';
 
 const diagrams: Record<string, string> = {
@@ -50,3 +51,37 @@ for (const [name, source] of Object.entries(hostile)) {
     assert.doesNotMatch(svg, /@import|url\(\s*["']?http/i);
   });
 }
+
+const imageNode = (img: string) => `flowchart TD\n  A@{ img: "${img}", label: "Logo", w: 60, h: 60 } --> B`;
+
+for (const address of ['http://evil.test/i.png', 'https://evil.test/i.png?a=1&b=2', '//evil.test/i.png', '/i.png']) {
+  test(`an image node loses its address: ${address}`, async () => {
+    const svg = await drawMermaid(imageNode(address), 'light');
+    assert.match(svg, /Logo/);
+    assert.doesNotMatch(svg, /href|i\.png/);
+  });
+}
+
+test('an image node keeps an image that is in the diagram itself', async () => {
+  const data = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.ok((await drawMermaid(imageNode(data), 'light')).includes(`<image href="${data}"`));
+});
+
+test('a Markdown image is text, and loads nothing', async () => {
+  const svg = await drawMermaid('flowchart TD\n  A["![p](http://evil.test/i.png)"] --> B["`![p](http://evil.test/j.png) **x**`"]', 'light');
+  assert.doesNotMatch(svg, /<image|href/);
+});
+
+// drawMermaid leaves mermaid configured as it draws, so this is the same drawing before anything is taken off it.
+test('a diagram with no outside image is exactly as mermaid draws it, links included', async () => {
+  const link = 'flowchart TD\n  A --> B\n  click A "https://example.com/a"';
+  for (const mode of ['light', 'dark'] as const) {
+    for (const drawn of [...Object.values(diagrams), link]) {
+      const source = `${drawn}\n`; // not one kept from a test above, which would leave the other mode's configuration
+      const svg = await drawMermaid(source, mode);
+      const id = /\sid="([^"]+)"/.exec(svg)![1];
+      assert.equal(svg, (await mermaid.render(id, source)).svg);
+    }
+  }
+  assert.match(await drawMermaid(link, 'light'), /<a href="https:\/\/example\.com\/a"/);
+});
