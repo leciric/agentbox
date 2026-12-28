@@ -48,6 +48,13 @@ const profileColumns = `id, name, is_default, claude_account, codex_account, cur
 
 type rowScanner interface{ Scan(...any) error }
 
+// scanProfile reads a profile, with the account's pools (SetAccountPools).
+func (s *Store) scanProfile(r rowScanner) (AccountProfile, error) {
+	a, err := scanProfile(r)
+	a.Places.AccountPools = s.accountPoolNames()
+	return a, err
+}
+
 func scanProfile(r rowScanner) (AccountProfile, error) {
 	var a AccountProfile
 	var opencode, allowed, places string
@@ -70,7 +77,7 @@ func (s *Store) AccountProfiles(ctx context.Context) ([]AccountProfile, error) {
 	defer func() { _ = rows.Close() }()
 	var out []AccountProfile
 	for rows.Next() {
-		a, err := scanProfile(rows)
+		a, err := s.scanProfile(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +100,7 @@ func (s *Store) accountProfilesByID(ctx context.Context) (map[int64]AccountProfi
 
 // AccountProfile finds a profile by its id.
 func (s *Store) AccountProfile(ctx context.Context, id int64) (AccountProfile, error) {
-	a, err := scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE id = ?`, id))
+	a, err := s.scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccountProfile{}, fmt.Errorf("account profile %d: %w", id, ErrNotFound)
 	}
@@ -103,7 +110,7 @@ func (s *Store) AccountProfile(ctx context.Context, id int64) (AccountProfile, e
 // AccountProfileNamed finds a profile by its name, in any case, or by its id
 // written as a number.
 func (s *Store) AccountProfileNamed(ctx context.Context, name string) (AccountProfile, error) {
-	a, err := scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE name = ? OR CAST(id AS TEXT) = ? ORDER BY name = ? DESC LIMIT 1`,
+	a, err := s.scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE name = ? OR CAST(id AS TEXT) = ? ORDER BY name = ? DESC LIMIT 1`,
 		strings.TrimSpace(name), strings.TrimSpace(name), strings.TrimSpace(name)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccountProfile{}, fmt.Errorf("account profile %q: %w", name, ErrNotFound)
@@ -113,7 +120,7 @@ func (s *Store) AccountProfileNamed(ctx context.Context, name string) (AccountPr
 
 // DefaultAccountProfile is the profile new projects get.
 func (s *Store) DefaultAccountProfile(ctx context.Context) (AccountProfile, error) {
-	a, err := scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE is_default = 1 ORDER BY id LIMIT 1`))
+	a, err := s.scanProfile(s.db.QueryRowContext(ctx, `SELECT `+profileColumns+` FROM account_profiles WHERE is_default = 1 ORDER BY id LIMIT 1`))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccountProfile{}, fmt.Errorf("default account profile: %w", ErrNotFound)
 	}

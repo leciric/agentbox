@@ -199,6 +199,13 @@ func (c *Client) Pools(ctx context.Context) ([]hubapi.PoolInfo, error) {
 	return out, err
 }
 
+// Refused reports whether err is the hub not knowing the pool token: it was
+// revoked, or its computer isn't let in any more.
+func Refused(err error) bool {
+	var se statusError
+	return errors.As(err, &se) && !se.runner && se.code == http.StatusUnauthorized
+}
+
 // ErrNoSuchHubPool is a hub that doesn't serve the pool a Config names.
 var ErrNoSuchHubPool = errors.New("no such hub pool")
 

@@ -753,6 +753,9 @@ func describePools(pools []api.Pool, p api.Project) string {
 			if pl.HubPool != "" {
 				fmt.Fprintf(&b, " (hub pool %s)", pl.HubPool)
 			}
+			if pl.FromAccount {
+				b.WriteString(" (from the user's AgentBox Connect account)")
+			}
 			if d := poolDescriptor(pl.Info); d != "" {
 				b.WriteString(": " + d)
 			} else if pl.InfoError != "" {
@@ -760,6 +763,8 @@ func describePools(pools []api.Pool, p api.Project) string {
 			}
 			if !p.Places.Allows(api.PlacePoolPrefix + pl.Name) {
 				b.WriteString("; not for this project: " + placesOwner(p) + " doesn't allow it")
+			} else if pl.Problem != "" {
+				b.WriteString("; no agent can go there now: " + pl.Problem)
 			}
 			b.WriteString("\n")
 		}

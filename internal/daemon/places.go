@@ -223,7 +223,7 @@ func (s *Server) apiProfilePlaces(p state.Places) api.ProfilePlaces {
 	if s.onServer() {
 		return api.ProfilePlaces{Allowed: []string{s.serverPlacement()}, Default: s.serverPlacement()}
 	}
-	return api.ProfilePlaces{AllComputers: p.AllComputers, Allowed: nonNil(p.Allowed), Default: p.Default}
+	return api.ProfilePlaces{AllComputers: p.AllComputers, Allowed: nonNil(p.Allowed), Default: p.Default, AccountPools: poolIDs(p.AccountPools)}
 }
 
 func (s *Server) apiProjectPlaces(p state.Project) api.ProjectPlaces {
@@ -231,7 +231,16 @@ func (s *Server) apiProjectPlaces(p state.Project) api.ProjectPlaces {
 		return api.ProjectPlaces{Allowed: []string{s.serverPlacement()}, Default: s.serverPlacement()}
 	}
 	return api.ProjectPlaces{AllComputers: p.Places.AllComputers, Allowed: nonNil(p.Places.Allowed), Default: p.Places.Default,
-		OwnAllowed: p.OwnPlaces, OwnDefault: p.OwnDefaultPlace, Problem: p.PlaceProblem()}
+		OwnAllowed: p.OwnPlaces, OwnDefault: p.OwnDefaultPlace, Problem: p.PlaceProblem(), AccountPools: poolIDs(p.Places.AccountPools)}
+}
+
+// poolIDs are pools' places, by the pools' names.
+func poolIDs(names []string) []string {
+	var out []string
+	for _, name := range names {
+		out = append(out, state.PlacePoolPrefix+name)
+	}
+	return out
 }
 
 // defaultMachine is the other computer p's new agents go to by default, as
@@ -503,6 +512,7 @@ func (s *Server) places(ctx context.Context) (api.Places, error) {
 		infos[i] = api.Pool{Name: p.Name, Hub: p.Hub}
 		wg.Go(func() { s.poolInfo(ctx, p, &infos[i]) })
 	}
+	s.askAccountHubs()
 
 	var computers []placeComputer
 	if !s.onServer() {
@@ -526,11 +536,14 @@ func (s *Server) places(ctx context.Context) (api.Places, error) {
 		known[c.ID] = true
 		out.Places = append(out.Places, c.Place)
 	}
-	for _, p := range infos {
+	for i, p := range infos {
 		h := hubOf(p.Hub)
-		row := api.PlacePool{ID: api.PlacePoolPrefix + p.Name, Name: p.Name, HubPool: p.HubPool, State: api.PlaceOnline, Error: p.InfoError, Info: p.Info}
+		row := api.PlacePool{ID: api.PlacePoolPrefix + p.Name, Name: p.Name, HubPool: p.HubPool, State: api.PlaceOnline, Error: p.InfoError, Info: p.Info, FromAccount: pools[i].Account != ""}
 		if p.InfoError != "" {
 			row.State = api.PlaceOffline
+		}
+		if pools[i].Gone {
+			row.State, row.Error = api.PlaceGone, pools[i].Usable().Error()
 		}
 		if p.Info != nil {
 			row.Load = &api.PlaceLoad{Running: p.Info.Running, Queued: p.Info.Queued, Max: p.Info.MaxRunners}
@@ -539,8 +552,20 @@ func (s *Server) places(ctx context.Context) (api.Places, error) {
 		known[row.ID] = true
 		h.Pools = append(h.Pools, row)
 	}
+	account := s.accountHubList()
+	for _, a := range account {
+		h := hubOf(a.URL)
+		h.AccountHub, h.AccountName = a.ID, a.Name
+		if len(h.Pools) == 0 {
+			// It never answered this computer, which knows none of its pools.
+			h.Error = a.Error
+		}
+	}
 	for _, h := range hubs {
-		h.State, h.Error = api.PlaceOffline, h.Pools[0].Error
+		h.State = api.PlaceOffline
+		if len(h.Pools) > 0 {
+			h.Error = h.Pools[0].Error
+		}
 		if slices.ContainsFunc(h.Pools, func(p api.PlacePool) bool { return p.State == api.PlaceOnline }) {
 			h.State, h.Error, h.CanOpen = api.PlaceOnline, "", true
 		}

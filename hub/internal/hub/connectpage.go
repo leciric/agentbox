@@ -17,7 +17,7 @@ var connectHTML string
 var connectTemplate = template.Must(template.Must(template.New("connect").Parse(connectHTML)).Parse(styleHTML))
 
 type connectPageData struct {
-	Page    string // signin, authorize, done, link, linked or error
+	Page    string // signin, authorize, done, link, linked, account, accountdone or error
 	User    string // who is signed in
 	Device  string // authorize: the device asking; link: the computer
 	Back    string // authorize: where the sign-in goes back to
@@ -28,8 +28,11 @@ type connectPageData struct {
 	Entra   bool
 	GitHub  bool
 	Denied  bool
-	Error   string
-	Version string
+	// account and accountdone: the account asking, its service's host, the
+	// computer it asked from, and what to post back.
+	Account, Service, Computer string
+	Error                      string
+	Version                    string
 }
 
 func (s *Server) connectPage(w http.ResponseWriter, r *http.Request, status int, d connectPageData) {

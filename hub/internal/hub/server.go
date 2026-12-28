@@ -143,6 +143,15 @@ type Server struct {
 	// connectSigningKey signs the hub's requests to computers linked
 	// through its Connect API (connectapi.go), once loaded.
 	connectSigningKey ed25519.PrivateKey
+
+	// AccountServices are the AgentBox Connect services whose accounts the
+	// hub may be put on (accounts.go): DefaultAccountServices when empty.
+	AccountServices []string
+	// accountsHTTP calls them; nil is a client with a timeout. For tests.
+	accountsHTTP *http.Client
+	// accountsChecking is set until a hub that just started has asked, or
+	// tried to, which computers may still use it (WatchAccounts).
+	accountsChecking atomic.Bool
 }
 
 type tunnel struct {
@@ -243,6 +252,7 @@ func (s *Server) Handler() http.Handler {
 	s.poolRoutes(h)
 	s.userRoutes(h)
 	s.connectRoutes(mux)
+	s.accountRoutes(mux, h)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))

@@ -263,6 +263,11 @@ export const api = {
   updateConnect: (req: T.UpdateConnectRequest) => call<T.ConnectStatus>('PATCH', '/v1/connect', req),
   approveConnect: (code: string) => call<T.ConnectStatus>('POST', '/v1/connect/approve', { code } satisfies T.ConnectApproveRequest),
   removeConnectDevice: (key: string) => call<void>('DELETE', `/v1/connect/devices/${encodeURIComponent(key)}`),
+  // The hubs on the account (internal/daemon/accounthubs.go).
+  connectHubs: () => call<T.ConnectHubs>('GET', '/v1/connect/hubs'),
+  addConnectHub: (req: T.AddConnectHubRequest) => call<T.ConnectHubs>('POST', '/v1/connect/hubs', req),
+  cancelConnectHub: () => call<void>('DELETE', '/v1/connect/hubs'),
+  removeConnectHub: (id: string) => call<T.ConnectHubs>('DELETE', `/v1/connect/hubs/${encodeURIComponent(id)}`),
   connectMachines: () => call<T.ConnectMachines>('GET', '/v1/connect/machines'),
   openConnectMachine: (id: string) => call<T.ConnectOpen>('POST', `/v1/connect/machines/${encodeURIComponent(id)}/open`),
   // A project's "Sync with my computers" (internal/api/projectsync.go).
@@ -275,6 +280,7 @@ export const api = {
   pools: () => call<T.Pool[]>('GET', '/v1/pools'),
   discoverPools: (req: T.HubPoolsRequest) => call<T.HubPools>('POST', '/v1/pools/discover', req),
   connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
+  setPoolKey: (name: string, key: string) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}/key`, { key } satisfies T.PoolKeyRequest),
   disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
   // The projects a pool serves: none until some are chosen.
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),

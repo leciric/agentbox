@@ -346,7 +346,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, hubapi.HubInfo{Version: s.Version, Claimed: n > 0, Passwords: passwords > 0})
+	return writeJSON(w, http.StatusOK, hubapi.HubInfo{Version: s.Version, Claimed: n > 0, Passwords: passwords > 0, Accounts: true})
 }
 
 // NewSetupLink makes a one-time link, run on the hub's machine: on a hub

@@ -5984,6 +5984,11 @@ type Pool struct {
 	// is encrypted end to end, past the hub. Nil from a daemon older than
 	// that, whose pools are all in the clear.
 	Encryption *PoolEncryption `json:"encryption,omitempty"`
+	// FromAccount says it came with a hub on the AgentBox Connect account this
+	// machine is signed in to, not by hand. Problem is why no new agent can go
+	// there, when AgentBox knows: its hub left the account, or it needs its key.
+	FromAccount bool   `json:"fromAccount,omitempty"`
+	Problem     string `json:"problem,omitempty"`
 }
 
 // What a pool's encryption is (PoolEncryption.State).
@@ -6097,6 +6102,12 @@ type PoolConnectRequest struct {
 	// to end; "" connects it in the clear, which a pool connected with a key
 	// before refuses.
 	Key string `json:"key,omitempty"`
+}
+
+// PoolKeyRequest is PUT /v1/pools/{name}/key: the pool's connect key
+// (abx_ck_…) for this machine, "" to forget the one it has.
+type PoolKeyRequest struct {
+	Key string `json:"key"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.
