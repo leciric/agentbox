@@ -170,6 +170,14 @@ export interface WSLSetup {
   message?: string; // the step, said in English (the CLI's)
 }
 
+// WSLRun is the latest run of the distro's setup since the app opened, with
+// what it printed so far (main/wslLaunch.ts).
+export interface WSLRun {
+  state: 'running' | 'failed' | 'done';
+  since: number; // ms, when it started
+  output: string;
+}
+
 export interface WSLLaunch {
   // Its setup was started since the app opened, by itself or by a click: it
   // never starts by itself twice, whatever became of it.
@@ -339,10 +347,13 @@ const bridge = {
     restartWindows: (firmware: boolean): Promise<void> => ipcRenderer.invoke('hostsetup:wsl-restart', firmware),
     // On Windows, starts the distro's setup by itself: true when it did, once
     // per launch of the app, and never for a window that shows another
-    // computer's AgentBox. followAuto then settles as that setup does, and
-    // starts nothing.
+    // computer's AgentBox.
     startAuto: (): Promise<boolean> => ipcRenderer.invoke('hostsetup:auto-start'),
-    followAuto: (): Promise<void> => ipcRenderer.invoke('hostsetup:auto-follow'),
+    // The latest run of that setup, whoever started it: null for none, or for
+    // a window that shows another computer's. followRun settles as it does,
+    // and starts nothing. A window reloaded meanwhile picks it up with them.
+    lastRun: (): Promise<WSLRun | null> => ipcRenderer.invoke('hostsetup:last-run'),
+    followRun: (): Promise<void> => ipcRenderer.invoke('hostsetup:follow-run'),
     onOutput: (fn: (text: string) => void) => listen('hostsetup:output', fn),
   },
   // On Linux, `agentbox vm migrate`: this machine's own AgentBox moved into

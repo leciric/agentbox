@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConnectionState, HostSetupStatus } from '../../preload';
-import { setupCard, startsWSLSetup } from './setup.ts';
+import { resumesWSLSetup, setupCard, startsWSLSetup, wslSetupPending } from './setup.ts';
 
 const windowsBeforeSetup: HostSetupStatus = {
   pkexec: null,
@@ -115,4 +115,31 @@ test("the distro's setup starts by itself, once, only when it's known to be miss
   // Other systems, and before the status is read.
   assert.equal(starts({ ...windowsBeforeSetup, wsl: null }), false);
   assert.equal(starts(undefined), false);
+});
+
+test("a run this window isn't following is picked up, only while there's a distro to set up", () => {
+  const launch = { attempted: true, seen: false, fixing: false };
+  const status: HostSetupStatus = { ...windowsBeforeSetup, wslLaunch: launch };
+  const down: ConnectionState = { state: 'disconnected', error: 'x' };
+  const resumes = (o: Partial<HostSetupStatus>, state: 'idle' | 'running' | 'failed' | 'done' = 'idle', connection = down) =>
+    resumesWSLSetup(connection, { ...status, ...o }, { state, lines: [] });
+  assert.equal(resumes({}), true, 'reloaded, whether it runs or failed');
+  assert.equal(resumes({ wslLaunch: { ...launch, attempted: false } }), false, 'none this launch');
+  assert.equal(resumes({}, 'failed'), false, 'shown already');
+  assert.equal(resumes({ running: true }, 'failed'), true, 'another window tries again');
+  assert.equal(resumes({ running: true }, 'running'), false, 'its own');
+  assert.equal(resumes({}, 'idle', { state: 'connected' }), false, 'connected');
+  assert.equal(resumes({ wsl: null }), false, 'not Windows');
+  assert.equal(resumesWSLSetup(down, undefined, { state: 'idle', lines: [] }), false);
+});
+
+test('a run that worked is still pending until the status is read again', () => {
+  const pending = (state: 'idle' | 'running' | 'failed' | 'done', running = false, checked?: boolean) => wslSetupPending({ state, lines: [], checked }, running);
+  assert.equal(pending('done'), true);
+  assert.equal(pending('done', false, true), false, 'the distro is gone again: a button');
+  assert.equal(pending('running'), true);
+  assert.equal(pending('idle'), false);
+  assert.equal(pending('idle', true), true);
+  assert.equal(pending('failed'), false);
+  assert.equal(pending('failed', true), false);
 });

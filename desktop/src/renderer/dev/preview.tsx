@@ -132,7 +132,8 @@
 //        firmware|nested|resume
 //                           Windows' first screen before setup, stopped at
 //                           each step: the distro to make, or half made, whose
-//                           setup starts by itself (&machine=failed fails it),
+//                           setup starts by itself (&machine=failed fails it,
+//                           &reloaded=1 with the window reloaded since),
 //                           removed while the app was open, put off
 //                           (install.ps1 -NoSetup), or unknown, which don't
 //                           start; WSL to install
@@ -675,8 +676,16 @@ function windowsBeforeSetupBridge(): void {
     const timer = setInterval(() => fn(state()), 1_000);
     return () => clearInterval(timer);
   };
-  const run = machineRunBridge(windowsInit, "Couldn't set up AgentBox's WSL distro: downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz: connection reset by peer");
-  let auto: ReturnType<typeof run.run> | undefined;
+  const windowsFailure = "Couldn't set up AgentBox's WSL distro: downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz: connection reset by peer";
+  const run = machineRunBridge(windowsInit, windowsFailure);
+  let auto: Promise<unknown> | undefined;
+  // &reloaded=1: this window was reloaded while the setup it started failed.
+  const reloaded = params.get('reloaded') === '1';
+  if (reloaded) {
+    windowsBeforeSetup.wslLaunch!.attempted = true;
+    auto = Promise.reject(new Error(windowsFailure));
+    auto.catch(() => {});
+  }
   bridge.hostSetup = {
     // The main process's: once per launch, here per page load.
     startAuto: async () => {
@@ -687,7 +696,8 @@ function windowsBeforeSetupBridge(): void {
       auto.catch(() => {});
       return true;
     },
-    followAuto: async () => void (await auto),
+    lastRun: async () => (auto ? { state: reloaded ? 'failed' : 'running', since: Date.now(), output: reloaded ? windowsInit.join('') : '' } : null),
+    followRun: async () => void (await auto),
     status: async () => windowsBeforeSetup,
     ...run,
     // What `agentbox wsl fix` says around Windows' administrator prompt.

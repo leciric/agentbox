@@ -164,6 +164,13 @@
     "height": 900
   },
   {
+    "id": "windows-wsl-setup-reloaded-dark",
+    "description": "Windows, the window reloaded after the distro's setup failed: still the error and its log, and Try again — dark, xl width",
+    "query": "wsl=create&reloaded=1&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
     "id": "windows-wsl-manual-dark",
     "description": "Windows, set up put off with install.ps1 -NoSetup: nothing starts until Set up the distro — dark, xl width",
     "query": "wsl=manual&firstrun=done&theme=dark",

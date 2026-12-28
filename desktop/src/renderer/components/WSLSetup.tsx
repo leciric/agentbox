@@ -7,6 +7,7 @@ import { useT } from '../lib/i18n';
 import { downloadProgress, lastLine } from '../lib/firstRun';
 import { useMachineRun } from '../lib/machineRun';
 import { appendOutput, cn, errorMessage } from '../lib/utils';
+import { wslSetupPending } from '../lib/setup';
 import { runWSLSetup } from '../lib/wslSetup';
 import { DownloadBar } from './SetupProgress';
 import { CommandBox, SetupLog } from './SettingsView';
@@ -37,7 +38,7 @@ export function WSLSetup({ wsl, launch, running }: { wsl: WSLStatus; launch?: WS
   const queryClient = useQueryClient();
   const machine = useMachineRun();
   // running is the main process's: a run this window didn't start.
-  const pending = machine.state === 'running' || (machine.state === 'idle' && !!running);
+  const pending = wslSetupPending(machine, !!running);
   const lines = machine.lines;
   const error = machine.state === 'failed' ? machine.error : undefined;
   const setup: Setup = wsl.setup ?? { step: wsl.wsl === '' ? 'wsl-missing' : '' };

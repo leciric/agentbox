@@ -41,7 +41,7 @@ import { onWindows } from "./relay";
 import type * as T from "../shared/api";
 import { kvmProblem, systemKVM, type KVMProblem } from "./kvm";
 import { learnMode, linuxVM } from "./vmmode";
-import { WSLLaunchState } from "./wslLaunch";
+import { WSLLaunchState, type WSLRun } from "./wslLaunch";
 import { t } from '../shared/i18n/index.ts';
 
 export interface HostSetupStatus {
@@ -348,13 +348,26 @@ export function noteDistroSeen(): void {
 
 // startAutoSetup starts the distro's setup (start, a runHostSetup) by itself,
 // once per launch, for a window that shows this computer (local).
-export function startAutoSetup(local: boolean, start: () => Promise<void>): boolean {
+export function startAutoSetup(local: boolean, start: () => Promise<unknown>): boolean {
   return onWindows && wslState.startAuto(local, running !== undefined, start);
 }
 
-// followAutoSetup settles as the setup startAutoSetup started does.
-export function followAutoSetup(): Promise<void> {
-  return wslState.followAuto();
+// trackSetup starts a setup, kept on Windows for a window reloaded meanwhile
+// to pick up (lastSetup, followSetup). One refused, as another runs, isn't.
+export function trackSetup<T>(start: () => Promise<T>): Promise<T> {
+  return onWindows && !running ? wslState.track(start) : start();
+}
+
+export function heardSetup(text: string): void {
+  if (onWindows) wslState.heard(text);
+}
+
+export function lastSetup(): WSLRun | null {
+  return wslState.lastRun();
+}
+
+export function followSetup(): Promise<void> {
+  return wslState.followRun();
 }
 
 let lastWSL: { at: number; value: WSLStatus; parsed: boolean } | undefined;

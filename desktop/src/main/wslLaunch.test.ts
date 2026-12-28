@@ -14,7 +14,7 @@ test('one start per launch, only for a window on this computer with nothing else
   assert.equal(state.startAuto(true, false, start), true);
   assert.equal(starts, 1); // started by the time it's granted
   assert.equal(state.startAuto(true, false, start), false);
-  await state.followAuto();
+  await state.followRun();
   assert.equal(starts, 1);
 });
 
@@ -26,10 +26,10 @@ test('following an automatic setup that failed starts nothing, however late', as
     throw new Error('no network');
   });
   await new Promise((r) => setTimeout(r, 5)); // unhandled, it would fail the test
-  await assert.rejects(state.followAuto(), /no network/);
-  await assert.rejects(state.followAuto(), /no network/);
+  await assert.rejects(state.followRun(), /no network/);
+  await assert.rejects(state.followRun(), /no network/);
   assert.equal(starts, 1);
-  await assert.rejects(new WSLLaunchState().followAuto());
+  await assert.rejects(new WSLLaunchState().followRun());
 });
 
 test('a fix that throws before it starts, or fails, no longer counts as running', async () => {
@@ -49,4 +49,27 @@ test('a fix that throws before it starts, or fails, no longer counts as running'
   assert.equal(state.startAuto(true, false, async () => {}), false);
   assert.equal(await during, 3);
   assert.equal(state.startAuto(true, false, async () => {}), true);
+});
+
+test('the latest run is kept, with its output and how it ended, for a reloaded window', async () => {
+  const state = new WSLLaunchState();
+  assert.equal(state.lastRun(), null);
+  let fail: (err: Error) => void = () => {};
+  state.startAuto(true, false, () => {
+    state.heard('> agentbox wsl init\n'); // printed as it starts
+    return new Promise((_, reject) => (fail = reject));
+  });
+  state.heard('==> WSL 2.4.13.0\n');
+  const during = state.lastRun();
+  assert.equal(during?.state, 'running');
+  assert.equal(during?.output, '> agentbox wsl init\n==> WSL 2.4.13.0\n');
+  fail(new Error('no network'));
+  await assert.rejects(state.followRun(), /no network/);
+  assert.equal(state.lastRun()?.state, 'failed');
+
+  // Try again: the old error isn't the latest run's any more.
+  assert.equal(await state.track(async () => 'ok'), 'ok');
+  await state.followRun();
+  assert.equal(state.lastRun()?.state, 'done');
+  assert.equal(state.lastRun()?.output, '');
 });

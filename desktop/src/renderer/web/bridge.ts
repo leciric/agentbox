@@ -205,7 +205,8 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
     fixWSL: unavailable('web.bridge.hostSetup'),
     restartWindows: unavailable('web.bridge.hostSetup'),
     startAuto: () => Promise.resolve(false),
-    followAuto: unavailable('web.bridge.hostSetup'),
+    lastRun: () => Promise.resolve(null),
+    followRun: unavailable('web.bridge.hostSetup'),
     onOutput: () => () => {},
   },
   // A phone has no app to update.

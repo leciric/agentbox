@@ -41,3 +41,20 @@ export function startsWSLSetup(connection: ConnectionState, status: HostSetupSta
   if (!launch || launch.attempted || launch.fixing) return false;
   return setup.distro === 'unfinished' || (setup.distro === 'missing' && !launch.seen);
 }
+
+// resumesWSLSetup is whether there may be a run of that setup to pick up, one
+// this window isn't following: after a reload it shows none, though this launch
+// tried one; and another window may have pressed Try again since the last one
+// it showed ended.
+export function resumesWSLSetup(connection: ConnectionState, status: HostSetupStatus | undefined, run: MachineRun): boolean {
+  if (!status?.wslLaunch || setupCard(connection, status)?.kind !== 'wsl' || run.state === 'running') return false;
+  return run.state === 'idle' ? status.wslLaunch.attempted : status.running;
+}
+
+// wslSetupPending is whether the card shows the setup as under way: this
+// window's run, one of the main process's it hasn't picked up yet (running), or
+// one that worked, until the status that still says there's no distro has been
+// read again. After that what the status says is so, and there's a button.
+export function wslSetupPending(run: MachineRun & { checked?: boolean }, running: boolean): boolean {
+  return run.state === 'running' || (run.state === 'idle' && running) || (run.state === 'done' && !run.checked);
+}
