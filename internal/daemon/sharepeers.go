@@ -145,14 +145,19 @@ func (sh *peeringState) online(peer string) bool {
 	return false
 }
 
-// end cancels those of a peer's open requests that ends picks.
+// end cancels those of a peer's open requests that ends picks, which count as
+// open no more, though they take a moment to return.
 func (sh *peeringState) end(peer string, ends func(shareOpen) bool) {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	for cancel, o := range sh.open[peer] {
 		if ends(o) {
 			(*cancel)()
+			delete(sh.open[peer], cancel)
 		}
+	}
+	if len(sh.open[peer]) == 0 {
+		delete(sh.open, peer)
 	}
 }
 
@@ -572,6 +577,11 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 	}
 	if route.global == "events" {
+		// What it reaches, read again: a change before its stream was tracked
+		// ended nothing, and it would go by the old one.
+		if now, err := s.store.SharePeer(ctx, p.ID); err == nil {
+			p = now
+		}
 		// Settings → Other AgentBoxes shows it connected while its stream is open
 		// (untrack again is harmless).
 		s.publishShare(ctx)
