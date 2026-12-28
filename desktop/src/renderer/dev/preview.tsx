@@ -1444,8 +1444,9 @@ if (composer) {
   api.speech = async () => ({ dictation: true }) as T.SpeechStatus;
   seedSignedIn(queryClient);
 }
-if (params.get('repos') === 'signed-out') seedNoGitHub(queryClient);
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
+// After the first run, which signs in to GitHub.
+if (params.get('repos') === 'signed-out') seedNoGitHub(queryClient);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);
 if (params.get('enforce') === '1') { seedDefaults(queryClient); queryClient.setQueryData<T.Settings>(['settings'], (s) => s && { ...s, enforceAgentDefaults: true }); }
 if (params.get('nightly') === '1') seedNightly(queryClient);

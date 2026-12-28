@@ -30,6 +30,27 @@ export function searchedAccount(accounts: readonly T.GitHubAccount[], chosen: st
   return chosen || (accounts.find((a) => a.default)?.name ?? '');
 }
 
+// RepoChoice is what the field has: text typed or pasted there, or the link of
+// a repository picked from the list of account, which knows more about it.
+export type RepoChoice = { url: string; picked?: T.GitHubRepo; account?: string };
+
+// typed is the field edited by hand: whatever was picked no longer is, even
+// if its own link is put back.
+export function typed(url: string): RepoChoice {
+  return { url };
+}
+
+// pickedFrom is a repository picked from account's list.
+export function pickedFrom(account: string, repo: T.GitHubRepo): RepoChoice {
+  return { url: repo.cloneUrl, picked: repo, account };
+}
+
+// choiceFor is the choice once account is the one searched: a repository
+// picked from another's list goes, link and all, and typed text stays.
+export function choiceFor(choice: RepoChoice, account: string): RepoChoice {
+  return choice.picked && choice.account !== account ? typed('') : choice;
+}
+
 // projectOf is the project that is already this repository, if one is.
 export function projectOf(repo: T.GitHubRepo, projects: readonly T.Project[]): T.Project | undefined {
   const name = repo.fullName.toLowerCase();

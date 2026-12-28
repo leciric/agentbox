@@ -21,7 +21,8 @@ import {
 } from "../lib/firstRun";
 import { useT, type MessageKey } from "../lib/i18n";
 import { useMachineRun } from "../lib/machineRun";
-import { looksLikeLink, repoName, searchedAccount } from "../lib/repoPicker";
+import { looksLikeLink, pickedFrom, repoName, searchedAccount, typed, type RepoChoice } from "../lib/repoPicker";
+import { useChoiceFollowsAccount } from "../lib/useRepoChoice";
 import type { SetupCard } from "../lib/setup";
 import { cn, errorMessage } from "../lib/utils";
 import { DoctorPanel } from "./DoctorPanel";
@@ -620,13 +621,12 @@ function ProjectStep({
 }) {
   const t = useT();
   const queryClient = useQueryClient();
-  const [url, setURL] = useState("");
-  const [pickedRepo, setPickedRepo] = useState<T.GitHubRepo>();
+  const [choice, setChoice] = useState<RepoChoice>({ url: "" });
+  const { url, picked } = choice;
   // The account searched and cloned with, which becomes the project's: "" is the default one.
   const [account, setAccount] = useState("");
   const searched = searchedAccount(accounts, account);
   const link = url.trim();
-  const picked = pickedRepo?.cloneUrl === link ? pickedRepo : undefined;
   const repo = picked?.fullName ?? (looksLikeLink(link) ? repoName(link) : "");
   const [job, setJob] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -638,6 +638,7 @@ function ProjectStep({
       setJob(started.id);
     },
   });
+  useChoiceFollowsAccount(setChoice, searched, clone.isPending || (!!job && !failed));
   const done = async (finished: T.Job) => {
     if (finished.status !== "succeeded") {
       setFailed(true);
@@ -682,14 +683,7 @@ function ProjectStep({
             id="first-run-github-account"
             accounts={accounts}
             value={account}
-            onChange={(next) => {
-              setAccount(next);
-              // What was picked was the last account's; a pasted link stays.
-              if (picked && searchedAccount(accounts, next) !== searched) {
-                setPickedRepo(undefined);
-                setURL("");
-              }
-            }}
+            onChange={setAccount}
           />
         </>
       )}
@@ -697,11 +691,8 @@ function ProjectStep({
       <RepoPicker
         id="first-run-repo"
         value={url}
-        onChange={setURL}
-        onPick={(r) => {
-          setPickedRepo(r);
-          setURL(r.cloneUrl);
-        }}
+        onChange={(text) => setChoice(typed(text))}
+        onPick={(r) => setChoice(pickedFrom(searched, r))}
         signedIn={github}
         account={searched}
         projects={projects}
@@ -709,7 +700,7 @@ function ProjectStep({
         listClassName="max-h-80"
       />
       {picked?.readOnly && (
-        <Notice tone="info">{t("project.add.readOnlyRepo", { repo: picked.fullName, archived: String(!!picked.archived) })}</Notice>
+        <Notice tone="info">{t("project.add.readOnlyRepo", { repo: picked.fullName, archived: String(!!picked.archived), agentPRs: "false" })}</Notice>
       )}
       {job && <JobProgress key={job} jobId={job} header={false} logClassName="h-40" />}
       {clone.error && <Notice>{errorMessage(clone.error)}</Notice>}

@@ -6,7 +6,8 @@ import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, t as translate, useT } from '../lib/i18n';
 import { joinPath, nameOf, parentOf } from '../lib/paths';
-import { looksLikeLink, repoName, searchedAccount, startsLink } from '../lib/repoPicker';
+import { looksLikeLink, pickedFrom, repoName, searchedAccount, startsLink, typed, type RepoChoice } from '../lib/repoPicker';
+import { useChoiceFollowsAccount } from '../lib/useRepoChoice';
 import { errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
@@ -49,7 +50,8 @@ export function AddProjectDialog({
   const target = useQuery({ queryKey: ['target'], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
   // On a hub's environment, the repository is on that machine: this one's folder picker can't reach it.
   const remote = target.data?.kind === 'hub' ? target.data.environmentName : undefined;
-  const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth, enabled: open });
+  // Asked again while it is open, as the default account may change elsewhere.
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth, enabled: open, refetchInterval: 5_000 });
   const claudeAccounts = auth.data?.claudeAccounts ?? [];
   const githubAccounts = auth.data?.githubAccounts ?? [];
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
@@ -71,10 +73,8 @@ export function AddProjectDialog({
   // folder (Settings.cloneFolder, ~/src) and becomes it when another is used.
   const cloning = mode === 'clone';
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled: open });
-  const [url, setURL] = useState('');
-  // The repository picked from GitHub's list, while its link is the one there.
-  const [pickedRepo, setPickedRepo] = useState<T.GitHubRepo>();
-  const picked = pickedRepo?.cloneUrl === url.trim() ? pickedRepo : undefined;
+  const [choice, setChoice] = useState<RepoChoice>({ url: '' });
+  const { url, picked } = choice;
   const [cloneParent, setCloneParent] = useState('');
   const [cloneJob, setCloneJob] = useState<string>();
   // Only a link has a folder to show; anything else is the daemon's to refuse.
@@ -99,15 +99,6 @@ export function AddProjectDialog({
   // The account the repositories are searched with: the project's, so what is
   // found is what it can clone.
   const searched = searchedAccount(githubAccounts, githubAccount);
-  const chooseGitHubAccount = (account: string) => {
-    setGitHubAccount(account);
-    // Another account's list is shown in place of the repository picked from
-    // the last one's; a link that was pasted stays.
-    if (picked && searchedAccount(githubAccounts, account) !== searched) {
-      setPickedRepo(undefined);
-      setURL('');
-    }
-  };
   // With an account, a name in the field is a search, not a link to submit;
   // without one, anything there is the daemon's to refuse.
   const cloneable = githubAccounts.length > 0 ? startsLink(url.trim()) : url.trim();
@@ -180,8 +171,7 @@ export function AddProjectDialog({
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    setURL('');
-    setPickedRepo(undefined);
+    setChoice(typed(''));
     setAgentPRs(undefined);
     setCloneParent('');
     setCloneJob(undefined);
@@ -231,6 +221,7 @@ export function AddProjectDialog({
   // A link that isn't one is said under the link, where the eye is.
   const badLink = cloning && clone.error instanceof ApiError && clone.error.code === T.ErrorBadRepoURL;
   const submitting = add.isPending || clone.isPending || (cloneRunning && !cloneFailed);
+  useChoiceFollowsAccount(setChoice, searched, submitting);
 
   const browse = async (set: (dir: string) => void) => {
     const dir = await window.agentbox.pickDirectory();
@@ -311,7 +302,7 @@ export function AddProjectDialog({
                     id="project-github-account"
                     accounts={githubAccounts}
                     value={githubAccount}
-                    onChange={chooseGitHubAccount}
+                    onChange={setGitHubAccount}
                     disabled={cloneRunning && !cloneFailed}
                   />
                 </Field>
@@ -320,11 +311,8 @@ export function AddProjectDialog({
                 <RepoPicker
                   id="project-url"
                   value={url}
-                  onChange={setURL}
-                  onPick={(repo) => {
-                    setPickedRepo(repo);
-                    setURL(repo.cloneUrl);
-                  }}
+                  onChange={(text) => setChoice(typed(text))}
+                  onPick={(repo) => setChoice(pickedFrom(searched, repo))}
                   signedIn={auth.data && githubAccounts.length > 0}
                   account={searched}
                   projects={projects.data ?? []}
@@ -336,7 +324,7 @@ export function AddProjectDialog({
                 />
                 {picked?.readOnly && (
                   <Notice tone="info">
-                    <span data-add-project-read-only>{t('project.add.readOnlyRepo', { repo: picked.fullName, archived: String(!!picked.archived) })}</span>
+                    <span data-add-project-read-only>{t('project.add.readOnlyRepo', { repo: picked.fullName, archived: String(!!picked.archived), agentPRs: String(agentPRs) })}</span>
                   </Notice>
                 )}
                 {badLink && <Notice>{errorMessage(clone.error)}</Notice>}
@@ -466,7 +454,7 @@ export function AddProjectDialog({
                     <GitPullRequest className="mt-0.5 size-3.5 shrink-0 text-subtle" />
                     <span className="min-w-0 break-words">GitHub</span>
                   </label>
-                  <GitHubAccountSelect id="project-github-account" accounts={githubAccounts} value={githubAccount} onChange={chooseGitHubAccount} />
+                  <GitHubAccountSelect id="project-github-account" accounts={githubAccounts} value={githubAccount} onChange={setGitHubAccount} />
                 </div>
               )}
               {/* The tools with no login at all are one line, not a row each

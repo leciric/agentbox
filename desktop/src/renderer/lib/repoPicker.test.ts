@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { looksLikeLink, missingRepos, moveActive, projectOf, repoName, searchedAccount, startsLink } from './repoPicker.ts';
+import { choiceFor, looksLikeLink, missingRepos, moveActive, pickedFrom, projectOf, repoName, searchedAccount, startsLink, typed } from './repoPicker.ts';
 
 test('a link is told from a name to search for', () => {
   for (const link of ['https://github.com/acme/app', 'git@github.com:acme/app.git', 'ssh://git@git.example.com/acme/app', 'https://gitlab.com/group/sub/app.git']) {
@@ -36,6 +36,20 @@ test('the default account is searched until another is chosen', () => {
   assert.equal(searchedAccount(accounts, ''), 'personal');
   assert.equal(searchedAccount(accounts, 'work'), 'work');
   assert.equal(searchedAccount([], ''), '');
+});
+
+test('a picked repository goes with its account, and a pasted link stays', () => {
+  const account = (name: string, isDefault: boolean) => ({ name, default: isDefault }) as T.GitHubAccount;
+  const repo = { fullName: 'acme/app', cloneUrl: 'https://github.com/acme/app.git', readOnly: true } as T.GitHubRepo;
+  const picked = pickedFrom('personal', repo);
+  assert.equal(picked.url, repo.cloneUrl);
+  assert.equal(choiceFor(picked, 'personal'), picked, 'the same account keeps it');
+  assert.deepEqual(choiceFor(picked, 'work'), { url: '' }, 'another one chosen');
+  const elsewhere = searchedAccount([account('personal', false), account('work', true)], '');
+  assert.deepEqual(choiceFor(picked, elsewhere), { url: '' }, 'the default changed elsewhere');
+  const pasted = typed(repo.cloneUrl);
+  assert.equal(pasted.picked, undefined, 'its own link pasted back is only a link');
+  assert.equal(choiceFor(pasted, 'work'), pasted);
 });
 
 test('the arrows go round the list', () => {
