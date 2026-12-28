@@ -126,6 +126,7 @@ func (m *Manager) Adopt(a state.Agent, proc *Process) (bool, error) {
 		for _, it := range c.items {
 			if it.Turn == open.ID && it.Tool != nil && it.Parent == "" && it.Tool.CallID != "" {
 				c.tools[it.Tool.CallID] = it
+				c.carryCall(t, it.Tool)
 			}
 		}
 		started := open.CreatedAt

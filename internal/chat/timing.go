@@ -153,12 +153,18 @@ func (c *conversation) leaveCall(callID string) {
 		return
 	}
 	now := time.Now()
+	// Kept on the call, for a daemon that adopts this turn (carryCall).
+	it.Tool.Background = true
+	c.touch(it)
+	var from time.Time
 	if k := t.clocks[callID]; k != nil {
 		delete(t.clocks, callID)
 		t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(it.Tool)})
-		c.recordTool(it.Tool, "", t.id, span{from: k.from(), to: now}, "background")
-		c.measureTool(meter.ToolEnd, it.Tool, k.from())
+		from = k.from()
+		c.recordTool(it.Tool, "", t.id, span{from: from, to: now}, "background")
 	}
+	// Even with no clock: an adopted turn's call runs without one.
+	c.measureTool(meter.ToolEnd, it.Tool, from)
 	if t.left == nil {
 		t.left = map[string]bool{}
 	}

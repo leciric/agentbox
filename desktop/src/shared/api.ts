@@ -4765,6 +4765,7 @@ export interface ChatTool {
   output?: string;
   diffs?: ChatDiff[];
   page?: ChatPage;
+  background?: boolean;
 }
 
 export interface ChatBackgroundTask {

@@ -2009,13 +2009,15 @@ type turn struct {
 	// what; others what the daemon told of; left the calls that went on in
 	// the background, by call id. on is the adapter it runs on. resumedAt,
 	// for an adopted turn, is where the time an earlier daemon recorded ends.
-	model     []span
-	lulls     []lull
-	perms     []span
-	permFrom  time.Time
-	permFor   string
-	others    []*wait
-	left      map[string]bool
+	model    []span
+	lulls    []lull
+	perms    []span
+	permFrom time.Time
+	permFor  string
+	others   []*wait
+	left     map[string]bool
+	// carried is the calls an adopted turn had running already (carryCall).
+	carried   map[string]bool
 	on        *adapter
 	resumedAt time.Time
 	// progressAt is when the adapter last sent anything while this turn ran,

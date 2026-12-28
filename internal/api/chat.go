@@ -533,6 +533,9 @@ type ChatTool struct {
 	// asked to publish, without the HTML: what the project's artifacts are
 	// read from (Artifacts), with what Hatch answered in Output.
 	Page *ChatPage `json:"page,omitempty"`
+	// Background is set once the call's work went on in the background,
+	// where it is no longer the turn's tool time.
+	Background bool `json:"background,omitempty"`
 }
 
 // ChatPage is the arguments of a call to Hatch's publish_page or

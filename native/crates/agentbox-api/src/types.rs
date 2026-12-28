@@ -7935,6 +7935,8 @@ pub struct ChatTool {
     pub diffs: Vec<ChatDiff>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<ChatPage>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
