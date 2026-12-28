@@ -17,14 +17,18 @@
 //     agent stalled (PSI "full"). CPU, disk and memory stalls overlap, so
 //     the largest of the three over each interval is taken, capped at the
 //     interval: a lower bound;
-//   - compute: the rest of the time a tool call was running. A call counts
-//     from when the AI tool opens it, as in GET /v1/timing;
+//   - compute: the rest of the time a tool call was running. A call runs from
+//     when the AI tool says it does, or else from the last the model wrote of
+//     it: writing its input is the model's time;
 //   - model: the rest of the turn;
 //   - idle: the machine running, no turn.
 //
 // What can't be measured is unmeasured and in none of them: tool time without
 // all three stall totals (missing PSI file, cgroup recreated), a machine
 // paused, and a gap of more than maxGap (suspended or starved).
+//
+// A call that never says it runs is only known to have when it returns, so
+// the time since it was last written is model time until then, and is moved.
 package meter
 
 import (
@@ -52,6 +56,9 @@ type Kind int
 const (
 	TurnBegin Kind = iota
 	TurnEnd
+	// ToolWrite is the model writing a call that isn't known to run yet.
+	ToolWrite
+	// ToolBegin is a call starting to run.
 	ToolBegin
 	ToolEnd
 	// WaitBegin is somebody being asked: ID names the wait, and Question
@@ -114,13 +121,24 @@ type tracked struct {
 
 	turn   string // "" between turns
 	paused bool
-	tools  map[string]*call
-	waits  map[string]wait
+	tools  map[string]*call // running
+	// The calls written and not known to run, each as it was when last
+	// written, and the model time filed since that may turn out to be theirs.
+	writing map[string]*call
+	held    []piece
+	waits   map[string]wait
 
 	pending map[int64]*state.ResourceTime // by hour
 }
 
-// call is a tool call running, as it was when it began.
+// piece is an interval filed as model while a call was being written.
+type piece struct {
+	from         time.Time
+	long, waited time.Duration
+	known        bool // the stalls over it were read
+}
+
+// call is a tool call, as it was when it began or was last written.
 type call struct {
 	from time.Time
 	read agent.AgentStalls
@@ -220,7 +238,7 @@ func (a *tracked) take(rows []state.ResourceTime) []state.ResourceTime {
 func (m *Meter) tracked(t Target) *tracked {
 	a := m.agents[t.ID]
 	if a == nil {
-		a = &tracked{tools: map[string]*call{}, waits: map[string]wait{}, pending: map[int64]*state.ResourceTime{}}
+		a = &tracked{tools: map[string]*call{}, writing: map[string]*call{}, waits: map[string]wait{}, pending: map[int64]*state.ResourceTime{}}
 		m.agents[t.ID] = a
 	}
 	a.target = t
@@ -235,33 +253,37 @@ func (m *Meter) handle(t Target, e Event) {
 	switch e.Kind {
 	case TurnBegin:
 		a.turn, a.paused = e.ID, false
-		clear(a.tools)
-		clear(a.waits)
+		a.forget()
 	case TurnEnd:
 		a.turn, a.paused = "", false
-		clear(a.tools)
-		clear(a.waits)
+		a.forget()
 		m.record(a.take(nil))
+	case ToolWrite:
+		if a.turn == "" || a.tools[e.ID] != nil {
+			return
+		}
+		a.wentOn(at)
+		a.writing[e.ID] = &call{from: at, read: read, ok: ok}
 	case ToolBegin:
 		if a.turn == "" {
 			return
 		}
-		// A command run since a question was asked says the agent went on
-		// with its work and left the question open beside it.
-		for id, w := range a.waits {
-			if w.question && at.Sub(w.since) > time.Second {
-				delete(a.waits, id)
-			}
-		}
+		a.wentOn(at)
+		delete(a.writing, e.ID)
 		if a.tools[e.ID] == nil {
 			a.tools[e.ID] = &call{from: at, read: read, ok: ok}
 		}
 	case ToolEnd:
 		c := a.tools[e.ID]
 		if c == nil {
-			return
+			if c = a.writing[e.ID]; c == nil {
+				return
+			}
+			// It never said it ran: it did since it was last written.
+			a.ranSince(c.from)
 		}
 		delete(a.tools, e.ID)
+		delete(a.writing, e.ID)
 		m.endCall(a, c, e, at, read, ok)
 	case WaitBegin:
 		if _, open := a.waits[e.ID]; !open && a.turn != "" {
@@ -274,6 +296,47 @@ func (m *Meter) handle(t Target, e Event) {
 	case PauseEnd:
 		a.paused = false
 	}
+	if len(a.writing) == 0 {
+		a.held = nil // nothing left it could turn out to be
+	}
+}
+
+// forget drops everything a turn had open.
+func (a *tracked) forget() {
+	clear(a.tools)
+	clear(a.writing)
+	clear(a.waits)
+	a.held = nil
+}
+
+// wentOn drops the questions left open: a call made since one was asked says
+// the agent carried on with its work beside it.
+func (a *tracked) wentOn(at time.Time) {
+	for id, w := range a.waits {
+		if w.question && at.Sub(w.since) > time.Second {
+			delete(a.waits, id)
+		}
+	}
+}
+
+// ranSince moves the model time filed since from to tool time.
+func (a *tracked) ranSince(from time.Time) {
+	kept := a.held[:0]
+	for _, p := range a.held {
+		if p.from.Before(from) {
+			kept = append(kept, p)
+			continue
+		}
+		r := a.bucket(p.from)
+		r.Model -= p.long
+		if p.known {
+			r.ResourceWait += p.waited
+			r.Compute += p.long - p.waited
+		} else {
+			r.Unmeasured += p.long
+		}
+	}
+	a.held = kept
 }
 
 // endCall keeps a row of a call that waited long enough for resources.
@@ -370,6 +433,13 @@ func (a *tracked) advance(now time.Time, read agent.AgentStalls, ok bool) {
 		r.Compute += long - waited
 	default:
 		r.Model += long
+		if len(a.writing) > 0 {
+			p := piece{from: from, long: long}
+			if cpu, io, mem, known := fullDeltas(prev, read); same && known {
+				p.waited, p.known = min(max(cpu, io, mem), long), true
+			}
+			a.held = append(a.held, p)
+		}
 	}
 }
 

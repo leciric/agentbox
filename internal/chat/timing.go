@@ -89,7 +89,6 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	if k == nil {
 		k = &toolClock{wrote: now}
 		clocks[tool.CallID] = k
-		c.measureTool(meter.ToolBegin, tool, time.Time{})
 	}
 	switch toolPhase(u) {
 	case toolDone:
@@ -104,10 +103,12 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	case toolRunning:
 		if k.ran.IsZero() {
 			k.ran = now
+			c.measureTool(meter.ToolBegin, tool, time.Time{})
 		}
 	case toolWriting:
 		if k.ran.IsZero() {
 			k.wrote = now
+			c.measureTool(meter.ToolWrite, tool, time.Time{})
 		}
 	}
 	return span{}, false
