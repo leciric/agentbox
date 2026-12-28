@@ -78,6 +78,9 @@ class Link {
         hooks.onEvent(this, event);
       },
       (state) => {
+        // What was asked for over a link that broke may never be answered:
+        // who asks again now isn't to wait for it.
+        if (state.state === 'connected') this.forget();
         for (const w of this.windows) send(w, 'daemon:connection', state);
         hooks.onConnection(this, state);
       },

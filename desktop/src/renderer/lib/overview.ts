@@ -26,8 +26,9 @@ interface Ask {
 // share for a moment (main/windows.ts).
 const fewest = 4;
 
-// What a daemon that has no overview, or doesn't offer it here, answers.
-const refusals = new Set([403, 404, 405, 501]);
+// What a daemon that has no overview, doesn't offer it here or doesn't know a
+// part of it answers, and a proxy on the way that finds the address too long.
+const refusals = new Set([400, 403, 404, 405, 414, 431, 501]);
 
 export class Overview {
   private readonly source: OverviewSource;

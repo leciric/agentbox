@@ -183,7 +183,7 @@ ipcMain.handle('api:request', (event, method: string, path: string, body?: unkno
 });
 // api:lines is api:request for an overview, whose lines are sent on as they
 // come, and then how it ended: on one channel, so that comes last.
-ipcMain.on('api:lines', (event, id: number, path: string) => {
+ipcMain.on('api:lines', (event, id: string, path: string) => {
   const w = sender(event);
   const target = targetOf(event);
   const tell = (lines: string[], end?: ApiResponse) => {

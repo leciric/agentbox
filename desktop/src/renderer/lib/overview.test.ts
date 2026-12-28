@@ -60,7 +60,7 @@ test('one that is late is asked for on its own, and so are a few', async () => {
 });
 
 test('a daemon without it is asked once, and each project on its own from then on', async () => {
-  for (const status of [404, 403]) {
+  for (const status of [404, 403, 400, 414]) {
     const { overview, sent, alone, all } = setup(() => ({ status, body: '404 page not found', contentType: 'text/plain' }));
     assert.equal((await Promise.all(all(['a', 'b'])))[7], 'alone fleet b');
     await Promise.all(all(['a', 'b']));

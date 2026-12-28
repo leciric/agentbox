@@ -127,6 +127,12 @@ function reviewsMoved(queryClient: QueryClient, project?: string): void {
   void queryClient.invalidateQueries({ queryKey: workKey });
 }
 
+// leasedKeys are the queries whose events the daemon sends only while the app
+// keeps asking: the worktrees' watches (internal/daemon/filetree.go) and the
+// agents' live resources (presence.go) lapse while it is away, so changes to
+// them may have had no event at all. Reading a folder again watches it again.
+const leasedKeys = new Set(['fileTree', 'file', 'files', 'fileStatus', 'agentResources']);
+
 export function connectEvents(queryClient: QueryClient): void {
   window.agentbox.onEvent((raw) => {
     const event = raw as T.Event;
@@ -492,8 +498,13 @@ export function connectEvents(queryClient: QueryClient): void {
     if (reconnected) {
       if (state.resumed && wasConnected) {
         // Every event since it broke is on its way here: what is shown will
-        // be right, but for what was asked for meanwhile and couldn't be had.
-        void queryClient.invalidateQueries({ predicate: ({ state: q }) => q.status === 'error' || q.fetchFailureCount > 0 || q.errorUpdatedAt > q.dataUpdatedAt });
+        // be right, but for what was asked for meanwhile and couldn't be had,
+        // or is still being asked for over the link that broke, and for what
+        // the daemon only follows while the app keeps asking (leasedKeys).
+        void queryClient.invalidateQueries({
+          predicate: ({ queryKey, state: q }) =>
+            q.status === 'error' || q.fetchStatus !== 'idle' || q.fetchFailureCount > 0 || q.errorUpdatedAt > q.dataUpdatedAt || leasedKeys.has(String(queryKey[0])),
+        });
       } else {
         // What was sent while the stream was away is only in what is read from
         // now on, and a restarted daemon numbers chat events from the start again.

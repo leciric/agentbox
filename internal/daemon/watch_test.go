@@ -208,6 +208,27 @@ func TestEventStreamResumes(t *testing.T) {
 	}
 }
 
+// The agents' states have no id, so a stream says where it is only after them:
+// one that broke among them starts over, or it would never get the rest.
+func TestEventStreamSaysWhereItIsAfterTheStates(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(t.Context(), api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	addAgent(t, d, repo, "hello-stack", "agent-01", "One")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	_ = d.srv.eventStream(rec, httptest.NewRequest("GET", "/v1/events?resume=1", nil).WithContext(ctx))
+	body := rec.Body.String()
+	state, id := strings.Index(body, "event: "+api.EventAgent+"\n"), strings.Index(body, "id: ")
+	if state < 0 || id < state {
+		t.Errorf("the agent's state is at %d and the stream's place at %d: %q", state, id, body)
+	}
+}
+
 // A phone is told less than the app, and gets nothing kept for the app.
 func TestPhonesEventStreamDoesNotResume(t *testing.T) {
 	t.Parallel()

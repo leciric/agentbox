@@ -223,6 +223,9 @@ function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void):
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// Each overview's id, which no other load of this window has: what one asked
+// for before it reloaded may still be on its way.
+const page = crypto.randomUUID();
 let overviews = 0;
 
 // The app's windows (main/windows.ts). Each window is loaded with its id and
@@ -277,9 +280,9 @@ const bridge = {
   // then how it ended. Undefined in a browser, whose pages ask for each project
   // on its own (web/bridge.ts).
   overview: ((path, onLines) => {
-    const id = ++overviews;
+    const id = `${page} ${++overviews}`;
     return new Promise<ApiResponse>((resolve) => {
-      const stop = listen('api:lines', (of: number, lines: string[], end?: ApiResponse) => {
+      const stop = listen('api:lines', (of: string, lines: string[], end?: ApiResponse) => {
         if (of !== id) return;
         if (lines.length > 0) onLines(lines);
         if (!end) return;

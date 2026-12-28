@@ -253,10 +253,6 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 		flusher.Flush()
 	}
 	_, _ = fmt.Fprint(w, ": connected\n\n")
-	if resumes && !resumed {
-		// Where it is before its first event, for a stream that breaks by then.
-		_, _ = fmt.Fprintf(w, "id: %s\n\n", at)
-	}
 	for _, ev := range since {
 		send(ev)
 	}
@@ -266,6 +262,12 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			data, _ := json.Marshal(change)
 			send(api.Event{Type: api.EventAgent, Time: time.Now(), Data: data})
 		}
+	}
+	if resumes && !resumed {
+		// Where it is before its first event, for a stream that breaks by
+		// then. After the agents' states, which have no id: one that breaks
+		// among them hasn't got them all, and starts over.
+		_, _ = fmt.Fprintf(w, "id: %s\n\n", at)
 	}
 	flusher.Flush()
 
