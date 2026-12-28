@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -312,15 +311,6 @@ func TestAccountHubThatWasOff(t *testing.T) {
 	if hub, pl := placeOf(t, places, "pool:team"); hub.State != api.PlaceOffline || pl.State != api.PlaceOffline {
 		t.Fatalf("its place = %+v", hub)
 	}
-	// The tokens it gave are older than the margin it leaves for new ones.
-	db, err := sql.Open("sqlite", "file:"+h.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE connect_account_tokens SET issued_at = issued_at - 3600000`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
 	if said := svc.Unlink("Desk"); said[0] == "" {
 		t.Fatal("a hub that is off was told")
 	}

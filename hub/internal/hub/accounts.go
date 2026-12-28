@@ -665,9 +665,14 @@ func (s *Server) checkAccount(ctx context.Context, l AccountLink) error {
 	if err != nil {
 		return err
 	}
-	// A computer that got its token after the service listed them isn't in the
-	// list; the margin is for another replica's clock.
-	asked := time.Now().Add(-time.Minute)
+	// Listed before asking: the service knew every computer that has a token by
+	// now, so one it doesn't name has left. One that gets its token meanwhile is
+	// for the next time. No clock comes into it, as one that steps back would
+	// let a computer that left stay.
+	tokens, err := s.Store.AccountTokens(ctx, l.ID)
+	if err != nil {
+		return err
+	}
 	var got struct {
 		Computers *[]struct {
 			ID string `json:"id"`
@@ -683,12 +688,8 @@ func (s *Server) checkAccount(ctx context.Context, l AccountLink) error {
 	if got.Computers == nil {
 		return fmt.Errorf("%s didn't say which computers there are", l.Service)
 	}
-	tokens, err := s.Store.AccountTokens(ctx, l.ID)
-	if err != nil {
-		return err
-	}
 	for _, t := range tokens {
-		if t.IssuedAt.After(asked) || slices.ContainsFunc(*got.Computers, func(c struct {
+		if slices.ContainsFunc(*got.Computers, func(c struct {
 			ID string `json:"id"`
 		}) bool {
 			return c.ID == t.DeviceID

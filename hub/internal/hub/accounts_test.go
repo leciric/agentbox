@@ -293,7 +293,6 @@ func TestAccountHubThatWasOffAsks(t *testing.T) {
 	h := newAccountHub(t, nil)
 	desk, laptop := h.computer("Desk"), h.computer("Laptop")
 	a, b := h.tokenFor(desk, "Desk"), h.tokenFor(laptop, "Laptop")
-	h.sql(`UPDATE connect_account_tokens SET issued_at = ?`, time.Now().Add(-time.Hour).UnixMilli())
 	h.service.MoveHub(h.id, "http://127.0.0.1:1") // off
 	if said := h.service.Unlink("Desk"); said[0] == "" {
 		t.Fatal("the hub was told")
