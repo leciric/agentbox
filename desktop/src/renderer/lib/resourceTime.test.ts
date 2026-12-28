@@ -78,6 +78,11 @@ test('durations read in at most two units', () => {
   );
 });
 
+test('a duration just under an hour is an hour, not 60 min', () => {
+  assert.equal(humanTime(3_570_000), '1 h');
+  assert.equal(humanTime(3_569_000), '59 min');
+});
+
 test('a range starts that long ago', () => {
   assert.equal(sinceFor('24h', Date.parse('2026-12-28T10:00:00Z')), '2026-12-27T10:00:00.000Z');
 });

@@ -99,7 +99,7 @@ export function humanTime(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   const min = Math.round(s / 60);
-  if (s < 3600) return s % 60 && s < 600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${min} min`;
+  if (min < 60) return s % 60 && s < 600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${min} min`;
   if (min < 24 * 60) return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
   const h = Math.round(min / 60);
   return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} d`;

@@ -6081,7 +6081,6 @@ export const enUS = {
   'pod.docker': 'Docker {size}',
   'pod.topNote': 'The pod’s busiest processes. They can’t be stopped from here.',
   // time: where agents' time went (components/ResourceTime.tsx)
-  'time.machineOff': 'The machine is off, so there are no live figures.',
   'time.title': 'Where the time went',
   'time.range.label': 'Time range',
   'time.range.24h': '24 hours',
@@ -6119,6 +6118,9 @@ export const enUS = {
   'time.steal.value': '{time} over {measured}',
   'time.commands.title': 'Commands that waited most',
   'time.commands.none': 'No command waited in this range.',
+  'time.resourceInline.cpu': 'CPU',
+  'time.resourceInline.disk': 'disk',
+  'time.resourceInline.memory': 'memory',
   'time.commands.took': 'took {time}',
   'time.commands.waited': 'waited {time}, mostly {resource}',
   'time.agents.title': 'By agent',

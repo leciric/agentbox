@@ -32,6 +32,9 @@ const partLook: Record<SplitKey, { label: MessageKey; hint: MessageKey; classNam
 
 const resourceLabel: Record<Resource, MessageKey> = { cpu: 'resources.cpu', disk: 'resources.disk', memory: 'resources.memory' };
 
+// The resource's name inside a sentence.
+const resourceInline: Record<Resource, MessageKey> = { cpu: 'time.resourceInline.cpu', disk: 'time.resourceInline.disk', memory: 'time.resourceInline.memory' };
+
 type Report = {
   split: T.ResourceSplit;
   stalls: T.ResourceStalls;
@@ -235,7 +238,7 @@ function Commands({ calls, scope }: { calls: T.ResourceCall[]; scope: TimeScope 
                 <div className="flex min-w-0 flex-wrap gap-x-3 text-caption tabular-nums text-subtle">
                   <span className="truncate">{agent}</span>
                   <span>{t('time.commands.took', { time: humanTime(call.ms) })}</span>
-                  <span className="text-secondary">{t('time.commands.waited', { time: humanTime(call.waitMs), resource: on ? t(resourceLabel[on]) : t('time.unknown') })}</span>
+                  <span className="text-secondary">{t('time.commands.waited', { time: humanTime(call.waitMs), resource: on ? t(resourceInline[on]) : t('time.unknown') })}</span>
                 </div>
               </li>
             );

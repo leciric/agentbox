@@ -14,27 +14,9 @@ import { ResourceTime } from '../ResourceTime';
 import { AgentProcessList } from '../RunningProcesses';
 import { PodCard } from '../PodResources';
 import { runs } from '../../lib/resourceLine';
-import { machineOf } from '../../lib/rightPanel';
 import { cn, humanBytes, humanRate } from '../../lib/utils';
 
-// Its time (ResourceTime) is history, so it shows with the machine off too,
-// when the live meters have nothing to say.
 export function AgentResources({ agent }: { agent: T.Agent }) {
-  if (machineOf(agent) !== 'asleep') return <LiveResources agent={agent} />;
-  return <AgentTime agent={agent} />;
-}
-
-function AgentTime({ agent }: { agent: T.Agent }) {
-  const t = useT();
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3" data-agent-resources={agent.ref}>
-      <p className="px-1 text-caption text-subtle">{t('time.machineOff')}</p>
-      <ResourceTime scope={{ kind: 'agent', ref: agent.ref }} />
-    </div>
-  );
-}
-
-function LiveResources({ agent }: { agent: T.Agent }) {
   const t = useT();
   usePresence({ project: agent.project, agent: agent.ref, resources: true });
   const history = useQuery({ queryKey: ['agentResources', agent.ref], queryFn: () => api.agentResources(agent.ref) });
