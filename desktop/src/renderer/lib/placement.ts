@@ -117,6 +117,12 @@ export function poolDetail(pool: Pick<T.Pool, 'hub' | 'info'>): string {
   return parts.length ? parts.join(' · ') : t('placement.poolDetail', { hub: hubHost(pool.hub) });
 }
 
+// poolProblem is why no new agent can go to a pool that is allowed.
+function poolProblem(pool: T.Pool): string | undefined {
+  if (!pool.problem) return undefined;
+  return pool.encryption?.state === 'needs-key' ? t('pools.encryption.needsKey') : pool.problem;
+}
+
 // projectPlace is where a project's new agents go, as the pickers' value.
 export function projectPlace(project: Pick<T.Project, 'placement' | 'places'> | undefined): string {
   return project?.places?.default || placementValue(project?.placement);
@@ -148,7 +154,7 @@ export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placeme
   const host = (p: T.Pool) => hubHost(p.hub).toLowerCase();
   const hubs = [...new Set(pools.map(host))];
   for (const pool of [...pools].sort((a, b) => hubs.indexOf(host(a)) - hubs.indexOf(host(b)))) {
-    out.push({ kind: 'pool', value: poolPrefix + pool.name, name: pool.name, detail: poolDetail(pool), group: host(pool), unavailable: needsGitHub });
+    out.push({ kind: 'pool', value: poolPrefix + pool.name, name: pool.name, detail: poolDetail(pool), group: host(pool), unavailable: needsGitHub ?? poolProblem(pool) });
   }
   const saved = projectPlace(project);
   if (!out.some((p) => p.value === saved)) {

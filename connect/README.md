@@ -2,7 +2,8 @@
 
 The sign-in service behind [AgentBox Connect](../docs/connect.md), at `connect.useagentbox.dev`.
 It is a Cloudflare Worker with a D1 database, on the AgentBox Cloudflare account. It is never in
-the data path: phones and computers talk to each machine over the machine's own Cloudflare Tunnel.
+the data path: phones and computers talk to each machine over the machine's own Cloudflare Tunnel, and
+to a hub on the account at the hub's own address.
 
 ```bash
 npm ci
@@ -11,7 +12,8 @@ npm run typecheck
 npx wrangler dev  # local, with secrets in .dev.vars
 ```
 
-`src/index.ts` explains the design and `src/crypto.ts` the message formats. The machine's side of
+`src/index.ts` explains the design, `src/crypto.ts` the message formats, and `src/hubs.ts` how the
+service calls a hub, which is at an address a user typed. The machine's side of
 those formats is `internal/connect` in the Go module, and
 `internal/connect/testdata/vectors.json` keeps the two in step: each side checks messages the
 other made.
@@ -59,7 +61,8 @@ You need a Cloudflare login (`npx wrangler login`) on the AgentBox account
    ```
 
    `SIGNING_KEY` is the service's Ed25519 key, which signs its requests to machines. Machines
-   learn its public half when they link. If you change it, every machine has to sign in again.
+   learn its public half when they link, and hubs when they are added. If you change it, every
+   machine has to sign in again, and every hub has to be added again.
 8. **Check it**:
    - `curl https://connect.useagentbox.dev/.well-known/agentbox-connect` answers.
    - `https://connect.useagentbox.dev` offers both sign-ins.
@@ -179,6 +182,46 @@ answers `{machine}` when the computer is up.
 The last two let the desktop app open the account's other computers with no sign-in of its
 own: the computer is the client, known to the others as `machine_<id>`. The service remembers its
 key's thumbprint, so unlinking it tells the others to end the sessions they gave it.
+
+### Hubs on an account
+
+A hub (`agentbox-hub`) its owner put on an account is an entry of its own, reached at its own URL: no
+tunnel is made for it. The service keeps its name, URL and Ed25519 key, and never a pool token.
+
+| Call | Auth | Purpose |
+| --- | --- | --- |
+| `GET /v1/machine/hubs` | machine signature | `{hubs: [{id, name, url, createdAt}]}`, the hubs on the computer's account |
+| `POST /v1/machine/hubs` | machine signature | `{url, name}` → `{approveUrl, url, name, expiresIn}`: asks to add the hub, which one of its admins allows at `approveUrl`, a page of the hub |
+| `POST /v1/machine/hubs/{id}/bootstrap` | machine signature and a DPoP proof (no `ath`) | `{hub, credential, expiresAt, redeemUrl}`: a one-time credential for the hub, bound to the proof's key |
+| `DELETE /v1/machine/hubs/{id}` | machine signature | takes the hub off the account |
+| `POST /v1/hub/link` | the code | `{code}` → `{url, name, computer, account}`: whose account a request is for, for the hub's page |
+| `POST /v1/hub/link/claim` | the code and the hub's signature | `{code, publicKey}` → `{hub, account, serviceKey, service}`, once |
+| `GET /v1/hub/computers` | hub signature | `{computers: [{id, name}]}`, those that may use the hub; `unlinked` (404) once it is off the account |
+| `DELETE /v1/hub` | hub signature | takes itself off the account |
+
+1. A computer asks to add the hub. The service checks the address, and that a new enough hub answers
+   there, and makes a code that lasts 15 minutes.
+2. The hub's admin opens `approveUrl`. The hub asks whose account it is, shows it, and claims the entry
+   once the admin allows it.
+3. Any computer on the account asks for a credential. The service sends the hub a relay request at
+   `<url>/connect/account/relay`, as it does a machine, with `aud` the hub's id. The hub answers with a
+   credential signed with its key.
+4. The computer spends the credential at `redeemUrl` (`<url>/connect/account/redeem`) with a DPoP proof
+   and the body `{"credential": "…"}`, and gets `{token}`: a pool token of its own, which the service
+   never sees.
+
+Unlinking a computer sends each hub `revoke`, and removing a hub sends it `unlink`. Neither is sent
+again: a hub that was off asks `GET /v1/hub/computers` as it starts, and every few minutes.
+
+A hub signature is `Authorization: AgentBox-Hub <JWS>`, like a machine signature, with typ
+`agentbox-hub-auth+jwt` and signed with the hub's key. `iss` is the hub's id, empty in the claim.
+
+The service only calls a hub over `https`, at a public name that isn't its own or a machine's. It looks
+the name up first and refuses one that points at a private address, follows no redirect, and gives up
+after 10 seconds or 32 KB. Errors: `bad_hub_url` (400), `not_a_hub` (400), `hub_too_old` (409),
+`hub_offline` (503), `hub_refused` (403 or 502).
+
+### Signatures and relay requests
 
 A machine signature is `Authorization: AgentBox-Machine <JWS>`. The JWS has typ
 `agentbox-machine-auth+jwt` and is signed with the machine's Ed25519 key. Its claims are `iss`

@@ -69,7 +69,11 @@ func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string)
 	if m.Pools == nil {
 		return "", fmt.Errorf("this AgentBox can't place agents on pools: %w", errNoPools)
 	}
-	if _, err := pool.Find(m.Pools.PoolsFile, name); err != nil {
+	c, err := pool.Find(m.Pools.PoolsFile, name)
+	if err != nil {
+		return "", err
+	}
+	if err := c.Usable(); err != nil {
 		return "", err
 	}
 	if err := m.poolAllows(p, name); err != nil {

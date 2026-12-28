@@ -25,6 +25,10 @@ const (
 	// there, by machine id (internal/daemon/connectpeers.go): both secret.
 	SettingConnectClientKey = "connect_client_key"
 	SettingConnectPeers     = "connect_peers"
+	// SettingAccountHubs is what this machine has of the hubs on the account:
+	// each one's address and this machine's own pool token there
+	// (internal/daemon/accounthubs.go). Secret.
+	SettingAccountHubs = "account_hubs"
 	// SettingRemoteReach is which of the other computers with agents here
 	// could be reached, as last settled (internal/daemon/reach.go).
 	SettingRemoteReach = "remote_reach"

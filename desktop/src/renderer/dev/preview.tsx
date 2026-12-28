@@ -89,8 +89,9 @@
 //                           resize streams made-up output
 //   ?composer=idle          the project's chat, agent-99's and the phone's with
 //                           every setting on their composer and a microphone; or
-//                           busy, plan and ask (a permission mode other than the
-//                           default), as busy,plan; told, a message to an agent
+//                           busy, plan and ask (the mode that asks, in place of the
+//                           fixture's Bypass Permissions), as busy,plan; told, a
+//                           message to an agent
 //   ?chat=awaiting          agent-41's chat: its turn ended on a CI watch still
 //                           running, so its header and its rail row say Awaiting
 //   ?chat=untracked         agent-97's (OpenCode) chat, whose header warns that

@@ -334,6 +334,7 @@ func (s *Server) clearConnect(ctx context.Context) {
 	}
 	_ = s.secrets().SetSetting(ctx, state.SettingConnectTunnelToken, "")
 	s.forgetConnectPeers(ctx)
+	s.forgetAccountHubs(ctx)
 	s.endConnectSessions(ctx, "")
 	_ = s.store.RemoveConnectKey(ctx, "")
 	s.connect.mu.Lock()
@@ -575,6 +576,7 @@ func (s *Server) collectLink(ctx context.Context, cl *connect.Client, lk *connec
 		}
 		s.connect.mu.Unlock()
 		s.logf("connect: linked to %s's account as %s", linked.Account.Email, linked.Machine.Hostname)
+		s.kickAccountHubs()
 		s.applyConnect(s.runCtx)
 		s.publishConnect()
 		return

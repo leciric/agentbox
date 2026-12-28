@@ -46,6 +46,9 @@ type HubInfo struct {
 	// Passwords is true when the hub has accounts from before pairing,
 	// which can still sign in with their password (PathLogin).
 	Passwords bool `json:"passwords,omitempty"`
+	// Accounts is true when the hub can be on an AgentBox Connect account
+	// (PathAccountPage): one older than that has to be updated first.
+	Accounts bool `json:"accounts,omitempty"`
 }
 
 // HubSetupRequest takes a setup link's secret.

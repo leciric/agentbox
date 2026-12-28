@@ -1,12 +1,13 @@
 // Signatures and proofs, all with WebCrypto.
 //
-// Three kinds of compact JWS travel between the service, machines and
-// devices. Each names its kind in the protected header's typ, which is
+// These kinds of compact JWS travel between the service, machines, hubs and
+// devices (a hub gets relay requests and answers them as a machine does). Each names its kind in the protected header's typ, which is
 // signed, so one can never be passed off as another:
 //
 //   agentbox-relay+jwt          the service to a machine (Ed25519, SIGNING_KEY)
 //   agentbox-machine-reply+jwt  a machine's answer to that (its Ed25519 key)
 //   agentbox-machine-auth+jwt   a machine's own request to the service
+//   agentbox-hub-auth+jwt       a registered hub's own request to the service
 //   dpop+jwt                    a device's proof of its key (ES256, RFC 9449)
 //
 // internal/connect in the Go module implements the machine's side of the
@@ -15,6 +16,7 @@
 export const TYP_RELAY = 'agentbox-relay+jwt';
 export const TYP_REPLY = 'agentbox-machine-reply+jwt';
 export const TYP_MACHINE_AUTH = 'agentbox-machine-auth+jwt';
+export const TYP_HUB_AUTH = 'agentbox-hub-auth+jwt';
 export const TYP_DPOP = 'dpop+jwt';
 
 // How far a proof's iat may be from the service's clock, in seconds.

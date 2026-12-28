@@ -18,7 +18,7 @@ import (
 //	local                     this computer
 //	machine:connect:<id>      another computer on AgentBox Connect
 //	machine:<id>              another computer of the hub account
-//	pool:<name>               a connected pool
+//	pool:<name>               a connected pool, by hand or with a hub on the account
 //
 // "local" and "pool:<name>" are also placements (CreateAgentRequest.Placement);
 // what follows "machine:" is a CreateAgentRequest.Machine.
@@ -105,6 +105,11 @@ type Place struct {
 	// /v1/connect/machines/{id}/open, the id being what follows
 	// "machine:connect:". A hub's says its page can be opened at URL.
 	CanOpen bool `json:"canOpen"`
+	// AccountHub is a hub's ID on the AgentBox Connect account this computer
+	// is signed in to, for one that is on it (ConnectHub.ID), and
+	// AccountName its name there.
+	AccountHub  string `json:"accountHub,omitempty"`
+	AccountName string `json:"accountName,omitempty"`
 	// Pools are a hub's connected pools; empty for a computer.
 	Pools []PlacePool `json:"pools"`
 }
@@ -124,6 +129,9 @@ type PlacePool struct {
 	Info     *HubPoolInfo   `json:"info,omitempty"`
 	Profiles []PlaceProfile `json:"profiles"`
 	Projects []PlaceProject `json:"projects"`
+	// FromAccount says it came with a hub on the account, not by hand: it
+	// goes when the hub does.
+	FromAccount bool `json:"fromAccount,omitempty"`
 }
 
 // PlaceLoad is how busy a place is now.
@@ -157,13 +165,16 @@ type PlaceProject struct {
 // (AccountProfile.Places).
 type ProfilePlaces struct {
 	// AllComputers allows this computer and every other one, those added
-	// later included. Pools are never part of it.
+	// later included, and AccountPools. No other pool is part of it.
 	AllComputers bool `json:"allComputers"`
 	// Allowed are the ids of the places allowed one by one: every pool, and
 	// the computers when AllComputers is off.
 	Allowed []string `json:"allowed"`
 	// Default is the id of the place new agents go to; always an allowed one.
 	Default string `json:"default"`
+	// AccountPools are the ids of the pools of the hubs on the user's own
+	// AgentBox Connect account, which AllComputers allows too.
+	AccountPools []string `json:"accountPools,omitempty"`
 }
 
 // ProjectPlaces is where a project's agents may run (Project.Places): its
@@ -181,11 +192,13 @@ type ProjectPlaces struct {
 	// its places no longer allow. An agent that names no place is made on this
 	// computer meanwhile, or refused when that isn't allowed either.
 	Problem string `json:"problem,omitempty"`
+	// AccountPools is ProfilePlaces.AccountPools.
+	AccountPools []string `json:"accountPools,omitempty"`
 }
 
 // Allows reports whether the project's agents may run on the place id.
 func (p ProjectPlaces) Allows(id string) bool {
-	return p.AllComputers && !strings.HasPrefix(id, PlacePoolPrefix) || slices.Contains(p.Allowed, id)
+	return p.AllComputers && (!strings.HasPrefix(id, PlacePoolPrefix) || slices.Contains(p.AccountPools, id)) || slices.Contains(p.Allowed, id)
 }
 
 // UpdateProfilePlaces changes a profile's places

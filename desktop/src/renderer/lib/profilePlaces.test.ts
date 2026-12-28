@@ -33,3 +33,14 @@ test('all computers, on and off', () => {
   assert.deepEqual(toggleAllComputers({ allComputers: false, allowed: ['local', 'pool:team'], default: 'local' }, known), { allComputers: true, allowed: ['pool:team'] });
   assert.deepEqual(toggleAllComputers(every, known), { allComputers: false, allowed: ['local', 'machine:connect:m2', 'pool:team'] });
 });
+
+test("the account's pools go with every computer", () => {
+  const account = { ...every, accountPools: ['pool:kata'] };
+  assert.ok(allowsPlace(account, 'pool:kata'));
+  assert.ok(!allowsPlace({ ...account, allComputers: false }, 'pool:kata'));
+  // Turning one off keeps the computers by name, and the other way round.
+  assert.deepEqual(togglePlace(account, 'pool:kata', known), { allComputers: false, allowed: ['local', 'machine:connect:m2', 'pool:team'] });
+  assert.deepEqual(togglePlace(account, 'local', known), { allComputers: false, allowed: ['machine:connect:m2', 'pool:team', 'pool:kata'], default: 'machine:connect:m2' });
+  assert.deepEqual(toggleAllComputers(account, known), { allComputers: false, allowed: ['local', 'machine:connect:m2', 'pool:kata', 'pool:team'] });
+  assert.deepEqual(toggleAllComputers({ ...account, allComputers: false, allowed: ['local', 'pool:kata', 'pool:team'] }, known), { allComputers: true, allowed: ['pool:team'] });
+});
