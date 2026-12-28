@@ -6123,6 +6123,7 @@ export const enUS = {
   'time.commands.waited': 'waited {time}, mostly {resource}',
   'time.agents.title': 'By agent',
   'time.agents.note': 'Longest resource wait first.',
+  'time.agents.removed': 'removed',
   'time.agents.noData': 'no data',
   'time.agents.wait': '{wait} waiting of {measured}',
   'project.view.section.time': 'Time',

@@ -6122,6 +6122,7 @@ export const ptBR: Messages = {
   'time.commands.waited': 'esperou {time}, mais por {resource}',
   'time.agents.title': 'Por agente',
   'time.agents.note': 'Primeiro quem mais esperou por recursos.',
+  'time.agents.removed': 'removido',
   'time.agents.noData': 'sem dados',
   'time.agents.wait': '{wait} de espera em {measured}',
   'project.view.section.time': 'Tempo',

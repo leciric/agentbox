@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { byWait, hasData, humanTime, isPoolReason, parts, percentText, sinceFor, stallRows, waited, waitedOn } from './resourceTime.ts';
+import { agentRows, byWait, hasData, humanTime, isPoolReason, parts, percentText, sinceFor, stallRows, waited, waitedOn } from './resourceTime.ts';
 
 const split = (model = 0, compute = 0, resourceWait = 0, waiting = 0, idle = 0, unmeasured = 0): T.ResourceSplit => ({
   modelMs: model,
@@ -62,6 +62,13 @@ test('agents go by resource wait, pool agents with nothing measured last', () =>
   assert.deepEqual(byWait([time('a', 1), time('pool', 0, pool), time('b', 9), time('idle', 0)]).map((a) => a.agent), ['b', 'a', 'idle', 'pool']);
   assert.equal(isPoolReason(pool), true);
   assert.equal(isPoolReason('something else'), false);
+});
+
+test('a removed agent is not linked, nor taken for the agent that has its name now', () => {
+  const live = [{ ref: 'p/a', title: 'The new one' }];
+  const rows = agentRows([{ ...time('a', 1), removed: true }, time('a', 2), { ...time('a', 0), removed: true }], live);
+  assert.deepEqual(rows.map((r) => [r.name, r.open, !!r.time.removed]), [['The new one', 'p/a', false], ['a', undefined, true], ['a', undefined, true]]);
+  assert.equal(new Set(rows.map((r) => r.key)).size, 3);
 });
 
 test('durations read in at most two units', () => {

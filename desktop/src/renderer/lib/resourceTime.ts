@@ -75,6 +75,19 @@ export function byWait(agents: T.AgentResourceTime[]): T.AgentResourceTime[] {
   );
 }
 
+export type AgentRow = { key: string; name: string; open?: string; time: T.AgentResourceTime };
+
+// agentRows are byWait's, named, and with what each opens. A removed agent
+// opens nothing and takes no live agent's title: its name may be another's by
+// now, so the key tells two of one name apart.
+export function agentRows(agents: T.AgentResourceTime[], live: Pick<T.Agent, 'ref' | 'title'>[]): AgentRow[] {
+  return byWait(agents).map((time, i) => {
+    const ref = `${time.project}/${time.agent}`;
+    const found = time.removed ? undefined : live.find((a) => a.ref === ref);
+    return { key: `${ref}#${i}`, name: found?.title || time.agent, open: found?.ref, time };
+  });
+}
+
 // The daemon says why an agent isn't measured in English (internal/daemon,
 // notMeasuredPool); this one is known, so it can be said in the app's language.
 export const isPoolReason = (reason: string) => reason === "pool agents aren't measured";

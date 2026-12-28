@@ -4,8 +4,9 @@ import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
-import { byWait, hasData, humanTime, isPoolReason, parts, percentText, ranges, sinceFor, stallRows, waited, waitedOn, type Range, type Resource, type SplitKey } from '../lib/resourceTime';
+import { agentRows, hasData, humanTime, isPoolReason, parts, percentText, ranges, sinceFor, stallRows, waited, waitedOn, type Range, type Resource, type SplitKey } from '../lib/resourceTime';
 import { cn, errorMessage } from '../lib/utils';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Notice } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -251,22 +252,21 @@ function Agents({ agents, onOpenAgent }: { agents: T.AgentResourceTime[]; onOpen
   return (
     <Block title={t('time.agents.title')} note={t('time.agents.note')} data="agents">
       <ul className="grid gap-2">
-        {byWait(agents).map((a) => {
-          const ref = `${a.project}/${a.agent}`;
-          // An agent that is gone keeps its time, with nothing to open.
-          const found = live.data?.find((x) => x.ref === ref);
-          const name = found?.title || a.agent;
+        {agentRows(agents, live.data ?? []).map(({ key, name, open, time: a }) => {
           return (
-            <li key={ref} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 border-t border-line-faint pt-2 first:border-t-0 first:pt-0" data-time-agent={a.agent}>
-              {found && onOpenAgent ? (
-                <button type="button" className="min-w-0 max-w-full truncate rounded-sm text-left text-ui font-medium text-primary underline decoration-line-heavy/30 underline-offset-2 hover:decoration-current" title={name} onClick={() => onOpenAgent(ref)}>
-                  {name}
-                </button>
-              ) : (
-                <span className="min-w-0 max-w-full truncate text-ui text-secondary" title={name}>
-                  {name}
-                </span>
-              )}
+            <li key={key} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 border-t border-line-faint pt-2 first:border-t-0 first:pt-0" data-time-agent={a.agent}>
+              <span className="flex min-w-0 max-w-full items-baseline gap-2">
+                {open && onOpenAgent ? (
+                  <button type="button" className="min-w-0 truncate rounded-sm text-left text-ui font-medium text-primary underline decoration-line-heavy/30 underline-offset-2 hover:decoration-current" title={name} onClick={() => onOpenAgent(open)}>
+                    {name}
+                  </button>
+                ) : (
+                  <span className="min-w-0 truncate text-ui text-secondary" title={name}>
+                    {name}
+                  </span>
+                )}
+                {a.removed && <Badge>{t('time.agents.removed')}</Badge>}
+              </span>
               <span className="ml-auto text-right text-caption tabular-nums text-subtle">
                 {a.notMeasured && a.split.measuredMs === 0
                   ? t('time.notMeasured', { reason: isPoolReason(a.notMeasured) ? t('time.reason.pool') : a.notMeasured })

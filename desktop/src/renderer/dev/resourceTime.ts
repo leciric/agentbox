@@ -61,6 +61,8 @@ export function resourceTimeRequest(state: string) {
         : [
             { project: PROJECT, agent: 'agent-96', split: split(64, 80, 11, 20, 300), stalls: {} },
             mine,
+            // A removed agent whose name agent-96 has now.
+            { project: PROJECT, agent: 'agent-96', removed: true, split: split(30, 41, 6, 0, 55), stalls: {} },
             { project: PROJECT, agent: 'agent-12', notMeasured: POOL, split: nothing, stalls: {} },
           ];
       return json({ project: PROJECT, until, split: empty ? nothing : split(160, 221, 49, 75, 510, 12), stalls: empty ? {} : mine.stalls, agents, commands: empty ? [] : commands } satisfies T.ProjectResourceReport);
