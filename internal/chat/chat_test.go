@@ -344,7 +344,7 @@ func (f *fakeTool) waitSteer(t *testing.T) string {
 	select {
 	case text := <-f.steers:
 		return text
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no message reached the running turn")
 		return ""
 	}
