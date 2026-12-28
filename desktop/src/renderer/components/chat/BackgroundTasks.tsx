@@ -107,7 +107,9 @@ function BackgroundChips({
     measureEdges();
     const box = row.current;
     // Collapsed, the toggle is there anyway, and the chips aren't their own width.
-    if (collapsed || !box || !text.current || !line.current || box.clientWidth === 0) return;
+    // Held as overflowing, so expanding keeps the same button, and its focus.
+    if (collapsed) return setOverflows(true);
+    if (!box || !text.current || !line.current || box.clientWidth === 0) return;
     // The label alone, without the toggle's chevron and count, so that offering
     // the toggle doesn't change the answer.
     const widths = [text.current, ...line.current.children].map((el) => el.getBoundingClientRect().width);
@@ -157,6 +159,7 @@ function BackgroundChips({
           {tasks.map((task) => {
             const Icon = kindIcon[task.kind as keyof typeof kindIcon] ?? Workflow;
             const toCard = task.kind === 'subagent' && !!task.item && !!onRevealItem;
+            const hint = t(toCard ? 'chat.background.openSubagent' : 'chat.background.open');
             return (
               <button
                 key={task.id}
@@ -164,7 +167,8 @@ function BackgroundChips({
                   'flex min-w-0 items-center gap-1.5 rounded-md border border-line-faint bg-surface-faint px-2 py-0.5 text-ui text-secondary transition-colors hover:border-line hover:bg-surface-raised hover:text-primary',
                   collapsed ? 'max-w-56 shrink-0' : 'max-w-full',
                 )}
-                title={collapsed ? `${task.title} — ${t(toCard ? 'chat.background.openSubagent' : 'chat.background.open')}` : t(toCard ? 'chat.background.openSubagent' : 'chat.background.open')}
+                // Collapsed, the title may be cut short: the tooltip has it whole.
+                title={collapsed ? `${task.title} — ${hint}` : hint}
                 data-chat-background-task={task.id}
                 data-status={task.status}
                 onClick={() => (toCard ? onRevealItem(task.item!) : onOpen(task.id))}
