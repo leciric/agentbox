@@ -118,6 +118,26 @@ func TestInitMarks(t *testing.T) {
 	}
 }
 
+// TestUpgradeUnfinished: an upgrade starts no daemon in a distro half set up,
+// and does once it's finished.
+func TestUpgradeUnfinished(t *testing.T) {
+	d := fakeDistro(t)
+	imported(t, d)
+	ctx := context.Background()
+	t.Cleanup(func() { _, _ = d.exec(ctx, false, nil, "agentbox", "daemon", "stop") })
+	mustMark(t, d.editMarks(func(m *setupMarks) { m.Unfinished = true }))
+	if err := d.Upgrade(ctx); err != ErrUnfinished {
+		t.Fatalf("Upgrade = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(d.fakeEnv("FAKEWSL_ROOT"), "daemon-env")); err == nil {
+		t.Error("a daemon was started anyway")
+	}
+	mustMark(t, d.editMarks(func(m *setupMarks) { m.Unfinished = false }))
+	if err := d.Upgrade(ctx); err != nil || !d.daemonAnswers(ctx, 0) {
+		t.Errorf("Upgrade once finished = %v", err)
+	}
+}
+
 // TestMarksNotSaved: a distro is neither made nor converted when it couldn't be
 // marked as unfinished, as it would be taken for a complete one.
 func TestMarksNotSaved(t *testing.T) {

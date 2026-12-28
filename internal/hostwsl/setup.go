@@ -403,6 +403,9 @@ func (d *Distro) Upgrade(ctx context.Context) error {
 	if err := d.ready(ctx); err != nil {
 		return err
 	}
+	if d.readMarks().Unfinished {
+		return ErrUnfinished
+	}
 	installed, err := d.EnsureBinary(ctx)
 	if err != nil {
 		return err
