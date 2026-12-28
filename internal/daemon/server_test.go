@@ -225,7 +225,12 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		fmt.Fprintf(&exports, "export %s='%s'\n", k, strings.ReplaceAll(v, "'", `'\''`))
 	}
 	bin := filepath.Join(root, "incus")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+exports.String()+script), 0o755); err != nil {
+	// In place at once, not written over: a daemon started again on the same
+	// root may find the last one's still being run ("text file busy").
+	if err := os.WriteFile(bin+".new", []byte("#!/bin/sh\n"+exports.String()+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(bin+".new", bin); err != nil {
 		t.Fatal(err)
 	}
 	// GitHub is a stub of this daemon's own, forwarding to wherever the test

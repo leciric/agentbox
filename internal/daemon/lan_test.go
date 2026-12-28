@@ -50,10 +50,23 @@ func freePort(t *testing.T) int {
 			continue
 		}
 		ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-		if err == nil {
-			_ = ln.Close()
-			return port
+		if err != nil {
+			continue
 		}
+		_ = ln.Close()
+		// A process a parallel test was starting just then holds a copy of
+		// the listener until it runs its program: the server couldn't open
+		// the port, and a client would reach the copy, reset once it goes.
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		waitFor(t, "port "+strconv.Itoa(port)+" to be let go", func() bool {
+			conn, err := net.Dial("tcp", addr)
+			if err != nil {
+				return true
+			}
+			_ = conn.Close()
+			return false
+		})
+		return port
 	}
 	t.Fatal("no free port between 20000 and 32000")
 	return 0
