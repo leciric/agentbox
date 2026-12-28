@@ -350,7 +350,7 @@ func (s *Server) applyAccountHubs(ctx context.Context, reached []reachedHub, kep
 					return r // it didn't say, so it is as it was
 				}
 				for _, info := range r.pools {
-					if info.Name == p.HubPool && !(byHand(r.hub, info) && !used[p.Name]) {
+					if info.Name == p.HubPool && (!byHand(r.hub, info) || used[p.Name]) {
 						return r
 					}
 				}

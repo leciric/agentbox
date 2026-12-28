@@ -132,7 +132,8 @@ func (h *realHub) allow(page string) {
 	}
 }
 
-// tokens are the labels of the hub's pool tokens.
+// tokens are the labels of the hub's pool tokens, sorted: the hub lists them by
+// when they were made, which a clock that steps back turns around.
 func (h *realHub) tokens() (out []string) {
 	h.t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, h.url+hubapi.PathPoolTokens, nil)
@@ -149,6 +150,7 @@ func (h *realHub) tokens() (out []string) {
 	for _, t := range all {
 		out = append(out, t.Label)
 	}
+	slices.Sort(out)
 	return out
 }
 
