@@ -20,6 +20,7 @@ export interface ConnectionState {
   error?: string;
   starting?: { since: number; step: string }; // the daemon is being started (main/daemon.ts StartProgress)
   slow?: boolean; // the daemon is there but not answering in time (main/events.ts)
+  resumed?: boolean; // connected again, with every event since (main/events.ts)
 }
 
 export type { StaleDaemon } from '../main/staledaemon';
@@ -40,6 +41,9 @@ export interface HostSetupStatus {
   // `agentbox wsl init`: what `agentbox wsl status --json` says about that
   // distro. null elsewhere.
   wsl: WSLStatus | null;
+  // On Windows, what this launch of the app has done about the distro, which
+  // decides whether setting it up starts by itself (startsWSLSetup).
+  wslLaunch?: WSLLaunch;
   // On Linux, where AgentBox runs: in a VM of its own (`agentbox vm init`),
   // or, on a machine set up before that, on the machine itself until it moves
   // (`agentbox vm migrate`); and whether it can run the VM. null elsewhere;
@@ -153,6 +157,10 @@ export interface WSLSetup {
   fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
   restart?: boolean; // a restart of Windows is pending for the fix
   resume?: boolean; // setup was started before Windows restarted: carry on
+  // Why the distro is AgentBox's to make: there's none, or one half set up.
+  // Missing while that isn't known (wsl.exe failed).
+  distro?: 'missing' | 'unfinished';
+  manual?: boolean; // the user asked for it not to start by itself (`agentbox wsl auto-setup off`)
   wslFeature?: 'enabled' | 'disabled' | 'pending';
   vmpFeature?: 'enabled' | 'disabled' | 'pending';
   firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
@@ -161,6 +169,24 @@ export interface WSLSetup {
   firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
   build?: number;
   message?: string; // the step, said in English (the CLI's)
+}
+
+// WSLRun is the latest run of the distro's setup since the app opened, with
+// what it printed so far (main/wslLaunch.ts).
+export interface WSLRun {
+  state: 'running' | 'failed' | 'done';
+  since: number; // ms, when it started
+  output: string;
+}
+
+export interface WSLLaunch {
+  // Its setup was started since the app opened, by itself or by a click: it
+  // never starts by itself twice, whatever became of it.
+  attempted: boolean;
+  // The distro was there, or its daemon answered, since the app opened: one
+  // missing now was removed, on purpose, and doesn't come back by itself.
+  seen: boolean;
+  fixing: boolean; // `agentbox wsl fix` is running
 }
 
 export interface WSLStatus {
@@ -222,6 +248,11 @@ function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void):
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// Each overview's id, which no other load of this window has: what one asked
+// for before it reloaded may still be on its way.
+const page = crypto.randomUUID();
+let overviews = 0;
+
 // The app's windows (main/windows.ts). Each window is loaded with its id and
 // the route it opens on in its address (?window=<id>&route=<View as JSON>).
 const query = new URLSearchParams(location.search);
@@ -270,6 +301,22 @@ const bridge = {
   },
   request: (method: string, path: string, body?: unknown): Promise<ApiResponse> =>
     ipcRenderer.invoke('api:request', method, path, body),
+  // overview asks for one (GET /v1/overview), and gives its lines as they come,
+  // then how it ended. Undefined in a browser, whose pages ask for each project
+  // on its own (web/bridge.ts).
+  overview: ((path, onLines) => {
+    const id = `${page} ${++overviews}`;
+    return new Promise<ApiResponse>((resolve) => {
+      const stop = listen('api:lines', (of: string, lines: string[], end?: ApiResponse) => {
+        if (of !== id) return;
+        if (lines.length > 0) onLines(lines);
+        if (!end) return;
+        stop();
+        resolve(end);
+      });
+      ipcRenderer.send('api:lines', id, path);
+    });
+  }) as ((path: string, onLines: (lines: string[]) => void) => Promise<ApiResponse>) | undefined,
   connection: (): Promise<ConnectionState> => ipcRenderer.invoke('daemon:connection'),
   onConnection: (fn: (state: ConnectionState) => void) => listen('daemon:connection', fn),
   onEvent: (fn: (event: unknown) => void) => listen('daemon:event', fn),
@@ -320,6 +367,15 @@ const bridge = {
     // Windows restarted to finish setting up (`agentbox wsl restart`), into
     // the BIOS/UEFI settings with firmware. Setup carries on after it.
     restartWindows: (firmware: boolean): Promise<void> => ipcRenderer.invoke('hostsetup:wsl-restart', firmware),
+    // On Windows, starts the distro's setup by itself: true when it did, once
+    // per launch of the app, and never for a window that shows another
+    // computer's AgentBox.
+    startAuto: (): Promise<boolean> => ipcRenderer.invoke('hostsetup:auto-start'),
+    // The latest run of that setup, whoever started it: null for none, or for
+    // a window that shows another computer's. followRun settles as it does,
+    // and starts nothing. A window reloaded meanwhile picks it up with them.
+    lastRun: (): Promise<WSLRun | null> => ipcRenderer.invoke('hostsetup:last-run'),
+    followRun: (): Promise<void> => ipcRenderer.invoke('hostsetup:follow-run'),
     onOutput: (fn: (text: string) => void) => listen('hostsetup:output', fn),
   },
   // On Linux, `agentbox vm migrate`: this machine's own AgentBox moved into

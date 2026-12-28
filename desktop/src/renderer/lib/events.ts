@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { ConnectionState } from '../../preload';
 import * as T from '../../shared/api.ts';
-import { api, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
+import { api, overview, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
 import { agentReviewPrefix, questionsKey, withQuestion } from './inboxPages.ts';
 import { applyMediaEvent, setMediaUnseen } from './mediaPages.ts';
 import { pastAgentsKey } from './pastAgents.ts';
@@ -126,6 +126,12 @@ function reviewsMoved(queryClient: QueryClient, project?: string): void {
   });
   void queryClient.invalidateQueries({ queryKey: workKey });
 }
+
+// leasedKeys are the queries whose events the daemon sends only while the app
+// keeps asking: the worktrees' watches (internal/daemon/filetree.go) and the
+// agents' live resources (presence.go) lapse while it is away, so changes to
+// them may have had no event at all. Reading a folder again watches it again.
+const leasedKeys = new Set(['fileTree', 'file', 'files', 'fileStatus', 'agentResources']);
 
 export function connectEvents(queryClient: QueryClient): void {
   window.agentbox.onEvent((raw) => {
@@ -320,6 +326,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // AgentBox Connect: signed in or out, its tunnel, a device waiting
         // for approval (Settings, Connect).
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        void queryClient.invalidateQueries({ queryKey: ['connect-hubs'] });
         void queryClient.invalidateQueries({ queryKey: ['places'] });
         break;
       case T.EventShare:
@@ -482,16 +489,33 @@ export function connectEvents(queryClient: QueryClient): void {
     }
   });
 
+  // A window that has just opened saw none of the events a stream resumed
+  // with is spared.
+  let wasConnected = false;
   const setConnection = (state: ConnectionState) => {
     const reconnected = state.state === 'connected' && connection.state !== 'connected';
     connection = state;
     notify();
     if (reconnected) {
-      // What was sent while the stream was away is only in what is read from now on.
-      resetChatEvents();
-      void queryClient.invalidateQueries();
+      if (state.resumed && wasConnected) {
+        // Every event since it broke is on its way here: what is shown will
+        // be right, but for what was asked for meanwhile and couldn't be had,
+        // or is still being asked for over the link that broke, and for what
+        // the daemon only follows while the app keeps asking (leasedKeys).
+        void queryClient.invalidateQueries({
+          predicate: ({ queryKey, state: q }) =>
+            q.status === 'error' || q.fetchStatus !== 'idle' || q.fetchFailureCount > 0 || q.errorUpdatedAt > q.dataUpdatedAt || leasedKeys.has(String(queryKey[0])),
+        });
+      } else {
+        // What was sent while the stream was away is only in what is read from
+        // now on, and a restarted daemon numbers chat events from the start again.
+        resetChatEvents();
+        overview.forget();
+        void queryClient.invalidateQueries();
+      }
       loadHere();
     }
+    wasConnected ||= state.state === 'connected';
   };
   window.agentbox.onConnection(setConnection);
   void window.agentbox.connection().then(setConnection);

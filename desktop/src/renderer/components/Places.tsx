@@ -367,7 +367,7 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
   return (
     <div className="grid min-w-0 gap-4 border-t border-line-faint p-3" data-hub-view={place.name}>
       <HubPart icon={Cloud} title={t('places.hubPools')}>
-        {place.pools.length === 0 && <p className="text-caption text-subtle">{t('places.hubNoPools')}</p>}
+        {place.pools.length === 0 && <p className="min-w-0 break-words text-caption text-subtle">{place.place?.accountHub ? place.place.error || t('places.hubNoPoolsYet') : t('places.hubNoPools')}</p>}
         {place.pools.map((pool) => {
           return (
             <div key={pool.name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-surface-faint px-2.5 py-2" data-computers-hub-pool={pool.name}>
@@ -378,7 +378,8 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
                 </span>
                 <PoolDescriptor pool={pool} />
               </span>
-              {!place.gone && (
+              {pool.fromAccount && !place.gone && <span className="shrink-0 text-caption text-subtle" data-pool-from-account>{t('accountHubs.fromAccount')}</span>}
+              {!place.gone && !pool.fromAccount && (
                 <Button size="sm" variant="ghost" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
                   <Unplug className="size-3.5" /> {t('pools.disconnect')}
                 </Button>
@@ -424,7 +425,12 @@ function HubView({ place }: { place: HubPlace<T.Agent> }) {
         )}
       </HubPart>
       {!place.gone && <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-line-faint pt-2">
-        <span className="mr-auto min-w-0 truncate px-1 text-caption text-subtle">{account ? t('places.signedInAs', { email: account.email }) : t('computers.hubNotSignedIn')}</span>
+        <span className="mr-auto min-w-0 truncate px-1 text-caption text-subtle">{account ? t('places.signedInAs', { email: account.email }) : place.place?.accountHub ? t('accountHubs.onAccount', { name: place.place.accountName ?? place.name }) : t('computers.hubNotSignedIn')}</span>
+        {local && place.place?.accountHub && (
+          <Button size="sm" variant="ghost" onClick={() => openSettingsSection('computers', 'account-hubs')} data-hub-account-manage>
+            <Settings2 className="size-3.5" /> {t('accountHubs.manage')}
+          </Button>
+        )}
         {local && joined && (
           <span className="inline-flex items-center gap-1.5 px-1 text-caption text-subtle">
             <OnlineDot online={remote.data?.connected} /> {t('shell.env.thisConnected')}

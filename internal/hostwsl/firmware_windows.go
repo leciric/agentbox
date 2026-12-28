@@ -1,6 +1,7 @@
 package hostwsl
 
 import (
+	"errors"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -32,4 +33,35 @@ func openAfterLogin(exe string) error {
 	}
 	defer func() { _ = k.Close() }()
 	return k.SetStringValue("AgentBoxSetup", `"`+exe+`"`)
+}
+
+// registeredDistros is the names of the user's WSL distros, from the registry,
+// where WSL keeps them; false when it can't be read. A variable for tests.
+var registeredDistros = func() ([]string, bool) {
+	const lxss = `Software\Microsoft\Windows\CurrentVersion\Lxss`
+	k, err := registry.OpenKey(registry.CURRENT_USER, lxss, registry.ENUMERATE_SUB_KEYS)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, true // WSL never had one
+	}
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = k.Close() }()
+	ids, err := k.ReadSubKeyNames(-1)
+	if err != nil {
+		return nil, false
+	}
+	var names []string
+	for _, id := range ids {
+		sub, err := registry.OpenKey(k, id, registry.QUERY_VALUE)
+		if err != nil {
+			return nil, false
+		}
+		name, _, err := sub.GetStringValue("DistributionName")
+		_ = sub.Close()
+		if err == nil { // AppxInstallerCache and the like have none
+			names = append(names, name)
+		}
+	}
+	return names, true
 }

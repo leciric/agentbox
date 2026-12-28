@@ -265,6 +265,21 @@ func TestChatProfiles(t *testing.T) {
 	if _, err := home.CreateAccountProfile(ctx, api.CreateAccountProfileRequest{Name: "Copy", From: work.ID}); err == nil || asked[len(asked)-1].project != state.HomeProject {
 		t.Errorf("copying a profile with a pool = %v, asked %+v", err, asked[len(asked)-1])
 	}
+	// Every computer brings the pools of the account's hubs with it, so
+	// allowing it asks too; without any, it doesn't.
+	every := api.UpdateAccountProfileRequest{Places: &api.UpdateProfilePlaces{AllComputers: ptrTo(true)}}
+	some := api.UpdateAccountProfileRequest{Places: &api.UpdateProfilePlaces{AllComputers: ptrTo(false)}}
+	for _, of := range [][]string{nil, {"team"}} {
+		if _, err := d.client.UpdateAccountProfile(ctx, work.ID, some); err != nil {
+			t.Fatal(err)
+		}
+		d.srv.store.SetAccountPools(of)
+		n := len(asked)
+		_, err := lead.UpdateAccountProfile(ctx, work.ID, every)
+		if of == nil && (err != nil || len(asked) != n) || of != nil && (err == nil || len(asked) != n+1 || asked[n].req.Title != "Allow the pool team in the profile Renamed") {
+			t.Errorf("every computer, with the account's pools %v = %v, asked %+v", of, err, asked[n:])
+		}
+	}
 	if err := home.DeleteAccountProfile(ctx, work.ID); err == nil || profile().ID == 0 {
 		t.Errorf("a delete the user refused = %v", err)
 	}

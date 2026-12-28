@@ -3,7 +3,8 @@
 // and approving exactly that. In VM mode the VM's supervisor keeps the
 // approvals and runs the commands (internal/hostcmd), on its own socket, which
 // nothing in the VM can connect to: the daemon in there can't approve one. The
-// daemon does both where it runs on this computer itself.
+// daemon does both where it runs on this computer itself, and on Windows, from
+// AgentBox's WSL distro.
 import http from 'node:http';
 import { ipcMain } from 'electron';
 import type * as T from '../shared/api';

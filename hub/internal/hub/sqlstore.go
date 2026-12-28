@@ -319,6 +319,28 @@ var migrations = []string{
 	);
 	CREATE INDEX pool_sealed_sessions_saved_at ON pool_sealed_sessions(saved_at);
 	DELETE FROM pool_sessions;`,
+	// The AgentBox Connect accounts the hub is on (accounts.go), and which
+	// pool token is which of their computers'. A row whose token is gone is a
+	// computer the hub's admin shut out.
+	`CREATE TABLE connect_accounts (
+		id TEXT PRIMARY KEY,
+		service TEXT NOT NULL,
+		service_key TEXT NOT NULL,
+		account_id TEXT NOT NULL,
+		email TEXT NOT NULL,
+		name TEXT NOT NULL,
+		url TEXT NOT NULL,
+		added_by TEXT NOT NULL,
+		created_at BIGINT NOT NULL
+	);
+	CREATE TABLE connect_account_tokens (
+		link_id TEXT NOT NULL,
+		device_id TEXT NOT NULL,
+		token_id TEXT NOT NULL,
+		issued_at BIGINT NOT NULL,
+		PRIMARY KEY (link_id, device_id)
+	);
+	CREATE INDEX connect_account_tokens_token ON connect_account_tokens(token_id);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

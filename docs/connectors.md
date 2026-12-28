@@ -7,7 +7,7 @@ streamable HTTP transport — that a project's agents, and its chat, get as tool
 in your own browser; AgentBox keeps the sign-in and adds it to every request an agent makes to the
 server. **No token is ever written into an agent's machine**, and an agent never sees one.
 
-On Linux, a connector can also be [a program on your computer](#a-program-on-your-computer), like
+On Linux and Windows, a connector can also be [a program on your computer](#a-program-on-your-computer), like
 Roblox Studio's MCP server.
 
 ## Adding one
@@ -84,13 +84,29 @@ that has it closes, or after half an hour with nothing asked of it. All the agen
 copy. Each gets only its own answers, but anything the program itself remembers, such as a
 selection made with one of its tools, is shared.
 
+**A first start can be slow**, when it downloads what it runs, as `npx` does. After a minute you, or
+the agent, are told it is still starting; it goes on for up to ten minutes, and the next try finds it
+up.
+
 **When it doesn't work**, because Roblox Studio is closed, say, the agent is told why, with the last
 lines the program printed, and Settings → Connectors shows the same. Fix the cause and the agent's
 next call starts it again; its chat doesn't need restarting. **Try it** in Settings starts it at
 once. A program that keeps stopping is left alone for up to a minute between attempts.
 
-**Where it works.** On a Linux computer. A Mac, Windows and an AgentBox server refuse to add one, and
-agents that run on a pool aren't given it. After updating from a version without this, restart the
+**On Windows** it can be a Windows program, by its full path, or a program of AgentBox's Linux distro.
+Windows programs run in your Windows home folder, and stopping one ends everything it started, but
+not a Chrome or a Roblox Studio you opened yourself. In PowerShell:
+
+```powershell
+agentbox connector add --global roblox --command C:\Windows\System32\cmd.exe --arg /c --arg 'cd /d %LOCALAPPDATA%\Roblox && .\mcp.bat'
+agentbox connector add --global chrome --command 'C:\Program Files\nodejs\npx.cmd' --arg -y --arg chrome-devtools-mcp@latest --arg --autoConnect
+```
+
+A `.cmd` or `.bat` can't be given `"` or `%` in an argument: run `cmd.exe` with `/c` and the whole line,
+as Roblox's does.
+
+**Where it works.** On a Linux or a Windows computer. A Mac and an AgentBox server refuse to add one, and
+agents that run on a pool aren't given it. On Linux, after updating from a version without this, restart the
 VM once (`agentbox vm stop`, then `agentbox vm start`).
 
 ## When an agent asks for one

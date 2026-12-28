@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { t as translate, useT } from '../lib/i18n';
-import { allowsPlace, isComputerId, toggleAllComputers, togglePlace, type PlaceChoices } from '../lib/profilePlaces';
+import { allowsPlace, goesWithComputers, isComputerId, toggleAllComputers, togglePlace, type PlaceChoices } from '../lib/profilePlaces';
 import { ChoiceChip } from './ChoiceChip';
 
 // PlaceChips is which places a profile's projects, or one project's, may use
@@ -33,7 +33,7 @@ export function usePlaceList(): ChoosablePlace[] {
 // placesSummary names the places allowed, the default first.
 export function placesSummary(choices: PlaceChoices, all: ChoosablePlace[], t: typeof translate): string {
   const nameOf = (id: string) => all.find((p) => p.id === id)?.name ?? id.replace(/^(pool|machine:connect|machine):/, '');
-  const on = all.filter((p) => allowsPlace(choices, p.id) && p.id !== choices.default && !(choices.allComputers && isComputerId(p.id))).map((p) => p.name);
+  const on = all.filter((p) => allowsPlace(choices, p.id) && p.id !== choices.default && !(choices.allComputers && goesWithComputers(choices, p.id))).map((p) => p.name);
   const others = [...(choices.allComputers ? [t(isComputerId(choices.default) ? 'placement.everyOtherComputer' : 'placement.everyComputer')] : []), ...on];
   return others.length ? t('accounts.profiles.summaryAlso', { account: nameOf(choices.default), others: others.join(', ') }) : nameOf(choices.default);
 }

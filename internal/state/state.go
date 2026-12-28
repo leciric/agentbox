@@ -2752,6 +2752,8 @@ type Store struct {
 	// freeSpace measures the disk's free space, which tests replace.
 	freeSpace  func(dir string) (int64, error)
 	reclaiming atomic.Bool // Reclaim is running
+	// accountPools is SetAccountPools's.
+	accountPools atomic.Pointer[[]string]
 }
 
 // Options is how OpenWith tells of a migration as it goes, and whether it
@@ -3679,7 +3681,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
 		p.useProfile(profiles[p.AccountProfile], overrides)
-		own.Allowed = splitPlaces(places)
+		own.Allowed, own.AccountPools = splitPlaces(places), s.accountPoolNames()
 		p.usePlaces(profiles[p.AccountProfile], own)
 		projects = append(projects, p)
 	}
@@ -4364,7 +4366,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		return p, err
 	}
 	p.useProfile(profile, overrides)
-	own.Allowed = splitPlaces(places)
+	own.Allowed, own.AccountPools = splitPlaces(places), s.accountPoolNames()
 	p.usePlaces(profile, own)
 	return p, nil
 }

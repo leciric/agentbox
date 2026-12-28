@@ -193,7 +193,7 @@ through the hub instead of a Cloudflare Tunnel.`,
 			return c.RemoveConnectDevice(cmd.Context(), args[0])
 		},
 	}
-	cmd.AddCommand(status, logout, approve, require, forget)
+	cmd.AddCommand(status, logout, approve, require, forget, newConnectHubCmd(a))
 	return cmd
 }
 
