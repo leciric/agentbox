@@ -629,13 +629,20 @@ function ProjectStep({
   const picked = pickedRepo?.cloneUrl === link ? pickedRepo : undefined;
   const repo = picked?.fullName ?? (looksLikeLink(link) ? repoName(link) : "");
   const [job, setJob] = useState<string>();
+  const [failed, setFailed] = useState(false);
   const clone = useMutation({
     // Agents can't push to a repository that is read-only to the account.
     mutationFn: () => api.cloneProject({ url: link, path: "", githubAccount: account || undefined, agentPRs: picked?.readOnly ? false : undefined }),
-    onSuccess: (started) => setJob(started.id),
+    onSuccess: (started) => {
+      setFailed(false);
+      setJob(started.id);
+    },
   });
   const done = async (finished: T.Job) => {
-    if (finished.status !== "succeeded") return;
+    if (finished.status !== "succeeded") {
+      setFailed(true);
+      return;
+    }
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
     onCloned((finished.result as T.Project).name);
   };
@@ -651,7 +658,8 @@ function ProjectStep({
       </ul>
     );
   }
-  if (job) {
+  // One that failed goes back to the form, its log under the link to put right.
+  if (job && !failed) {
     return (
       <div className="grid gap-2">
         <p className="text-ui text-secondary">{t("firstRun.project.cloning", { repo })}</p>
@@ -703,6 +711,7 @@ function ProjectStep({
       {picked?.readOnly && (
         <Notice tone="info">{t("project.add.readOnlyRepo", { repo: picked.fullName, archived: String(!!picked.archived) })}</Notice>
       )}
+      {job && <JobProgress key={job} jobId={job} header={false} logClassName="h-40" />}
       {clone.error && <Notice>{errorMessage(clone.error)}</Notice>}
       <div>
         <Button type="submit" variant="primary" disabled={!repo || clone.isPending}>

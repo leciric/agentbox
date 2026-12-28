@@ -363,7 +363,8 @@ type Server struct {
 
 	// bgChecks tracks the background Claude account checks refreshClaudeTokens
 	// starts, so Run doesn't return - and a test doesn't tear its temp dir down
-	// - while one is still about to write its answer beside the token.
+	// - while one is still about to write its answer beside the token. The
+	// readings of a GitHub account's repositories (repoLists) are with them.
 	bgChecks sync.WaitGroup
 	// skillSyncs tracks the skill installs syncSkills starts in the
 	// background, for the same reason: one may still be writing an agent's

@@ -113,7 +113,17 @@ func (s *Server) searchGitHubRepos(w http.ResponseWriter, r *http.Request) error
 			Error: &api.GitHubError{Kind: api.GitHubNoAccount, Message: errNoGitHubAccount.Error(), Account: account}})
 	}
 	login, _ := s.manager(nil).Creds.GitHubLogin(account)
-	list, err := s.repoLists.get(r.Context(), s.gitHub(token), q.Get("refresh") != "")
+	// The reading outlives the dialog's first question, and serves the next
+	// ones, so it runs on the daemon's context rather than the request's, and
+	// Run waits for it.
+	run := s.background()
+	list, err := s.repoLists.get(r.Context(), s.gitHub(token), q.Get("refresh") != "", func(read func(context.Context)) bool {
+		if run.Err() != nil {
+			return false // stopping: Run may be waiting already
+		}
+		s.bgChecks.Go(func() { read(run) })
+		return true
+	})
 	if err != nil {
 		return err
 	}
@@ -210,8 +220,9 @@ func (l *repoList) stale(now time.Time) bool {
 
 // get is the list for c's token as it is now, having started reading it when
 // it is missing, old or refresh asks. It waits only when there is nothing to
-// show yet, for the first page.
-func (ls *repoLists) get(ctx context.Context, c github.Client, refresh bool) (repoList, error) {
+// show yet, for the first page. start runs a reading in the background, or
+// says it can't.
+func (ls *repoLists) get(ctx context.Context, c github.Client, refresh bool, start func(read func(context.Context)) bool) (repoList, error) {
 	key := github.Fingerprint(c.Token)
 	now := time.Now()
 	ls.mu.Lock()
@@ -230,10 +241,11 @@ func (ls *repoLists) get(ctx context.Context, c github.Client, refresh bool) (re
 	}
 	l.used = now
 	if !l.reading && (refresh || l.stale(now)) {
-		l.reading, l.first = true, make(chan struct{})
-		// Not the request's context: the reading outlives the dialog's first
-		// question, and serves the next ones.
-		go ls.read(context.WithoutCancel(ctx), c, l, l.first)
+		// The reading takes ls.mu only once it has a page, after this lets go.
+		first := make(chan struct{})
+		if start(func(ctx context.Context) { ls.read(ctx, c, l, first) }) {
+			l.reading, l.first = true, first
+		}
 	}
 	first, wait := l.first, l.reading && len(l.repos) == 0
 	ls.mu.Unlock()

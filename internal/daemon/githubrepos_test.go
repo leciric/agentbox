@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -225,5 +226,30 @@ func TestSearchGitHubReposSaysWhatStopsIt(t *testing.T) {
 	got = wholeSearch(t, d, "", "")
 	if got.Error == nil || got.Error.Kind != api.GitHubRateLimited || got.Error.ResetAt == nil || got.Read != 200 {
 		t.Errorf("rate limited: read %d, %+v; want the 200 read before it", got.Read, got.Error)
+	}
+}
+
+// A daemon that stops takes a reading that is still going with it, rather
+// than leaving it to ask GitHub on.
+func TestStoppingEndsAReadingOfTheRepositories(t *testing.T) {
+	t.Parallel()
+	g := &repoStub{pages: map[string]int{"ghp_me": 7}, hold: make(chan struct{})}
+	d := startRepoStub(t, g, map[string]string{"": "ghp_me"})
+	t.Cleanup(func() { close(g.hold) }) // before the stub closes, which waits for its pages
+	first, err := d.client.SearchGitHubRepos(context.Background(), "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Reading {
+		t.Fatal("the reading ended before the daemon was stopped")
+	}
+	d.stop()
+	ls := &d.srv.repoLists
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	for _, l := range ls.by {
+		if l.reading || !errors.Is(l.err, context.Canceled) {
+			t.Errorf("after the stop: reading %t, error %v; want it cancelled and over", l.reading, l.err)
+		}
 	}
 }
