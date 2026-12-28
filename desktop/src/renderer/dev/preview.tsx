@@ -263,6 +263,7 @@
 //                           Claude account: its limits card shows only that one
 //   ?tokens=agent           agent-99's own "What it spent" card, on its
 //                           Settings → AI tool
+//   ?time=1|empty|pool      where the time went (dev/resourceTime.ts)
 //   ?running=1              the Running view (components/RunningProcesses) open on
 //                           the project: what three agents still have running, from
 //                           dev/running.ts, agent-99 with a forgotten `nest start
@@ -514,6 +515,7 @@ import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsC
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
+import { resourceTimeRequest } from './resourceTime';
 import { openPanelOn, panelDefault, pickTarget, setPanel, setPanelOpen, setView, type PanelView } from '../lib/rightPanel';
 import type { ProjectSection } from '../lib/tabs';
 import { openFile } from '../lib/files';
@@ -588,6 +590,7 @@ const notify = params.get('notify'); // 'media' | 'viewer' | 'toast' | null
 const media = params.get('media'); // 'all' every project's Media, 'agent' agent-99's Media tab
 const tokens = params.get('tokens'); // '1' the project's Tokens tab, 'agent' agent-99's own tokens card
 const meters = params.get('meters'); // "cpu" | "disk" | "disk-unmeasured" | "pool" | null
+const time = params.get('time'); // '1' | 'empty' | 'pool' | null (dev/resourceTime.ts)
 const running = params.get('running'); // '1' | 'all' | 'agent' | null (dev/running.ts)
 const podAgent = params.get('pod') === '1'; // agent-99 as a pool agent (dev/pod.ts)
 const power = params.get('power');
@@ -1517,6 +1520,7 @@ if (linuxHost === 'move') {
 devRequests.push(runningRequest);
 if (podAgent) devRequests.push(podRequest);
 devRequests.push(packageCacheRequest);
+if (time) devRequests.push(resourceTimeRequest(time));
 if (running || podAgent) seedRunning(podAgent);
 if (running) {
   if (running !== 'agent') openRunning(running === 'all' ? undefined : PROJECT);
