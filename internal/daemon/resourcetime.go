@@ -100,7 +100,7 @@ func (s *Server) agentResourceTime(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	f.Project, f.Agent = a.Project, a.Name
+	f.Project, f.AgentID = a.Project, a.ID
 	sums, calls, err := s.resourceRows(r.Context(), f, top)
 	if err != nil {
 		return err
@@ -185,28 +185,34 @@ func (s *Server) resourceRows(ctx context.Context, f state.ResourceFilter, top i
 }
 
 // projectAgentTimes is each agent of a project: those it has, measured or
-// not, and those it had that have time in the range.
+// not, and those it had that have time in the range. By id: a removed agent's
+// name may have been taken since.
 func projectAgentTimes(project string, agents []state.Agent, sums []state.ResourceTime) []api.AgentResourceTime {
-	byName := map[string][]state.ResourceTime{}
+	byID := map[string]state.ResourceTime{}
 	for _, r := range sums {
-		byName[r.Agent] = append(byName[r.Agent], r)
+		byID[r.AgentID] = r // one each (ResourceSums)
 	}
 	out := []api.AgentResourceTime{}
 	for _, a := range agents {
 		if a.IsLead() {
 			continue
 		}
-		t := agentResourceTimeOf(project, a.Name, addResourceTimes(byName[a.Name]))
+		t := agentResourceTimeOf(project, a.Name, byID[a.ID])
 		if onPool(a) {
 			t.NotMeasured = notMeasuredPool
 		}
 		out = append(out, t)
-		delete(byName, a.Name)
+		delete(byID, a.ID)
 	}
-	for name, rows := range byName {
-		out = append(out, agentResourceTimeOf(project, name, addResourceTimes(rows)))
+	// In the sums' order, so namesakes don't swap places between calls.
+	for _, r := range sums {
+		if _, gone := byID[r.AgentID]; gone {
+			t := agentResourceTimeOf(project, r.Agent, r)
+			t.Removed = true
+			out = append(out, t)
+		}
 	}
-	slices.SortFunc(out, func(a, b api.AgentResourceTime) int { return strings.Compare(a.Agent, b.Agent) })
+	slices.SortStableFunc(out, func(a, b api.AgentResourceTime) int { return strings.Compare(a.Agent, b.Agent) })
 	return out
 }
 

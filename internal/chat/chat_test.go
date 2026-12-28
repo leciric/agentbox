@@ -687,7 +687,12 @@ func TestATurnWithToolCallsAndAPermissionRequest(t *testing.T) {
 
 	// What the meter is told: the turn, its two calls and the permission.
 	metered.Lock()
-	wantMeter := []meter.Kind{meter.TurnBegin, meter.ToolBegin, meter.WaitBegin, meter.WaitEnd, meter.ToolEnd, meter.ToolBegin, meter.ToolEnd, meter.TurnEnd}
+	wantMeter := []meter.Kind{meter.TurnBegin,
+		// Written (twice within a second, told once), asked about, run once
+		// answered.
+		meter.ToolWrite, meter.WaitBegin, meter.WaitEnd, meter.ToolBegin, meter.ToolEnd,
+		// Running as it is first seen.
+		meter.ToolBegin, meter.ToolEnd, meter.TurnEnd}
 	if !slices.Equal(metered.kinds, wantMeter) {
 		t.Errorf("the meter was told %v, want %v", metered.kinds, wantMeter)
 	}

@@ -30,6 +30,11 @@ import (
 // maxToolDetail is how much of a tool call's title a timing row keeps.
 const maxToolDetail = 200
 
+// writeEvery is how often, per call, the meter is told the model is still
+// writing it: each time reads the agent's stall totals. The last write is
+// never lost to this, as the call's end says when it was.
+const writeEvery = time.Second
+
 // Tool call phases, as one update about it says (toolPhase).
 const (
 	toolQuiet   = iota // says nothing of who's working: progress, output
@@ -57,6 +62,7 @@ func toolPhase(u acp.SessionUpdate) int {
 type toolClock struct {
 	wrote time.Time // when the model last wrote it
 	ran   time.Time // when the tool said it runs; zero until then
+	told  time.Time // the last write the meter was told of
 }
 
 // from is when the call started running, as far as its updates say.
@@ -89,14 +95,13 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	if k == nil {
 		k = &toolClock{wrote: now}
 		clocks[tool.CallID] = k
-		c.measureTool(meter.ToolBegin, tool, time.Time{})
 	}
 	switch toolPhase(u) {
 	case toolDone:
 		delete(clocks, tool.CallID)
 		ran := span{from: k.from(), to: now}
 		c.recordTool(tool, sub, turn, ran, tool.Status)
-		c.measureTool(meter.ToolEnd, tool, ran.from)
+		c.measureTool(meter.ToolEnd, tool, ran.from, now)
 		// The turn's tools have it from when the model handed it over: what
 		// is between that and running is the call's, but for the permission
 		// it waited for, which is a part of its own.
@@ -104,10 +109,15 @@ func (c *conversation) clockTool(clocks map[string]*toolClock, tool *api.ChatToo
 	case toolRunning:
 		if k.ran.IsZero() {
 			k.ran = now
+			c.measureTool(meter.ToolBegin, tool, time.Time{}, now)
 		}
 	case toolWriting:
 		if k.ran.IsZero() {
 			k.wrote = now
+			if k.told.IsZero() || now.Sub(k.told) >= writeEvery {
+				k.told = now
+				c.measureTool(meter.ToolWrite, tool, time.Time{}, now)
+			}
 		}
 	}
 	return span{}, false
@@ -135,7 +145,7 @@ func (c *conversation) stopClock(t *turn, tool *api.ChatTool, now time.Time) {
 	delete(t.clocks, tool.CallID)
 	t.toolSpans = append(t.toolSpans, span{from: k.wrote, to: now, what: toolWhat(tool)})
 	c.recordTool(tool, "", t.id, span{from: k.from(), to: now}, "stopped")
-	c.measureTool(meter.ToolEnd, tool, k.from())
+	c.measureTool(meter.ToolEnd, tool, k.from(), now)
 }
 
 // leaveCall ends the timing of a main-loop tool call whose work went to the
@@ -164,7 +174,7 @@ func (c *conversation) leaveCall(callID string) {
 		c.recordTool(it.Tool, "", t.id, span{from: from, to: now}, "background")
 	}
 	// Even with no clock: an adopted turn's call runs without one.
-	c.measureTool(meter.ToolEnd, it.Tool, from)
+	c.measureTool(meter.ToolEnd, it.Tool, from, now)
 	if t.left == nil {
 		t.left = map[string]bool{}
 	}

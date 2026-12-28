@@ -6,13 +6,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 	"agentbox/internal/connectors/connectorstest"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -330,5 +333,47 @@ func TestLeadConnectors(t *testing.T) {
 	_, err = lead.CreateProjectAgent(ctx, api.CreateAgentRequest{Title: "Spec", Task: "read the spec", AI: "none", Connectors: &[]string{"notion", "jira"}})
 	if err == nil || !strings.Contains(err.Error(), `no connector "jira"`) || !strings.Contains(err.Error(), "notion") {
 		t.Errorf("creating an agent with a connector the project lacks: %v", err)
+	}
+}
+
+// Waiting for the user to connect one is waiting, not the call's own time.
+func TestWaitingForAConnectorIsToldToTheMeter(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), connectorsIncus)
+	a := addTestAgent(t, d)
+	a.AI = "claude"
+	var mu sync.Mutex
+	var kinds []meter.Kind
+	d.srv.chat.Activity = func(_ state.Agent, e meter.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		kinds = append(kinds, e.Kind)
+	}
+	told := func(k meter.Kind) func() bool {
+		return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Contains(kinds, k)
+		}
+	}
+	tool := &resumingTool{hold: make(chan struct{})}
+	defer close(tool.hold)
+	d.srv.chat.Launch, d.srv.chat.Prepare = tool.launch, nil
+	if _, err := d.srv.chat.Send(a, "read the spec"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn", told(meter.TurnBegin))
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		_, _ = d.srv.requestConnectorFor(ctx, a, api.ConnectorRequest{Name: "notion", URL: "https://mcp.notion.com/mcp", Reason: "the spec is there"})
+	}()
+	waitFor(t, "the wait", told(meter.WaitBegin))
+	stop() // the agent gives up
+	<-over
+	if !told(meter.WaitEnd)() {
+		t.Errorf("the wait didn't end with the request: %v", kinds)
 	}
 }

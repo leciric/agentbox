@@ -1052,6 +1052,8 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.jobs = newJobs(ctx, s.store, s.events)
 	s.learnSecrets(ctx) // before any chat resumes: what it publishes is masked
 	defer func() { _ = s.store.Close() }()
+	// After the chat closes, whose turns' ends the meter's own loop is gone for.
+	defer s.meter.Flush()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
 	// The socket is always there, for this machine's own clients: the CLI,

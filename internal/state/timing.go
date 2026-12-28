@@ -166,9 +166,11 @@ func (s *Store) FlushTiming(ctx context.Context) error {
 		s.gate.log("timing: %d rows lost: more than %d waited to be written", dropped, maxTimingQueue)
 	}
 	if err := s.addTimings(ctx, rows); err != nil {
+		s.requeueResources(resources, calls)
 		return err
 	}
 	if err := s.addResources(ctx, resources, calls); err != nil {
+		s.requeueResources(resources, calls)
 		return err
 	}
 	if prune {

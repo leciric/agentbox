@@ -235,9 +235,8 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 			t.Errorf("the call's row would start at %v, after the adoption", e.From)
 		}
 	}
-	// Once on adopting, and again by the clock of its first update, which the
-	// meter ignores.
-	if begun != 2 {
+	// On adopting: its next update is its last, which would be too late.
+	if begun != 1 {
 		t.Errorf("the meter was told %d times that the running call began: %+v", begun, events)
 	}
 	// Each daemon times what it saw of it, and the time between is neither's

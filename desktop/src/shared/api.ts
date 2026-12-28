@@ -1198,6 +1198,7 @@ export interface ResourceCall {
 export interface AgentResourceTime {
   project: string;
   agent: string;
+  removed?: boolean;
   notMeasured?: string;
   split: ResourceSplit;
   stalls: ResourceStalls;
@@ -1206,6 +1207,7 @@ export interface AgentResourceTime {
 export interface AgentResourceReport {
   project: string;
   agent: string;
+  removed?: boolean;
   notMeasured?: string;
   split: ResourceSplit;
   stalls: ResourceStalls;

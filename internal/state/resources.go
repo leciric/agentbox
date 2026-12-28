@@ -57,6 +57,27 @@ func (s *Store) RecordResources(times []ResourceTime, calls []ResourceCall) {
 	s.scheduleTiming()
 }
 
+// requeueResources puts back the rows of a write that failed, ahead of any
+// queued since, for the next one: they are sums, so a lost row is time gone
+// from its hour. A closing store has no next one.
+func (s *Store) requeueResources(times []ResourceTime, calls []ResourceCall) {
+	b := &s.timing
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || len(times)+len(calls) == 0 {
+		return
+	}
+	b.resources = append(times, b.resources...)
+	b.resourceCalls = append(calls, b.resourceCalls...)
+	if over := len(b.resources) - maxTimingQueue; over > 0 {
+		b.resources, b.dropped = b.resources[:maxTimingQueue], b.dropped+over
+	}
+	if over := len(b.resourceCalls) - maxTimingQueue; over > 0 {
+		b.resourceCalls, b.dropped = b.resourceCalls[:maxTimingQueue], b.dropped+over
+	}
+	s.scheduleTiming()
+}
+
 const resourceColumns = `model_us, compute_us, resource_wait_us, waiting_us, idle_us, unmeasured_us,
 	cpu_some_us, cpu_full_us, cpu_measured_us, io_some_us, io_full_us, io_measured_us,
 	memory_some_us, memory_full_us, memory_measured_us, steal_us, steal_measured_us`
@@ -116,12 +137,13 @@ func (s *Store) pruneResources(ctx context.Context, cutoff time.Time) error {
 }
 
 // ResourceFilter says whose time to read, and from when to when (zero is
-// unbounded). Project "" is every project, Agent "" every agent of them. VM
-// reads the VM's own rows instead.
+// unbounded). Project "" is every project, AgentID "" every agent of them: an
+// id, as a later agent may take a removed one's name. VM reads the VM's own
+// rows instead.
 type ResourceFilter struct {
-	Project, Agent string
-	Since, Until   time.Time
-	VM             bool
+	Project, AgentID string
+	Since, Until     time.Time
+	VM               bool
 }
 
 // ResourceSums is each agent's time in the hours the range touches, added
@@ -134,8 +156,8 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 	if f.Project != "" {
 		where, args = where+` AND project = ?`, append(args, f.Project)
 	}
-	if f.Agent != "" {
-		where, args = where+` AND agent = ?`, append(args, f.Agent)
+	if f.AgentID != "" {
+		where, args = where+` AND agent_id = ?`, append(args, f.AgentID)
 	}
 	if !f.Since.IsZero() {
 		where, args = where+` AND hour >= ?`, append(args, f.Since.Truncate(time.Hour).Unix())
@@ -147,7 +169,7 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 		SUM(waiting_us), SUM(idle_us), SUM(unmeasured_us), SUM(cpu_some_us), SUM(cpu_full_us), SUM(cpu_measured_us),
 		SUM(io_some_us), SUM(io_full_us), SUM(io_measured_us), SUM(memory_some_us), SUM(memory_full_us),
 		SUM(memory_measured_us), SUM(steal_us), SUM(steal_measured_us)
-		FROM resource_time WHERE `+where+` GROUP BY agent_id ORDER BY project, agent`, args...)
+		FROM resource_time WHERE `+where+` GROUP BY agent_id ORDER BY project, agent, agent_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -173,20 +195,24 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 }
 
 // ResourceCalls is the top calls that waited most, of those that started in
-// the range.
+// the hours the range touches, as ResourceSums counts them.
 func (s *Store) ResourceCalls(ctx context.Context, f ResourceFilter, top int) ([]ResourceCall, error) {
 	where, args := `1`, []any{}
 	if f.Project != "" {
 		where, args = where+` AND project = ?`, append(args, f.Project)
 	}
-	if f.Agent != "" {
-		where, args = where+` AND agent = ?`, append(args, f.Agent)
+	if f.AgentID != "" {
+		where, args = where+` AND agent_id = ?`, append(args, f.AgentID)
 	}
 	if !f.Since.IsZero() {
-		where, args = where+` AND started_at >= ?`, append(args, f.Since.UnixMilli())
+		where, args = where+` AND started_at >= ?`, append(args, f.Since.Truncate(time.Hour).UnixMilli())
 	}
 	if !f.Until.IsZero() {
-		where, args = where+` AND started_at < ?`, append(args, f.Until.UnixMilli())
+		end := f.Until.Truncate(time.Hour)
+		if end.Before(f.Until) {
+			end = end.Add(time.Hour)
+		}
+		where, args = where+` AND started_at < ?`, append(args, end.UnixMilli())
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, agent_id, turn, tool, command, started_at, ms, waited_us, cpu_us, io_us, memory_us
 		FROM resource_calls WHERE `+where+` ORDER BY waited_us DESC LIMIT ?`, append(args, top)...)

@@ -96,8 +96,10 @@ type ResourceCall struct {
 // AgentResourceTime is one agent's time. NotMeasured says why there is none
 // for an agent that can't be measured, "" for one that can.
 type AgentResourceTime struct {
-	Project     string         `json:"project"`
-	Agent       string         `json:"agent"`
+	Project string `json:"project"`
+	Agent   string `json:"agent"`
+	// Removed is an agent that is gone: its name may be another's by now.
+	Removed     bool           `json:"removed,omitempty"`
 	NotMeasured string         `json:"notMeasured,omitempty"`
 	Split       ResourceSplit  `json:"split"`
 	Stalls      ResourceStalls `json:"stalls"`

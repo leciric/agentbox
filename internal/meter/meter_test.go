@@ -140,6 +140,30 @@ func TestOverlappingCallsCountOnce(t *testing.T) {
 	}
 }
 
+func TestWritingACallIsTheModels(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	b.at(0, Event{Kind: TurnBegin, ID: "turn"})
+	b.at(1, Event{Kind: ToolWrite, ID: "w"})
+	b.at(41, Event{Kind: ToolWrite, ID: "w"}) // 41 model: the input, written
+	b.at(42, Event{Kind: ToolBegin, ID: "w"}) // 1 model
+	b.stall(3, 0, 0)
+	b.at(52, Event{Kind: ToolEnd, ID: "w"}) // 7 compute, 3 wait
+	// One that never says it runs did from when it was last written, even
+	// with what was measured since already recorded.
+	b.at(53, Event{Kind: ToolWrite, ID: "q"}) // 1 model
+	b.at(63, Event{Kind: ToolWrite, ID: "q"}) // 10 model
+	b.stall(20, 0, 0)
+	b.tick(93, target)
+	b.stall(0, 2, 0)
+	b.at(103, Event{Kind: ToolEnd, ID: "q"}) // 18 compute, 22 wait
+	b.at(104, Event{Kind: TurnEnd})          // 1 model
+	b.want(t, 54, 25, 25, 0, 0, 0)
+	if len(b.calls) != 1 || b.calls[0].Wall != sec(40) || b.calls[0].Waited != sec(20) {
+		t.Errorf("calls = %+v", b.calls)
+	}
+}
+
 func TestACounterGoingBackStartsAgain(t *testing.T) {
 	t.Parallel()
 	b := newBench()
@@ -281,5 +305,24 @@ func TestTheVMsTotals(t *testing.T) {
 	}
 	if r := b.rows[1]; r.CPU.Measured != 0 || r.StealMeasured != 0 {
 		t.Errorf("a reboot's totals counted: %+v", r)
+	}
+}
+
+// A piece cut in the next hour is still taken from the row it was filed in.
+func TestAPieceAcrossTheHourIsMovedInItsOwnRow(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	b.at(3580, Event{Kind: TurnBegin, ID: "turn"})
+	b.at(3590, Event{Kind: ToolWrite, ID: "w"})
+	b.at(3620, Event{Kind: ToolEnd, ID: "w", From: t0.Add(sec(3605))})
+	b.m.Flush()
+	for _, r := range b.rows {
+		want := [2]time.Duration{}
+		if r.Hour.Equal(t0) {
+			want = [2]time.Duration{sec(25), sec(15)}
+		}
+		if got := [2]time.Duration{r.Model, r.Compute}; got != want {
+			t.Errorf("hour %v: model, compute = %v, want %v", r.Hour, got, want)
+		}
 	}
 }
