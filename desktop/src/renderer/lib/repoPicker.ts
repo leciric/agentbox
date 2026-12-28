@@ -24,6 +24,12 @@ export function startsLink(text: string): boolean {
   return looksLikeLink(text) || /^(?:[a-z][a-z0-9+.-]*:\/|[^\s/]+@)/i.test(text);
 }
 
+// searchedAccount is the stored account a choice comes to: chosen, or the
+// machine's default for "". It is "" when there is none.
+export function searchedAccount(accounts: readonly T.GitHubAccount[], chosen: string): string {
+  return chosen || (accounts.find((a) => a.default)?.name ?? '');
+}
+
 // projectOf is the project that is already this repository, if one is.
 export function projectOf(repo: T.GitHubRepo, projects: readonly T.Project[]): T.Project | undefined {
   const name = repo.fullName.toLowerCase();

@@ -21,10 +21,11 @@ import {
 } from "../lib/firstRun";
 import { useT, type MessageKey } from "../lib/i18n";
 import { useMachineRun } from "../lib/machineRun";
-import { looksLikeLink, repoName } from "../lib/repoPicker";
+import { looksLikeLink, repoName, searchedAccount } from "../lib/repoPicker";
 import type { SetupCard } from "../lib/setup";
 import { cn, errorMessage } from "../lib/utils";
 import { DoctorPanel } from "./DoctorPanel";
+import { GitHubAccountSelect } from "./GitHubAccountSelect";
 import { JobProgress } from "./JobProgress";
 import { LinuxVMSetup } from "./RunInVM";
 import { GitHubAccounts, StepIcon, usable, useSetupSteps, type Step } from "./SettingsView";
@@ -335,6 +336,7 @@ function Connected({
         >
           <ProjectStep
             github={auth.data?.github}
+            accounts={auth.data?.githubAccounts ?? []}
             onSignIn={() => setViewing("github")}
             projects={projects.data ?? []}
             onCloned={(name) => {
@@ -605,11 +607,13 @@ function LoginStep({ tool, step }: { tool: FirstRunTool; step?: Step }) {
 // GitHub account's, or any link.
 function ProjectStep({
   github,
+  accounts,
   projects,
   onCloned,
   onSignIn,
 }: {
   github: boolean | undefined;
+  accounts: T.GitHubAccount[];
   projects: T.Project[];
   onCloned: (name: string) => void;
   onSignIn: () => void;
@@ -618,13 +622,16 @@ function ProjectStep({
   const queryClient = useQueryClient();
   const [url, setURL] = useState("");
   const [pickedRepo, setPickedRepo] = useState<T.GitHubRepo>();
+  // The account searched and cloned with, which becomes the project's: "" is the default one.
+  const [account, setAccount] = useState("");
+  const searched = searchedAccount(accounts, account);
   const link = url.trim();
   const picked = pickedRepo?.cloneUrl === link ? pickedRepo : undefined;
   const repo = picked?.fullName ?? (looksLikeLink(link) ? repoName(link) : "");
   const [job, setJob] = useState<string>();
   const clone = useMutation({
     // Agents can't push to a repository that is read-only to the account.
-    mutationFn: () => api.cloneProject({ url: link, path: "", agentPRs: picked?.readOnly ? false : undefined }),
+    mutationFn: () => api.cloneProject({ url: link, path: "", githubAccount: account || undefined, agentPRs: picked?.readOnly ? false : undefined }),
     onSuccess: (started) => setJob(started.id),
   });
   const done = async (finished: T.Job) => {
@@ -660,6 +667,24 @@ function ProjectStep({
         if (repo && !clone.isPending) clone.mutate();
       }}
     >
+      {accounts.length > 0 && (
+        <>
+          <Label htmlFor="first-run-github-account">{t("project.add.githubAccountLabel")}</Label>
+          <GitHubAccountSelect
+            id="first-run-github-account"
+            accounts={accounts}
+            value={account}
+            onChange={(next) => {
+              setAccount(next);
+              // What was picked was the last account's; a pasted link stays.
+              if (picked && searchedAccount(accounts, next) !== searched) {
+                setPickedRepo(undefined);
+                setURL("");
+              }
+            }}
+          />
+        </>
+      )}
       <Label htmlFor="first-run-repo">{t("project.add.urlLabel")}</Label>
       <RepoPicker
         id="first-run-repo"
@@ -670,7 +695,7 @@ function ProjectStep({
           setURL(r.cloneUrl);
         }}
         signedIn={github}
-        account=""
+        account={searched}
         projects={projects}
         onSignIn={onSignIn}
         listClassName="max-h-80"

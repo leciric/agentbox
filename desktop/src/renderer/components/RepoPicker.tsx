@@ -32,7 +32,6 @@ export function RepoPicker({
   onPick,
   signedIn,
   account,
-  named,
   projects,
   onSignIn,
   disabled,
@@ -46,8 +45,6 @@ export function RepoPicker({
   signedIn: boolean | undefined;
   // The stored account to search with, "" for the default one.
   account: string;
-  // What to call the account, when there are several to be searched.
-  named?: string;
   projects: readonly T.Project[];
   onSignIn: () => void;
   disabled?: boolean;
@@ -103,6 +100,8 @@ export function RepoPicker({
   const active = Math.min(moved ?? (text && settled ? 0 : -1), repos.length - 1);
   const optionId = (index: number) => `${id}-repo-${index}`;
 
+  // Another account's list is shown even when the last one's was closed.
+  useEffect(() => setOpen(true), [account]);
   // Another list starts from its top.
   useEffect(() => setMoved(undefined), [text, account]);
   useEffect(() => {
@@ -196,7 +195,6 @@ export function RepoPicker({
                   : text
                     ? t('project.repos.matches', { count: data.matches, shown: repos.length, all: String(repos.length === data.matches) })
                     : t('project.repos.recent', { count: data.read })}
-              {named && ` · ${t('project.repos.account', { account: named })}`}
             </p>
             {(reading || search.isFetching) && <LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden />}
             <button

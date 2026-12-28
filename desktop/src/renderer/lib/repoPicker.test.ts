@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { looksLikeLink, missingRepos, moveActive, projectOf, repoName, startsLink } from './repoPicker.ts';
+import { looksLikeLink, missingRepos, moveActive, projectOf, repoName, searchedAccount, startsLink } from './repoPicker.ts';
 
 test('a link is told from a name to search for', () => {
   for (const link of ['https://github.com/acme/app', 'git@github.com:acme/app.git', 'ssh://git@git.example.com/acme/app', 'https://gitlab.com/group/sub/app.git']) {
@@ -28,6 +28,14 @@ test('a repository that is a project already is recognised, whatever the case', 
   const projects = [{ name: 'local' }, { name: 'pawly', githubRepo: 'Acme/Pawly' }] as T.Project[];
   assert.equal(projectOf({ fullName: 'acme/pawly', private: false, cloneUrl: '' }, projects)?.name, 'pawly');
   assert.equal(projectOf({ fullName: 'me/pawly', private: false, cloneUrl: '' }, projects), undefined);
+});
+
+test('the default account is searched until another is chosen', () => {
+  const account = (name: string, isDefault: boolean) => ({ name, default: isDefault }) as T.GitHubAccount;
+  const accounts = [account('personal', true), account('work', false)];
+  assert.equal(searchedAccount(accounts, ''), 'personal');
+  assert.equal(searchedAccount(accounts, 'work'), 'work');
+  assert.equal(searchedAccount([], ''), '');
 });
 
 test('the arrows go round the list', () => {

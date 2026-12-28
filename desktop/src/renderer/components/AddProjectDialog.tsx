@@ -1,24 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderGit2, FolderOpen, FolderPlus, GitPullRequest, Link, LoaderCircle } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, t as translate, useT } from '../lib/i18n';
 import { joinPath, nameOf, parentOf } from '../lib/paths';
-import { looksLikeLink, repoName, startsLink } from '../lib/repoPicker';
+import { looksLikeLink, repoName, searchedAccount, startsLink } from '../lib/repoPicker';
 import { errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input } from './ui/input';
+import { GitHubAccountSelect } from './GitHubAccountSelect';
 import { JobProgress } from './JobProgress';
 import { RepoPicker } from './RepoPicker';
 import { Select, SelectOption } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { ToolAccountState } from './ProjectAccounts';
-import { AIIcon, aiLabel } from './state';
+import { aiLabel } from './state';
 import { accountsOf } from './ToolAccounts';
 import { useServer } from './ServerOff';
 import { openSettingsSection } from './SettingsPage';
@@ -98,7 +98,16 @@ export function AddProjectDialog({
   const providers = [...new Set(openCodeAll.map((a) => a.provider ?? ''))].filter(Boolean);
   // The account the repositories are searched with: the project's, so what is
   // found is what it can clone.
-  const searchedAccount = githubAccounts.find((a) => (githubAccount ? a.name === githubAccount : a.default));
+  const searched = searchedAccount(githubAccounts, githubAccount);
+  const chooseGitHubAccount = (account: string) => {
+    setGitHubAccount(account);
+    // Another account's list is shown in place of the repository picked from
+    // the last one's; a link that was pasted stays.
+    if (picked && searchedAccount(githubAccounts, account) !== searched) {
+      setPickedRepo(undefined);
+      setURL('');
+    }
+  };
   // With an account, a name in the field is a search, not a link to submit;
   // without one, anything there is the daemon's to refuse.
   const cloneable = githubAccounts.length > 0 ? startsLink(url.trim()) : url.trim();
@@ -295,6 +304,18 @@ export function AddProjectDialog({
         >
           {cloning ? (
             <fieldset className="grid min-w-0 gap-4" disabled={cloneRunning && !cloneFailed}>
+              {/* Before the field: it is whose repositories the field finds. */}
+              {githubAccounts.length > 0 && (
+                <Field label={t('project.add.githubAccountLabel')} htmlFor="project-github-account">
+                  <GitHubAccountSelect
+                    id="project-github-account"
+                    accounts={githubAccounts}
+                    value={githubAccount}
+                    onChange={chooseGitHubAccount}
+                    disabled={cloneRunning && !cloneFailed}
+                  />
+                </Field>
+              )}
               <Field label={t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
                 <RepoPicker
                   id="project-url"
@@ -305,8 +326,7 @@ export function AddProjectDialog({
                     setURL(repo.cloneUrl);
                   }}
                   signedIn={auth.data && githubAccounts.length > 0}
-                  account={searchedAccount?.name ?? ''}
-                  named={githubAccounts.length > 1 && searchedAccount ? githubLabel(searchedAccount) : undefined}
+                  account={searched}
                   projects={projects.data ?? []}
                   onSignIn={() => {
                     onOpenChange(false);
@@ -439,13 +459,15 @@ export function AddProjectDialog({
                   ),
                 })}
               </p>
-              {githubAccounts.length > 0 && (
-                <AccountRow tool="github" label="GitHub" accounts={githubAccounts} value={githubAccount} onChange={setGitHubAccount} named={githubLabel}>
-                  <ToolAccountState
-                    accounts={githubAccounts.map((a) => ({ tool: 'github', name: a.name, default: a.default, savedAt: a.savedAt, email: a.login }))}
-                    chosen={githubAccount}
-                  />
-                </AccountRow>
+              {/* A clone chooses it above, before searching. */}
+              {!cloning && githubAccounts.length > 0 && (
+                <div className="grid min-w-0 grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-3" data-account-row="github">
+                  <label htmlFor="project-github-account" className="flex min-w-0 items-start gap-1.5 pt-1.5 text-ui leading-snug text-secondary">
+                    <GitPullRequest className="mt-0.5 size-3.5 shrink-0 text-subtle" />
+                    <span className="min-w-0 break-words">GitHub</span>
+                  </label>
+                  <GitHubAccountSelect id="project-github-account" accounts={githubAccounts} value={githubAccount} onChange={chooseGitHubAccount} />
+                </div>
               )}
               {/* The tools with no login at all are one line, not a row each
                   saying so. */}
@@ -568,65 +590,3 @@ function submitLabel({
 // windowsDrive is where WSL mounts Windows's drives, as the daemon's
 // checkProjectDisk has it.
 const windowsDrive = /^\/mnt\/[a-zA-Z](\/|$)/;
-
-// AccountRow is one tool's account in the new project's form: a choice when
-// there are accounts, and how the one it comes to stands.
-function AccountRow({
-  tool,
-  label,
-  accounts,
-  value,
-  onChange,
-  named,
-  children,
-}: {
-  tool: string;
-  label: string;
-  accounts: { name: string; default: boolean }[];
-  value: string;
-  onChange: (value: string) => void;
-  named?: (account: never) => string;
-  children: ReactNode;
-}) {
-  const t = useT();
-  const id = `project-${label.replace(/\W+/g, '-').toLowerCase()}-account`;
-  return (
-    <div className="grid min-w-0 grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-3 gap-y-0.5" data-account-row={tool}>
-      <label htmlFor={id} className="flex min-w-0 items-start gap-1.5 pt-1.5 text-ui leading-snug text-secondary">
-        {tool === 'github' ? <GitPullRequest className="mt-0.5 size-3.5 shrink-0 text-subtle" /> : <AIIcon ai={tool} className="mt-0.5 size-3.5 shrink-0 text-subtle" />}
-        <span className="min-w-0 break-words">{label}</span>
-      </label>
-      <div className="grid min-w-0 gap-0.5">
-        {accounts.length > 0 ? (
-          <Select id={id} aria-label={t('project.add.accountAria', { tool: label })} value={value} onChange={onChange}>
-            <SelectOption value="">{defaultOption(accounts)}</SelectOption>
-            {accounts.map((account) => (
-              <SelectOption key={account.name} value={account.name}>
-                {named ? named(account as never) : account.name}
-              </SelectOption>
-            ))}
-          </Select>
-        ) : null}
-        {children}
-      </div>
-    </div>
-  );
-}
-
-// defaultOption words the account choice that follows the machine's default.
-function defaultOption(accounts: { name: string; default: boolean }[]): string {
-  const name = defaultOf(accounts);
-  return name ? translate('project.newAgent.defaultOption', { value: name }) : translate('common.default');
-}
-
-// defaultOf is the account a project gets when it picks none.
-function defaultOf(accounts: { name: string; default: boolean }[]): string | undefined {
-  return accounts.find((a) => a.default)?.name;
-}
-
-// githubLabel names a GitHub account and who it is on GitHub, the way the
-// Settings page lists them: the login is what tells two accounts apart. It is
-// missing only for an account stored before AgentBox remembered logins.
-function githubLabel(account: T.GitHubAccount): string {
-  return account.login ? `${account.name} (${account.login})` : account.name;
-}
