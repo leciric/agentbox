@@ -16,7 +16,6 @@ import (
 	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
-
 	"agentbox/internal/testguard"
 )
 

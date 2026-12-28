@@ -572,7 +572,6 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 	}
 	if route.global == "events" {
-		// Settings → Other AgentBoxes shows it connected while its stream is open.
 		// Settings → Other AgentBoxes shows it connected while its stream is open
 		// (untrack again is harmless).
 		s.publishShare(ctx)
