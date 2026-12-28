@@ -26,7 +26,7 @@ test('what animates without end moves by transform and opacity only', () => {
       .flatMap((one) => one.split(/\s+/).filter((word) => frames.has(word))),
   );
   assert.ok(endless.includes('chat-shine') && endless.includes('glow'), `found only ${endless.join(', ')}`);
-  for (const name of new Set(endless).difference(brief)) {
+  for (const name of new Set(endless.filter((one) => !brief.has(one)))) {
     const moved = [...(frames.get(name) ?? '').matchAll(/([\w-]+)\s*:/g)].map((m) => m[1]);
     assert.deepEqual(
       moved.filter((property) => !composited.has(property)),

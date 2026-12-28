@@ -49,13 +49,15 @@ export function PoolEncryption({ pool, onChanged }: { pool?: EncryptedPool; onCh
 
 // PoolKeyDialog connects a pool again with its connect key (PUT
 // /v1/pools/{name}). The pool token goes with it: the daemon keeps the one it
-// has and never gives it back.
+// has and never gives it back. One that came with a hub on the account has a
+// token of its own, and takes the key alone (PUT /v1/pools/{name}/key).
 function PoolKeyDialog({ pool, open, onOpenChange, onChanged }: { pool: T.Pool; open: boolean; onOpenChange: (open: boolean) => void; onChanged: () => Promise<unknown> }) {
   const t = useT();
   const [token, setToken] = useState('');
   const [key, setKey] = useState('');
   const save = useMutation({
     mutationFn: () => {
+      if (pool.fromAccount) return api.setPoolKey(pool.name, key.trim());
       const req: T.PoolConnectRequest & { key: string } = { hub: pool.hub, hubPool: pool.hubPool, token: token.trim(), key: key.trim() };
       return api.connectPool(pool.name, req);
     },
@@ -73,7 +75,7 @@ function PoolKeyDialog({ pool, open, onOpenChange, onChanged }: { pool: T.Pool; 
     }
     onOpenChange(next);
   };
-  const ready = token.trim() !== '' && key.trim() !== '' && !save.isPending;
+  const ready = (pool.fromAccount || token.trim() !== '') && key.trim() !== '' && !save.isPending;
   const secret = (id: string, label: string, hint: string, placeholder: string, value: string, set: (v: string) => void) => (
     <Field label={label} htmlFor={id} hint={hint}>
       <Input id={id} type="password" className="font-mono text-ui" placeholder={placeholder} autoComplete="off" spellCheck={false} value={value} onChange={(e) => set(e.target.value)} />
@@ -96,7 +98,7 @@ function PoolKeyDialog({ pool, open, onOpenChange, onChanged }: { pool: T.Pool; 
           </DialogHeader>
           <div className="grid gap-4 py-4">
             {secret('pool-connect-key', t('pools.encryption.key'), t('pools.encryption.keyHint'), 'abx_ck_…', key, setKey)}
-            {secret('pool-key-token', t('pools.connect.token'), t('pools.encryption.tokenHint'), 'abx_k_…', token, setToken)}
+            {!pool.fromAccount && secret('pool-key-token', t('pools.connect.token'), t('pools.encryption.tokenHint'), 'abx_k_…', token, setToken)}
             {save.error && <Notice>{errorMessage(save.error)}</Notice>}
           </div>
           <DialogFooter>

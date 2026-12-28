@@ -147,6 +147,9 @@ type Server struct {
 	// placeLoads are what the other computers last said of their load
 	// (places.go).
 	placeLoads placeLoads
+	// accountHubs are the hubs on this machine's Connect account
+	// (accounthubs.go).
+	accountHubs accountHubs
 	// identityLearning is the GitHub accounts being asked who they commit
 	// as (gitidentity.go).
 	identityMu       sync.Mutex
@@ -467,7 +470,8 @@ type Server struct {
 	peerOutbox outbox
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
-	peerPost func(peerID string, ev peerEvent) error
+	peerPost         func(peerID string, ev peerEvent) error
+	overviewDeadline time.Duration // overviewWait when zero; tests shorten it
 	// watched is the use of every agent as watch last measured it (watch.go).
 	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
@@ -1011,6 +1015,7 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 		_ = s.store.Close() // New opened it, and serve, which closes it, won't run
 		return err
 	}
+	s.useAccountPools()
 	// A daemon that crashed left a record for this one to report; this one
 	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
 	// the runtime writes its traceback after the deferred calls ran.
@@ -1120,6 +1125,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
+	loops.Go(func() { s.watchAccountHubs(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
 	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
 	loops.Go(func() { s.sweepFinishedAgents(ctx) })
@@ -1547,6 +1553,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/graph", s.graph)
 
 	h("GET /v1/projects", s.listProjects)
+	h("GET /v1/overview", s.overview)
 	h("POST /v1/projects", s.addProject)
 	h("POST /v1/projects/clone", s.cloneProject)
 	// When each project last did anything, for the sidebar's order: polled.
@@ -1986,6 +1993,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/pools/discover", s.discoverPools)
 	h("PUT /v1/pools/{name}", s.connectPool)
 	h("DELETE /v1/pools/{name}", s.disconnectPool)
+	h("PUT /v1/pools/{name}/key", s.setPoolKey)
 	h("PUT /v1/pools/{name}/projects", s.setPoolProjects)
 	h("PUT /v1/pools/{name}/projects/{project}", s.allowPoolProject)
 	h("DELETE /v1/pools/{name}/projects/{project}", s.disallowPoolProject)
@@ -2016,6 +2024,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/connect/link", s.cancelConnectLink)
 	h("POST /v1/connect/approve", s.approveConnect)
 	h("DELETE /v1/connect/devices/{key}", s.removeConnectDevice)
+	h("GET /v1/connect/hubs", s.listConnectHubs)
+	h("POST /v1/connect/hubs", s.addConnectHub)
+	h("DELETE /v1/connect/hubs", s.cancelConnectHub)
+	h("DELETE /v1/connect/hubs/{id}", s.removeConnectHub)
 	h("GET /v1/connect/machines", s.listConnectMachines)
 	h("POST /v1/connect/machines/{id}/open", s.openConnectMachine)
 	h("PUT /v1/vm/share", s.shareReport)

@@ -66,6 +66,48 @@ type Config struct {
 	// SessionSecret is what this machine's agents' sessions kept on the hub
 	// are encrypted with (SessionKey). It never leaves this machine.
 	SessionSecret []byte `json:"sessionSecret,omitempty"`
+	// Account is the hub's ID on the AgentBox Connect account this machine is
+	// signed in to, for a pool that came with the account
+	// (internal/daemon/accounthubs.go); "" for one connected by hand. The
+	// daemon keeps these in step with the account.
+	Account string `json:"account,omitempty"`
+	// Gone is one whose hub left the account while agents were on it: it stays
+	// for them, and takes no new one.
+	Gone bool `json:"gone,omitempty"`
+	// NeedsKey is one whose hub says it is encrypted, and that this machine has
+	// no connect key for: no agent can go there until it does.
+	NeedsKey bool `json:"needsKey,omitempty"`
+}
+
+// ErrNeedsKey is an encrypted pool of the account's this machine has no
+// connect key for.
+var ErrNeedsKey = errors.New("it is encrypted end to end, and this computer hasn't got its connect key (abx_ck_…): get one from whoever runs the pool, and give it here")
+
+// Usable is why no new agent can go to the pool, as far as this machine knows
+// without asking its hub; nil when one can.
+func (c Config) Usable() error {
+	switch {
+	case c.Gone:
+		return fmt.Errorf("the pool %s can't be used any more: its hub is no longer on your AgentBox Connect account", c.Name)
+	case c.NeedsKey && c.Key == "":
+		return fmt.Errorf("the pool %s: %w, in Settings → Places or with agentbox pool key use %s", c.Name, ErrNeedsKey, c.Name)
+	}
+	return nil
+}
+
+// SameHub reports whether two hub addresses are the same hub's.
+func SameHub(a, b string) bool { return hubKey(a) == hubKey(b) }
+
+func hubKey(raw string) string {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	if port := u.Port(); scheme == "https" && port == "443" || scheme == "http" && port == "80" {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return scheme + "://" + host + strings.TrimRight(u.Path, "/")
 }
 
 // Encrypted reports whether the pool is encrypted end to end.
@@ -190,6 +232,43 @@ func Remove(path, name string) (bool, error) {
 		return false, nil
 	}
 	return true, write(path, pools)
+}
+
+// Update changes the pools in path as change says, all at once. One it adds or
+// changes is checked as Save checks it.
+func Update(path string, change func([]Config) ([]Config, error)) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	pools, err := Load(path)
+	if err != nil {
+		return err
+	}
+	before, _ := json.Marshal(pools)
+	if pools, err = change(pools); err != nil {
+		return err
+	}
+	for i := range pools {
+		if err := pools[i].Check(); err != nil {
+			return fmt.Errorf("the pool %s: %w", pools[i].Name, err)
+		}
+	}
+	if after, _ := json.Marshal(pools); string(after) == string(before) {
+		return nil
+	}
+	return write(path, pools)
+}
+
+// SetKey gives the pool named name the connect key, or with "" takes away the
+// one it has.
+func SetKey(path, name, key string) error {
+	return Update(path, func(pools []Config) ([]Config, error) {
+		i := slices.IndexFunc(pools, func(p Config) bool { return p.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("there is no pool %q", name)
+		}
+		pools[i].Key = strings.TrimSpace(key)
+		return pools, nil
+	})
 }
 
 // SessionKey is the key the sessions of the agent on branch of repo are

@@ -9,6 +9,7 @@ import { formatDate, t, useT } from '../lib/i18n';
 import type { SettingGroup } from '../lib/settingsSearch';
 import { cn, errorMessage } from '../lib/utils';
 import { appsGroups } from './AppsSettings';
+import { AccountHubs } from './AccountHubs';
 import { ConnectAccount, ConnectApproval } from './ConnectSettings';
 import { ConnectHub, PlaceList } from './Places';
 import { PairedPhones, PhoneChat, PhoneTunnel } from './PhoneSettings';
@@ -229,6 +230,13 @@ export function computersGroups(local: boolean, server = false): SettingGroup[] 
               label: t('connect.accountLabel'),
               keywords: t('connect.keywords'),
               render: () => <ConnectAccount />,
+            },
+            {
+              id: 'account-hubs',
+              label: t('accountHubs.label'),
+              description: t('accountHubs.description'),
+              keywords: t('accountHubs.keywords'),
+              render: () => <AccountHubs />,
             },
           ]
         : []),

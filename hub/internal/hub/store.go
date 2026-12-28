@@ -228,6 +228,8 @@ type Store interface {
 	PoolStore
 	NodeLoadStore
 	PoolSessionStore
+	// The AgentBox Connect accounts the hub is on (accountstore.go).
+	AccountStore
 	// Several replicas, and short-lived records (clusterstore.go).
 	ClusterStore
 

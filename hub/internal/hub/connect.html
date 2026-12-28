@@ -66,6 +66,23 @@
       <h2>{{.Device}} is linked</h2>
       <p>It finishes on its own in a few seconds. You can close this page.</p>
     {{end}}
+  {{else if eq .Page "account"}}
+    <h2>Let {{.Account}} use this hub?</h2>
+    <p>Every computer signed in to that AgentBox Connect account, now or later, will be able to place agents on this hub's pools, with a pool token of its own. Unlinking a computer from the account, or taking the hub off it, ends that.</p>
+    <p>Asked from <b>{{.Computer}}</b>, through {{.Service}}. Signed in here as <b>{{.User}}</b>.</p>
+    <p class="warn">Only allow an account you know: check its address letter by letter.</p>
+    <div class="row">
+      <form method="post">{{template "params" .}}<input type="hidden" name="decision" value="allow"><button class="primary">Allow this account</button></form>
+      <form method="post">{{template "params" .}}<input type="hidden" name="decision" value="deny"><button>Don't allow it</button></form>
+    </div>
+  {{else if eq .Page "accountdone"}}
+    {{if .Denied}}
+      <h2>{{.Account}} wasn't allowed</h2>
+      <p>Its computers can't use this hub. You can close this page.</p>
+    {{else}}
+      <h2>{{.Account}} can use this hub</h2>
+      <p>Its pools show up on the account's computers by themselves, in a minute or two. To end it, take the account off on the hub's Secrets page. You can close this page.</p>
+    {{end}}
   {{else}}
     <h2>AgentBox Connect</h2>
     <p class="error">{{.Error}}</p>

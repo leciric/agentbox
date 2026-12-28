@@ -181,3 +181,59 @@ test('a live resource sample lands on the agent history, and the window slides',
   assert.deepEqual(h?.points.map((p) => p.cpu), [10, 20]);
   assert.equal(appendResourcePoint(h!, point(1, 1)), h, 'an older sample changes nothing');
 });
+
+test('a stream that resumed reads again only what could not be read meanwhile', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const reads: string[] = [];
+  let away = false;
+  const watch = (key: string) =>
+    new QueryObserver(client, {
+      queryKey: [key],
+      queryFn: async () => {
+        reads.push(key);
+        if (away) throw new Error('away');
+        return key;
+      },
+    }).subscribe(() => {});
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  connectEvents(client);
+  await settle();
+  const stops = ['whole', 'failed', 'fileTree'].map(watch);
+  await settle();
+  // A first connection, whatever it says: this window saw nothing before it.
+  reconnect({ state: 'disconnected' });
+  away = true;
+  await client.refetchQueries({ queryKey: ['failed'] });
+  away = false;
+  reads.length = 0;
+  reconnect({ state: 'connected', resumed: true });
+  await settle();
+  assert.deepEqual(reads.sort(), ['failed', 'fileTree'], 'the watch on an open folder may have lapsed');
+  // One read again over the link that broke, and never answered.
+  let asked = 0;
+  const hangs = new QueryObserver(client, { queryKey: ['hangs'], queryFn: () => (++asked === 1 ? new Promise<string>(() => {}) : 'now') });
+  client.setQueryData(['hangs'], 'before', { updatedAt: 1 });
+  const stopHangs = hangs.subscribe(() => {});
+  reconnect({ state: 'disconnected' });
+  reconnect({ state: 'connected', resumed: true });
+  await settle();
+  assert.equal(hangs.getCurrentResult().data, 'now');
+  stopHangs();
+  reads.length = 0;
+  reconnect({ state: 'disconnected' });
+  reconnect({ state: 'connected' });
+  await settle();
+  assert.deepEqual(reads.sort(), ['failed', 'fileTree', 'whole'], 'events may be missing: everything is read');
+  stops.forEach((stop) => stop());
+
+  // A window that opened while it was away.
+  const late = new QueryClient();
+  const real = window.agentbox.connection;
+  window.agentbox.connection = async () => ({ state: 'disconnected' });
+  connectEvents(late);
+  await settle();
+  window.agentbox.connection = real;
+  late.setQueryData(['x'], 1);
+  reconnect({ state: 'connected', resumed: true });
+  assert.equal(late.getQueryState(['x'])?.isInvalidated, true);
+});

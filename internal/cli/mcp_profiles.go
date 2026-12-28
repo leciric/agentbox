@@ -203,7 +203,7 @@ const allComputers = "computers"
 
 // placesRequest is a change to a profile's places: places to allow and to stop
 // allowing, by id or by name, and the default. Stopping to allow one computer
-// while every one is allowed keeps the others by name.
+// or pool of the account's while every one is allowed keeps the others by name.
 func placesRequest(ctx context.Context, c *api.Client, have api.ProfilePlaces, allow, disallow []string, def *string) (api.UpdateProfilePlaces, error) {
 	req := api.UpdateProfilePlaces{Default: def}
 	if len(allow)+len(disallow) == 0 {
@@ -239,8 +239,13 @@ func placesRequest(ctx context.Context, c *api.Client, have api.ProfilePlaces, a
 		if err != nil {
 			return req, err
 		}
-		if all && !strings.HasPrefix(id, api.PlacePoolPrefix) {
+		if all && (!strings.HasPrefix(id, api.PlacePoolPrefix) || slices.Contains(have.AccountPools, id)) {
 			all = false
+			for _, id := range have.AccountPools {
+				if !slices.Contains(allowed, id) {
+					allowed = append(allowed, id)
+				}
+			}
 			for _, p := range known.Places {
 				if p.Kind == api.PlaceKindComputer && p.State != api.PlaceGone && !slices.Contains(allowed, p.ID) {
 					allowed = append(allowed, p.ID)
@@ -341,7 +346,11 @@ func describeProfileAccounts(a api.AccountProfile) string {
 func describeProfilePlaces(p api.ProfilePlaces) string {
 	var out []string
 	if p.AllComputers {
-		out = append(out, "every computer")
+		every := "every computer"
+		if len(p.AccountPools) > 0 {
+			every += " and the account's pools (" + strings.Join(p.AccountPools, ", ") + ")"
+		}
+		out = append(out, every)
 	}
 	out = append(out, p.Allowed...)
 	return strings.Join(out, ", ") + "; new agents go to " + p.Default
@@ -376,7 +385,11 @@ func describePlaces(places api.Places) string {
 	}
 	for _, p := range places.Places {
 		if p.Kind == api.PlaceKindHub {
-			fmt.Fprintf(&b, "- hub %s: %s\n", p.Name, state(p.State, p.Error))
+			on := ""
+			if p.AccountHub != "" {
+				on = " (" + p.AccountName + ", on the AgentBox Connect account)"
+			}
+			fmt.Fprintf(&b, "- hub %s%s: %s\n", p.Name, on, state(p.State, p.Error))
 			for _, pl := range p.Pools {
 				fmt.Fprintf(&b, "  - %s: ", pl.ID)
 				if d := poolDescriptor(pl.Info); d != "" {
