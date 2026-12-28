@@ -352,7 +352,7 @@ func TestRemoveStoppedKeepsWhatItCantRead(t *testing.T) {
 func TestRemoveStoppedByPullRequest(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), stoppedIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01", "agent-02", "agent-03")
 	ctx := context.Background()
 	updated := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)

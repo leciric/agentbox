@@ -330,7 +330,7 @@ func TestLeadDiffsDontWait(t *testing.T) {
 		}
 		return api.AgentChanges{Files: 2, Insertions: 5}, nil
 	})
-	if took := time.Since(start); took > 2*time.Second {
+	if took := time.Since(start); took > patience {
 		t.Errorf("reading the diffs took %s", took)
 	}
 	for i, want := range []string{"not known: it couldn't be read in time", "not known: git couldn't read its worktree", "2 files, +5 -0 (read now)", "not known: its worktree is missing", "not known: its worktree is missing", "not known: it has no worktree yet"} {
