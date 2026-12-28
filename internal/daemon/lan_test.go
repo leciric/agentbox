@@ -54,22 +54,28 @@ func freePort(t *testing.T) int {
 			continue
 		}
 		_ = ln.Close()
-		// A process a parallel test was starting just then holds a copy of
-		// the listener until it runs its program: the server couldn't open
-		// the port, and a client would reach the copy, reset once it goes.
-		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-		waitFor(t, "port "+strconv.Itoa(port)+" to be let go", func() bool {
-			conn, err := net.Dial("tcp", addr)
-			if err != nil {
-				return true
-			}
-			_ = conn.Close()
-			return false
-		})
+		waitLetGo(t, port)
 		return port
 	}
 	t.Fatal("no free port between 20000 and 32000")
 	return 0
+}
+
+// waitLetGo waits until nothing listens on a port whose listener was closed. A
+// process a parallel test was starting just then holds a copy of the listener
+// until it runs its program: a server couldn't open the port, and a client
+// would reach the copy, reset once it goes.
+func waitLetGo(t *testing.T, port int) {
+	t.Helper()
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	waitFor(t, "port "+strconv.Itoa(port)+" to be let go", func() bool {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
 }
 
 // phoneClient is a phone's browser: it keeps the cookie pairing gives it.
