@@ -199,3 +199,25 @@ func TestListingOrgSkillsInstallsThemWhereTheFirstFetchWasNotWaitedFor(t *testin
 	}
 	close(answer)
 }
+
+// Two fetches at once, the chat's and the list's: the one begun last is what
+// stays, whichever ends first.
+func TestAnOlderOrgSkillsFetchDoesNotReplaceANewerOne(t *testing.T) {
+	t.Parallel()
+	before, after := []skills.OrgSkill{orgSkill("before")}, []skills.OrgSkill{orgSkill("after")}
+	for _, newerFirst := range []bool{true, false} {
+		e := &orgSkillEntry{}
+		older, newer := e.begin(), e.begin()
+		if newerFirst {
+			e.take(newer, after, nil)
+			if e.take(older, before, nil) || e.take(older, nil, errors.New("offline")) || !e.ok {
+				t.Error("the older fetch counted")
+			}
+		} else if !e.take(older, before, nil) || !e.take(newer, after, nil) {
+			t.Error("a newer answer didn't count as a change")
+		}
+		if len(e.skills) != 1 || e.skills[0].Name != "after" {
+			t.Errorf("newer first %v: kept %+v", newerFirst, e.skills)
+		}
+	}
+}

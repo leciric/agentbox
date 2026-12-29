@@ -56,6 +56,7 @@ func (s *Server) lastOrgSkills(ctx context.Context, account string) []api.OrgSki
 			list, err := s.manager(nil).ListOrgSkills(ctx, account)
 			return toAPIOrgSkills(list), err
 		},
+		changed: func() { s.events.publish(api.EventSettings, struct{}{}) },
 	})
 	if err != nil {
 		return nil

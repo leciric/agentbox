@@ -30,10 +30,11 @@ const (
 	// Every project's and every Claude account's, for ForgetLastReads.
 	LastReadProjects = "project/"
 	LastReadClaudes  = "claude/"
+	lastReadRemotes  = "remote/"
 )
 
 func LastReadProject(name string) string   { return LastReadProjects + name }
-func LastReadRemote(id string) string      { return "remote/" + id }
+func LastReadRemote(id string) string      { return lastReadRemotes + id }
 func LastReadClaude(account string) string { return LastReadClaudes + account }
 
 const (
@@ -47,7 +48,8 @@ const (
 
 // SaveLastRead keeps a read, in place of the one it had, and only the newest
 // keep of its owner's of that kind. One too large isn't kept, and neither is
-// the older one it would have replaced.
+// the older one it would have replaced. Nor is one of a project or a paired
+// AgentBox that was removed while it was being read.
 func (s *Store) SaveLastRead(ctx context.Context, k LastReadKey, at time.Time, data []byte, keep int) error {
 	return s.saveLastRead(ctx, k, at, data, keep, lastReadMax, lastReadsMax)
 }
@@ -69,8 +71,10 @@ func (s *Store) saveLastRead(ctx context.Context, k LastReadKey, at time.Time, d
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO last_reads (kind, owner, key, at, size, data) VALUES (?, ?, ?, ?, ?, ?)`,
-		k.Kind, k.Owner, k.Key, at.UnixMilli(), zipped.Len(), zipped.Bytes()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO last_reads (kind, owner, key, at, size, data) SELECT ?, ?, ?, ?, ?, ?
+		WHERE (substr(?2, 1, length(?7)) <> ?7 OR EXISTS (SELECT 1 FROM projects WHERE name = substr(?2, length(?7) + 1)))
+		AND (substr(?2, 1, length(?8)) <> ?8 OR EXISTS (SELECT 1 FROM share_remotes WHERE id = substr(?2, length(?8) + 1)))`,
+		k.Kind, k.Owner, k.Key, at.UnixMilli(), zipped.Len(), zipped.Bytes(), LastReadProjects, lastReadRemotes); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM last_reads WHERE kind = ? AND owner = ? AND key NOT IN

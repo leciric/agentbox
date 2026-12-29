@@ -543,6 +543,9 @@ impl AppView {
                         self.load_fleet(window, cx);
                     }
                 }
+                if let Some(r) = self.review.clone() {
+                    r.update(cx, |r, cx| r.pulls_moved(&change.project, cx));
+                }
                 if !change.unchanged {
                     self.reload_review(cx);
                 }

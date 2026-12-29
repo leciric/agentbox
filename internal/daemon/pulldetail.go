@@ -91,11 +91,12 @@ func (s *Server) pullRequestOf(r *http.Request) (state.Project, forge.Forge, git
 // before is answered at once (lastreads.go).
 func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	since := s.last.since()
 	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
 	}
-	got, err := s.readPullDetail(ctx, p, client, repo, number)
+	got, err := s.readPullDetail(ctx, p, client, repo, number, since)
 	if err != nil {
 		return err
 	}
@@ -120,14 +121,14 @@ func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error
 // GitHub. The list's row for it, when the list cache has one, says where its
 // head was, so its check runs are read alongside it, and whether it has moved
 // since it was read.
-func (s *Server) readPullDetail(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int) (lastRead[github.PullRequestDetail], error) {
+func (s *Server) readPullDetail(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number, since int) (lastRead[github.PullRequestDetail], error) {
 	listed, listedAt := s.listedPullAt(repo, number)
 	head := ""
 	if listed != nil {
 		head = listed.HeadSHA
 	}
 	return readLast(ctx, s.last, lastAsk[github.PullRequestDetail]{
-		kind: lastPull, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number),
+		kind: lastPull, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number), since: since,
 		ttl: func(pr github.PullRequestDetail) time.Duration {
 			if pr.State != "open" {
 				return pullDetailEndedTTL
@@ -168,11 +169,12 @@ func (s *Server) listedPullAt(repo github.Repo, number int) (*api.PullRequest, t
 // pullRequestFiles lists the files a pull request changes, without their
 // diffs, which pullFileDiff serves from the same read.
 func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error {
+	since := s.last.since()
 	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
 	}
-	got, err := s.readPullFiles(r.Context(), p, client, repo, number, false)
+	got, err := s.readPullFiles(r.Context(), p, client, repo, number, false, since)
 	if err != nil {
 		return err
 	}
@@ -190,14 +192,17 @@ func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error 
 // the list cache says the pull request is at, they stand for pullFilesTTL;
 // otherwise for as long as the pull request's own read does. again waits for
 // GitHub to list them again.
-func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int, again bool) (lastRead[keptPullFiles], error) {
+func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int, again bool, since int) (lastRead[keptPullFiles], error) {
 	head := ""
 	listed, listedAt := s.listedPullAt(repo, number)
 	if listed != nil {
 		head = listed.HeadSHA
 	}
 	ask := lastAsk[keptPullFiles]{
-		kind: lastPullFiles, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number), force: again,
+		kind: lastPullFiles, owner: state.LastReadProject(p.Name), key: pullFilesKey(repo, number), since: since, force: again,
+		// Another head's files aren't this one's: only shown, as old, when
+		// GitHub doesn't answer.
+		movedWait: lastColdWait,
 		ttl: func(f keptPullFiles) time.Duration {
 			if head != "" && f.Head == head {
 				return pullFilesTTL
@@ -222,6 +227,7 @@ func (s *Server) readPullFiles(ctx context.Context, p state.Project, client forg
 // pullFileDiff is one file's diff, from the files pullRequestFiles read. One
 // they don't have may be new since: they are read again before it's refused.
 func (s *Server) pullFileDiff(w http.ResponseWriter, r *http.Request) error {
+	since := s.last.since()
 	p, client, repo, number, err := s.pullRequestOf(r)
 	if err != nil {
 		return err
@@ -231,7 +237,7 @@ func (s *Server) pullFileDiff(w http.ResponseWriter, r *http.Request) error {
 		return errors.New("path is required")
 	}
 	for _, again := range []bool{false, true} {
-		got, err := s.readPullFiles(r.Context(), p, client, repo, number, again)
+		got, err := s.readPullFiles(r.Context(), p, client, repo, number, again, since)
 		if err != nil {
 			return err
 		}

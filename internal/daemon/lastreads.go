@@ -85,10 +85,24 @@ type lastReads struct {
 	disk    sync.Mutex
 	mu      sync.Mutex
 	entries map[state.LastReadKey]*lastEntry
+	// epoch counts what was dropped: see since.
+	epoch int
 }
 
 func newLastReads(store *state.Store, base func() context.Context, logf func(string, ...any)) *lastReads {
-	return &lastReads{store: store, base: base, logf: logf, now: time.Now, cold: lastColdWait, entries: map[state.LastReadKey]*lastEntry{}}
+	return &lastReads{store: store, base: base, logf: logf, now: time.Now, cold: lastColdWait, entries: map[state.LastReadKey]*lastEntry{}, epoch: 1}
+}
+
+// since is taken before the account a read is made with is looked up. Anything
+// dropped after it, as when that account is changed, and the read isn't kept:
+// it may be what the account before could see.
+func (l *lastReads) since() int {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epoch
 }
 
 // lastEntry is one read as memory has it. A forgotten one is out of the map,
@@ -125,11 +139,16 @@ type lastAsk[T any] struct {
 	// the time given, already shows it is behind. It must not say so of a copy
 	// newer than what it goes by: each read would then ask for another.
 	moved func(T, time.Time) bool
+	// since is lastReads.since from before the read's account was looked up;
+	// 0 when it is looked up by read itself.
+	since int
 	// force reads again whatever the copy's age.
 	force bool
 	// wait is how long to wait for the source though there is a copy: only
 	// for who asks once and can't be told later (a lead).
 	wait time.Duration
+	// movedWait is wait for a copy moved says is behind.
+	movedWait time.Duration
 	// changed runs after a read that ended behind an answer, when asking
 	// again would answer differently.
 	changed func()
@@ -149,6 +168,11 @@ type lastRead[T any] struct {
 func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[T], error) {
 	k := state.LastReadKey{Kind: a.kind.name, Owner: a.owner, Key: a.key}
 	e := l.entry(k, a.kind.held)
+	if a.since != 0 && a.since != l.since() {
+		// With an account that may have been changed: its own, never kept.
+		e = &lastEntry{}
+		e.load.Do(func() {})
+	}
 	e.load.Do(func() {
 		var v T
 		at, ok := l.load(ctx, k, &v)
@@ -183,6 +207,9 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 		l.behind.Go(func() { runLast(l, k, e, f, a) })
 	}
 	f, copied := e.flight, e.has
+	if moved {
+		a.wait = max(a.wait, a.movedWait)
+	}
 	if copied && (a.wait == 0 || f == nil) {
 		if f != nil {
 			f.served = true
@@ -201,12 +228,6 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	var late error
 	select {
 	case <-f.done:
-		if f.err == nil {
-			return lastRead[T]{Value: f.val.(T), At: f.at}, nil
-		}
-		if !copied || lastRevoked(f.err) {
-			return lastRead[T]{}, f.err
-		}
 	case <-ctx.Done():
 		late = ctx.Err()
 	case <-timer.C:
@@ -214,9 +235,19 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f.served = true
-	if !copied {
-		return lastRead[T]{}, late
+	select {
+	case <-f.done: // if only just, past the wait
+		if f.err == nil {
+			return lastRead[T]{Value: f.val.(T), At: f.at}, nil
+		}
+		if !copied || lastRevoked(f.err) {
+			return lastRead[T]{}, f.err
+		}
+	default:
+		f.served = true
+		if !copied {
+			return lastRead[T]{}, late
+		}
 	}
 	return have(), nil
 }
@@ -258,7 +289,6 @@ func runLast[T any](l *lastReads, k state.LastReadKey, e *lastEntry, f *lastFlig
 		news = e.failedAt.IsZero()
 		e.failedAt, e.err = f.at, err
 	}
-	served := f.served || a.force
 	l.mu.Unlock()
 	if current && err == nil {
 		l.save(k, e, v, f.at, a.kind.keep)
@@ -266,7 +296,11 @@ func runLast[T any](l *lastReads, k state.LastReadKey, e *lastEntry, f *lastFlig
 		l.check(l.store.ForgetLastRead(l.base(), k.Kind, k.Key, k.Owner))
 	}
 	l.disk.Unlock()
+	// Whoever stopped waiting until now is told; from here they have it.
+	l.mu.Lock()
+	served := f.served || a.force
 	close(f.done)
+	l.mu.Unlock()
 	if current && served && news && a.changed != nil {
 		a.changed()
 	}
@@ -325,12 +359,16 @@ func (l *lastReads) entry(k state.LastReadKey, held int) *lastEntry {
 }
 
 // token is taken before a read that put keeps: with what it is about
-// forgotten in between, put keeps nothing.
-func (l *lastReads) token(kind lastKind, owner, key string) *lastEntry {
+// forgotten in between, or anything since since, put keeps nothing.
+func (l *lastReads) token(kind lastKind, owner, key string, since int) *lastEntry {
 	if l == nil {
 		return nil
 	}
-	return l.entry(state.LastReadKey{Kind: kind.name, Owner: owner, Key: key}, kind.held)
+	e := l.entry(state.LastReadKey{Kind: kind.name, Owner: owner, Key: key}, kind.held)
+	if since != l.since() {
+		return &lastEntry{}
+	}
+	return e
 }
 
 // put keeps v on disk, for who keeps it in memory itself.
@@ -372,11 +410,14 @@ func (l *lastReads) save(k state.LastReadKey, e *lastEntry, v any, at time.Time,
 	e.saved = sum
 }
 
-// load reads the table's copy into v.
+// load reads the table's copy into v. Not while something is dropped, which
+// takes it out of memory first: it would be put back there.
 func (l *lastReads) load(ctx context.Context, k state.LastReadKey, v any) (time.Time, bool) {
 	if l == nil {
 		return time.Time{}, false
 	}
+	l.disk.Lock()
+	defer l.disk.Unlock()
 	data, at, err := l.store.LastRead(context.WithoutCancel(ctx), k)
 	if err != nil {
 		if !errors.Is(err, state.ErrNotFound) {
@@ -419,6 +460,7 @@ func (l *lastReads) drop(gone func(state.LastReadKey) bool, table func(context.C
 			delete(l.entries, k)
 		}
 	}
+	l.epoch++
 	l.mu.Unlock()
 	l.check(table(l.base()))
 }

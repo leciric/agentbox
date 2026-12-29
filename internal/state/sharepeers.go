@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentbox/internal/trace"
 )
 
 // Sharing projects with another AgentBox (internal/daemon/share.go). The
@@ -462,16 +465,25 @@ func (s *Store) SetShareRemoteURL(ctx context.Context, id, url string) error {
 	return nil
 }
 
-// RemoveShareRemote forgets a pairing with an owner.
+// RemoveShareRemote forgets a pairing with an owner and what was last read of
+// it, both or neither: one that failed halfway couldn't be asked for again.
 func (s *Store) RemoveShareRemote(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM share_remotes WHERE id = ?`, id)
+	tx, err := trace.BeginTx(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM share_remotes WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return s.ForgetLastReads(ctx, LastReadRemote(id))
+	if _, err := tx.ExecContext(ctx, `DELETE FROM last_reads WHERE owner = ?`, LastReadRemote(id)); err != nil {
+		return fmt.Errorf("removing what was last read of a paired AgentBox: %w", err)
+	}
+	return tx.Commit()
 }
 
 func boolInt(b bool) int {

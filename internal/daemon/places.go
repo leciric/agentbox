@@ -56,9 +56,10 @@ func (s *Server) placeComputers(ctx context.Context) (out []placeComputer, errs 
 	// As last read when Connect can't be reached: they are still the places
 	// profiles name, not gone ones.
 	var peers lastRead[[]connect.Peer]
+	since := s.last.since()
 	c, linked, err := s.connectInfo(ctx)
 	if linked && err == nil {
-		if peers, err = s.lastConnectMachines(ctx, c); err != nil {
+		if peers, err = s.lastConnectMachines(ctx, c, since); err != nil {
 			err = fmt.Errorf("asking AgentBox Connect for this account's other computers: %w", err)
 		}
 	}

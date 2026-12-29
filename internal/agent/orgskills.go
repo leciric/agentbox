@@ -60,7 +60,9 @@ type orgSkillEntry struct {
 	at      time.Time
 	ok      bool
 	fetched chan struct{} // closed as the fetch under way ends; nil when none is
-	late    bool          // somebody didn't wait for the first fetch, and has none of it
+	begun   int           // fetches begun, and the newest whose answer is in (take)
+	taken   int
+	late    bool // somebody didn't wait for the first fetch, and has none of it
 }
 
 // FetchOrgSkills, when set, replaces the call to Anthropic: tests set it.
@@ -87,7 +89,7 @@ func (m *Manager) OrgSkills(ctx context.Context, account string) []skills.OrgSki
 	}
 	if e.fetched == nil {
 		e.fetched = make(chan struct{})
-		go m.refreshOrgSkills(e, token)
+		go m.refreshOrgSkills(e, token, e.begin())
 	}
 	if first {
 		// One that ctx doesn't wait for is installed as it comes
@@ -113,12 +115,18 @@ func (m *Manager) ListOrgSkills(ctx context.Context, account string) ([]skills.O
 		return nil, err
 	}
 	e := orgCache.entry(token)
+	e.mu.Lock()
+	fetch := e.begin()
+	e.mu.Unlock()
 	list, err := FetchOrgSkills(ctx, token)
 	e.mu.Lock()
 	first := e.at.IsZero()
 	// An agent that didn't wait for the first fetch (OrgSkills) has none of
 	// them; this one ending first, that fetch finds nothing changed.
-	changed := e.store(list, err) && (!first || e.late)
+	changed := e.take(fetch, list, err) && (!first || e.late)
+	if err == nil {
+		list = e.skills // or a newer fetch's
+	}
 	e.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -127,6 +135,24 @@ func (m *Manager) ListOrgSkills(ctx context.Context, account string) ([]skills.O
 		go func() { _ = m.RewriteSkills(context.WithoutCancel(ctx), "") }()
 	}
 	return list, nil
+}
+
+// begin numbers a fetch, for take. The caller holds mu.
+func (e *orgSkillEntry) begin() int {
+	e.begun++
+	return e.begun
+}
+
+// take is store for the fetch begin numbered: one that began before another
+// whose answer is in already is older than it, and is left out.
+func (e *orgSkillEntry) take(fetch int, list []skills.OrgSkill, err error) bool {
+	if fetch < e.taken {
+		return false
+	}
+	if err == nil {
+		e.taken = fetch
+	}
+	return e.store(list, err)
 }
 
 // store records a fetch. A failure keeps what an earlier fetch found: a
@@ -149,13 +175,13 @@ const orgSkillsTimeout = time.Minute
 
 // refreshOrgSkills fetches an entry and, when the organization's skills
 // changed from what was installed, installs them again wherever they go.
-func (m *Manager) refreshOrgSkills(e *orgSkillEntry, token string) {
+func (m *Manager) refreshOrgSkills(e *orgSkillEntry, token string, fetch int) {
 	ctx, cancel := context.WithTimeout(context.Background(), orgSkillsTimeout)
 	defer cancel()
 	list, err := FetchOrgSkills(ctx, token)
 	e.mu.Lock()
 	first := e.at.IsZero()
-	changed := e.store(list, err) && (!first || e.late)
+	changed := e.take(fetch, list, err) && (!first || e.late)
 	close(e.fetched)
 	e.fetched = nil
 	e.mu.Unlock()

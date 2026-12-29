@@ -75,9 +75,9 @@ const connectMachinesTTL = 10 * time.Second
 // lastConnectMachines is the account's other computers for showing: the last
 // list at once, dated, with the service asked again behind it (lastreads.go):
 // with no network they are still the user's computers.
-func (s *Server) lastConnectMachines(ctx context.Context, c connectInfo) (lastRead[[]connect.Peer], error) {
+func (s *Server) lastConnectMachines(ctx context.Context, c connectInfo, since int) (lastRead[[]connect.Peer], error) {
 	return readLast(ctx, s.last, lastAsk[[]connect.Peer]{
-		kind: lastMachines, owner: state.LastReadConnect, key: c.link.Machine,
+		kind: lastMachines, owner: state.LastReadConnect, key: c.link.Machine, since: since,
 		ttl:     func([]connect.Peer) time.Duration { return connectMachinesTTL },
 		read:    s.connectClient(c).Peers,
 		changed: func() { s.publishConnect() },
@@ -86,6 +86,7 @@ func (s *Server) lastConnectMachines(ctx context.Context, c connectInfo) (lastRe
 
 func (s *Server) listConnectMachines(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	since := s.last.since()
 	c, linked, err := s.connectInfo(ctx)
 	if !linked {
 		return writeJSON(w, http.StatusOK, api.ConnectMachines{Machines: []api.ConnectMachine{}})
@@ -93,7 +94,7 @@ func (s *Server) listConnectMachines(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	got, err := s.lastConnectMachines(ctx, c)
+	got, err := s.lastConnectMachines(ctx, c, since)
 	if err != nil {
 		return err
 	}

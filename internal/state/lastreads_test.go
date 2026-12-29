@@ -32,6 +32,11 @@ func TestLastReadsAreBounded(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := openRemoveTest(t)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		if err := st.AddProject(ctx, Project{Name: name, Root: "/src/" + name, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	at := time.UnixMilli(1_700_000_000_000)
 	key := func(owner, k string) LastReadKey { return LastReadKey{"files", LastReadProject(owner), k} }
 	big := make([]byte, 6000) // random, so it doesn't compress
@@ -109,8 +114,45 @@ func TestLastReadsGoWithTheirOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(owners[1], owners[3])
+	// A read that ends after its owner was removed isn't kept.
+	for _, o := range []string{owners[0], owners[2]} {
+		if err := st.SaveLastRead(ctx, LastReadKey{"x", o, "k"}, time.Now(), []byte(`{}`), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(owners[1], owners[3])
 	if err := st.ForgetLastReads(ctx, LastReadProjects); err != nil {
 		t.Fatal(err)
 	}
 	want(owners[3])
+}
+
+// A pairing whose last reads can't be deleted stays, so removing it can be
+// asked for again.
+func TestRemoveShareRemoteIsAllOrNothing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openRemoveTest(t)
+	if err := st.AddShareRemote(ctx, ShareRemote{ID: "r1", Name: "Alice", URL: "https://a", Token: []byte("sealed"), Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	k := LastReadKey{"remote", LastReadRemote("r1"), ""}
+	if err := st.SaveLastRead(ctx, k, time.Now(), []byte(`{}`), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`CREATE TRIGGER stuck BEFORE DELETE ON last_reads BEGIN SELECT RAISE(ABORT, 'stuck'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveShareRemote(ctx, "r1"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("removing it with its reads stuck = %v", err)
+	}
+	if _, err := st.db.Exec(`DROP TRIGGER stuck`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveShareRemote(ctx, "r1"); err != nil {
+		t.Fatalf("asked for again: %v", err)
+	}
+	if got := st.lastReadKeys(t); len(got) != 0 {
+		t.Errorf("kept %v", got)
+	}
 }

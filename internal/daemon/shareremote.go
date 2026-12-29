@@ -83,6 +83,8 @@ type remoteConn struct {
 	retryAt time.Time
 	backoff time.Duration
 	listing bool
+	// dropped counts dropRemoteLists: a list begun before one isn't shown.
+	dropped int
 	// machineUp says this computer is connected to it to take agents
 	// (remoteMachine), and machineErr why not; runOn is what remoteRunOn
 	// found for each project, a moment ago.
@@ -549,6 +551,7 @@ type keptRemote struct{ Projects, Agents []json.RawMessage }
 // this AgentBox. The caller holds c.mu.
 func (s *Server) dropRemoteLists(c *remoteConn) {
 	c.projects, c.agents, c.readAt = nil, nil, time.Time{}
+	c.dropped++
 	s.last.forget(state.LastReadRemote(c.r.ID))
 }
 
@@ -634,6 +637,7 @@ func (s *Server) listRemote(ctx context.Context, c *remoteConn) (changed bool) {
 		return false
 	}
 	c.listing = true
+	dropped := c.dropped
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
@@ -660,10 +664,24 @@ func (s *Server) listRemote(ctx context.Context, c *remoteConn) (changed bool) {
 		}
 		return items, nil
 	}
-	token := s.last.token(lastRemote, state.LastReadRemote(c.r.ID), "")
+	token := s.last.token(lastRemote, state.LastReadRemote(c.r.ID), "", s.last.since())
 	projects, err := get("/v1/projects")
+	var agents []json.RawMessage
+	var aerr error
+	if err == nil {
+		// Its agents can fail on their own (its machines unreadable a moment):
+		// the projects still show, with the agents it last listed.
+		agents, aerr = get("/v1/agents")
+		var refused remoteStatus
+		if errors.As(aerr, new(remoteRefusal)) && errors.As(aerr, &refused) && refused.code == http.StatusUnauthorized {
+			err = aerr // unpaired since it listed the projects
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.dropped != dropped {
+		return true // it stopped sharing meanwhile: what it listed before is gone
+	}
 	if err != nil {
 		c.err = err.Error()
 		c.backoff = min(max(2*c.backoff, remoteRetryFirst), remoteRetryMax)
@@ -678,12 +696,7 @@ func (s *Server) listRemote(ctx context.Context, c *remoteConn) (changed bool) {
 		}
 		return changed
 	}
-	// Its agents can fail on their own (its machines unreadable a moment):
-	// the projects still show, with the agents it last listed.
-	c.mu.Unlock()
-	agents, aerr := get("/v1/agents")
-	c.mu.Lock()
-	if aerr != nil {
+	if aerr != nil && !lastRevoked(aerr) {
 		agents = c.agents
 	}
 	for i, p := range projects {

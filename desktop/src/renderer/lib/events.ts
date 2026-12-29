@@ -279,6 +279,8 @@ export function connectEvents(queryClient: QueryClient): void {
         // Turning Settings.chatReadMarker on or off forgets every position.
         void queryClient.invalidateQueries({ queryKey: ['chatRead'] });
         void queryClient.invalidateQueries({ queryKey: chatsUnreadKey });
+        // A Claude organization's skills came after the list was answered.
+        void queryClient.invalidateQueries({ queryKey: ['orgSkills'] });
         break;
       case T.EventTheme:
         // The desktop this machine runs changed its theme, or the setting

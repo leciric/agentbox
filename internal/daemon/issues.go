@@ -123,6 +123,7 @@ func (s *Server) leadIssues(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool, wait time.Duration) api.ProjectIssues {
 	account, _ := s.githubAccountFor(p)
 	out := api.ProjectIssues{Project: p.Name, GitHubAccount: account, Issues: []api.Issue{}, PickUpIssues: p.PickUpIssues, Label: api.IssueLabel}
+	since := s.last.since()
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		out.GitHubError = s.githubErrorFor(p, repo, err)
@@ -131,7 +132,7 @@ func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool, wa
 	}
 	out.GitHub = repo.String()
 	got, err := readLast(ctx, s.last, lastAsk[[]github.Issue]{
-		kind: lastIssues, owner: state.LastReadProject(p.Name), key: repo.String(), force: fresh, wait: wait,
+		kind: lastIssues, owner: state.LastReadProject(p.Name), key: repo.String(), since: since, force: fresh, wait: wait,
 		ttl: func([]github.Issue) time.Duration { return issuesTTL },
 		read: func(ctx context.Context) ([]github.Issue, error) {
 			read, err := client.Issues(github.WithCaller(ctx, "issues"), repo, "")

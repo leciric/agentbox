@@ -80,6 +80,8 @@ export const pullDetailQuery = (project: string, number: number) => ({
   queryKey: ['pull', project, number],
   queryFn: () => api.pullRequestDetail(project, number),
   staleTime: pullStale,
+  // Merge waits for GitHub to answer again (lastRetry, lastreads.go).
+  refetchInterval: (query: { state: { data?: T.PullRequestDetail } }) => (query.state.data?.stale ? 30_000 : false),
 });
 const pullFilesQuery = (project: string, number: number) => ({
   queryKey: ['pullFiles', project, number],

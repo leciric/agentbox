@@ -251,6 +251,7 @@ function Checks({ project, pr }: { project: string; pr: T.PullRequest }) {
       <Text style={styles.section}>{t('mobile.pulls.checks')}</Text>
       {detail.isPending && <Text style={styles.sub}>{t('mobile.pulls.checksLoading')}</Text>}
       {detail.error && !detail.data && <Text style={[styles.sub, { color: colors.rose }]}>{detail.error.message}</Text>}
+      {detail.data?.stale && detail.data.fetchedAt && <Text style={styles.sub}>{t('lastRead.note', { date: formatDateTime(detail.data.fetchedAt), source: 'GitHub' })}</Text>}
       {detail.data && runs.length === 0 && <Text style={styles.sub}>{t('mobile.pulls.noChecks')}</Text>}
       {runs.length > 0 && <Text style={styles.sub}>{t('mobile.pulls.checkCounts', counts)}</Text>}
       {sorted.map((run) => {

@@ -388,21 +388,12 @@ impl ReviewView {
             .detach();
         }
         if self.pulls.as_ref().is_none_or(|p| p.project != i.project) {
+            let project = i.project.clone();
             self.pulls = None;
             self.method = None;
-            let client = self.client.clone();
-            let path = format!("/v1/projects/{}/pulls", i.project);
-            cx.spawn(async move |this, cx| {
-                if let Ok(p) = client.get::<ProjectPullRequests>(&path).await {
-                    this.update(cx, |this, cx| {
-                        this.pulls = Some(p);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            })
-            .detach();
+            self.load_pulls(project, cx);
         }
+        let i = &self.item.item;
         // A past agent's media is the project's under its name: its own
         // routes went with its machine.
         let path = if self.item.past {
@@ -577,6 +568,32 @@ impl ReviewView {
             (scale, most)
         } else {
             (self.zoom, self.zoom >= ZOOM_MAX)
+        }
+    }
+
+    /// load_pulls reads the project's pull requests, for Merge.
+    fn load_pulls(&mut self, project: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let path = format!("/v1/projects/{project}/pulls");
+            if let Ok(p) = client.get::<ProjectPullRequests>(&path).await {
+                this.update(cx, |this, cx| {
+                    if this.item.item.project == project {
+                        this.pulls = Some(p);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// pulls_moved reads them again once GitHub answered: a list as last read
+    /// holds Merge back.
+    pub(super) fn pulls_moved(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.item.item.project == project {
+            self.load_pulls(project.to_string(), cx);
         }
     }
 

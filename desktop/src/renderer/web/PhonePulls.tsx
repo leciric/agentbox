@@ -71,9 +71,10 @@ function useMerge(project: string) {
         )
       }
       confirmLabel={t('web.phone.merge')}
+      confirmDisabled={!pulls.data || pulls.data.stale}
       destructive
       onConfirm={async () => {
-        if (merging) merge.mutate({ number: merging.number, headSha: merging.headSha });
+        if (merging && pulls.data && !pulls.data.stale) merge.mutate({ number: merging.number, headSha: merging.headSha });
       }}
     />
   );
@@ -201,8 +202,9 @@ export function AgentPull({ project, pr: known, merge }: { project: string; pr: 
         <div className="min-w-0 flex-1">
           <PullDetails pr={pr} />
         </div>
-        {merge && pr.state === 'open' && <MergeButton pr={pr} stale={pulls.data?.stale} onClick={() => ask(pr)} />}
+        {merge && pr.state === 'open' && <MergeButton pr={pr} stale={!pulls.data || pulls.data.stale} onClick={() => ask(pr)} />}
       </div>
+      <LastRead of={pulls.data} source="GitHub" className="mx-4 my-2" />
       <PhonePullFiles project={project} pr={pr} />
       {dialog}
     </>

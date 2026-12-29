@@ -753,6 +753,7 @@ func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh 
 // answers this daemon, it answers with what the last one read. Nothing may be
 // decided from it (pullsEntry.old).
 func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh bool) (github.Repo, pullsEntry, []agentHead, bool, error) {
+	since := s.last.since()
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return repo, pullsEntry{}, nil, false, err
@@ -765,7 +766,7 @@ func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh 
 		s.pulls.invalidate(key)
 	}
 	if gen, ok := s.pulls.claimSlowed(key, heads, slowdown(client)); ok {
-		s.last.behind.Go(func() { s.refreshPulls(p.Name, client, repo, gen, heads) })
+		s.last.behind.Go(func() { s.refreshPulls(p.Name, client, repo, gen, heads, since) })
 	}
 	entry, refreshing := s.pulls.state(key)
 	return repo, entry, heads, refreshing, nil
@@ -774,12 +775,12 @@ func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh 
 // refreshPulls re-reads a repository and stores what it finds, announcing it
 // on the event stream when something moved, so the app doesn't have to wait
 // for its next poll (D15).
-func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Repo, gen int, heads []agentHead) {
+func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Repo, gen int, heads []agentHead, since int) {
 	key := repo.String()
 	before, _ := s.pulls.state(key)
 	ctx, cancel := context.WithTimeout(github.InBackground(s.background(), "pulls"), pullsFetchTimeout)
 	defer cancel()
-	keep := s.keepPulls(key)
+	keep := s.keepPulls(key, since)
 	entry, stored, changed := s.pulls.finish(key, gen, s.fetchPulls(ctx, client, repo, heads, before))
 	if stored {
 		keep(entry)
@@ -789,6 +790,7 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 		// else will read again until the app next polls, and it is showing
 		// the pre-merge list, "reading GitHub", meanwhile: read again now.
 		// With the account the project has now, which may be why.
+		since = s.last.since()
 		p, err := s.store.Project(ctx, project)
 		if err == nil {
 			var now github.Repo
@@ -798,7 +800,7 @@ func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Re
 		}
 		if e, _ := s.pulls.state(key); err == nil && (e.stale || e.at.IsZero()) {
 			if gen, ok := s.pulls.claim(key, heads); ok {
-				s.refreshPulls(project, client, repo, gen, heads)
+				s.refreshPulls(project, client, repo, gen, heads, since)
 				return
 			}
 		}
@@ -860,12 +862,13 @@ func (s *Server) keptPulls(project, key string) (pullsEntry, bool) {
 
 // keepPulls is asked before a repository is read, and what it returns keeps
 // the answer on disk for each project of the repository, or drops everything
-// kept of theirs when the account can't see it any more.
-func (s *Server) keepPulls(key string) func(pullsEntry) {
+// kept of theirs when the account can't see it any more. since is
+// lastReads.since from before that account was looked up.
+func (s *Server) keepPulls(key string, since int) func(pullsEntry) {
 	projects := s.pulls.projectsOf(key)
 	tokens := make([]*lastEntry, len(projects))
 	for i, p := range projects {
-		tokens[i] = s.last.token(lastPulls, state.LastReadProject(p), key)
+		tokens[i] = s.last.token(lastPulls, state.LastReadProject(p), key, since)
 	}
 	return func(e pullsEntry) {
 		if e.listErr.revoked() {

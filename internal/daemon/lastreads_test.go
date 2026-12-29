@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -71,6 +72,12 @@ func lastReadsStore(t *testing.T) *state.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// What is read is only kept of a project there is.
+	for _, name := range []string{"a", "0", "1", "2", "3", "4", "5"} {
+		if err := st.AddProject(t.Context(), state.Project{Name: name, Root: "/src/" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return st
 }
 
@@ -194,7 +201,7 @@ func TestLastReadForgottenWhileReadingIsNotKept(t *testing.T) {
 	done := make(chan error)
 	go func() { _, err := readLast(context.Background(), l, a); done <- err }()
 	<-reading
-	token := l.token(lastPulls, "project/a", "k")
+	token := l.token(lastPulls, "project/a", "k", l.since())
 	l.forget(state.LastReadProjects)
 	close(held)
 	if err := <-done; err != nil {
@@ -205,6 +212,147 @@ func TestLastReadForgottenWhileReadingIsNotKept(t *testing.T) {
 		if data, _, err := st.LastRead(t.Context(), state.LastReadKey{Kind: kind.name, Owner: "project/a", Key: "k"}); !errors.Is(err, state.ErrNotFound) {
 			t.Errorf("%s kept %q, %v, after everything was forgotten", kind.name, data, err)
 		}
+	}
+}
+
+// An account changed after a read looked its own up and before it began: what
+// the old one could see answers that ask alone, and isn't kept.
+func TestLastReadWithAnAccountChangedSinceIsNotKept(t *testing.T) {
+	t.Parallel()
+	st := lastReadsStore(t)
+	var now atomic.Int64
+	l := lastReadsAt(t, st, &now)
+	a := newFakeSource("old account's").ask("project/a")
+	a.since = l.since()
+	l.forget(state.LastReadProjects) // the account is changed
+	if got := mustRead(t, l, a); got.Value != "old account's" {
+		t.Errorf("answered %q", got.Value)
+	}
+	l.put(lastPulls, "project/a", "k", l.token(lastPulls, "project/a", "k", a.since), "old account's", time.Now())
+	for _, kind := range []lastKind{lastIssues, lastPulls} {
+		if data, _, err := st.LastRead(t.Context(), state.LastReadKey{Kind: kind.name, Owner: "project/a", Key: "k"}); !errors.Is(err, state.ErrNotFound) {
+			t.Errorf("%s kept %q, %v", kind.name, data, err)
+		}
+	}
+	b := newFakeSource("new account's").ask("project/a")
+	b.since = l.since()
+	if got := mustRead(t, l, b); got.Value != "new account's" {
+		t.Errorf("the new account is shown %q", got.Value)
+	}
+}
+
+// A copy being dropped, out of memory and not yet off the disk, isn't put
+// back in memory by who asks meanwhile.
+func TestLastReadIsNotRestoredAsItIsDropped(t *testing.T) {
+	t.Parallel()
+	st := lastReadsStore(t)
+	var now atomic.Int64
+	l := lastReadsAt(t, st, &now)
+	mustRead(t, l, newFakeSource("revoked").ask("project/a"))
+	dropping, held, dropped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(dropped)
+		l.drop(func(state.LastReadKey) bool { return true }, func(ctx context.Context) error {
+			close(dropping)
+			<-held
+			return st.ForgetLastReads(ctx, "project/a")
+		})
+	}()
+	<-dropping
+	time.AfterFunc(50*time.Millisecond, func() { close(held) })
+	a := newFakeSource("").ask("project/a")
+	a.read = func(context.Context) (string, error) { return "", errors.New("offline") }
+	if got, err := readLast(t.Context(), l, a); err == nil {
+		t.Errorf("answered %q, which was being dropped", got.Value)
+	}
+	<-dropped
+}
+
+// A copy known to be of something else since is waited past, when asked to.
+func TestLastReadMovedIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	var now atomic.Int64
+	l := lastReadsAt(t, lastReadsStore(t), &now)
+	mustRead(t, l, newFakeSource("old head").ask("project/a"))
+	a := newFakeSource("new head").ask("project/a")
+	a.moved = func(v string, _ time.Time) bool { return v == "old head" }
+	a.movedWait = patience
+	if got := mustRead(t, l, a); got.Value != "new head" || got.Stale {
+		t.Errorf("answered %+v, want the new head's", got)
+	}
+}
+
+// The look at start that GitHub refuses takes what was kept with it.
+func TestReconcilingForgetsWhatIsRefused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	github := newOfflineGitHub(t, d)
+	pullsProject(t, d, "agent-01")
+	pullsOf(t, d, "hello-stack")
+	k := state.LastReadKey{Kind: "pulls", Owner: state.LastReadProject("hello-stack"), Key: "acme/hello-stack"}
+	if _, _, err := d.srv.store.LastRead(ctx, k); err != nil {
+		t.Fatalf("nothing was kept: %v", err)
+	}
+	github.status.Store(http.StatusBadGateway)
+	d.srv.reconcilePullRequests(ctx)
+	if _, _, err := d.srv.store.LastRead(ctx, k); err != nil {
+		t.Errorf("GitHub down took what was kept: %v", err)
+	}
+	github.status.Store(http.StatusNotFound)
+	d.srv.reconcilePullRequests(ctx)
+	if _, _, err := d.srv.store.LastRead(ctx, k); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("still kept after GitHub refused it: %v", err)
+	}
+}
+
+// An owner that stops sharing between its projects' list and its agents', as
+// another request finds or as the agents' answer says: neither is shown or
+// kept. One that only doesn't share its agents still shows its projects.
+func TestRemoteListsOvertakenByUnpairing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		code     int
+		drop     bool
+		projects int
+	}{
+		"found meanwhile": {code: http.StatusOK, drop: true},
+		"told so":         {code: http.StatusUnauthorized},
+		"no agents":       {code: http.StatusForbidden, projects: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := lastReadsStore(t)
+			s := &Server{store: st, peering: newPeeringState(), events: newBroker()}
+			s.last = newLastReads(st, t.Context, t.Logf)
+			c := &remoteConn{token: "tok", agents: []json.RawMessage{json.RawMessage(`{"name":"agent-01"}`)}}
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/projects") {
+					_, _ = w.Write([]byte(`[{"name":"web"}]`))
+					return
+				}
+				if tc.drop {
+					c.mu.Lock()
+					s.dropRemoteLists(c)
+					c.mu.Unlock()
+				}
+				w.WriteHeader(tc.code)
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			t.Cleanup(owner.Close)
+			c.r = state.ShareRemote{ID: "r1", Name: "Alice", URL: owner.URL, Token: []byte("x"), Created: time.Now()}
+			if err := st.AddShareRemote(t.Context(), c.r); err != nil {
+				t.Fatal(err)
+			}
+			projects, agents := s.remoteLists(t.Context(), c)
+			if len(projects) != tc.projects || len(agents) != 0 {
+				t.Errorf("shows %s, %s", projects, agents)
+			}
+			var kept keptRemote
+			if _, ok := s.last.load(t.Context(), state.LastReadKey{Kind: "remote", Owner: "remote/r1"}, &kept); ok != (tc.projects > 0) {
+				t.Errorf("kept = %v, %+v", ok, kept)
+			}
+		})
 	}
 }
 
@@ -405,7 +553,7 @@ func TestARemovedProjectsPullsStayGone(t *testing.T) {
 	}
 
 	entry, _ := d.srv.pulls.state(key)
-	reading := d.srv.keepPulls(key) // a read under way as it is removed
+	reading := d.srv.keepPulls(key, d.srv.last.since()) // a read under way as it is removed
 	if err := d.client.RemoveProject(ctx, "hello-stack"); err != nil {
 		t.Fatal(err)
 	}
@@ -413,9 +561,16 @@ func TestARemovedProjectsPullsStayGone(t *testing.T) {
 	if kept("hello-stack") {
 		t.Error("the read under way put the removed project's pull requests back")
 	}
-	d.srv.keepPulls(key)(entry) // the next one, for the project left
+	d.srv.keepPulls(key, d.srv.last.since())(entry) // the next one, for the project left
 	if kept("hello-stack") {
 		t.Error("the other project's read put the removed project's pull requests back")
+	}
+	// A request begun before the removal says once more whose repository it is.
+	d.srv.pulls.readFor(key, "hello-stack")
+	d.srv.keepPulls(key, d.srv.last.since())(entry)
+	d.srv.pulls.forget("hello-stack")
+	if kept("hello-stack") {
+		t.Error("a request late to the removal put the project's pull requests back")
 	}
 	if !kept("hello-again") {
 		t.Error("the project left lost its own")
