@@ -31,7 +31,7 @@ func OpenStore(ctx context.Context, dsn string) (*SQLStore, error) {
 		s.db, err = sql.Open("pgx", dsn)
 	case strings.HasPrefix(dsn, "sqlite:"):
 		path := strings.TrimPrefix(dsn, "sqlite:")
-		s.db, err = sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+		s.db, err = sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=secure_delete(1)")
 		s.db.SetMaxOpenConns(1)
 	default:
 		return nil, fmt.Errorf("unsupported database %q: use postgres://… or sqlite:<path>", redact(dsn))
@@ -303,6 +303,44 @@ var migrations = []string{
 	// keeps the name a placement or claim that names none gets.
 	`ALTER TABLE pool_placements ADD COLUMN pool TEXT NOT NULL DEFAULT 'default';
 	CREATE INDEX pool_placements_pool_status ON pool_placements(pool, status, seq);`,
+	// Sessions the hub can't read (poolsession.go), in a table of their own.
+	// Those in pool_sessions were in the clear: they go, and so does what a
+	// replica of the version before still writes there during an upgrade
+	// (PrunePoolSessions), or after a rollback, once this one is back.
+	`CREATE TABLE pool_sealed_sessions (
+		token_id TEXT NOT NULL,
+		repo TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		id TEXT NOT NULL,
+		data ` + blobType + ` NOT NULL,
+		size BIGINT NOT NULL,
+		saved_at BIGINT NOT NULL,
+		PRIMARY KEY (token_id, repo, branch, id)
+	);
+	CREATE INDEX pool_sealed_sessions_saved_at ON pool_sealed_sessions(saved_at);
+	DELETE FROM pool_sessions;`,
+	// The AgentBox Connect accounts the hub is on (accounts.go), and which
+	// pool token is which of their computers'. A row whose token is gone is a
+	// computer the hub's admin shut out.
+	`CREATE TABLE connect_accounts (
+		id TEXT PRIMARY KEY,
+		service TEXT NOT NULL,
+		service_key TEXT NOT NULL,
+		account_id TEXT NOT NULL,
+		email TEXT NOT NULL,
+		name TEXT NOT NULL,
+		url TEXT NOT NULL,
+		added_by TEXT NOT NULL,
+		created_at BIGINT NOT NULL
+	);
+	CREATE TABLE connect_account_tokens (
+		link_id TEXT NOT NULL,
+		device_id TEXT NOT NULL,
+		token_id TEXT NOT NULL,
+		issued_at BIGINT NOT NULL,
+		PRIMARY KEY (link_id, device_id)
+	);
+	CREATE INDEX connect_account_tokens_token ON connect_account_tokens(token_id);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

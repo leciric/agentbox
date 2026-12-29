@@ -40,7 +40,7 @@ function useSave() {
   return (next: T.ConnectStatus) => queryClient.setQueryData(['connect'], next);
 }
 
-// openHubSignIn opens Settings → Computers at the Connect account with this
+// openHubSignIn opens Settings → Places at the Connect account with this
 // hub's address filled in, for a hub the daemon knows by its token alone.
 let pendingHub: string | undefined;
 export function openHubSignIn(url: string): void {

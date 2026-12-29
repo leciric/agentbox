@@ -73,7 +73,7 @@ func TestPhonePush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 	body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "Pixel", Bearer: true})
 	code, out := app.do("POST", "/lan/pair", string(body))
 	var session api.LANSession
@@ -257,7 +257,7 @@ func TestPushNotes(t *testing.T) {
 	}
 	wait := func(n int) []push.Message {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(patience)
 		var got []push.Message
 		for time.Now().Before(deadline) {
 			expo.mu.Lock()

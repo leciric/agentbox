@@ -41,6 +41,7 @@ import { onWindows } from "./relay";
 import type * as T from "../shared/api";
 import { kvmProblem, systemKVM, type KVMProblem } from "./kvm";
 import { learnMode, linuxVM } from "./vmmode";
+import { WSLLaunchState, type WSLRun } from "./wslLaunch";
 import { t } from '../shared/i18n/index.ts';
 
 export interface HostSetupStatus {
@@ -53,6 +54,9 @@ export interface HostSetupStatus {
   remaking?: boolean;
   vm: VMStatus | null; // AgentBox's VM, on a Mac; null elsewhere
   wsl: WSLStatus | null; // AgentBox's WSL distro, on Windows; null elsewhere
+  // On Windows, what this launch of the app has done about the distro, which
+  // decides whether setting it up starts by itself (startsWSLSetup).
+  wslLaunch?: WSLLaunch;
   linux: LinuxSetup | null; // where AgentBox runs, on Linux; null elsewhere
   // AgentBox's Cloud Hypervisor VM, on Linux in VM mode (`agentbox vm status
   // --json`): its size, and what it can be resized to. null elsewhere.
@@ -86,6 +90,10 @@ export interface WSLSetup {
   fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
   restart?: boolean; // a restart of Windows is pending for the fix
   resume?: boolean; // setup was started before Windows restarted: carry on
+  // Why the distro is AgentBox's to make: there's none, or one half set up.
+  // Missing while that isn't known (wsl.exe failed).
+  distro?: 'missing' | 'unfinished';
+  manual?: boolean; // the user asked for it not to start by itself (`agentbox wsl auto-setup off`)
   wslFeature?: 'enabled' | 'disabled' | 'pending';
   vmpFeature?: 'enabled' | 'disabled' | 'pending';
   firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
@@ -94,6 +102,16 @@ export interface WSLSetup {
   firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
   build?: number;
   message?: string; // the step, said in English (the CLI's)
+}
+
+export interface WSLLaunch {
+  // Its setup was started since the app opened, by itself or by a click: it
+  // never starts by itself twice, whatever became of it.
+  attempted: boolean;
+  // The distro was there, or its daemon answered, since the app opened: one
+  // missing now was removed, on purpose, and doesn't come back by itself.
+  seen: boolean;
+  fixing: boolean; // `agentbox wsl fix` is running
 }
 
 export interface WSLStatus {
@@ -207,6 +225,8 @@ export async function hostSetupStatus(): Promise<HostSetupStatus> {
     wsl: await wslStatus(),
     linux: onMac || onWindows ? null : linuxSetup(),
     chv: await chvStatus(),
+    // Last, so a fix started while wsl.exe was answering counts.
+    ...(onWindows ? { wslLaunch: { ...wslLaunch } } : {}),
   };
 }
 
@@ -318,6 +338,38 @@ export async function stopVM(): Promise<void> {
   }
 }
 
+const wslState = new WSLLaunchState();
+const wslLaunch = wslState.launch;
+
+// noteDistroSeen is told when the distro's daemon answers (daemon.ts).
+export function noteDistroSeen(): void {
+  wslLaunch.seen = true;
+}
+
+// startAutoSetup starts the distro's setup (start, a runHostSetup) by itself,
+// once per launch, for a window that shows this computer (local).
+export function startAutoSetup(local: boolean, start: () => Promise<unknown>): boolean {
+  return onWindows && wslState.startAuto(local, running !== undefined, start);
+}
+
+// trackSetup starts a setup, kept on Windows for a window reloaded meanwhile
+// to pick up (lastSetup, followSetup). One refused, as another runs, isn't.
+export function trackSetup<T>(start: () => Promise<T>): Promise<T> {
+  return onWindows && !running ? wslState.track(start) : start();
+}
+
+export function heardSetup(text: string): void {
+  if (onWindows) wslState.heard(text);
+}
+
+export function lastSetup(): WSLRun | null {
+  return wslState.lastRun();
+}
+
+export function followSetup(): Promise<void> {
+  return wslState.followRun();
+}
+
 let lastWSL: { at: number; value: WSLStatus; parsed: boolean } | undefined;
 
 export function wslStatus(): Promise<WSLStatus | null> {
@@ -334,6 +386,7 @@ export function wslStatus(): Promise<WSLStatus | null> {
         let parsed = true;
         try {
           value = JSON.parse(stdout) as WSLStatus;
+          if (value.exists) wslLaunch.seen = true;
         } catch {
           parsed = false;
           // A probe that failed says nothing new about the distro: keep the
@@ -541,6 +594,7 @@ export function grantKVM(onOutput: (text: string) => void): Promise<void> {
 // and host setup installs Incus inside, which takes a few minutes.
 function initWSL(onOutput: (text: string) => void): Promise<void> {
   const binary = agentboxBin();
+  wslLaunch.attempted = true;
   return new Promise((resolve, reject) => {
     onOutput("> agentbox wsl init\n");
     const child = spawn(binary, ["wsl", "init"], {
@@ -579,8 +633,8 @@ function initWSL(onOutput: (text: string) => void): Promise<void> {
 // left being the user's outside Windows, in the BIOS/UEFI or a VM's host
 // (exit status 4): `agentbox wsl status` then says which.
 export function fixWSL(onOutput: (text: string) => void): Promise<{ restart: boolean; manual: boolean }> {
-  return runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4]).then((code) => {
-    lastWSL = undefined;
+  return wslState.whileFixing(async () => {
+    const code = await runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4]);
     return { restart: code === 3, manual: code === 4 };
   });
 }

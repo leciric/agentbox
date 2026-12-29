@@ -4,6 +4,7 @@ import * as T from '../../shared/api.ts';
 import { recordRequest, clientSpansPath } from './appTiming.ts';
 import { recapQuery } from './recap.ts';
 import type * as D from './diagnostics.ts';
+import { Overview } from './overview.ts';
 import { errorMessage } from './utils.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { ensureVMRunning } from './vm.ts';
@@ -29,46 +30,62 @@ export class ApiError extends Error {
   }
 }
 
-async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
-  let res: ApiResponse;
-  // Each round trip is a span of the app's own (appTiming.ts).
+// timed sends a request with send, as a span of the app's own (appTiming.ts)
+// that counts toward the top bar's busy mark (daemonBusy.ts), but for the
+// timing's own posts.
+async function timed(method: string, path: string, send: () => Promise<ApiResponse>): Promise<ApiResponse> {
   const started = performance.now();
-  // And counts toward the top bar's busy mark (daemonBusy.ts), but for the
-  // timing's own posts.
   const done = path.startsWith(clientSpansPath) ? () => {} : beginRequest();
   try {
-    res = await window.agentbox.request(method, path, body);
+    const res = await send();
+    done(res.status === 504 && res.body.includes('"daemon_timeout"'));
+    recordRequest(method, path, started, res.status);
+    return res;
   } catch (err) {
     done();
     recordRequest(method, path, started, 0, errorMessage(err));
     throw new ApiError(errorMessage(err), 0);
   }
-  done(res.status === 504 && res.body.includes('"daemon_timeout"'));
-  recordRequest(method, path, started, res.status);
-  if (res.status >= 400) {
-    let message = res.body.trim();
-    let code: string | undefined;
-    let skipped: T.SkippedPath[] | undefined;
-    let feature: string | undefined;
-    let json = false;
-    try {
-      ({ error: message, code, skipped, feature } = JSON.parse(res.body) as T.Error);
-      json = true;
-    } catch {
-      // not JSON
-    }
-    if (!json && (res.status === 404 || res.status === 405)) {
-      const outdated = await outdatedDaemon();
-      if (outdated) throw new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
-    }
-    // An AgentBox server's refusal, said in the app's language when the
-    // feature is one it knows, else in the daemon's English.
-    if (code === T.ErrorNotOnServer) message = notOnServerSentence(feature, message);
-    throw new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped, feature);
+}
+
+// failure is the error an answer of 400 or more is.
+async function failure(res: ApiResponse): Promise<ApiError> {
+  let message = res.body.trim();
+  let code: string | undefined;
+  let skipped: T.SkippedPath[] | undefined;
+  let feature: string | undefined;
+  let json = false;
+  try {
+    ({ error: message, code, skipped, feature } = JSON.parse(res.body) as T.Error);
+    json = true;
+  } catch {
+    // not JSON
   }
+  if (!json && (res.status === 404 || res.status === 405)) {
+    const outdated = await outdatedDaemon();
+    if (outdated) return new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
+  }
+  // An AgentBox server's refusal, said in the app's language when the
+  // feature is one it knows, else in the daemon's English.
+  if (code === T.ErrorNotOnServer) message = notOnServerSentence(feature, message);
+  return new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped, feature);
+}
+
+async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
+  const res = await timed(method, path, () => window.agentbox.request(method, path, body));
+  if (res.status >= 400) throw await failure(res);
   if (res.status === 204 || res.body === '') return undefined as R;
   return (res.contentType.includes('application/json') ? JSON.parse(res.body) : res.body) as R;
 }
+
+// What every project is asked for at once goes as one request (overview.ts).
+export const overview = new Overview({
+  lines: () => {
+    const { overview: ask } = window.agentbox;
+    return ask && ((path, onLines) => timed('GET', path, () => ask(path, onLines)));
+  },
+  failure,
+});
 
 // outdatedDaemon is the daemon's version and the app's when they differ. A
 // request the daemon has no route for is answered by Go's own plain-text
@@ -263,6 +280,11 @@ export const api = {
   updateConnect: (req: T.UpdateConnectRequest) => call<T.ConnectStatus>('PATCH', '/v1/connect', req),
   approveConnect: (code: string) => call<T.ConnectStatus>('POST', '/v1/connect/approve', { code } satisfies T.ConnectApproveRequest),
   removeConnectDevice: (key: string) => call<void>('DELETE', `/v1/connect/devices/${encodeURIComponent(key)}`),
+  // The hubs on the account (internal/daemon/accounthubs.go).
+  connectHubs: () => call<T.ConnectHubs>('GET', '/v1/connect/hubs'),
+  addConnectHub: (req: T.AddConnectHubRequest) => call<T.ConnectHubs>('POST', '/v1/connect/hubs', req),
+  cancelConnectHub: () => call<void>('DELETE', '/v1/connect/hubs'),
+  removeConnectHub: (id: string) => call<T.ConnectHubs>('DELETE', `/v1/connect/hubs/${encodeURIComponent(id)}`),
   connectMachines: () => call<T.ConnectMachines>('GET', '/v1/connect/machines'),
   openConnectMachine: (id: string) => call<T.ConnectOpen>('POST', `/v1/connect/machines/${encodeURIComponent(id)}/open`),
   // A project's "Sync with my computers" (internal/api/projectsync.go).
@@ -275,6 +297,7 @@ export const api = {
   pools: () => call<T.Pool[]>('GET', '/v1/pools'),
   discoverPools: (req: T.HubPoolsRequest) => call<T.HubPools>('POST', '/v1/pools/discover', req),
   connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
+  setPoolKey: (name: string, key: string) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}/key`, { key } satisfies T.PoolKeyRequest),
   disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
   // The projects a pool serves: none until some are chosen.
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),
@@ -355,6 +378,17 @@ export const api = {
   // finished job's result is the Project.
   cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
+  // Whose pull requests from forks the project always allows, and allowing one
+  // at the commit the user looked at.
+  forkAuthors: (name: string) => call<T.ForkAuthors>('GET', `${project(name)}/fork-authors`),
+  addForkAuthor: (name: string, login: string) => call<T.ForkAuthors>('POST', `${project(name)}/fork-authors`, { login } satisfies T.AddPRSteerUserRequest),
+  removeForkAuthor: (name: string, id: number) => call<T.ForkAuthors>('DELETE', `${project(name)}/fork-authors/${id}`),
+  allowForkPull: (name: string, number: number, headSha: string) =>
+    call<T.PullFork>('PUT', `${project(name)}/pulls/${number}/fork-allowed`, { headSha } satisfies T.AllowForkPullRequest),
+  disallowForkPull: (name: string, number: number) => call<T.PullFork>('DELETE', `${project(name)}/pulls/${number}/fork-allowed`),
+  // The gitignored files the project's new agents are given.
+  agentFiles: (name: string) => call<T.AgentFiles>('GET', `${project(name)}/agent-files`),
+  setSendAgentFiles: (name: string, send: boolean) => call<T.AgentFiles>('PUT', `${project(name)}/agent-files`, { send } satisfies T.AgentFilesRequest),
   // Who may steer the project's agents from comments on their pull requests.
   prSteering: (name: string) => call<T.PRSteering>('GET', `${project(name)}/pr-steering`),
   setPRSteering: (name: string, on: boolean) => call<T.PRSteering>('PUT', `${project(name)}/pr-steering`, { on } satisfies T.UpdatePRSteeringRequest),
@@ -365,7 +399,7 @@ export const api = {
   // in its chats: v2's sidebar sorts and settles projects by them.
   projectActivity: () => call<T.ProjectActivity[]>('GET', '/v1/project-activity'),
   // A project's icon: the user's choice, else the one found in its repository.
-  projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
+  projectIcon: (name: string) => overview.read(T.OverviewIcon, name, () => call<T.ProjectIcon>('GET', `${project(name)}/icon`)),
   projectIconCandidates: (name: string) => call<T.ProjectIconCandidate[]>('GET', `${project(name)}/icon/candidates`),
   setProjectIcon: (name: string, req: T.SetProjectIconRequest) => call<T.ProjectIcon>('PUT', `${project(name)}/icon`, req),
   resetProjectIcon: (name: string) => call<T.ProjectIcon>('DELETE', `${project(name)}/icon`),
@@ -583,6 +617,9 @@ export const api = {
   removeTodo: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/todos/${encodeURIComponent(id)}`),
   orderTodos: (projectName: string, ids: string[]) => call<T.Todo[]>('PUT', `${project(projectName)}/todos/order`, { ids } satisfies T.TodoOrder),
   startTodo: (projectName: string, id: string, req: T.TodoStartRequest) => call<T.TodoStart>('POST', `${project(projectName)}/todos/${encodeURIComponent(id)}/start`, req),
+  // When marked todos start on spare quota (internal/daemon/quota.go).
+  quotaPlan: (projectName: string) => call<T.QuotaPlan>('GET', `${project(projectName)}/quota-plan`),
+  setQuotaPlan: (projectName: string, req: T.QuotaPlanRequest) => call<T.QuotaPlan>('PATCH', `${project(projectName)}/quota-plan`, req),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),
@@ -697,7 +734,7 @@ export const api = {
   pageThumb: (name: string, id: string, key: string): Promise<string | null> =>
     window.agentbox.pageThumb(pagePath(name, id), key),
 
-  fleet: (project: string) => call<T.Fleet>('GET', `/v1/projects/${encodeURIComponent(project)}/fleet`),
+  fleet: (name: string) => overview.read(T.OverviewFleet, name, () => call<T.Fleet>('GET', `${project(name)}/fleet`)),
   // The project's other machines (hub, AgentBox Connect, paired), each asked whether it has the project.
   projectMachines: (project: string) => call<T.Machine[]>('GET', `/v1/projects/${encodeURIComponent(project)}/machines`),
   // When each of the project's agents last used its desktop (components/pip).
@@ -735,7 +772,7 @@ export const api = {
   addReviewNote: (ref: string, req: T.AddReviewNoteRequest) => call<T.ReviewNote>('POST', `${agent(ref)}/review-notes`, req),
   editReviewNote: (ref: string, id: number, req: T.EditReviewNoteRequest) => call<T.ReviewNote>('PATCH', `${agent(ref)}/review-notes/${id}`, req),
   deleteReviewNote: (ref: string, id: number) => call<void>('DELETE', `${agent(ref)}/review-notes/${id}`),
-  questions: (name: string) => call<T.Question[]>('GET', `${project(name)}/questions?all=1`),
+  questions: (name: string) => overview.read(T.OverviewQuestions, name, () => call<T.Question[]>('GET', `${project(name)}/questions?all=1`)),
   // Closes a question waiting on you without an answer: it was settled in the chat.
   dismissQuestion: (name: string, id: string) => call<T.Question>('POST', `${project(name)}/questions/${encodeURIComponent(id)}/dismiss`),
   // An agent's credential request: the value goes to the daemon, which puts it
@@ -771,6 +808,9 @@ export const api = {
   mergeWhenGreen: (project: string, number: number, req: T.MergeWhenGreenRequest) =>
     call<T.MergeWhenGreen>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`, req satisfies T.MergeWhenGreenRequest),
   cancelMergeWhenGreen: (project: string, number: number) => call<void>('DELETE', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`),
+  // forgeLink is the pull request or issue a terminal's link names: its
+  // address, or #123 in the project's own repository.
+  forgeLink: (project: string, ref: string) => call<T.ForgeLink>('GET', `/v1/projects/${encodeURIComponent(project)}/forge-link?ref=${encodeURIComponent(ref)}`),
   pullRequestDetail: (project: string, number: number) => call<T.PullRequestDetail>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}`),
   pullRequestFiles: (project: string, number: number) => call<T.PullRequestFiles>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/files`),
   pullFileDiff: (project: string, number: number, path: string) =>
@@ -785,9 +825,10 @@ export const api = {
   // says which code to enter while it waits for you to enter it.
   startGitHubLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/github/login', { account } satisfies T.GitHubLoginRequest),
   githubLogin: (job: string) => call<T.GitHubLogin>('GET', `/v1/auth/github/login/${encodeURIComponent(job)}`),
-  // githubRepos lists what the default GitHub account can push to, newest
-  // first: the first run's first project is cloned from it.
-  githubRepos: () => call<T.GitHubRepo[]>('GET', '/v1/github/repos'),
+  // searchGitHubRepos finds a GitHub account's repositories by name, all it
+  // reaches ("" for the default account), or its recent ones for no query.
+  searchGitHubRepos: (account: string, query: string, refresh = false) =>
+    call<T.GitHubRepoSearch>('GET', `/v1/github/repos/search?${new URLSearchParams({ account, q: query, ...(refresh ? { refresh: '1' } : {}) })}`),
   removeGitHubAccount: (account: string) => call<void>('DELETE', `/v1/auth/github/${encodeURIComponent(account)}`),
   saveGitLabToken: (host: string, token: string) => call<{ user: string }>('POST', '/v1/auth/gitlab', { host, token } satisfies T.GitLabTokenRequest),
   removeGitLabToken: (host: string) => call<void>('DELETE', `/v1/auth/gitlab/${encodeURIComponent(host)}`),
@@ -796,10 +837,13 @@ export const api = {
     call<T.RenamedGitHubAccount>('POST', `/v1/auth/github/${encodeURIComponent(account)}/rename`, { name } satisfies T.RenameGitHubAccountRequest),
 
   // session undefined is the session most recently active.
-  projectChat: (name: string, session?: string) => call<T.ProjectChat>('GET', session ? `${project(name)}/sessions/${encodeURIComponent(session)}/lead` : `${project(name)}/lead`),
+  projectChat: (name: string, session?: string) =>
+    session
+      ? call<T.ProjectChat>('GET', `${project(name)}/sessions/${encodeURIComponent(session)}/lead`)
+      : overview.read(T.OverviewLead, name, () => call<T.ProjectChat>('GET', `${project(name)}/lead`)),
   // An untitled session's topic is the daemon's placeholder, in English: it
   // reads in the app's language until its first turn names it.
-  leadSessions: (name: string) => call<T.LeadSession[]>('GET', `${project(name)}/sessions`).then((list) => list.map(untitledTopic)),
+  leadSessions: (name: string) => overview.read(T.OverviewSessions, name, () => call<T.LeadSession[]>('GET', `${project(name)}/sessions`)).then((list) => list.map(untitledTopic)),
   // With no topic the session is untitled, and named after its first turn;
   // from is the session whose tool, model, mode and effort it starts on.
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) =>
@@ -924,7 +968,12 @@ export const api = {
   timeline: (ref: string) => call<T.Timeline>('GET', `${agent(ref)}/timeline`),
   // saveShare saves what the agent did as one page to send anyone, where the
   // user picks (a browser downloads it): where it went, or '' for nowhere.
-  saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // With replay, a page that plays the run.
+  saveShare: (ref: string, replay = false) => window.agentbox.saveShare(`${agent(ref)}/share${replay ? '?replay=1' : ''}`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}${replay ? '-replay' : ''}.html`),
+  // What an agent did, moment by moment (lib/replay.ts): the run's index, and
+  // a page of its moments; a past agent's too.
+  replay: (ref: string) => call<T.Replay>('GET', `${agent(ref)}/replay`),
+  replayPage: (ref: string, page: number) => call<T.ReplayPage>('GET', `${agent(ref)}/replay/moments?page=${page}`),
   // A recording's steps and idle stretches, worked out once by the daemon
   // (internal/daemon/media_steps.go).
   mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),
@@ -983,6 +1032,7 @@ export const api = {
   // ("30m"), resource samples over a window ("1h"), and the app's own spans.
   diagnosticSpans: (since: string) => call<T.DiagnosticsSpans>('GET', `/v1/diagnostics/spans?since=${encodeURIComponent(since)}`),
   diagnosticStalls: (since: string) => call<T.DiagnosticsStalls>('GET', `/v1/diagnostics/stalls?since=${encodeURIComponent(since)}`),
+  diagnosticCreates: (since: string) => call<T.DiagnosticsCreates>('GET', `/v1/diagnostics/creates?since=${encodeURIComponent(since)}`),
   diagnosticFiles: () => call<T.DiagnosticsFiles>('GET', '/v1/diagnostics/files'),
   diagnosticResources: (span: D.ResourceWindow) => call<T.DiagnosticsResources>('GET', `/v1/diagnostics/resources?window=${span}`),
   diagnosticPackageCache: () => call<T.DiagnosticsPackageCache>('GET', '/v1/diagnostics/package-cache'),
@@ -1004,6 +1054,8 @@ export const api = {
   terminalTails: (project: string, agents: string[], lines?: number) =>
     call<T.TerminalTails>('GET', `/v1/projects/${encodeURIComponent(project)}/terminals?agents=${encodeURIComponent(agents.join(','))}${lines ? `&lines=${lines}` : ''}`),
   auth: () => call<T.AuthStatus>('GET', '/v1/auth'),
+  // Every place agents can run, computers and hubs, with who uses each.
+  places: () => call<T.Places>('GET', '/v1/places'),
   accountProfiles: () => call<T.AccountProfile[]>('GET', '/v1/auth/account-profiles'),
   createAccountProfile: (req: T.CreateAccountProfileRequest) => call<T.AccountProfile>('POST', '/v1/auth/account-profiles', req),
   updateAccountProfile: (id: number, req: T.UpdateAccountProfileRequest) => call<T.AccountProfile>('PATCH', `/v1/auth/account-profiles/${id}`, req),

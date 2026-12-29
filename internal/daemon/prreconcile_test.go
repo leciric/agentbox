@@ -53,7 +53,7 @@ func TestStartupFreesAgentsWhosePullRequestsEndedWhileDown(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01", "agent-02", "agent-03")
 	merged := commitOn(t, agents["agent-01"], "merged.txt")
 	closed := commitOn(t, agents["agent-02"], "closed.txt")
@@ -97,7 +97,7 @@ func TestMergedPullRequestIsNeverToReview(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01")
 	a := agents["agent-01"]
 	head := commitOn(t, a, "merged.txt")
@@ -185,7 +185,7 @@ func TestFollowUpPullRequestKeepsTheAgent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01")
 	a := agents["agent-01"]
 	first := commitOn(t, a, "first.txt")
@@ -261,7 +261,7 @@ func TestMergedLongAgoStaysOffReview(t *testing.T) {
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	offset := testClock(d)
-	gh := newSlowGitHub(t, d, "[]", 100*time.Millisecond)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01", "agent-02", "agent-03")
 	old := commitOn(t, agents["agent-01"], "old.txt")
 	recent := commitOn(t, agents["agent-02"], "recent.txt")
@@ -294,9 +294,11 @@ func TestMergedLongAgoStaysOffReview(t *testing.T) {
 	}
 
 	// Before GitHub has answered, nothing it hasn't vouched for is offered.
+	answer := gh.hold(t)
 	if names := readyNames(t, d); len(names) != 0 {
 		t.Errorf("before GitHub answered, ready to review = %v, want nothing yet", names)
 	}
+	answer()
 	waitFor(t, "the first read", settled)
 	want("once GitHub answered")
 

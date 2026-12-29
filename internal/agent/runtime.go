@@ -94,3 +94,42 @@ type withCapabilities struct {
 	deviceCapability
 	snapshotCapability
 }
+
+// editsOf gathers what steps change of a machine's devices and configuration,
+// for one Edit to make at once rather than a call for each.
+func (m *Manager) editsOf(ctx context.Context, steps []incusStep) ([]incus.Edit, error) {
+	g := &gatherEdits{stepRuntime: m.forSteps()}
+	for _, step := range steps {
+		if err := step(ctx, g); err != nil {
+			return nil, err
+		}
+	}
+	return g.edits, nil
+}
+
+// gatherEdits is a stepRuntime that keeps the changes steps make instead of
+// making them.
+type gatherEdits struct {
+	stepRuntime
+	edits []incus.Edit
+}
+
+func (g *gatherEdits) AddDevice(_ context.Context, _, device, kind string, options ...string) error {
+	g.edits = append(g.edits, incus.AddDeviceEdit(device, kind, options...))
+	return nil
+}
+
+func (g *gatherEdits) RemoveDevice(_ context.Context, _, device string) error {
+	g.edits = append(g.edits, incus.RemoveDeviceEdit(device))
+	return nil
+}
+
+func (g *gatherEdits) SetConfig(_ context.Context, _ string, pairs ...string) error {
+	g.edits = append(g.edits, incus.SetConfigEdit(pairs...))
+	return nil
+}
+
+func (g *gatherEdits) UnsetConfig(_ context.Context, _, key string) error {
+	g.edits = append(g.edits, incus.UnsetConfigEdit(key))
+	return nil
+}

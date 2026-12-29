@@ -18,6 +18,7 @@ import {
   notListening,
   onStaleDaemon,
   request,
+  requestLines,
   restartDaemon,
   restartIfStale,
   restartStaleDaemon,
@@ -27,7 +28,7 @@ import {
   stopStartingDaemon,
   unreachable,
 } from './daemon';
-import { fixWSL, grantKVM, hostSetupStatus, onMac, restartWindows, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
+import { fixWSL, followSetup, grantKVM, heardSetup, hostSetupStatus, lastSetup, onMac, restartWindows, runHostSetup, runVMMigration, startAutoSetup, stopVM, trackSetup, vmMigration, type HostSetupOptions } from './hostsetup';
 import { startHomeHost, stopHomeHost } from './homehost';
 import { handleMedia, registerMediaScheme } from './media';
 import { registerBrowserKeys } from './browserkeys';
@@ -123,8 +124,13 @@ setHooks({
 // when the window had to be made again for it.
 let trayTarget: TrayTarget | undefined;
 const tray = new AppTray({
-  call: (method, path, body) => callDaemon(method, path, body),
+  // Sharing what the windows on that computer just read, as they do.
+  call: (method, path, body) => {
+    const ask = () => callDaemon(method, path, body);
+    return frontLink()?.read(method, path, ask) ?? ask();
+  },
   connected: () => frontLink()?.events.state.state === 'connected',
+  computer: () => frontLink()?.key,
   showWindow,
   open: (target) => {
     const w = frontWindow();
@@ -155,15 +161,16 @@ app.on('second-instance', () => showWindow());
 // forward to its daemon closes each connection then): the renderer shows it
 // from the event stream's connection state, and a rejection here would be
 // logged by Electron for every call.
-async function apiRequest(target: Target, method: string, path: string, body?: unknown): Promise<ApiResponse> {
+const apiRequest = (target: Target, method: string, path: string, body?: unknown) => reach(target, () => request(method, path, body, target));
+async function reach(target: Target, ask: () => Promise<ApiResponse>): Promise<ApiResponse> {
   try {
-    return await request(method, path, body, target);
+    return await ask();
   } catch (err) {
     if (!throughLocalDaemon(target) || !notListening(err)) return unreachable(err);
   }
   try {
     await ensureDaemon();
-    return await request(method, path, body, target);
+    return await ask();
   } catch (err) {
     return unreachable(err);
   }
@@ -173,6 +180,18 @@ ipcMain.handle('api:request', (event, method: string, path: string, body?: unkno
   if (!w) return apiRequest(currentTarget(), method, path, body);
   // Windows on one computer share its reads (windows.ts).
   return linkOf(w).read(method, path, () => apiRequest(w.target, method, path, body));
+});
+// api:lines is api:request for an overview, whose lines are sent on as they
+// come, and then how it ended: on one channel, so that comes last.
+ipcMain.on('api:lines', (event, id: string, path: string) => {
+  const w = sender(event);
+  const target = targetOf(event);
+  const tell = (lines: string[], end?: ApiResponse) => {
+    if (!event.sender.isDestroyed()) event.sender.send('api:lines', id, lines, end);
+  };
+  const ask = (onLines: (lines: string[]) => void) => reach(target, () => requestLines(path, target, onLines));
+  if (!path.startsWith('/v1/overview?')) return tell([], { status: 400, body: JSON.stringify({ error: `not an overview: ${path}` }), contentType: 'application/json' });
+  void (w ? linkOf(w).lines(path, tell, ask) : ask(tell)).then((end) => tell([], end));
 });
 // What the tray asks: of the computer of the window in front.
 const callDaemon = (method: string, path: string, body?: unknown) => apiRequest(currentTarget(), method, path, body);
@@ -366,23 +385,35 @@ ipcMain.handle('hostsetup:status', () => sharedHostSetup());
 // stopping the daemon this machine ran itself. On a Mac, { driver: 'vz' }
 // makes the experimental vz driver's VM instead of Lima's.
 ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 'vm' | 'cpus' | 'memoryCap' | 'driver' | 'krunkit'>) => {
-  await runHostSetup((text) => broadcast('hostsetup:output', text), {
+  const chosen: HostSetupOptions = {
     vm: options?.vm === true,
     driver: options?.driver === 'vz' ? 'vz' : undefined,
     krunkit: options?.krunkit === true,
     cpus: typeof options?.cpus === 'number' ? options.cpus : undefined,
     memoryCap: typeof options?.memoryCap === 'string' ? options.memoryCap : undefined,
     before: stopHostDaemon,
-  });
+  };
+  return trackSetup(() => setUpHost(chosen));
+});
+
+async function setUpHost(options: HostSetupOptions): Promise<{ restarted: boolean }> {
+  const heard = (text: string) => {
+    heardSetup(text);
+    broadcast('hostsetup:output', text);
+  };
+  await runHostSetup(heard, options);
   // A daemon that started before this ran found no Incus; the one started now
   // does, and the Setup page turns green without anyone logging out.
   const restarted = await restartDaemon().catch(() => false);
   return { restarted };
-});
+}
 
 // On Linux, AgentBox's VM needs /dev/kvm: this gives it to the user, through
 // the desktop's password dialog, without a new login.
 ipcMain.handle('hostsetup:kvm', () => grantKVM((text) => broadcast('hostsetup:output', text)));
+ipcMain.handle('hostsetup:auto-start', (event) => startAutoSetup(isLocal(targetOf(event)), () => setUpHost({})));
+ipcMain.handle('hostsetup:last-run', (event) => (isLocal(targetOf(event)) ? lastSetup() : null));
+ipcMain.handle('hostsetup:follow-run', () => followSetup());
 ipcMain.handle('hostsetup:wsl-fix', () => fixWSL((text) => broadcast('hostsetup:output', text)));
 ipcMain.handle('hostsetup:wsl-restart', (_e, firmware: unknown) => restartWindows(firmware === true, (text) => broadcast('hostsetup:output', text)));
 

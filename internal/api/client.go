@@ -25,9 +25,17 @@ import (
 // LeadEnv, with any value, also marks the processes a project's chat starts,
 // for the daemon to tell them from the user's own (internal/daemon/peer.go),
 // whatever parent they end up with.
+//
+// ForChatEnv is that mark alone, for a command AgentBox itself runs whose text
+// or doings are a chat's (a schedule's precheck, a connector's command): the
+// client never sends it, so what such a command does isn't taken for the
+// doing of a scheduled run the chat has in hand. Its value says whose it is,
+// for whoever reads the process list. The front end passes it on into the VM,
+// as every AGENTBOX_ setting.
 const (
 	LeadEnv    = "AGENTBOX_LEAD"
 	LeadHeader = "X-Agentbox-Lead"
+	ForChatEnv = "AGENTBOX_FOR_CHAT"
 )
 
 // Client talks to a daemon: over its unix socket, or through a hub.
@@ -830,6 +838,17 @@ func (c *Client) StartGitHubLogin(ctx context.Context, account string) (Job, err
 func (c *Client) GitHubRepos(ctx context.Context) ([]GitHubRepo, error) {
 	var out []GitHubRepo
 	return out, c.do(ctx, http.MethodGet, "/v1/github/repos", nil, &out)
+}
+
+// SearchGitHubRepos finds an account's repositories by name, the default
+// account's when account is ""; refresh reads them from GitHub again.
+func (c *Client) SearchGitHubRepos(ctx context.Context, account, query string, refresh bool) (GitHubRepoSearch, error) {
+	q := url.Values{"account": {account}, "q": {query}}
+	if refresh {
+		q.Set("refresh", "1")
+	}
+	var out GitHubRepoSearch
+	return out, c.do(ctx, http.MethodGet, "/v1/github/repos/search?"+q.Encode(), nil, &out)
 }
 
 // GitHubLogin is how far the device-flow sign-in running as job has got.
@@ -1911,6 +1930,12 @@ func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRe
 	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
 }
 
+// SetPoolKey gives a pool its connect key, or with "" takes away the one it has.
+func (c *Client) SetPoolKey(ctx context.Context, name, key string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name)+"/key", PoolKeyRequest{Key: key}, &out)
+}
+
 // SetPoolProjects replaces the projects a pool serves.
 func (c *Client) SetPoolProjects(ctx context.Context, name string, projects []string) (Pool, error) {
 	var out Pool
@@ -1989,6 +2014,13 @@ func (c *Client) SendReport(ctx context.Context, req ReportRequest) (ReportSent,
 func (c *Client) PullRequestDetail(ctx context.Context, project string, number int) (PullRequestDetail, error) {
 	var out PullRequestDetail
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/pulls/"+strconv.Itoa(number), nil, &out)
+}
+
+// ForgeLink is the pull request or issue ref names: its address, or "#123"
+// (or a GitLab merge request's "!123") in the project's own repository.
+func (c *Client) ForgeLink(ctx context.Context, project, ref string) (ForgeLink, error) {
+	var out ForgeLink
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/forge-link?ref="+url.QueryEscape(ref), nil, &out)
 }
 
 // PullRequestFiles lists the files one of a project repository's pull

@@ -10,7 +10,7 @@ const bo: Person = { githubId: 2, googleSub: 'g-2', email: 'bo@example.com' };
 let w: World;
 beforeEach(async () => {
   w = new World();
-  for (const t of ['nonces', 'auth_codes', 'devices', 'link_requests', 'machines', 'web_sessions', 'identities', 'accounts']) {
+  for (const t of ['hubs', 'hub_links', 'nonces', 'auth_codes', 'devices', 'link_requests', 'machines', 'web_sessions', 'identities', 'accounts']) {
     await env.DB.prepare(`DELETE FROM ${t}`).run();
   }
 });

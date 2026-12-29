@@ -3,6 +3,8 @@ package state_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -128,5 +130,35 @@ func TestMaxRunning(t *testing.T) {
 	}
 	if n, _ := s.MaxRunning(ctx); n != state.DefaultMaxRunning {
 		t.Errorf("garbage setting = %d", n)
+	}
+}
+
+// What the projects list shows besides the projects themselves is what each
+// project says of itself.
+func TestProjectListings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "state.db"))
+	for _, name := range []string{"web", "api"} {
+		if err := s.AddProject(ctx, state.Project{Name: name, Root: "/src/" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetProjectMaxRunning(ctx, "web", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPRSteering(ctx, "web", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChooseProjectIcon(ctx, "api", "emoji", "🐦", nil, "", time.UnixMilli(1234)); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]state.ProjectListing{"web": {MaxRunning: 7, PRSteering: true}, "api": {IconVersion: 1234}}
+	if got, err := s.ProjectListings(ctx, ""); err != nil || !maps.Equal(got, want) {
+		t.Errorf("ProjectListings() = %+v, %v; want %+v", got, err, want)
+	}
+	delete(want, "api")
+	if got, err := s.ProjectListings(ctx, "web"); err != nil || !maps.Equal(got, want) {
+		t.Errorf(`ProjectListings("web") = %+v, %v; want %+v`, got, err, want)
 	}
 }

@@ -135,7 +135,7 @@ export function ChatPeople({ chatRef }: { chatRef: string }) {
   // any); an agent's page only the agent.
   const here = session ? all.filter((p) => (p.session ? p.session === session : !p.agent && session === 'main')) : all.filter((p) => !p.session && p.agent === name && (p.tab || 'chat') === 'chat');
   return (
-    <div className="mb-1.5 grid min-w-0 gap-1 px-2" data-chat-people>
+    <div className="grid min-w-0 gap-1 px-2 empty:hidden" data-chat-people>
       <TypingLine people={here} />
       <PresenceLine people={all.filter((p) => !p.typing || !here.includes(p))} />
     </div>

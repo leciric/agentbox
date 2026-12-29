@@ -105,7 +105,7 @@ func (s *Server) isHatch(server string) bool {
 
 // projectArtifacts reads a project's artifacts out of its chats.
 func (s *Server) projectArtifacts(ctx context.Context, project string, c state.Connector) ([]api.Artifact, error) {
-	items, err := s.store.ToolCallsNamed(ctx, project, hatch.Publish, hatch.Update)
+	items, err := s.store.PageCalls(ctx, project)
 	if err != nil {
 		return nil, err
 	}

@@ -2,8 +2,19 @@ package hostwsl
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"agentbox/internal/api"
 )
+
+// The daemon tells a chat's command by it, wherever it was started.
+func TestAChatsMarkGoesToTheDistro(t *testing.T) {
+	t.Setenv(api.ForChatEnv, "_home/main")
+	if env := forwardEnv(); !slices.Contains(env, api.ForChatEnv+"=_home/main") {
+		t.Errorf("forwardEnv() = %q", env)
+	}
+}
 
 func TestLinuxPath(t *testing.T) {
 	for _, tc := range []struct {
@@ -147,5 +158,16 @@ func TestNoVirtualization(t *testing.T) {
 	other := &wslError{said: "disk full"}
 	if explainImport(other) != error(other) {
 		t.Error("explainImport changed an unrelated error")
+	}
+}
+
+// What a connector runs is Windows', and reaches the daemon as it was typed.
+func TestTranslateArgsLeavesAConnectorsCommand(t *testing.T) {
+	in := []string{"connector", "add", "--global", "chrome", "--command", `C:\Program Files\nodejs\npx.cmd`, "--arg", `C:\x`}
+	if got := translateArgs(in); !slices.Equal(got, in) {
+		t.Errorf("translateArgs = %q", got)
+	}
+	if got := translateArgs([]string{"add", `C:\src\app`}); got[1] != "/mnt/c/src/app" {
+		t.Errorf("a project's folder = %q", got)
 	}
 }

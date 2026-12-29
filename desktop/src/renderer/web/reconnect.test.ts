@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reconnector, type ReconnectorOptions } from './reconnect.ts';
+import { openTimeout, reconnector, type ReconnectorOptions } from './reconnect.ts';
 
 // harness drives a reconnector with a fake clock, timers and page.
 function harness(over: Partial<ReconnectorOptions> = {}) {
   let clock = 0;
   let connected = true;
   let follows = 0;
+  let unopened = 0;
+  let kind = 'wifi';
   const timers: { at: number; fn: () => void }[] = [];
   let tick: () => void = () => {};
   const listeners = new Map<string, (event: unknown) => void>();
   const page = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: (type: string, fn: (event: unknown) => void) => void listeners.set(type, fn) };
+  const network = {
+    get type() {
+      return kind;
+    },
+    addEventListener: (_: string, fn: () => void) => void listeners.set('network', fn),
+  };
   const r = reconnector({
-    follow: () => follows++,
+    // As the bridge does: each follow says it started.
+    follow: () => {
+      follows++;
+      r.started();
+    },
+    unopened: () => unopened++,
     connected: () => connected,
     silentAfter: () => 45_000,
     now: () => clock,
@@ -27,11 +40,17 @@ function harness(over: Partial<ReconnectorOptions> = {}) {
     },
     page: page as unknown as Document,
     window: { addEventListener: (type: string, fn: (event: unknown) => void) => void listeners.set(type, fn) } as unknown as Window,
+    network,
     ...over,
   });
   return {
     r,
     follows: () => follows,
+    unopened: () => unopened,
+    setKind: (next: string) => {
+      kind = next;
+      listeners.get('network')?.({});
+    },
     advance: (ms: number) => {
       clock += ms;
       for (const timer of timers.filter((x) => x.at <= clock)) {
@@ -98,6 +117,7 @@ test('a stream that pings and went silent is replaced, and one that keeps pingin
   assert.equal(h.follows(), 0);
   h.advance(46_000);
   assert.equal(h.follows(), 1);
+  h.r.opened();
   h.advance(5_000);
   assert.equal(h.follows(), 1, 'following again counts as hearing from it');
 });
@@ -105,6 +125,7 @@ test('a stream that pings and went silent is replaced, and one that keeps pingin
 test('a stream that doesn\'t ping is never taken for silent', () => {
   const h = harness({ silentAfter: () => undefined });
   h.r.started();
+  h.r.opened();
   h.advance(10 * 60_000);
   assert.equal(h.follows(), 0);
 });
@@ -112,6 +133,7 @@ test('a stream that doesn\'t ping is never taken for silent', () => {
 test('coming back after the phone slept follows again at once; a glance away doesn\'t', () => {
   const h = harness();
   h.r.started();
+  h.r.opened();
   h.hide();
   h.advance(3_000);
   h.r.heard();
@@ -126,15 +148,54 @@ test('coming back after the phone slept follows again at once; a glance away doe
 test('the network coming back, or the page restored from the cache, follows again', () => {
   const h = harness();
   h.r.started();
+  h.r.opened();
   h.fire('online');
-  assert.equal(h.follows(), 0, 'connected already: nothing to do');
-  h.setConnected(false);
-  h.fire('online');
-  assert.equal(h.follows(), 1);
+  assert.equal(h.follows(), 1, 'even while it still looks connected: its network went');
   h.fire('pageshow', { persisted: false });
   assert.equal(h.follows(), 1);
   h.fire('pageshow', { persisted: true });
   assert.equal(h.follows(), 2);
   h.r.now();
   assert.equal(h.follows(), 3);
+});
+
+test('a stream that neither opens nor errors is replaced, waiting longer each time', () => {
+  const h = harness();
+  h.setConnected(false);
+  h.r.started();
+  h.advance(openTimeout - 1);
+  assert.equal(h.follows(), 0);
+  h.advance(1);
+  assert.equal(h.follows(), 1);
+  assert.equal(h.unopened(), 1);
+  h.advance(openTimeout);
+  assert.equal(h.follows(), 1, 'a slow link gets longer the second time');
+  h.advance(openTimeout);
+  assert.equal(h.follows(), 2);
+  h.r.opened();
+  h.setConnected(true);
+  h.advance(30_000);
+  assert.equal(h.follows(), 2, 'one that opened is left alone');
+  assert.equal(h.unopened(), 2);
+});
+
+test("EventSource's own retry that hangs is replaced too", () => {
+  const h = harness();
+  h.r.started();
+  h.r.opened();
+  h.setConnected(false);
+  h.r.retrying();
+  h.advance(openTimeout);
+  assert.equal(h.follows(), 1);
+});
+
+test('changing networks follows again at once; the same one changing speed, or none, does not', () => {
+  const h = harness();
+  h.r.started();
+  h.r.opened();
+  h.setKind('wifi');
+  h.setKind('none');
+  assert.equal(h.follows(), 0);
+  h.setKind('cellular');
+  assert.equal(h.follows(), 1);
 });

@@ -33,6 +33,7 @@ import (
 	"agentbox/internal/cursor"
 	"agentbox/internal/customize"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/homehost"
@@ -116,6 +117,10 @@ type Config struct {
 	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
 	// saved as the pool as the daemon starts, replacing one of that name.
 	PoolHub, PoolToken string
+	// PoolKey is that pool's connect key (pool.Config.Key), when it is
+	// encrypted end to end, or PoolKeyNone for one said not to be
+	// (PoolKeyFromEnv).
+	PoolKey string
 	// LeadSandbox, when set, is the socket of `agentbox lead-sandbox serve`
 	// (package leadsandbox), where whatever a lead controls runs rather
 	// than in this process's container: its chat, its schedules' prechecks.
@@ -139,6 +144,12 @@ type Server struct {
 	// poolInfos are what each pool's hub last said of its hub pool
 	// (poolinfo.go).
 	poolInfos poolInfoCache
+	// placeLoads are what the other computers last said of their load
+	// (places.go).
+	placeLoads placeLoads
+	// accountHubs are the hubs on this machine's Connect account
+	// (accounthubs.go).
+	accountHubs accountHubs
 	// identityLearning is the GitHub accounts being asked who they commit
 	// as (gitidentity.go).
 	identityMu       sync.Mutex
@@ -198,6 +209,7 @@ type Server struct {
 	chat         *chat.Manager // the agents' conversations in the app's Chat tab
 	pulls        *pullsCache   // what GitHub said about each repository, served stale
 	last         *lastReads    // the last read of what lives elsewhere, kept on disk (lastreads.go)
+	forgeLinks   forgeLinks    // the pull requests and issues links were pointed at (forgelink.go)
 	prWatch      *prWatcher    // the agents' pull requests being watched (prwatch.go)
 	presence     *viewLeases   // what the clients are looking at (presence.go)
 	agentSamples *agentSampler // watched agents' live resources (agentresources.go)
@@ -214,6 +226,8 @@ type Server struct {
 	// prSteer hands an agent a comment on its pull request that steers it
 	// (prsteer.go), waking it as prTell does: prSendAgent, or a test's.
 	prSteer func(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error)
+	// fetchPull is fetchPullRequest (forkpulls.go), or a test's.
+	fetchPull func(ctx context.Context, p state.Project, kind forge.Kind, number int) error
 	// prLead puts the watch's notice in front of a project's chat: tellLead,
 	// or a test's recorder.
 	prLead func(ctx context.Context, project, session, notice string, act bool)
@@ -331,7 +345,7 @@ type Server struct {
 	// (connectors.go, internal/connectors).
 	connectors *connectors.Service
 	// commandHost runs connectors' commands where the daemon is on the
-	// user's computer itself (startCommandHost).
+	// user's computer itself, or in its WSL distro (startCommandHost).
 	commandHost *hostcmd.Host
 	// pageLinks are the links to the HTML of the Hatch artifacts last
 	// previewed (artifacts.go).
@@ -344,13 +358,16 @@ type Server struct {
 	hookRuns sync.WaitGroup
 
 	// firstSweeps is done once the sweeps Run starts have each made their
-	// first pass, and dropOldLimits its one, the ones at startup: what a test waits for, so that pass
+	// first pass, dropOldLimits its one, and the turns to carry on were read:
+	// what a test waits for, so that what the daemon does at startup
 	// can't land in the middle of what it is checking.
 	firstSweeps sync.WaitGroup
 
 	// bgChecks tracks the background Claude account checks refreshClaudeTokens
 	// starts, so Run doesn't return - and a test doesn't tear its temp dir down
-	// - while one is still about to write its answer beside the token.
+	// - while one is still about to write its answer beside the token. Other
+	// work that ends with Run's context and uses the store is in it too, as are
+	// the readings of a GitHub account's repositories (repoLists).
 	bgChecks sync.WaitGroup
 	// skillSyncs tracks the skill installs syncSkills starts in the
 	// background, for the same reason: one may still be writing an agent's
@@ -454,12 +471,22 @@ type Server struct {
 	peerOutbox outbox
 	// peerPost, when set (by a test), posts a peer event in place of the
 	// hub, through the outbox.
-	peerPost func(peerID string, ev peerEvent) error
+	peerPost         func(peerID string, ev peerEvent) error
+	overviewDeadline time.Duration // overviewWait when zero; tests shorten it
+	// watched is the use of every agent as watch last measured it (watch.go).
+	watched atomic.Pointer[watchedUsage]
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
+	// quotaFailed is, by project, the quota planner's last start that failed
+	// (quota.go).
+	quotaFailed sync.Map
+	// quotaCreating is, by project, the todo of the planner's last start while
+	// it is still making its agent, and quotaClock is a test's clock (quotaNow).
+	quotaCreating sync.Map
+	quotaClock    func() time.Time
 	// quietRuns are the runs that may end without a word (schedules.go) this
 	// daemon started and hasn't heard the end of, by ID.
 	quietRuns sync.Map
@@ -545,6 +572,9 @@ type Server struct {
 	// cloning is every folder a clone is underway into, from cloneRequest
 	// to the end of cloneAndAdd (clone.go).
 	cloning sync.Map
+	// repoLists is every repository each GitHub account reaches, as last read
+	// (githubrepos.go).
+	repoLists repoLists
 	// remotePairing is a connection to a hub waiting for approval, and
 	// remotePairStop stops waiting (remote.go).
 	remotePairing  *api.RemotePairing
@@ -650,8 +680,8 @@ type Server struct {
 	idle           *idleState
 	idleCgroups    idleCgroups
 	vmMemory       func() int64
-	vmMemoryNow    func() int64 // what the VM has now (agent.MemoryNow), which hotplug and a balloon move
-	vmCap          func() int64 // the VM's memory cap as its front end set it (configuredCap)
+	vmMemoryNow    func() agent.VMMemory // what the VM has now, which hotplug and a balloon move, and what of it isn't the agents' (agent.ReadVMMemory)
+	vmCap          func() int64          // the VM's memory cap as its front end set it (configuredCap)
 	setMemoryLimit func(instance string, limit int64) error
 	setIOWeight    func(instance string, weight int) error
 	vmSwap         func() int64 // the VM's swap in bytes, -1 unknown
@@ -678,6 +708,8 @@ type Server struct {
 	// oomScorer raises agents' processes' OOM score (vmprotect.go); nil in
 	// tests.
 	oomScorer *agent.OOMScorer
+	// diskCaps holds agents that keep writing to a steady rate (diskcap.go).
+	diskCaps *diskCaps
 	// wakes makes one start of each stopped machine for a message at a time
 	// (wake.go, wakeLock).
 	wakes keyedMutex
@@ -688,6 +720,9 @@ type Server struct {
 	// that job's ID: one marked creating that isn't was left incomplete
 	// (agenttasks.go).
 	making map[string]string
+	// onceMade, under mu, is what waits for the job making an agent to end,
+	// by the agent's ref (onceItsMade).
+	onceMade map[string][]func()
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -699,9 +734,11 @@ type Server struct {
 	// The stall watch (stallwatch.go): each running turn's CPU readings, by
 	// ref and under mu; how a machine's CPU time is read; and how the lead
 	// is told of a stall — tellLead acting, or a test's recorder.
-	stalls    map[string]*stallTrack
-	cpuTime   func(instance string) (time.Duration, bool)
-	stallTell func(ctx context.Context, a state.Agent, note string)
+	stalls map[string]*stallTrack
+	// silentTurns is how many turns the last look found silent, checkStalls' own.
+	silentTurns int
+	cpuTime     func(instance string) (time.Duration, bool)
+	stallTell   func(ctx context.Context, a state.Agent, note string)
 	// credentialTell tells a lead of an agent's credential request, waking
 	// it for a lead-managed secret: tellLead, or a test's recorder.
 	credentialTell func(ctx context.Context, a state.Agent, notice string, act bool)
@@ -803,7 +840,7 @@ func New(cfg Config) (*Server, error) {
 		idle:             newIdleState(),
 		idleCgroups:      agentIdleCgroups{},
 		vmMemory:         agent.HostMemory,
-		vmMemoryNow:      agent.MemoryNow,
+		vmMemoryNow:      agent.ReadVMMemory,
 		vmCap:            configuredCap,
 		setMemoryLimit:   agent.SetMemoryLimit,
 		setIOWeight:      agent.SetIOWeight,
@@ -847,6 +884,7 @@ func New(cfg Config) (*Server, error) {
 	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
+	s.fetchPull = s.fetchPullRequest
 	s.prTell, s.prSteer, s.prLead = s.prTellAgent, s.prSendAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired
 	s.processes.workers = s.runWorkers
@@ -920,6 +958,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.incus = s.newIncusWatch()
 	s.disk = s.newDiskWatch()
+	s.diskCaps = s.newDiskCaps()
 	s.imageCache = s.newImageCache()
 	s.packageCache = s.newPackageCache()
 	s.nodeModules = s.newNodeModules()
@@ -981,6 +1020,7 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 		_ = s.store.Close() // New opened it, and serve, which closes it, won't run
 		return err
 	}
+	s.useAccountPools()
 	// A daemon that crashed left a record for this one to report; this one
 	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
 	// the runtime writes its traceback after the deferred calls ran.
@@ -1054,10 +1094,10 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}
 	s.applyLAN(ctx)
 	s.startShareRemotes(ctx)
-	go s.sweepHere(ctx)
-	go s.maskStoredSecrets(ctx)
+	s.bgChecks.Go(func() { s.sweepHere(ctx) })
+	s.bgChecks.Go(func() { s.maskStoredSecrets(ctx) })
 	s.bgChecks.Go(func() { s.learnGitHubIdentities(ctx) })
-	go s.shareMeter(ctx)
+	s.bgChecks.Go(func() { s.shareMeter(ctx) })
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)
 	defer s.closeMCPLocal()
@@ -1086,11 +1126,12 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		s.killReclaimWriters()
 	}
-	s.firstSweeps.Add(4)
+	s.firstSweeps.Add(5)
 	// Before anything lists past agents or makes one.
 	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
+	loops.Go(func() { s.watchAccountHubs(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
 	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
 	loops.Go(func() { s.sweepFinishedAgents(ctx) })
@@ -1108,6 +1149,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		if s.guest == "" {
 			loops.Go(func() { s.runIdleReclaim(ctx) })
+			loops.Go(func() { s.runDiskCaps(ctx) })
 		}
 		loops.Go(func() { s.runTrim(ctx) })
 		loops.Go(func() {
@@ -1177,7 +1219,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// The turns the last daemon left running carry on (restart.go), once the
 	// API that their chats' tools call back is up; those of the pool chats
 	// reattached to are running still.
-	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
+	loops.Go(func() {
+		s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats), sync.OnceFunc(s.firstSweeps.Done))
+	})
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
 	// Queued agents start as running ones make room (queue.go), and what an
@@ -1374,15 +1418,43 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		ImageCacheSocket:    s.imageCacheSocket,
 		PackageCacheDir:     s.packageCacheDir,
 		Admit:               s.admitBoot,
-		NodeModules:         s.nodeModules,
-		NodeModulesOn:       s.nodeModulesOn,
-		ShareRoom:           s.shareRoom,
-		ShareBusy:           s.shareBusy,
-		WorktreeTrashed:     s.worktreeTrashed,
-		PoolRemote:          s.poolRemote,
-		PoolOnly:            s.cfg.PoolOnly,
-		LeadSandbox:         s.cfg.LeadSandbox,
+		OnPause: func(a state.Agent, paused bool) {
+			if s.chat != nil {
+				s.chat.Paused(a, paused)
+			}
+		},
+		NodeModules:     s.nodeModules,
+		NodeModulesOn:   s.nodeModulesOn,
+		ShareRoom:       s.shareRoom,
+		ShareBusy:       s.shareBusy,
+		WorktreeTrashed: s.worktreeTrashed,
+		PoolRemote:      s.poolRemote,
+		PoolOnly:        s.cfg.PoolOnly,
+		LeadSandbox:     s.cfg.LeadSandbox,
+		Later:           s.finishAgent,
+		BaseMoved:       s.tellBaseMoved,
 	}
+}
+
+// finishAgent runs what is left of making an agent beside its first turn
+// (agent.Manager.Later). It logs to the daemon's log, since the create's job,
+// and its log, end once the agent has begun.
+func (s *Server) finishAgent(rest func(context.Context, *agent.Manager)) {
+	s.bgChecks.Go(func() { rest(s.background(), s.manager(s.cfg.Log)) })
+}
+
+// tellBaseMoved tells an agent at work on its first task that its base branch
+// had moved when it began (agent.Manager.BaseMoved).
+//
+// The remote may answer before the create's job has sent the task, which has
+// to be the agent's first message, so the note waits for that job's end. It
+// doesn't hold the caller: a catch-up, before the task, waits for it.
+func (s *Server) tellBaseMoved(_ context.Context, a state.Agent, note string) {
+	s.onceItsMade(a.Ref(), func() {
+		if _, err := s.chat.Send(a, note); err != nil {
+			s.logf("telling %s that its base branch moved: %v", a.Ref(), err)
+		}
+	})
 }
 
 // secrets is the store of keys and tokens the user hands to agents, sealed
@@ -1481,6 +1553,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/limits", s.claudeLimits)
 	h("GET /v1/github/usage", s.githubUsage)
 	h("GET /v1/github/repos", s.githubRepos)
+	h("GET /v1/github/repos/search", s.searchGitHubRepos)
 
 	// The app's search palette: everything, in every project, in one call.
 	h("GET /v1/search", s.search)
@@ -1489,6 +1562,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/graph", s.graph)
 
 	h("GET /v1/projects", s.listProjects)
+	h("GET /v1/overview", s.overview)
 	h("POST /v1/projects", s.addProject)
 	h("POST /v1/projects/clone", s.cloneProject)
 	// When each project last did anything, for the sidebar's order: polled.
@@ -1523,10 +1597,15 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	// The project's todo list (todos.go).
 	s.todoRoutes("/v1/projects/{project}", false, h)
 	h("GET /v1/todos/counts", s.todoCounts)
+	// The quota planner, over that list (quota.go).
+	h("GET /v1/projects/{project}/quota-plan", s.getQuotaPlan)
+	h("PATCH /v1/projects/{project}/quota-plan", s.setQuotaPlan)
 	h("GET /v1/instructions", s.getInstructions)
 	h("PUT /v1/instructions", s.setInstructions)
 	// Agent lifecycle hooks (hooks.go).
 	s.hookRoutes("/v1/projects/{project}", "user", h)
+	h("GET /v1/projects/{project}/agent-files", s.getAgentFiles)
+	h("PUT /v1/projects/{project}/agent-files", s.setAgentFiles)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
 	h("GET /v1/projects/{project}/sync", s.getProjectSync)
@@ -1634,7 +1713,13 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/projects/{project}/pr-steering/users", s.byUser(s.addPRSteerUser))
 	h("DELETE /v1/projects/{project}/pr-steering/users/{user}", s.byUser(s.removePRSteerUser))
 	h("GET /v1/projects/{project}/issues", s.projectIssues)
+	h("GET /v1/projects/{project}/forge-link", s.forgeLink)
 	h("GET /v1/projects/{project}/pulls/{number}", s.pullRequestDetail)
+	h("PUT /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.allowForkPull))
+	h("DELETE /v1/projects/{project}/pulls/{number}/fork-allowed", s.byUser(s.disallowForkPull))
+	h("GET /v1/projects/{project}/fork-authors", s.getForkAuthors)
+	h("POST /v1/projects/{project}/fork-authors", s.byUser(s.addForkAuthor))
+	h("DELETE /v1/projects/{project}/fork-authors/{user}", s.byUser(s.removeForkAuthor))
 	h("GET /v1/projects/{project}/pulls/{number}/files", s.pullRequestFiles)
 	h("GET /v1/projects/{project}/pulls/{number}/diff", s.pullFileDiff)
 	h("GET /v1/projects/{project}/pulls/image", s.pullRequestImage)
@@ -1681,6 +1766,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/host/load", s.putHostLoad)
 	h("GET /v1/diagnostics/spans", s.diagnosticsSpans)
 	h("GET /v1/diagnostics/stalls", s.diagnosticsStalls)
+	h("GET /v1/diagnostics/creates", s.diagnosticsCreates)
 	h("GET /v1/diagnostics/resources", s.diagnosticsResources)
 	h("GET /v1/here", s.getHere)
 	h("PUT /v1/here", s.putHere)
@@ -1759,6 +1845,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/chat/search", s.searchChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/items/{item}", s.getChatItem(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/timeline", s.agentTimeline)
+	h("GET /v1/agents/{project}/{agent}/replay", s.agentReplay)
+	h("GET /v1/agents/{project}/{agent}/replay/moments", s.agentReplayMoments)
 	h("GET /v1/agents/{project}/{agent}/share", s.agentShare)
 	h("DELETE /v1/agents/{project}/{agent}/chat", s.clearChat(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/start", s.startChat(s.agentFromPath))
@@ -1909,10 +1997,12 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/remote", s.disconnectRemote)
 	h("POST /v1/remote/pair", s.pairRemote)
 	// The pools agents can run on, through a hub (pools.go).
+	h("GET /v1/places", s.listPlaces)
 	h("GET /v1/pools", s.listPools)
 	h("POST /v1/pools/discover", s.discoverPools)
 	h("PUT /v1/pools/{name}", s.connectPool)
 	h("DELETE /v1/pools/{name}", s.disconnectPool)
+	h("PUT /v1/pools/{name}/key", s.setPoolKey)
 	h("PUT /v1/pools/{name}/projects", s.setPoolProjects)
 	h("PUT /v1/pools/{name}/projects/{project}", s.allowPoolProject)
 	h("DELETE /v1/pools/{name}/projects/{project}", s.disallowPoolProject)
@@ -1943,6 +2033,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/connect/link", s.cancelConnectLink)
 	h("POST /v1/connect/approve", s.approveConnect)
 	h("DELETE /v1/connect/devices/{key}", s.removeConnectDevice)
+	h("GET /v1/connect/hubs", s.listConnectHubs)
+	h("POST /v1/connect/hubs", s.addConnectHub)
+	h("DELETE /v1/connect/hubs", s.cancelConnectHub)
+	h("DELETE /v1/connect/hubs/{id}", s.removeConnectHub)
 	h("GET /v1/connect/machines", s.listConnectMachines)
 	h("POST /v1/connect/machines/{id}/open", s.openConnectMachine)
 	h("PUT /v1/vm/share", s.shareReport)
@@ -1992,7 +2086,7 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
-	case errors.Is(err, errUserOnly):
+	case errors.Is(err, errUserOnly), errors.Is(err, state.ErrTodoMarked), errors.Is(err, errFilesUserOnly):
 		status = http.StatusForbidden
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
 		status = http.StatusForbidden

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -51,6 +53,60 @@ func (c *Client) Timing(ctx context.Context, q TimingQuery) (TimingReport, error
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// What a turn's time goes on beside the model, its tools and starting: every
+// moment of a turn is in one part only, so they add up. PartLimit is between
+// two turns and in neither.
+const (
+	PartPermission = "permission" // the user's answer to a permission request
+	PartQuestion   = "question"   // the answer to a question (agentbox ask)
+	PartCredential = "credential" // the user's answer to a request for a secret, an account or a connector
+	PartSilent     = "silent"     // the model was asked and nothing came for 5 minutes or more
+	PartSubagents  = "subagents"  // subagents left in the background, with the agent itself done
+	PartBackground = "background" // commands left in the background, the same way
+	PartCompaction = "compaction" // the conversation being compacted
+	PartPaused     = "paused"     // the agent's machine was paused
+	PartAsleep     = "asleep"     // the computer or AgentBox's VM slept or was stopped
+	PartAway       = "away"       // AgentBox was closed while a pool agent worked on
+	PartEnding     = "ending"     // from the model's last word to the AI tool ending the turn
+	PartOther      = "other"      // nothing accounts for it
+	PartLimit      = "limit"      // a spent usage limit, until it reset
+)
+
+// TimingPart is how long one part took.
+type TimingPart struct {
+	Part string `json:"part"` // Part…
+	MS   int64  `json:"ms"`
+}
+
+// SortTimingParts puts the longest first, and PartOther last.
+func SortTimingParts(parts []TimingPart) {
+	slices.SortFunc(parts, func(a, b TimingPart) int {
+		if other := cmp.Compare(btoi(a.Part == PartOther), btoi(b.Part == PartOther)); other != 0 {
+			return other
+		}
+		return cmp.Or(cmp.Compare(b.MS, a.MS), cmp.Compare(a.Part, b.Part))
+	})
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// TimedWait is one long wait.
+type TimedWait struct {
+	Agent string `json:"agent"` // its ref
+	Turn  string `json:"turn"`
+	Part  string `json:"part"` // Part…
+	// For is what it waited for, as far as known: the tool a permission
+	// request was about, a subagent's name.
+	For string    `json:"for,omitempty"`
+	At  time.Time `json:"at"`
+	MS  int64     `json:"ms"`
+}
+
 // TimingTotals adds up chat turns and heavy commands.
 type TimingTotals struct {
 	Turns int64 `json:"turns"`
@@ -81,6 +137,13 @@ type TimingTotals struct {
 	Commands       int64 `json:"commands"`
 	CommandMS      int64 `json:"commandMS"`
 	FailedCommands int64 `json:"failedCommands"`
+	// Parts is what the rest of TurnMS went on, the longest first and
+	// PartOther last.
+	Parts []TimingPart `json:"parts"`
+	// LimitMS is the time chats waited for a usage limit to reset, over
+	// LimitWaits waits: between turns, so not in TurnMS.
+	LimitMS    int64 `json:"limitMS"`
+	LimitWaits int64 `json:"limitWaits"`
 }
 
 // AgentTiming is one agent's timings added up.
@@ -137,6 +200,7 @@ type TimingReport struct {
 	Tools        []ToolTiming   `json:"tools"`
 	SlowCalls    []TimedCall    `json:"slowCalls"`
 	SlowCommands []TimedCommand `json:"slowCommands"`
+	LongWaits    []TimedWait    `json:"longWaits"`
 }
 
 // HeavyEnd is what a heavy command says as it ends (DELETE

@@ -64,7 +64,9 @@ export function liveStatus(thread: T.ChatThread | undefined): ChatStatus | undef
   const head = thread.items.findLast((it) => it.kind === 'user');
   const running = !!head && !head.result;
   if (running || session.state === 'running') {
-    const since = running ? head.createdAt : session.turnStartedAt;
+    const since = session.turnStartedAt ?? (running ? head.createdAt : undefined);
+    // Nothing running explains the silence: the model hasn't answered.
+    if (session.quietSince) return { text: t('chat.activity.quiet'), tone: 'warning', live: true, since: session.quietSince };
     // A quiet lead's work is folded away in its chat (T.ChatItem.quiet).
     if (running && head.quiet) return { text: t('chat.activity.working'), tone: 'live', live: true, since };
     const body = running ? thread.items.filter((it) => it.turn === head.id && !it.parent && !it.hidden) : [];

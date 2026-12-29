@@ -525,7 +525,8 @@ func (s Store) OpenCodeProviders() ([]string, error) {
 // that provider's default. used is the account each provider got. A chosen
 // account that doesn't exist is an error rather than a quiet fallback, as an
 // unknown Claude Code account is. auth is nil when there is no provider at all.
-func (s Store) OpenCodeAuth(chosen map[string]string) (auth []byte, used map[string]string, err error) {
+// With only, no other provider's login is in it.
+func (s Store) OpenCodeAuth(chosen map[string]string, only ...string) (auth []byte, used map[string]string, err error) {
 	providers, err := s.OpenCodeProviders()
 	if err != nil {
 		return nil, nil, err
@@ -538,6 +539,9 @@ func (s Store) OpenCodeAuth(chosen map[string]string) (auth []byte, used map[str
 	merged := map[string]json.RawMessage{}
 	used = map[string]string{}
 	for _, provider := range providers {
+		if len(only) > 0 && !slices.Contains(only, provider) {
+			continue
+		}
 		b, name, err := s.ToolAuth(ToolOpenCode, provider, chosen[provider])
 		if err != nil {
 			return nil, nil, err

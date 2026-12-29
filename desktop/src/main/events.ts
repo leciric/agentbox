@@ -2,9 +2,12 @@
 // stream drops, it reconnects with backoff, starting this machine's daemon again
 // if needed. Every window on that environment shares the one stream (windows.ts).
 import type http from 'node:http';
-import { requestOptions, throughLocalDaemon, type Target } from './connection';
-import { DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
+import { daemonAnswers, DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { noteDistroSeen } from './hostsetup';
+import { onWindows } from './relay';
 import { parseEvents } from './sse';
+import { waitUntil } from './waituntil';
 import { t } from '../shared/i18n/index.ts';
 
 export interface ConnectionState {
@@ -16,15 +19,21 @@ export interface ConnectionState {
   // The daemon the app had is there but not answering in time (a VM short
   // of memory): still connecting, and not to be shown as starting.
   slow?: boolean;
+  // Connected again with every event since it broke: nothing was missed. It is
+  // told once, as it happens, and isn't in the state kept: a window that comes
+  // later saw none of them.
+  resumed?: boolean;
 }
 
 export class EventStream {
   state: ConnectionState = { state: 'connecting' };
   private req?: http.ClientRequest;
-  private timer?: NodeJS.Timeout;
   private stopped = false;
   // Each connection has a generation, so a stream that was replaced can't retry.
   private generation = 0;
+  // The last event seen, to go on from. A daemon that can't, or doesn't know
+  // of it, says nothing, and everything is read again.
+  private last?: string;
 
   constructor(
     private readonly target: Target,
@@ -40,7 +49,6 @@ export class EventStream {
   stop(): void {
     this.stopped = true;
     this.generation++;
-    clearTimeout(this.timer);
     this.req?.destroy();
   }
 
@@ -53,12 +61,20 @@ export class EventStream {
     if (this.stopped) return;
     const generation = ++this.generation;
     let done = false;
+    let refused = false;
     const retry = (err: Error) => {
       if (done || this.stopped || generation !== this.generation) return;
       done = true;
       this.req?.destroy();
       this.setState(err instanceof DaemonSlowError ? { state: 'connecting', slow: true, error: err.message } : { state: 'disconnected', error: err.message });
-      this.timer = setTimeout(() => void this.connect(failures + 1), Math.min(500 * 2 ** failures, 5000));
+      const over = () => this.stopped || generation !== this.generation;
+      // Only for this machine's own daemon, when it couldn't be reached: one
+      // that answers and refuses, or whose Connect computer is away, answers
+      // the look too. On Windows each would go through wsl.exe.
+      const up = !refused && isLocal(this.target) && !onWindows ? daemonAnswers : () => Promise.resolve(false);
+      void waitUntil(Math.min(500 * 2 ** failures, 5000), up, over).then(() => {
+        if (!over()) void this.connect(failures + 1);
+      });
     };
 
     // Only a first attempt is news. Once one has failed, the next ones stay
@@ -81,9 +97,10 @@ export class EventStream {
       off();
     }
     if (generation !== this.generation) return;
-    const { module, options } = requestOptions('/v1/events', this.target);
-    const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream' } }, (res) => {
+    const { module, options } = requestOptions('/v1/events?resume=1', this.target);
+    const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream', ...(this.last ? { 'Last-Event-ID': this.last } : {}) } }, (res) => {
       if (res.statusCode !== 200) {
+        refused = true;
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => (body += chunk));
@@ -99,19 +116,24 @@ export class EventStream {
         return;
       }
       failures = 0;
-      this.setState({ state: 'connected' });
+      const resumed = this.last !== undefined && res.headers['agentbox-events-resumed'] === '1';
+      if (!resumed) this.last = undefined;
+      if (isLocal(this.target)) noteDistroSeen();
+      this.state = { state: 'connected' };
+      this.onState(resumed ? { state: 'connected', resumed } : this.state);
       let buf = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
         if (generation !== this.generation) return;
-        const { data, rest } = parseEvents(buf + chunk);
+        const { events, rest } = parseEvents(buf + chunk);
         buf = rest;
-        for (const item of data) {
+        for (const { data, id } of events) {
           try {
-            this.onEvent(JSON.parse(item));
+            if (data !== undefined) this.onEvent(JSON.parse(data));
           } catch {
             // not an event we understand
           }
+          if (id) this.last = id;
         }
       });
       res.on('end', () => retry(new Error(t('web.main.eventStreamClosed'))));

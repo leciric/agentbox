@@ -199,3 +199,11 @@ test('leadLine strips tables, rules, lists, emphasis and tags', () => {
   assert.equal(leadLine({ kind: 'assistant', text: table, at: '' })?.text, "Here's a table: Table: Fruit, Color · 1 row one and two old done");
   assert.equal(leadLine({ kind: 'assistant', text: 'snake_case_name stays', at: '' })?.text, 'snake_case_name stays');
 });
+
+test('an agent whose pool can’t be reached stays where it was in the list', () => {
+  assert.equal(agentSt(agent('a', { chat: 'running', unreachable: true }), none), 'working');
+  assert.equal(agentSt(agent('a', { chat: 'ready', unreachable: true }), none), 'done');
+  assert.equal(agentSt(agent('a', { chat: 'waiting', unreachable: true }), none), 'needs');
+  // Never heard from since the daemon started: shown, not taken for done.
+  assert.equal(agentSt(agent('a', { state: 'unknown', chat: '', unreachable: true }), none), 'working');
+});

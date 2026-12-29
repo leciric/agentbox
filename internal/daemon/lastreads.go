@@ -221,6 +221,20 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 	return have(), nil
 }
 
+// peekLast is the copy memory has of a read, when the source answered this
+// daemon with it since after: one only restored from disk doesn't count. It
+// reads nothing.
+func peekLast[T any](l *lastReads, kind lastKind, owner, key string, after time.Time) (T, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.entries[state.LastReadKey{Kind: kind.name, Owner: owner, Key: key}]; e != nil && e.has && !e.restored && e.at.After(after) {
+		v, ok := e.val.(T)
+		return v, ok
+	}
+	var none T
+	return none, false
+}
+
 // runLast reads the source into e.
 func runLast[T any](l *lastReads, k state.LastReadKey, e *lastEntry, f *lastFlight, a lastAsk[T]) {
 	ctx, cancel := context.WithTimeout(l.base(), lastReadTimeout)

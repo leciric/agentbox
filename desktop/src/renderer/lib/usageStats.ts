@@ -30,6 +30,7 @@ export type AppFeature =
   | typeof T.FeatureMenuInfo
   | typeof T.FeatureMenuLifecycle
   | typeof T.FeatureMenuRetire
+  | typeof T.FeatureMenuReplay
   | typeof T.FeatureMenuMove
   | typeof T.FeatureMenuCopyBranch
   | typeof T.FeatureMenuOpenPullRequest

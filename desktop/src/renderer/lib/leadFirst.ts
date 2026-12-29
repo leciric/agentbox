@@ -15,7 +15,9 @@ export const stOrder: readonly AgentSt[] = ['needs', 'error', 'review', 'working
 // The states that need the user, and the only ones the sidebar colours.
 export const attention = (st: AgentSt) => st === 'needs' || st === 'error';
 
-export const agentSt = (a: T.Agent, ctx: StContext): AgentSt => stOf(a, chatLabel(a).tone, ctx);
+// One whose pool can't be reached stays where it was, by its last known state:
+// a drop in the connection neither finishes an agent nor sets it to work.
+export const agentSt = (a: T.Agent, ctx: StContext): AgentSt => stOf(a, chatLabel(a.state === 'unknown' ? a : { ...a, unreachable: undefined }).tone, ctx);
 
 // awaitsApproval is whether the agent's AI tool waits on the user's
 // permission in its chat: one of the 'needs', and the one its lead's chat

@@ -70,12 +70,14 @@ func TestTheTurnAfterAStopIsNotToldOfAnError(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var prompts []string
+	asked := make(chan struct{})
 	f := newFakeTool(func(f *fakeTool, s, text string) acp.PromptResponse {
 		mu.Lock()
 		prompts = append(prompts, text)
 		n := len(prompts)
 		mu.Unlock()
 		if n == 1 {
+			close(asked)
 			<-f.cancels
 			return acp.PromptResponse{StopReason: "cancelled"}
 		}
@@ -86,6 +88,11 @@ func TestTheTurnAfterAStopIsNotToldOfAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitThread(t, m, testAgent, "the turn to run", func(th api.ChatThread) bool { return th.Session.State == api.ChatRunning })
+	select { // stopped before the tool has it, a prompt is never sent
+	case <-asked:
+	case <-time.After(time.Minute):
+		t.Fatal("the first prompt never reached the tool")
+	}
 	if _, err := m.Cancel(testAgent); err != nil {
 		t.Fatal(err)
 	}

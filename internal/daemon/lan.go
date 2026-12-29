@@ -1078,6 +1078,9 @@ type lanFields struct {
 
 var lanBodies = []lanFields{
 	{"a new agent", regexp.MustCompile(`^POST /v1/agents$`), []string{"project", "task", "title", "model"}},
+	// Not spare: a marked todo starts an agent by itself, which is more than
+	// the todos scope gives.
+	{"a todo", regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PATCH /v1/projects/[^/]+/todos/[^/]+)$`), []string{"text", "done"}},
 	{"starting a todo", regexp.MustCompile(`^POST /v1/projects/[^/]+/todos/[^/]+/start$`), []string{"task", "model"}},
 	{"continuing a past agent", regexp.MustCompile(`^POST /v1/archived-agents/[^/]+/[^/]+/continue$`), []string{"message"}},
 	// Not precheck: it is a shell command the daemon runs in the project's
@@ -1435,14 +1438,33 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
+	{"The gitignored files agents are given, and whether these secrets leave the computer, which its user says there", []string{
+		"GET /v1/projects/{project}/agent-files",
+		"PUT /v1/projects/{project}/agent-files",
+	}},
 	{"Who may steer agents from pull request comments, which only the computer's user says, from the computer", []string{
 		"GET /v1/projects/{project}/pr-steering",
 		"PUT /v1/projects/{project}/pr-steering",
 		"POST /v1/projects/{project}/pr-steering/users",
 		"DELETE /v1/projects/{project}/pr-steering/users/{user}",
 	}},
+	{"Which pull requests from forks are allowed, which only the computer's user says, from the computer", []string{
+		"PUT /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"DELETE /v1/projects/{project}/pulls/{number}/fork-allowed",
+		"GET /v1/projects/{project}/fork-authors",
+		"POST /v1/projects/{project}/fork-authors",
+		"DELETE /v1/projects/{project}/fork-authors/{user}",
+	}},
+	{"When marked todos start by themselves on spare quota, which the user says on the computer", []string{
+		"GET /v1/projects/{project}/quota-plan",
+		"PATCH /v1/projects/{project}/quota-plan",
+	}},
 	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
 		"GET /v1/projects/{project}/machines",
+		"GET /v1/places",
+	}},
+	{"What a pull request or issue link in a terminal is, for the desktop app's hover card: the phone shows no terminal", []string{
+		"GET /v1/projects/{project}/forge-link",
 	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
@@ -1549,6 +1571,7 @@ var lanRefused = []struct {
 		"PUT /v1/host/load",
 		"GET /v1/diagnostics/spans",
 		"GET /v1/diagnostics/stalls",
+		"GET /v1/diagnostics/creates",
 		"GET /v1/diagnostics/resources",
 		"GET /v1/diagnostics/package-cache",
 		"POST /v1/diagnostics/client-spans",
@@ -1581,6 +1604,7 @@ var lanRefused = []struct {
 	{"GitHub's repositories and usage", []string{
 		"GET /v1/github/usage",
 		"GET /v1/github/repos",
+		"GET /v1/github/repos/search",
 	}},
 	{"The projects' memory and the global one", []string{
 		"GET /v1/projects/{project}/memory/events",
@@ -1635,6 +1659,8 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/restore",
 		"POST /v1/agents/{project}/{agent}/rollback",
 		"GET /v1/agents/{project}/{agent}/timeline",
+		"GET /v1/agents/{project}/{agent}/replay",
+		"GET /v1/agents/{project}/{agent}/replay/moments",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
 		"GET /v1/agents/{project}/{agent}/snapshots",
@@ -1735,6 +1761,9 @@ var lanRefused = []struct {
 		"PATCH /v1/skills/{name}",
 		"DELETE /v1/skills/{name}",
 		"PUT /v1/projects/{project}/skills/{name}",
+	}},
+	{"What every project is asked for in one request: a phone asks for each on its own", []string{
+		"GET /v1/overview",
 	}},
 	{"The work list and the projects' activity", []string{
 		"GET /v1/graph",

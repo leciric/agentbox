@@ -35,6 +35,14 @@
     "height": 900
   },
   {
+    "id": "untrusted-agent-light",
+    "description": "agent-99 made for a pull request from a fork that wasn't allowed: its badge among the header's, its tooltip showing — light",
+    "query": "app=agent-99&untrusted=1&theme=light",
+    "width": 1280,
+    "height": 900,
+    "hover": "[data-agent-untrusted]"
+  },
+  {
     "id": "editor-agent-header-dark",
     "description": "agent-99 open: Open in VS Code beside its ⋯, its tooltip showing (the dev bridge finds VS Code and Zed) — dark",
     "query": "app=agent-99&theme=dark",
@@ -136,8 +144,36 @@
   },
   {
     "id": "windows-wsl-setup-dark",
-    "description": "Windows' first screen: AgentBox's WSL distro to set up, while every attempt at the daemon fails — dark, xl width",
-    "query": "wsl=create&theme=dark",
+    "description": "Windows' first screen: AgentBox's WSL distro being set up by itself, while every attempt at the daemon fails — dark, xl width",
+    "query": "wsl=create&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-first-run-light",
+    "description": "Windows' first run: the distro being set up by itself while the AI tool is chosen — light, xl width",
+    "query": "wsl=create&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-failed-dark",
+    "description": "Windows, the distro's setup started by itself and failed: the error, and Try again — dark, xl width",
+    "query": "wsl=create&machine=failed&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-reloaded-dark",
+    "description": "Windows, the window reloaded after the distro's setup failed: still the error and its log, and Try again — dark, xl width",
+    "query": "wsl=create&reloaded=1&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-manual-dark",
+    "description": "Windows, set up put off with install.ps1 -NoSetup: nothing starts until Set up the distro — dark, xl width",
+    "query": "wsl=manual&firstrun=done&theme=dark",
     "width": 1280,
     "height": 900
   },
@@ -1088,8 +1124,36 @@
   },
   {
     "id": "add-project-clone",
-    "description": "The Add a project dialog on Clone from a link, in a wide window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "description": "The Add a project dialog on Clone a repository, in a wide window: the recent repositories, its tabs, folder field with Browse, accounts and footer all inside the box — dark",
     "query": "addproject=clone&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-narrow",
+    "description": "Clone a repository in a 480px window: a long repository name is cut, not the dialog — dark",
+    "query": "addproject=clone&theme=dark",
+    "width": 480,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-signed-out",
+    "description": "Clone a repository with no GitHub account: signing in is offered beside the link field — dark",
+    "query": "addproject=clone&repos=signed-out&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-expired",
+    "description": "Clone a repository with a GitHub login that expired — light",
+    "query": "addproject=clone&repos=expired&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-sso",
+    "description": "Clone a repository when GitHub left organizations out for single sign-on — dark",
+    "query": "addproject=clone&repos=sso&theme=dark",
     "width": 1280,
     "height": 900
   },
@@ -2297,8 +2361,30 @@
     ]
   },
   {
+    "id": "window-wide-v2-mode-chip-ask-dark",
+    "description": "At 1920×1080, the lead's composer: the permission mode's chip beside the setup chip, in the mode that asks, not the chat's default — dark",
+    "query": "app=project&composer=ask&theme=dark",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "id": "window-wide-v2-mode-chip-menu-dark",
+    "description": "At 1920×1080, the mode chip open on its choices, Bypass Permissions chosen — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1920,
+    "height": 1080,
+    "click": "[data-chat-mode]"
+  },
+  {
+    "id": "window-480-mode-chip-light",
+    "description": "At 480 wide, the mode chip folded to its icon — light",
+    "query": "app=project&composer=idle,plan&theme=light",
+    "width": 480,
+    "height": 800
+  },
+  {
     "id": "window-wide-v2-setup-chip-dark",
-    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window, effort and permissions as submenus — dark",
+    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window and effort as submenus, the permission mode in its own chip beside it — dark",
     "query": "app=project&theme=dark",
     "width": 1920,
     "height": 1080,
@@ -2867,6 +2953,50 @@
     "query": "app=project&panel=timeline:agent-12&theme=dark",
     "width": 1440,
     "height": 900
+  },
+  {
+    "id": "replay-dark",
+    "description": "an agent's run played back: the picture, what it said and did, its files and marks — dark",
+    "query": "app=project&replay=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-light",
+    "description": "the same — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-long",
+    "description": "a run of 7,000 moments, with no pictures — dark",
+    "query": "app=project&replay=1&long=1&theme=dark",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "replay-small",
+    "description": "a replay in a small window — light",
+    "query": "app=project&replay=1&theme=light",
+    "click": [
+      "[data-replay-next]",
+      "[data-replay-next]"
+    ],
+    "width": 800,
+    "height": 600
   },
   {
     "id": "image-wait-dark",
@@ -3458,21 +3588,21 @@
   },
   {
     "id": "settings-phone-long-addr-wide-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 1280,
     "height": 1700
   },
   {
     "id": "settings-phone-long-addr-800-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 800 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 800 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 800,
     "height": 1900
   },
   {
     "id": "settings-phone-long-addr-narrow-dark",
-    "description": "Settings → Computers, a paired phone seen from a long IPv6 address, 420 wide — dark",
+    "description": "Settings → Places, a paired phone seen from a long IPv6 address, 420 wide — dark",
     "query": "settings=computers&phones=long&theme=dark",
     "width": 420,
     "height": 2300
@@ -3725,22 +3855,77 @@
     "height": 900
   },
   {
-    "id": "pool-settings-dark",
-    "description": "Settings → General → Pools: connect pools with a hub URL and a pool token, and three pools connected on two hubs, grouped by hub, each with its arch, Kata or runc, Spot, node size and load — dark",
-    "query": "settings=general&pool=1&theme=dark",
+    "id": "places-list-dark",
+    "description": "The list of places at the sidebar’s foot, open: computers and hubs with their state, load and profiles — dark",
+    "query": "app=project&pool=1&connect=linked&theme=dark",
     "width": 1280,
-    "height": 2000
+    "height": 800,
+    "click": "[data-computer-switcher]"
   },
   {
-    "id": "pool-settings-light",
-    "description": "Same as pool-settings-dark, light appearance, at a narrow width",
-    "query": "settings=general&pool=1&theme=light",
+    "id": "places-list-light",
+    "description": "Same as places-list-dark, light",
+    "query": "app=project&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-one-hub-dark",
+    "description": "This computer and hubs alone: the list shows all the same — dark",
+    "query": "app=project&pool=1&theme=dark",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
+  },
+  {
+    "id": "places-hub-dark",
+    "description": "Settings → Places with the first hub unfolded: its pools with traits, load, encryption and profiles, and the user’s agents there — dark",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=dark",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-light",
+    "description": "Same as places-hub-dark, light",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
+    "width": 1280,
+    "height": 1300,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "places-hub-narrow",
+    "description": "Same as places-hub-light, at a narrow width",
+    "query": "settings=computers&pool=1&connect=linked&encryption=1&theme=light",
     "width": 480,
-    "height": 3000
+    "height": 1500,
+    "click": "[data-place-hub-toggle]"
+  },
+  {
+    "id": "profiles-dark",
+    "description": "Settings → Profiles: a profile’s AI accounts, places, default place and projects on one page — dark",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-light",
+    "description": "Same as profiles-dark, light",
+    "query": "settings=profiles&pool=1&connect=linked&theme=light",
+    "width": 1280,
+    "height": 1400
+  },
+  {
+    "id": "profiles-narrow",
+    "description": "Same as profiles-dark, at a narrow width",
+    "query": "settings=profiles&pool=1&connect=linked&theme=dark",
+    "width": 480,
+    "height": 1900
   },
   {
     "id": "pool-project-placement-dark",
-    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the three pools under their two hubs, each with what it is and how busy — dark",
+    "description": "A project's settings: Where agents run, its menu open on the places its profile allows, and the others under Not offered with the reason — dark",
     "query": "settings=project:agentbox&pool=1&theme=dark",
     "width": 1280,
     "height": 1100,
@@ -3788,6 +3973,20 @@
     "id": "pool-agent-list-dark",
     "description": "The project's page: its agents list with agent-110 in its pool's queue and agent-111 waiting for a machine in the cluster — dark",
     "query": "app=project&pool=1&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-unreachable-dark",
+    "description": "agent-112's pool can't be reached: the list and its panel say so, and it stays among the working — dark",
+    "query": "app=agent-112&pool=away&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "sidebar-agents-failing-dark",
+    "description": "The agents can't be listed: every project still shows, none under Idle, and the sidebar says what isn't known — dark",
+    "query": "app=project&agents=fail&theme=dark",
     "width": 1440,
     "height": 900
   },
@@ -3863,7 +4062,7 @@
   },
   {
     "id": "server-settings-phone-dark",
-    "description": "Settings → Computers on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "description": "Settings → Places on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
     "query": "app=settings&settings=computers&server=team&lan=server&theme=dark",
     "width": 1280,
     "height": 1000
@@ -4000,7 +4199,7 @@
   },
   {
     "id": "computer-switcher-long-dark",
-    "description": "The computer switcher open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
+    "description": "The list of places open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
     "query": "app=project&connect=linked&computers=long&theme=dark",
     "width": 1280,
     "height": 800,
@@ -4080,7 +4279,7 @@
   },
   {
     "id": "composer-wide-states-light",
-    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: both shown on its one control — light",
+    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: Plan on the setup chip, the mode in its own — light",
     "query": "app=project&composer=plan,ask&theme=light",
     "width": 1440,
     "height": 900
@@ -4094,7 +4293,7 @@
   },
   {
     "id": "composer-wide-menu-dark",
-    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort, permissions and Plan — dark",
+    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort and Plan, the permission mode in its chip beside it — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 1440,
     "height": 900,
@@ -4102,13 +4301,13 @@
   },
   {
     "id": "composer-narrow-menu-page-dark",
-    "description": "At 480×800, the setup menu's permissions, in the menu's place — dark",
+    "description": "At 480×800, the setup menu's models, in the menu's place — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 480,
     "height": 800,
     "click": [
       "[data-chat-setup]",
-      "[data-chat-setup-row=\"mode\"]"
+      "[data-chat-setup-row=\"model\"]"
     ]
   },
   {
@@ -4146,5 +4345,26 @@
       "[data-chat-setup]",
       "[data-chat-setup-row=\"effort\"]"
     ]
+  },
+  {
+    "id": "notices-pair-dark",
+    "description": "The lead's chat with the review count and the expired prompt cache's card above the composer: the same width, one gap apart — dark",
+    "query": "app=project&notices=cache-expired&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "notices-all-light",
+    "description": "Every notice that shows together above the composer, in a narrow window: presence, review count, tasks, cache card and the pages pile — light",
+    "query": "app=project&notices=cache-expired,tasks&people=typing&pages=lead&theme=light",
+    "width": 480,
+    "height": 800
+  },
+  {
+    "id": "chat-waits-dark",
+    "description": "A finished turn that says what it waited for, and a running one the model has left without an answer — dark",
+    "query": "chat=waits&theme=dark",
+    "width": 760,
+    "height": 620
   }
 ]

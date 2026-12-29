@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="generator" content="AgentBox">
+<title>{{.Title}} · AgentBox replay</title>
+<style>
+{{template "colours"}}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; display: flex; flex-direction: column; }
+button { font: inherit; color: inherit; }
+pre, code, .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+a { color: var(--brand-text); }
+header, footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-width: 0; }
+header .logo { width: 22px; height: 22px; flex: none; }
+header h1 { font-size: 15px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header .who { color: var(--muted); white-space: nowrap; }
+#theme { margin-left: auto; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; padding: 12px 20px; }
+.left { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.pane { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane h2 { flex: none; margin: 0; padding: 8px 14px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: baseline; }
+.pane h2 .t { margin-left: auto; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+.pane .in { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; overflow-wrap: anywhere; }
+#shot { flex: 1.5; background: #000; position: relative; }
+#shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#shot p { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 18px 12px 6px; font-size: 12px; color: #ffffffd9; background: linear-gradient(transparent, #000c); }
+.row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+#did pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+#did .cmd { font-weight: 600; margin-bottom: 8px; }
+#did .add { color: var(--add); background: var(--add-bg); } #did .del { color: var(--del); background: var(--del-bg); } #did .file { color: var(--muted); }
+.failed { color: var(--del); }
+.prose > :first-child { margin-top: 0; } .prose pre { overflow: auto; background: var(--code-bg); padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+#files { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+#files li { display: flex; gap: 8px; padding: 2px 0; } #files .p { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+#files .n { flex: none; } .plus { color: var(--add); } .minus { color: var(--del); }
+.bar { flex: none; padding: 6px 20px 12px; }
+.ctl { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.ctl button { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+.ctl button:hover { border-color: var(--line-strong); } .ctl #play { background: var(--brand); color: var(--dot-ink); border-color: transparent; min-width: 72px; }
+.ctl .time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+#track { position: relative; height: 44px; cursor: pointer; touch-action: none; border-radius: 8px; outline: none; }
+#track:focus-visible { box-shadow: 0 0 0 2px var(--brand); }
+#bars { position: absolute; inset: 14px 0 0; display: flex; align-items: flex-end; border-radius: 6px; background: var(--raised); overflow: hidden; }
+#bars i { flex: 1; min-width: 0; opacity: .7; background: var(--k); }
+.mark { position: absolute; top: 0; width: 8px; height: 10px; margin-left: -4px; border-radius: 3px; background: var(--k); border: 0; padding: 0; cursor: pointer; }
+#head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.key i { display: inline-block; width: 8px; height: 8px; border-radius: 3px; background: var(--k); margin-right: 5px; }
+[data-k="turn"], [data-k="task"], [data-k="message"] { --k: var(--k-task); } [data-k="read"], [data-k="lifecycle"] { --k: var(--k-read); } [data-k="plan"] { --k: var(--k-plan); }
+[data-k="edit"] { --k: var(--k-edit); } [data-k="test"] { --k: var(--k-test); } [data-k="run"] { --k: var(--k-run); } [data-k="desktop"] { --k: var(--k-desktop); }
+[data-k="page"] { --k: var(--k-page); } [data-k="pr"] { --k: var(--k-pr); } [data-k="commit"] { --k: var(--k-test); } [data-k="failed"] { --k: var(--del); }
+[data-k="question"] { --k: var(--k-desktop); } [data-k="answer"] { --k: var(--k-plan); }
+footer { border: 0; padding: 0 20px 10px; font-size: 12px; color: var(--faint); justify-content: space-between; }
+@media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); overflow: auto; } .row { grid-template-columns: minmax(0, 1fr); } #shot { min-height: 220px; } .pane { min-height: 140px; } }
+</style>
+</head>
+<body>
+<header>
+  {{template "logo"}}
+  <h1>{{.Title}}</h1>
+  <span class="who">{{.Project}} / {{.Agent}}{{if .AI}} · {{.AI}}{{end}}</span>
+  <button type="button" id="theme">Theme</button>
+</header>
+<main>
+  <div class="left">
+    <div class="pane" id="shot" hidden><img alt=""><p></p></div>
+    <div class="row">
+      <div class="pane"><h2><span id="said-who">Message</span><span class="t" id="said-at"></span></h2><div class="in prose" id="said"></div></div>
+      <div class="pane"><h2><span id="did-what">Command</span><span class="t" id="did-at"></span></h2><div class="in" id="did"></div></div>
+    </div>
+  </div>
+  <div class="pane"><h2>Files changed so far <span class="t" id="files-n"></span></h2><div class="in"><ul id="files"></ul></div></div>
+</main>
+<div class="bar">
+  <div class="ctl">
+    <button type="button" id="prev" title="Previous mark">‹</button>
+    <button type="button" id="play">Play</button>
+    <button type="button" id="next" title="Next mark">›</button>
+    <button type="button" id="speed" title="Speed">10×</button>
+    <span id="mark" class="who"></span>
+    <span class="time" id="time"></span>
+  </div>
+  <div id="track" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0"><div id="bars"></div><div id="marks"></div><div id="head"></div></div>
+  <div class="key" id="key" style="margin-top: 8px"></div>
+</div>
+<footer>
+  <span>Made with <a href="{{.Repo}}" rel="noopener noreferrer">AgentBox</a></span>
+  <span>Exported {{.Exported.Format "2 Jan 2006, 15:04 UTC"}} · secrets and home paths removed · idle time skipped</span>
+</footer>
+<script type="application/json" id="run">{{.Run}}</script>
+<script>
+(function () {
+  var run = JSON.parse(document.getElementById('run').textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var IDLE = 4000, SPEEDS = [1, 2, 5, 10, 30, 60];
+  var MARKS = { turn: 'Turn', commit: 'Commit', failed: 'Failed command', question: 'Question', answer: 'Answer', pr: 'Pull request' };
+  // The track: the clock with every wait longer than IDLE cut to IDLE.
+  var stops = [0].concat(run.times, [run.length]).sort(function (a, b) { return a - b; }).filter(function (v, i, l) { return !i || v !== l[i - 1]; });
+  var pos = [0];
+  for (var i = 1; i < stops.length; i++) pos.push(pos[i - 1] + Math.min(IDLE, stops[i] - stops[i - 1]));
+  var length = pos[pos.length - 1] || 1;
+  // last is the last index of list whose value is at most v.
+  function last(list, v) { var lo = -1, hi = list.length - 1; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (list[m] <= v) lo = m; else hi = m - 1; } return lo; }
+  function between(from, to, v) {
+    var i = Math.max(0, last(from, v));
+    if (i >= from.length - 1) return to[to.length - 1];
+    return to[i] + (to[i + 1] - to[i]) * (v - from[i]) / (from[i + 1] - from[i]);
+  }
+  function clock(x) { return between(pos, stops, x); }
+  function place(t) { return between(stops, pos, t); }
+  function hms(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; s = String(s % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s; }
+  // For each moment, the last thing said and the last thing done by then.
+  var saidBy = [], didBy = [], s = -1, d = -1;
+  run.kinds.forEach(function (k, i) { if (k === 'message' || k === 'task' || k === 'question' || k === 'lifecycle') s = i; else d = i; saidBy.push(s); didBy.push(d); });
+  var words = run.marks.filter(function (m) { return m.html; });
+  var fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }), t0 = new Date(run.start).getTime();
+
+  var x = 0, playing = false, speed = 10, shown = {};
+  function once(key, value, draw) { if (shown[key] !== value) { shown[key] = value; draw(); } }
+  function show() {
+    var t = Math.round(clock(x)), at = last(run.times, t);
+    $('head').style.left = x / length * 100 + '%';
+    $('track').setAttribute('aria-valuenow', Math.round(x / 1000));
+    $('time').textContent = fmt.format(new Date(t0 + t)) + '  ·  ' + hms(x) + ' / ' + hms(length);
+    var si = at < 0 ? -1 : saidBy[at], di = at < 0 ? -1 : didBy[at], w = null;
+    words.forEach(function (m) { if (m.at <= t && (si < 0 || m.at >= run.times[si])) w = m; });
+    once('said', w || si, function () {
+      var m = w || run.moments[si], k = w ? w.kind : run.kinds[si];
+      $('said-who').textContent = !m ? 'Message' : { task: 'Asked of the agent', message: 'The agent', question: 'The agent asked', answer: 'The answer', lifecycle: 'AgentBox' }[k];
+      $('said-at').textContent = m ? hms(place(w ? w.at : run.times[si])) : '';
+      $('said').innerHTML = m && m.html || '';
+      $('said').scrollTop = 0;
+    });
+    once('did', di, function () {
+      var m = run.moments[di], box = $('did');
+      box.textContent = '';
+      $('did-what').textContent = !m ? 'Command' : { edit: 'Edited', read: 'Read', plan: 'Plan', page: 'Page', pr: 'Pull request', test: 'Tests', desktop: 'Desktop' }[run.kinds[di]] || 'Command';
+      if (m && m.subagent) $('did-what').textContent += ' · subagent';
+      if (m && m.status) { var st = document.createElement('span'); st.className = m.status; st.textContent = ' · ' + m.status; $('did-what').append(st); }
+      $('did-at').textContent = m ? hms(place(run.times[di])) : '';
+      if (!m) return;
+      function add(text, cls) { var p = document.createElement('pre'); p.className = cls || ''; p.textContent = text; box.append(p); }
+      if (m.html) { var h = document.createElement('div'); h.className = 'prose'; h.innerHTML = m.html; box.append(h); }
+      if (m.lines) m.lines.forEach(function (l) { add(l.replace(/^--- /, ''), l.startsWith('--- ') ? 'file' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''); });
+      else { if (m.command) add(m.command, 'cmd'); if (m.paths && !m.output) m.paths.forEach(function (p) { add(p, 'file'); }); if (m.output) add(m.output); }
+      box.scrollTop = 0;
+    });
+    var c = last(changeTimes, t);
+    once('files', c, function () {
+      // The last one touched first.
+      var state = new Map();
+      for (var i = 0; i <= c; i++) { state.delete(run.changes[i].file); if (!run.changes[i].gone) state.set(run.changes[i].file, run.changes[i]); }
+      var list = Array.from(state.values()).reverse(), ul = $('files');
+      ul.textContent = '';
+      $('files-n').textContent = list.length;
+      list.slice(0, 300).forEach(function (f) {
+        var li = document.createElement('li'), p = document.createElement('span'), n = document.createElement('span'), a = document.createElement('span'), r = document.createElement('span');
+        p.className = 'p mono'; p.textContent = '\u200e' + run.files[f.file]; p.title = run.files[f.file];
+        n.className = 'n'; a.className = 'plus'; a.textContent = '+' + (f.added || 0) + ' '; r.className = 'minus'; r.textContent = '−' + (f.removed || 0);
+        n.append(a, r); li.append(p, n); ul.append(li);
+      });
+    });
+    if (run.media.length) {
+      var m = run.media[Math.max(0, last(mediaTimes, t))];
+      once('shot', m, function () { $('shot').querySelector('img').src = m.src; $('shot').querySelector('img').alt = m.name; });
+      $('shot').querySelector('p').textContent = (m.until ? 'A frame of the recording ' : '') + m.name + (m.at > t ? ' · taken later, at ' : ' · ') + hms(place(m.at));
+    }
+    var near = null;
+    run.marks.forEach(function (k) { if (k.at <= t) near = k; });
+    once('mark', near, function () { $('mark').textContent = near ? MARKS[near.kind] + ': ' + (near.kind === 'pr' ? '#' + near.ref + ' ' : '') + near.title.slice(0, 90) : ''; });
+  }
+  var changeTimes = run.changes.map(function (c) { return c.at; }), mediaTimes = run.media.map(function (m) { return m.at; });
+  $('shot').hidden = !run.media.length;
+  function go(v) { x = Math.min(length, Math.max(0, v)); show(); }
+  function play(on) {
+    if (on && x >= length) x = 0;
+    playing = on; $('play').textContent = on ? 'Pause' : 'Play';
+    var then = performance.now();
+    if (on) requestAnimationFrame(function tick(now) { if (!playing) return; go(x + (now - then) * speed); then = now; if (x >= length) play(false); else requestAnimationFrame(tick); });
+  }
+  function jump(by) {
+    var at = run.marks.map(function (m) { return place(m.at); });
+    if (by > 0) at = at.filter(function (v) { return v > x + 1; })[0]; else at = at.filter(function (v) { return v < x - 500; }).pop();
+    if (at !== undefined) go(at);
+  }
+  $('play').onclick = function () { play(!playing); };
+  $('prev').onclick = function () { jump(-1); };
+  $('next').onclick = function () { jump(1); };
+  $('speed').onclick = function () { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]; $('speed').textContent = speed + '×'; };
+  // The bars: how much happened in each slice of the track, in the hue of what most of it was.
+  var N = 200, slices = Array.from({ length: N }, function () { return {}; }), most = 1;
+  run.times.forEach(function (t, i) { var b = slices[Math.min(N - 1, Math.floor(place(t) / length * N))]; b[run.kinds[i]] = (b[run.kinds[i]] || 0) + 1; b.all = (b.all || 0) + 1; most = Math.max(most, b.all); });
+  slices.forEach(function (b) { var el = document.createElement('i'), k = Object.keys(b).filter(function (k) { return k !== 'all'; }).sort(function (a, c) { return b[c] - b[a]; })[0]; if (k) { el.dataset.k = k; el.style.height = 25 + 75 * Math.sqrt(b.all / most) + '%'; } $('bars').append(el); });
+  var counts = {};
+  run.marks.forEach(function (m) {
+    counts[m.kind] = (counts[m.kind] || 0) + 1;
+    var el = document.createElement('button');
+    el.type = 'button'; el.tabIndex = -1; el.className = 'mark'; el.dataset.k = m.kind; el.title = MARKS[m.kind] + ': ' + m.title; el.style.left = place(m.at) / length * 100 + '%';
+    el.onpointerdown = function (e) { e.stopPropagation(); go(place(m.at)); };
+    $('marks').append(el);
+  });
+  Object.keys(MARKS).forEach(function (k) { if (!counts[k]) return; var el = document.createElement('span'), i = document.createElement('i'); el.dataset.k = k; el.append(i, MARKS[k] + ' ' + counts[k]); $('key').append(el); });
+  var track = $('track');
+  track.setAttribute('aria-valuemax', Math.round(length / 1000));
+  function drag(e) { var r = track.getBoundingClientRect(); go((e.clientX - r.left) / r.width * length); }
+  track.onpointerdown = function (e) { track.setPointerCapture(e.pointerId); drag(e); };
+  track.onpointermove = function (e) { if (e.buttons) drag(e); };
+  document.onkeydown = function (e) {
+    if (e.target.closest && e.target.closest('button') && e.key === ' ') return;
+    if (e.key === ' ') play(!playing);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { var i = last(run.times, clock(x)) + (e.key === 'ArrowRight' ? 1 : -1); if (run.times[i] !== undefined) go(place(run.times[i])); }
+    else return;
+    e.preventDefault();
+  };
+  var root = document.documentElement;
+  $('theme').onclick = function () { var t = root.getAttribute('data-theme'), dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; root.setAttribute('data-theme', dark ? 'light' : 'dark'); };
+  show();
+})();
+</script>
+</body>
+</html>

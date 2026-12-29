@@ -119,7 +119,12 @@ func (s *Server) openConnectMachine(w http.ResponseWriter, r *http.Request) erro
 	return writeJSON(w, http.StatusOK, out)
 }
 
+// openConnectPeer is this computer's session with computer id, a new one if it
+// has none that stands. One caller at a time for each computer: it keeps one
+// credential for this one, the newest asked for, so of two opening it at once
+// the first was refused. The second finds the first's session.
 func (s *Server) openConnectPeer(ctx context.Context, id string) (api.ConnectOpen, error) {
+	defer s.connect.opening.lock(id)()
 	c, linked, err := s.connectInfo(ctx)
 	if !linked {
 		return api.ConnectOpen{}, errConnectNotLinked

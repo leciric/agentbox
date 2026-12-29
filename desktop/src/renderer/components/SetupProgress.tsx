@@ -57,7 +57,7 @@ function Row({ icon, title, status, detail, tone, action, progress, data }: { ic
 
 // DownloadBar is what the machine's setup downloads at once, Ubuntu's image
 // and the base image on Windows: one bar, with how many MB of how many.
-function DownloadBar({ download }: { download: MachineDownload }) {
+export function DownloadBar({ download }: { download: MachineDownload }) {
   const t = useT();
   return (
     <div className="grid gap-1" data-machine-download={download.percent}>

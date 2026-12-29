@@ -23,6 +23,9 @@ import (
 
 func TestMain(m *testing.M) {
 	connectorstest.MaybeStdio()
+	if len(os.Args) == 2 && os.Args[1] == hostcmd.WindowsRunArg {
+		os.Exit(hostcmd.RunWindows(os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }
 
@@ -41,13 +44,30 @@ type rig struct {
 
 func newRig(t *testing.T, times CommandTimes, how ...string) *rig {
 	t.Helper()
+	return newRigOn(t, nil, times, how...)
+}
+
+// newWindowsRig is a rig whose computer is a WSL distro and whose connector is
+// a Windows program, both ends of it: "agentbox.exe" and "studio.exe" are this
+// test binary, with scripts for the .exe.
+func newWindowsRig(t *testing.T, times CommandTimes, how ...string) *rig {
+	t.Helper()
+	dir := t.TempDir()
+	return newRigOn(t, &hostcmd.Windows{
+		Front: func() string { return filepath.Join(dir, "agentbox.exe") }, Home: dir, Interop: func() error { return nil },
+		Path: func(p string) (string, bool) { return p, true },
+	}, times, how...)
+}
+
+func newRigOn(t *testing.T, windows *hostcmd.Windows, times CommandTimes, how ...string) *rig {
+	t.Helper()
 	s := newService(t)
 	s.CommandTimes = times
 	link := &hostcmd.Link{Lookup: s.SpecOf}
 	s.Commands = link
 	r := &rig{t: t, s: s, dir: t.TempDir()}
 	r.sock = filepath.Join(t.TempDir(), "d.sock")
-	r.host = &hostcmd.Host{Approvals: filepath.Join(t.TempDir(), "approvals.json"), Home: t.TempDir(),
+	r.host = &hostcmd.Host{Windows: windows, Approvals: filepath.Join(t.TempDir(), "approvals.json"), Home: t.TempDir(),
 		StopGrace: time.Second, TermGrace: 300 * time.Millisecond, QuitGrace: 300 * time.Millisecond}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+hostcmd.LinkPath, func(w http.ResponseWriter, req *http.Request) {
@@ -81,6 +101,15 @@ func newRig(t *testing.T, times CommandTimes, how ...string) *rig {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if windows != nil {
+		script := "#!/bin/sh\nexec '" + exe + "' \"$@\"\n"
+		exe = filepath.Join(windows.Home, "studio.exe")
+		for _, f := range []string{windows.Front(), exe} {
+			if err := os.WriteFile(f, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	value := "hunter2-secret"
 	if _, err := s.Set(t.Context(), "", "", "studio", api.SetConnectorRequest{Command: &api.SetConnectorCommand{
@@ -304,6 +333,15 @@ func (r *rig) starts() int { return len(connectorstest.Lines(r.dir, "starts")) }
 func alive(pid string) bool {
 	b, err := os.ReadFile("/proc/" + pid + "/stat")
 	return err == nil && !strings.Contains(string(b), ") Z ")
+}
+
+// A server that answers with the request's id as text is heard all the same,
+// the daemon's own initialize included.
+func TestCommandAnsweringWithTextIDs(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, CommandTimes{}, "textids").approve()
+	a := r.chat("pawly", "agent-1")
+	a.want(a.call("echo", "heard", 0), "heard")
 }
 
 // Two agents, using the same request IDs and progress tokens, over one
@@ -530,11 +568,65 @@ func TestCommandThatHangs(t *testing.T) {
 // One that never answers initialize, nor ends when it is told to.
 func TestCommandThatHangsAtStart(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, CommandTimes{Start: 3 * time.Second}, "mute", "stubborn").approve()
+	r := newRig(t, CommandTimes{StartLimit: 3 * time.Second}, "mute", "stubborn").approve()
 	a := r.chat("pawly", "agent-1")
 	a.wantError(a.call("echo", "", 0), "didn't answer within 3s of starting", "WARN fake: starting")
 	pid := connectorstest.Lines(r.dir, "starts")[0]
 	r.until("it to be killed", func() bool { return !alive(pid) })
+}
+
+// One whose first start takes long, as npx's download does: whoever waits is
+// told, it isn't stopped, and the next try finds it up.
+func TestCommandSlowFirstStart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, CommandTimes{Start: 300 * time.Millisecond}, "late").approve()
+	c, err := r.s.State.Connector(t.Context(), "", "", "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.s.CheckCommand(t.Context(), c); err == nil || !strings.Contains(err.Error(), "still starting") || !strings.Contains(err.Error(), "WARN fake: starting") {
+			t.Errorf("checked while it starts: %v", err)
+		}
+	}
+	if status, why := r.status(); status != api.ConnectorConnected {
+		t.Errorf("Settings has %s: %s", status, why)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "ready"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.until("it to be up", func() bool { return r.s.CheckCommand(t.Context(), c) == nil })
+	if r.starts() != 1 {
+		t.Errorf("%d starts, want the first to have gone on", r.starts())
+	}
+}
+
+// Turned off or removed while it starts, it ends then, not once it is up.
+func TestCommandStoppedWhileItStarts(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(r *rig){
+		"off": off, "removed": func(r *rig) { _ = r.s.Remove(context.Background(), "", "", "studio") }, "daemon": func(r *rig) { r.s.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, CommandTimes{Start: 100 * time.Millisecond}, "late").approve()
+			c, _ := r.s.State.Connector(t.Context(), "", "", "studio")
+			_ = r.s.CheckCommand(t.Context(), c)
+			r.until("it to run", func() bool { return r.starts() == 1 })
+			pid := connectorstest.Lines(r.dir, "starts")[0]
+			end(r)
+			// The daemon exits once Close returns: it has to have ended by then.
+			if name == "daemon" && alive(pid) {
+				t.Error("closed while it still runs")
+			}
+			r.until("it to end", func() bool { return !alive(pid) })
+			if name == "off" {
+				if status, why := r.status(); status != api.ConnectorConnected {
+					t.Errorf("turned off, Settings has %s: %s", status, why)
+				}
+			}
+		})
+	}
 }
 
 func TestCommandLargeMessagesAndNoise(t *testing.T) {
@@ -551,9 +643,11 @@ func TestCommandLargeMessagesAndNoise(t *testing.T) {
 	if status, why := r.status(); status != api.ConnectorConnected {
 		t.Errorf("status = %s: %s", status, why)
 	}
-	// Its environment is the session's, its variable, and nothing else of ours.
+	// Its environment is the session's, its variable, the mark that it isn't the
+	// user, and nothing else of ours.
 	env, _ := a.says(a.call("env", "", 0))
-	if !strings.Contains(env, "FAKE_KEY=hunter2-secret") || !strings.Contains(env, "HOME="+r.host.Home) || strings.Contains(env, "GOCOVERDIR") {
+	if !strings.Contains(env, "FAKE_KEY=hunter2-secret") || !strings.Contains(env, "HOME="+r.host.Home) || strings.Contains(env, "GOCOVERDIR") ||
+		!strings.Contains(env, api.ForChatEnv+"=connector ") {
 		t.Errorf("its environment:\n%s", env)
 	}
 }
@@ -731,3 +825,44 @@ func TestCommandConnectorsAreOffAndAgentBoxWide(t *testing.T) {
 }
 
 func second[T any](_ T, err error) error { return err }
+
+// A Windows program goes through agentbox.exe: its MCP traffic, its secret,
+// its errors and its end are as a Linux one's.
+func TestWindowsCommand(t *testing.T) {
+	t.Parallel()
+	r := newWindowsRig(t, CommandTimes{}).approve()
+	a := r.chat("pawly", "agent-1")
+	a.want(a.call("echo", "hi", 0), "hi")
+	const n = 1 << 20
+	if got, _ := a.says(a.call("big", strings.Repeat("y", n), n)); got != strings.Repeat("x", n)+fmt.Sprint(n) {
+		t.Errorf("a 1 MB call answered %d bytes", len(got))
+	}
+	env, _ := a.says(a.call("env", "", 0))
+	for _, want := range []string{"FAKE_KEY=hunter2-secret", api.ForChatEnv + "=connector studio", "WSLENV=FAKE_KEY:" + api.ForChatEnv} {
+		if !strings.Contains("\n"+env+"\n", "\n"+want+"\n") {
+			t.Errorf("no %s in its environment:\n%s", want, env)
+		}
+	}
+	a.wantError(a.call("crash", "", 0), "exit status 3", "the fake fell over with ***")
+}
+
+func TestWindowsCommandLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(r *rig){
+		"off": off, "lost": dropHost,
+		"removed": func(r *rig) { _ = r.s.Remove(context.Background(), "", "", "studio") },
+		"host":    func(r *rig) { r.stop(); <-r.done },
+	} {
+		for _, how := range [][]string{nil, {"stubborn"}} {
+			t.Run(name+strings.Join(how, ""), func(t *testing.T) {
+				t.Parallel()
+				r := newWindowsRig(t, CommandTimes{Grace: 200 * time.Millisecond, Sweep: 50 * time.Millisecond}, how...).approve()
+				a := r.chat("pawly", "agent-1")
+				a.want(a.call("echo", "hi", 0), "hi")
+				pid := connectorstest.Lines(r.dir, "starts")[0]
+				end(r)
+				r.until("the command to end", func() bool { return !alive(pid) })
+			})
+		}
+	}
+}

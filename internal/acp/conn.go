@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -245,9 +246,9 @@ func (c *Conn) dispatch(line []byte) {
 		}
 		c.handler.Notify(m.Method, m.Params)
 	case hasID:
-		id, err := strconv.ParseInt(string(m.ID), 10, 64)
-		if err != nil {
-			return // not one of ours
+		id, ok := ourID(m.ID)
+		if !ok {
+			return
 		}
 		c.mu.Lock()
 		ch, ok := c.pending[id]
@@ -264,6 +265,15 @@ func (c *Conn) dispatch(line []byte) {
 			ch <- response{result: m.Result}
 		}
 	}
+}
+
+// ourID reads the id of a response to a request of ours: the number we sent,
+// or that number as text, since some agents answer 5 with "5". Any other
+// text ("05", " 5") is no request's.
+func ourID(raw json.RawMessage) (int64, bool) {
+	id, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+	sent := strconv.FormatInt(id, 10)
+	return id, err == nil && (string(raw) == sent || string(raw) == `"`+sent+`"`)
 }
 
 func (c *Conn) reply(id json.RawMessage, result any, err error) {

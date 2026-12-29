@@ -216,7 +216,7 @@ func TestHeadlineFallsBackAndBackfills(t *testing.T) {
 	if got := h.headline(t); got != nil {
 		t.Fatalf("headline = %+v before it was made", got)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		if got := h.headline(t); got != nil {
 			if got.Title != "Settings tabs wrap" {

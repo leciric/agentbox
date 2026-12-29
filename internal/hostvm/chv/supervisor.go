@@ -231,7 +231,9 @@ func (s *supervisor) run(ctx context.Context) error {
 	lanDone := make(chan struct{})
 	go func() {
 		defer close(lanDone)
-		dial := func(ctx context.Context) (net.Conn, error) { return dialVsock(ctx, s.l.VsockSocket(), PortDaemon) }
+		dial := func(ctx context.Context) (net.Conn, error) {
+			return dialVsockQueued(ctx, s.l.VsockSocket(), PortDaemon)
+		}
 		f := lan.NewForward(dial, s.logf)
 		f.Open = func() bool { return s.getState() != api.VMPaused }
 		f.Run(loops)
@@ -303,7 +305,7 @@ func (s *supervisor) run(ctx context.Context) error {
 func (s *supervisor) forwards(ctx context.Context, daemonLn net.Listener) []*forward {
 	open := func() bool { return s.getState() != api.VMPaused }
 	dial := func(port uint32) func(context.Context) (net.Conn, error) {
-		return func(ctx context.Context) (net.Conn, error) { return dialVsock(ctx, s.l.VsockSocket(), port) }
+		return func(ctx context.Context) (net.Conn, error) { return dialVsockQueued(ctx, s.l.VsockSocket(), port) }
 	}
 	fs := []*forward{{name: "daemon socket", ln: daemonLn, dial: dial(PortDaemon), open: open, logf: s.logf}}
 	if previewLn, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", PortPreview)); err != nil {

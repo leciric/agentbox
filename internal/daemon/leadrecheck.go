@@ -208,7 +208,7 @@ func (s *Server) recheckInput(ctx context.Context, p state.Project, now time.Tim
 	}
 	repo, repoErr := gitrepo.Open(p.Root)
 	for _, st := range statuses {
-		if st.IsLead() || !hasMachine(st.State) {
+		if st.IsLead() || !hasMachine(st.State) || st.Unreachable {
 			continue
 		}
 		a := recheckAgent{Name: st.Name, Title: st.Title, Finished: finished[st.Name], PR: prs[st.Name]}

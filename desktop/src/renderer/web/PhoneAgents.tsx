@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type * as T from '../../shared/api';
 import { monitorScreen } from '../../shared/monitor';
 import { ReviewOrderSwitch, RiskReason } from '../components/ReviewOrder';
+import { StuckBadge } from '../components/StuckBadge';
 import { AgentMonitor } from '../components/v2/AgentMonitor';
 import { useProjectReview } from '../components/v2/ReviewV2';
 import { groupRows, type PanelGroup } from '../lib/agentCounts';
@@ -84,7 +85,7 @@ function AgentRow({ row: { agent, st }, chats, fleet, question, risk, control, o
       <button type="button" onClick={() => onOpen({ kind: 'agent', ref: agent.ref })} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2.5 py-2 text-left active:bg-surface-raised" data-phone-row data-phone-unread={entry?.unread || undefined}>
         {/* Smaller than beside the desktop's chat: the width is the title's. */}
         <span className="shrink-0 [zoom:0.6]">
-          <AgentMonitor ai={agent.ai} screen={monitorScreen(st, { running: agent.state === 'running' })} />
+          <AgentMonitor ai={agent.ai} screen={monitorScreen(st, { running: agent.state === 'running', unreachable: agent.unreachable })} />
         </span>
         <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
           <span className="flex min-w-0 items-center gap-2">
@@ -95,6 +96,7 @@ function AgentRow({ row: { agent, st }, chats, fleet, question, risk, control, o
           <RiskReason risk={risk} className="text-caption" />
           <span className="flex min-w-0 items-center gap-2 truncate text-caption tabular-nums text-faint">
             {agent.title && <span className="truncate">{agent.name}</span>}
+            <StuckBadge stuck={agent.stuck} />
             {pr && (
               <span className="flex shrink-0 items-center gap-1" data-phone-agent-pr={pr.number}>
                 <GitPullRequest className={cn('size-3', pr.state === 'merged' ? 'text-violet-300' : checksTone(pr.checks))} />#{pr.number}

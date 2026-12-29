@@ -96,6 +96,9 @@ func (s *Server) ask(instance string) func(http.ResponseWriter, *http.Request) e
 // the one stopping: a question then waits for the next one, whose answer is
 // told to the agent (answerQuestion).
 func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about string) (state.Question, error) {
+	if u := a.Untrusted; u != nil {
+		about = strings.TrimSpace(untrustedLabel(*u) + " " + about)
+	}
 	q := state.Question{
 		ID: newID(), Project: a.Project, Agent: a.Name,
 		Text: question, Context: about,
@@ -109,6 +112,7 @@ func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about 
 	if err := s.store.AddQuestion(ctx, q); err != nil {
 		return q, err
 	}
+	defer s.chat.Waits(a, api.PartQuestion)()
 	s.captureEvent(ctx, a.Project, a.Name, "question_asked", map[string]any{
 		"questionId": q.ID, "question": q.Text, "context": q.Context,
 	}, "")
@@ -657,6 +661,7 @@ func (s *Server) recordFinish(ctx context.Context, a state.Agent, ev api.AgentEv
 	s.pullsMoved(a.Project)
 	files, err := flaggedFilesOf(a, pr)
 	ev.Flagged, ev.FlaggedUnread = files, err != nil
+	ev.Untrusted = a.Untrusted
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone

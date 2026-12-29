@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentbox/internal/api"
 )
 
 // Host is the user's computer's end: it keeps what the user approved, and
@@ -26,7 +28,10 @@ type Host struct {
 	Approvals string
 	// Home is the user's home, where commands run.
 	Home string
-	Logf func(format string, args ...any)
+	// Windows is set in AgentBox's WSL distro, where the user's programs are
+	// Windows' as well as the distro's (windows.go).
+	Windows *Windows
+	Logf    func(format string, args ...any)
 	// StopGrace is how long a command has to end once its stdin is closed;
 	// then it gets SIGTERM, and TermGrace later SIGKILL. QuitGrace is
 	// StopGrace when this process is itself stopping.
@@ -241,11 +246,38 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); h.running--; h.mu.Unlock() }()
 
-	cmd := exec.Command(a.Path, a.Args...)
-	cmd.Dir = h.Home
-	cmd.Env = environ(os.Environ(), h.Home, filepath.Dir(a.Path))
+	env := environ(os.Environ(), h.Home, filepath.Dir(a.Path))
 	for k, v := range s.Values {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		env = append(env, k+"="+v)
+	}
+	// Approved by the user, but written by a chat or an agent and doing what
+	// their calls say: it isn't the user to AgentBox (internal/daemon/peer.go).
+	env = append(env, api.ForChatEnv+"=connector "+a.Name)
+	gone := func() (Exit, bool) {
+		if _, err := os.Stat(a.Path); !errors.Is(err, os.ErrNotExist) {
+			return Exit{}, false
+		}
+		// Its approval was of that program: the user looks again.
+		if err := errors.Join(h.revoke(s.ID), h.hello()); err != nil {
+			h.logf("connector %s: forgetting its approval: %v", a.Name, err)
+		}
+		return Exit{Unapproved: true, Failed: fmt.Sprintf("%s isn't on your computer any more: approve the connector again to look for it", a.Path)}, true
+	}
+	cmd := exec.Command(a.Path, a.Args...)
+	cmd.Dir, cmd.Env = h.Home, env
+	var windowsSpec []byte // set for a Windows program
+	if w := h.Windows; w != nil {
+		if !isWindowsProgram(a.Path) {
+			cmd.Env = append(env, w.crossing(os.Environ(), nil)...)
+		} else {
+			if exit, gone := gone(); gone {
+				return exit
+			}
+			env = append(env, w.crossing(os.Environ(), a.Env)...)
+			if cmd, windowsSpec, err = w.command(a.Path, a.Args, env, s.Values); err != nil {
+				return Exit{Failed: err.Error()}
+			}
+		}
 	}
 	cmd.SysProcAttr = commandAttr()
 	stdin, err := cmd.StdinPipe()
@@ -262,12 +294,11 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 	}
 	if err := cmd.Start(); err != nil {
 		// Not a script's interpreter, which reads the same.
-		if _, gone := os.Stat(a.Path); errors.Is(gone, os.ErrNotExist) {
-			// Its approval was of that program: the user looks again.
-			if err := errors.Join(h.revoke(s.ID), h.hello()); err != nil {
-				h.logf("connector %s: forgetting its approval: %v", a.Name, err)
-			}
-			return Exit{Unapproved: true, Failed: fmt.Sprintf("%s isn't on your computer any more: approve the connector again to look for it", a.Path)}
+		if exit, gone := gone(); gone {
+			return exit
+		}
+		if windowsSpec != nil {
+			err = h.Windows.startError(err)
 		}
 		return Exit{Failed: err.Error()}
 	}
@@ -305,16 +336,22 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 			}
 		}
 	}()
-	go func() {
+	terminate := func() { signalGroup(cmd.Process.Pid, false) }
+	if windowsSpec == nil {
+		go feed(input, stdin.Write, func() { _ = stdin.Close() })
+	} else {
+		// agentbox.exe's stdin stays open past the command's, to end it.
 		defer func() { _ = stdin.Close() }()
-		for b := input.next(); b != nil; b = input.next() {
-			if _, err := stdin.Write(b); err != nil {
-				return // it closed its stdin, or ended: its exit says which
+		to := &frames{w: stdin}
+		terminate = func() { go func() { _ = to.send(frameKill, nil) }() }
+		go func() {
+			if to.send(frameSpec, windowsSpec) == nil {
+				feed(input, func(b []byte) (int, error) { return len(b), to.send(frameStdin, b) }, func() { _ = to.send(frameClose, nil) })
 			}
-		}
-	}()
+		}()
+	}
 	exited := make(chan struct{})
-	go h.stop(cmd, end, life.Done(), quit.Done(), exited)
+	go h.stop(cmd, terminate, end, life.Done(), quit.Done(), exited)
 
 	// The process first: what it started may hold its output open for good.
 	state, err := cmd.Process.Wait()
@@ -338,8 +375,8 @@ func (h *Host) run(life, quit context.Context, s start, in io.Reader, out *frame
 
 // stop ends a command once the daemon says so (end), the daemon went (life)
 // or this process is stopping (quit). Its stdin is closed by then, once what
-// was sent to it is written; SIGTERM follows, and SIGKILL.
-func (h *Host) stop(cmd *exec.Cmd, end, life, quit <-chan struct{}, exited <-chan struct{}) {
+// was sent to it is written; terminate, a SIGTERM, follows, and SIGKILL.
+func (h *Host) stop(cmd *exec.Cmd, terminate func(), end, life, quit <-chan struct{}, exited <-chan struct{}) {
 	select {
 	case <-exited:
 		return
@@ -360,13 +397,23 @@ func (h *Host) stop(cmd *exec.Cmd, end, life, quit <-chan struct{}, exited <-cha
 		case <-time.After(orDefault(h.QuitGrace, 3*time.Second)):
 		}
 	}
-	signalGroup(pid, false)
+	terminate()
 	select {
 	case <-exited:
 		return
 	case <-time.After(orDefault(h.TermGrace, 2*time.Second)):
 	}
 	signalGroup(pid, true)
+}
+
+// feed writes a command's input to it until its end, and closes it.
+func feed(input *queue, write func([]byte) (int, error), done func()) {
+	defer done()
+	for b := input.next(); b != nil; b = input.next() {
+		if _, err := write(b); err != nil {
+			return // it closed its stdin, or ended: its exit says which
+		}
+	}
 }
 
 // queue is a command's input on its way to its stdin.
@@ -475,6 +522,13 @@ func searchPath(have []string, home, dir string) string {
 	add(filepath.Join(home, ".local/bin"), filepath.Join(home, "bin"), filepath.Join(home, ".local/share/mise/shims"),
 		"/usr/local/bin", "/usr/bin", "/bin")
 	return strings.Join(out, ":")
+}
+
+func (h *Host) resolve(command string) (string, error) {
+	if h.Windows != nil {
+		return h.Windows.resolve(command, h.Home)
+	}
+	return resolve(command, h.Home)
 }
 
 // resolve finds the program command names on this computer.

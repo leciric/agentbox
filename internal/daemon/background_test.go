@@ -100,7 +100,7 @@ func watchInBackground(t *testing.T, d testDaemon, a state.Agent) *bgTool {
 	})
 	select {
 	case <-judged:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the daemon never judged the turn's end")
 	}
 	return tool

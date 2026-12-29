@@ -169,6 +169,7 @@ func TestClassify(t *testing.T) {
 		{api.ChatTool{Kind: "execute", Command: "npm run build"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "cat latest.txt"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "gh pr edit 12 --body x"}, "pr"},
+		{api.ChatTool{Kind: "execute", Command: "agentbox pr create --title x"}, "pr"},
 		{api.ChatTool{Kind: "execute", Command: "gh pr view 12"}, "run"},
 		{api.ChatTool{Kind: "execute", Command: "agentbox media screenshot --name x"}, "desktop"},
 		{api.ChatTool{Kind: "execute", Title: "go test ./..."}, "test"},

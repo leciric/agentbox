@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -108,7 +109,15 @@ func (m *Manager) Adopt(a state.Agent, proc *Process) (bool, error) {
 	c.session.Error = ""
 	c.session.Detail = "Reconnecting to " + ToolNames[c.agent.AI]
 	if open != nil {
-		t := &turn{id: open.ID, text: open.Text, adopted: true, startedAt: open.CreatedAt, progressAt: time.Now()}
+		t := &turn{id: open.ID, text: open.Text, adopted: true, startedAt: open.CreatedAt, progressAt: time.Now(), on: ad}
+		// What it did before was timed by the daemon that prompted it, up to
+		// when that one closed; from there to now nobody watched.
+		t.promptAt = time.Now()
+		if at, err := c.m.Store.TimedUntil(context.Background(), a.Project, a.Name, open.ID); err != nil {
+			c.m.logf("chat %s: how far its turn was timed: %v", a.Ref(), err)
+		} else {
+			t.resumedAt = at
+		}
 		t.run = c.heldRunOf(open)
 		c.turn = t
 		c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""

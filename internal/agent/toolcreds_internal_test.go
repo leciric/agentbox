@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/image"
+	"agentbox/internal/opencode"
 	"agentbox/internal/state"
 )
 
@@ -305,7 +307,7 @@ esac`), Store: openInternalStore(t)}
 		}
 		return cmd.Args[len(cmd.Args)-1]
 	}
-	if s := script("claude"); !strings.Contains(s, "&& CLAUDE_CODE_ENTRYPOINT=agentbox "+claudeExecutableEnv(image.Pin("claude"))+" exec ") {
+	if s := script("claude"); !strings.Contains(s, "&& CLAUDE_CODE_ENTRYPOINT=agentbox CLAUDE_CODE_ARTIFACT=0 "+claudeExecutableEnv(image.Pin("claude"))+" exec ") {
 		t.Errorf("the Claude chat doesn't set the entrypoint:\n%s", s)
 	}
 	for _, ai := range []string{"codex", "opencode"} {
@@ -492,5 +494,34 @@ exit 0
 	}
 	if !strings.Contains(calls, "flock") {
 		t.Errorf("the install takes no lock: %s", calls)
+	}
+}
+
+// OpenCode takes a lead's login in the lead's HOME, where it loads the plugins
+// the lead put there: what they start isn't the user's, wherever it ends up.
+func TestALeadsOpenCodeImportIsMarkedAsTheChats(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	command := filepath.Join(t.TempDir(), "opencode2")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nenv >\"$HOME/env\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t)}
+	if err := m.Creds.SaveToolAccount("opencode", "anthropic", "", []byte(`{"type":"api","key":"sk-test"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store.AddProject(context.Background(), state.Project{Name: "sai", Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	a := state.Agent{Project: "sai", Name: state.LeadName, AI: "opencode"}
+	if err := m.writeLeadLogin(context.Background(), a, home, opencode.V2, command, "/usr/bin"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(home, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains("\n"+string(b), "\n"+api.ForChatEnv+"="+a.Ref()+"\n") {
+		t.Errorf("it ran with:\n%s", b)
 	}
 }

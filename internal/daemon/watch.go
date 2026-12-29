@@ -27,7 +27,7 @@ import (
 // gathered by Incus and decoded here, for the daemon's whole life: most of
 // its CPU when nothing else happens.
 func (s *Server) watch(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
 	var last *agent.UsageSample
 	for {
@@ -44,6 +44,27 @@ func (s *Server) watch(ctx context.Context) {
 	}
 }
 
+// watchEvery is how often watch looks.
+const watchEvery = 2 * time.Second
+
+// watchedUsage is what watch last measured, for who asks for the same.
+type watchedUsage struct {
+	at     time.Time
+	host   agent.HostUsage
+	agents []agent.AgentUsage
+}
+
+// usageOver is every agent's use, measured over interval: at once when watch
+// has just measured it over as long or longer, as it does while an app is
+// connected. Measuring it takes the interval itself, and two listings of
+// Incus's machines.
+func (s *Server) usageOver(ctx context.Context, interval time.Duration) (agent.HostUsage, []agent.AgentUsage, error) {
+	if u := s.watched.Load(); u != nil && interval <= watchEvery && time.Since(u.at) < watchEvery+watchEvery/2 {
+		return u.host, u.agents, nil
+	}
+	return s.manager(nil).Usage(ctx, interval)
+}
+
 // watchOnce is one of watch's ticks, measured from last (nil: over a second),
 // and returns what the next one measures from.
 func (s *Server) watchOnce(ctx context.Context, last *agent.UsageSample) *agent.UsageSample {
@@ -56,6 +77,7 @@ func (s *Server) watchOnce(ctx context.Context, last *agent.UsageSample) *agent.
 	if statuses, err := m.ListFrom(ctx, now.Instances); err == nil {
 		s.publishAgentChanges(statuses)
 	}
+	s.watched.Store(&watchedUsage{at: time.Now(), host: host, agents: usage})
 	s.events.publish(api.EventUsage, toAPIUsage(host, usage))
 	return now
 }
@@ -77,6 +99,7 @@ func (s *Server) refreshAgents(ctx context.Context) {
 // doesn't need it, as the app hears what changed as events. Several asked
 // for at once make one more listing, not one each.
 func (s *Server) refreshAgentsBehind() {
+	s.watched.Store(nil) // what somebody just changed isn't in it
 	s.refreshAgain.Store(true)
 	if !s.refreshing.CompareAndSwap(false, true) {
 		return
@@ -99,6 +122,7 @@ func (s *Server) refreshAgentsBehind() {
 // past agent now — without waiting for the next look at every agent.
 func (s *Server) agentRemoved(ref string) {
 	s.forgetActivity(ref)
+	s.watched.Store(nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.lastStates, ref)
@@ -124,7 +148,7 @@ func (s *Server) publishAgentChanges(statuses []agent.Status) {
 	defer s.mu.Unlock()
 	seen := map[string]bool{}
 	for _, st := range statuses {
-		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner)}
+		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner), Unreachable: st.Unreachable}
 		info := api.Agent{Ref: change.Ref, State: change.State}
 		s.queueInfo(&info)
 		change.QueuePosition, change.Waiting, change.Overlaps = info.QueuePosition, info.Waiting, info.Overlaps
@@ -172,11 +196,28 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	if err == nil {
 		s.publishAgentChanges(statuses)
 	}
-	events, unsubscribe := s.events.subscribe()
+	phone := fromPhone(r.Context())
+	// ?resume=1 is the desktop app's: it is told each event's id, and one that
+	// comes back is given what it missed (broker.resume). Not a phone's, whose
+	// stream leaves events out and says so nowhere.
+	resumes := !phone && r.URL.Query().Get(api.EventsResume) == "1"
+	var since []api.Event
+	var events <-chan api.Event
+	var at string
+	var resumed bool
+	var unsubscribe func()
+	if resumes {
+		since, events, at, resumed, unsubscribe = s.events.resume(r.Header.Get("Last-Event-ID"))
+	} else {
+		events, unsubscribe = s.events.subscribe()
+	}
 	defer unsubscribe()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	if resumed {
+		w.Header().Set(api.EventsResumed, "1")
+	}
 	w.WriteHeader(http.StatusOK)
 	// ?lean=1 is the phone app's: a chat event's item comes Lean, as its
 	// pages do, without the tool output a running agent updates many times
@@ -191,7 +232,6 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Query().Get("slim") == "1" {
 		slim = &sessionSlimmer{sent: map[string]sentSession{}}
 	}
-	phone := fromPhone(r.Context())
 	send := func(ev api.Event) {
 		if phone {
 			var ok bool
@@ -206,15 +246,28 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			ev = slim.event(ev)
 		}
 		data, _ := json.Marshal(ev)
+		if resumes && ev.Seq != 0 {
+			_, _ = fmt.Fprintf(w, "id: %s\n", s.events.eventID(ev.Seq))
+		}
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 		flusher.Flush()
 	}
 	_, _ = fmt.Fprint(w, ": connected\n\n")
-	if err == nil {
+	for _, ev := range since {
+		send(ev)
+	}
+	// What a resumed stream missed says where each agent stands already.
+	if err == nil && !resumed {
 		for _, change := range s.agentStates() {
 			data, _ := json.Marshal(change)
 			send(api.Event{Type: api.EventAgent, Time: time.Now(), Data: data})
 		}
+	}
+	if resumes && !resumed {
+		// Where it is before its first event, for a stream that breaks by
+		// then. After the agents' states, which have no id: one that breaks
+		// among them hasn't got them all, and starts over.
+		_, _ = fmt.Fprintf(w, "id: %s\n\n", at)
 	}
 	flusher.Flush()
 
@@ -233,6 +286,15 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 			flusher.Flush()
 		case ev := <-events:
 			send(ev)
+			// The app polls little of what events carry, so a stream that
+			// lost some of them ends: the app comes back for those it
+			// missed, or, without ?resume=1, reads everything again. A
+			// phone's goes on, as a slow link would lose more by starting
+			// over each time.
+			if !phone && s.events.missed(events) {
+				s.logf("events: a client fell behind; ending its stream, for it to come back for what it missed")
+				return nil
+			}
 		}
 	}
 }

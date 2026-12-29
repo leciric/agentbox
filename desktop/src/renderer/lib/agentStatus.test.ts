@@ -291,3 +291,11 @@ test('rank puts an agent with a pending question first, stably', () => {
   const order = list.toSorted((x, y) => rank(x, asks(x)) - rank(y, asks(y))).map((a) => a.ref);
   assert.deepEqual(order, ['c', 'd', 'a', 'b']);
 });
+
+test('an agent whose pool can’t be reached says so, whatever it last was', () => {
+  for (const a of [agent('running', 'running'), agent('running', 'waiting'), agent('unknown'), agent('stopped')]) {
+    const away = { ...a, unreachable: true } as T.Agent;
+    assert.deepEqual(chatLabel(away), { text: 'No connection to its pool', tone: 'warning' });
+    assert.match(statusTip(away) ?? '', /may still be working/);
+  }
+});

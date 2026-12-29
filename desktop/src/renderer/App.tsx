@@ -62,7 +62,7 @@ import { StartingNotice } from "./components/StartingNotice";
 import { RestartHoldNotice } from "./components/RestartHoldNotice";
 import { StaleDaemonNotice, useStaleDaemon } from "./components/StaleDaemonNotice";
 import { UncopiedMigrationNotice } from "./components/UncopiedMigrationNotice";
-import { api, isProjectChat } from "./lib/api";
+import { api, isProjectChat, overview } from "./lib/api";
 import { t as tNow, useT } from "./lib/i18n";
 import { useReadyAlerts } from "./lib/useReadyAlerts";
 import { useSessionAlerts } from "./lib/useSessionAlerts";
@@ -86,6 +86,7 @@ import type { SearchTarget } from "./lib/search";
 import { setupCard } from "./lib/setup";
 import { useMachineRun } from "./lib/machineRun";
 import { machineState, showFirstRun } from "./lib/firstRun";
+import { useWSLAutoSetup } from "./lib/wslSetup";
 import { FirstRun, firstRunMark, setFirstRunMark } from "./components/FirstRun";
 import { useHostTheme } from "./lib/theme";
 import { useCustomization } from "./lib/customization";
@@ -94,6 +95,7 @@ import { leadsAlerts, reportRoute } from "./lib/windows";
 import { WorkPage } from "./components/WorkView";
 import { markOpen } from "./lib/appTiming";
 import { RecapView } from "./components/RecapView";
+import { ReplayHost } from "./components/replay/Replay";
 import type { WorkFilter } from "./lib/work";
 import { OfficeView } from "./components/office/OfficeView";
 import { CockpitView, isCockpitEscape } from "./components/cockpit/CockpitView";
@@ -188,7 +190,7 @@ export function App({ initial }: { initial?: View } = {}) {
   // Where cockpit mode was entered from, which leaving it returns to.
   const beforeCockpit = useRef<View>({ kind: "home" });
   const [tabs, setTabs] = useState<Record<string, AgentPlaceName>>({});
-  // "clone" opens the dialog on its Clone from link tab.
+  // "clone" opens the dialog on its Clone a repository tab.
   const [addingProject, setAddingProject] = useState<boolean | "clone">(false);
   const [newAgentProject, setNewAgentProject] = useState<string | null>(null);
   const [whatsNew, setWhatsNew] = useState(false);
@@ -254,13 +256,15 @@ export function App({ initial }: { initial?: View } = {}) {
       connection.state !== "connected",
     refetchInterval: 3_000,
   });
+  useWSLAutoSetup(connection, hostSetup.data);
   // The machine being made in the background (lib/machineRun) isn't a
   // machine to set up: its indicator shows it, and the card comes back only
-  // if it fails.
+  // if it fails. Windows' card stays while it runs: it may have started by
+  // itself, and the card says what it's doing.
   const machineRun = useMachineRun();
   const machine = machineState({ run: machineRun, host: hostSetup.data, connection });
   const card = setupCard(connection, hostSetup.data);
-  const setup = machine.kind === "running" ? null : card;
+  const setup = machine.kind === "running" && card?.kind !== "wsl" ? null : card;
   // A new installation's first run is the page until it's finished
   // (components/FirstRun). One set up before it existed says so in its
   // settings, and this app remembers that, so a VM removed later never
@@ -305,6 +309,7 @@ export function App({ initial }: { initial?: View } = {}) {
         setView({ kind: "home" });
         queryClient.clear();
         resetChatEvents();
+        overview.forget();
       }),
     [queryClient],
   );
@@ -820,7 +825,7 @@ export function App({ initial }: { initial?: View } = {}) {
                   ) : setup.kind === "linux" ? (
                     <LinuxVMSetup linux={setup.linux} />
                   ) : (
-                    <WSLSetup wsl={setup.wsl} />
+                    <WSLSetup wsl={setup.wsl} launch={hostSetup.data?.wslLaunch} running={hostSetup.data?.running} />
                   )}
                 </div>
               </div>
@@ -965,6 +970,7 @@ export function App({ initial }: { initial?: View } = {}) {
         }}
       />
       <PagePreviewHost onSelect={select} />
+      <ReplayHost onSelect={select} />
       <PageArrivals
         onNotified={(id, open) =>
           waiting.current.set(id, () => {

@@ -97,6 +97,7 @@ func TestProjects(t *testing.T) {
 	p.BranchPrefix = state.DefaultBranchPrefix             // filled in by AddProject
 	p.DisplayName = "pawly"                                // filled in by AddProject
 	p.AccountProfile, p.AccountProfileName = 1, "Default"  // filled in by AddProject
+	p.Places = state.Places{AllComputers: true, Default: state.PlaceLocal}
 	if !reflect.DeepEqual(got, p) {
 		t.Errorf("Project() = %+v, want %+v", got, p)
 	}

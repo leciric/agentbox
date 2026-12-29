@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"agentbox/internal/api"
-	"agentbox/internal/chat"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/hostos"
 	"agentbox/internal/share"
@@ -25,20 +24,19 @@ import (
 // one's. The page carries its screenshots and a frame of each recording, and
 // is redacted here, where the agent's secrets are known: their values, the
 // project's GitHub token, its worktree's path and the user's home don't
-// leave in it.
+// leave in it. With ?replay=1 it is a page that plays the run (replay.go).
 func (s *Server) agentShare(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.agentOrArchivedFromPath(r)
 	if err != nil {
 		return err
 	}
+	if replay, _ := strconv.ParseBool(r.URL.Query().Get("replay")); replay {
+		return s.shareReplay(w, r, a)
+	}
 	ctx := r.Context()
-	var items []api.ChatItem
-	if _, ok := chat.ToolNames[a.AI]; ok {
-		thread, err := s.chat.Page(a, "", 0)
-		if err != nil {
-			return err
-		}
-		items = thread.Items
+	items, err := s.runItems(a)
+	if err != nil {
+		return err
 	}
 	kept, err := s.store.Media(ctx, a.Project, a.Name)
 	if err != nil {
@@ -87,13 +85,17 @@ func (s *Server) agentShare(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	sendPage(w, share.FileName(a.Project, a.Name), b.Bytes())
+	return nil
+}
+
+func sendPage(w http.ResponseWriter, name string, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+share.FileName(a.Project, a.Name)+`"`)
-	w.Header().Set("Content-Length", strconv.Itoa(b.Len()))
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(page)))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b.Bytes())
-	return nil
+	_, _ = w.Write(page)
 }
 
 // shareRedactor knows what's secret about a: the values of the secrets it

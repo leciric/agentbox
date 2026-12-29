@@ -66,6 +66,38 @@ type DiagnosticsStalls struct {
 	Stalls []TraceSpan `json:"stalls"`
 }
 
+// DiagnosticsCreates is GET /v1/diagnostics/creates: the agents made since
+// Since, newest first, and where the time of making each went.
+type DiagnosticsCreates struct {
+	Since   time.Time     `json:"since"`
+	Creates []AgentCreate `json:"creates"`
+}
+
+// AgentCreate is how one agent was made, from the request to its first turn.
+type AgentCreate struct {
+	Agent      string    `json:"agent,omitempty"` // its ref; empty when it failed before it had a name
+	Project    string    `json:"project,omitempty"`
+	Start      time.Time `json:"start"`
+	DurationMS float64   `json:"durationMs"`
+	Error      string    `json:"error,omitempty"`
+	// Steps are in the order they started; some run side by side.
+	Steps []CreateStep `json:"steps"`
+	// UntracedMS is how much of DurationMS no step covers.
+	UntracedMS float64 `json:"untracedMs"`
+}
+
+// CreateStep is one step of making an agent, or one call a step waited on.
+type CreateStep struct {
+	Name       string  `json:"name"`
+	StartMS    float64 `json:"startMs"` // from the create's start
+	DurationMS float64 `json:"durationMs"`
+	Error      string  `json:"error,omitempty"`
+	// After marks what ran once the agent had begun: no part of DurationMS.
+	After bool `json:"after,omitempty"`
+	// Calls are the longest calls a step made: Incus's, git's, the database's.
+	Calls []CreateStep `json:"calls,omitempty"`
+}
+
 // VMResourceSample is what the VM used at one sample of the usage loop.
 type VMResourceSample struct {
 	At        time.Time     `json:"at"`
@@ -144,6 +176,13 @@ func (c *Client) DiagnosticsSpans(ctx context.Context, since time.Duration) (Dia
 func (c *Client) DiagnosticsStalls(ctx context.Context, since time.Duration) (DiagnosticsStalls, error) {
 	var out DiagnosticsStalls
 	err := c.do(ctx, http.MethodGet, "/v1/diagnostics/stalls?since="+url.QueryEscape(since.String()), nil, &out)
+	return out, err
+}
+
+// DiagnosticsCreates asks for the agents made over the last since.
+func (c *Client) DiagnosticsCreates(ctx context.Context, since time.Duration) (DiagnosticsCreates, error) {
+	var out DiagnosticsCreates
+	err := c.do(ctx, http.MethodGet, "/v1/diagnostics/creates?since="+url.QueryEscape(since.String()), nil, &out)
 	return out, err
 }
 

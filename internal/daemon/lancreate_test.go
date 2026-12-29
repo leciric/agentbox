@@ -68,6 +68,9 @@ func TestLANBodyFields(t *testing.T) {
 		allowed      string
 	}{
 		{"POST", "/v1/agents", api.CreateAgentRequest{}, "project task title model"},
+		// Never spare, whatever the phone's scopes.
+		{"POST", "/v1/projects/p/todos", api.TodoRequest{}, "text done"},
+		{"PATCH", "/v1/projects/p/todos/t", api.TodoRequest{}, "text done"},
 		{"POST", "/v1/projects/p/todos/t/start", api.TodoStartRequest{}, "task model"},
 		{"POST", "/v1/archived-agents/p/a/continue", api.ContinueArchivedRequest{}, "message"},
 		{"POST", "/v1/projects/p/schedules", api.ScheduleRequest{}, "title task at every cron on label timezone target session model effort graceMinutes quietIfNothing paused"},
@@ -100,7 +103,7 @@ func TestLANBodyFields(t *testing.T) {
 			t.Errorf("%s %s: %d of its %d allowed fields are the request's", c.method, c.path, seen, len(allowed))
 		}
 	}
-	for _, line := range []string{"POST /v1/projects/p/schedules/s/run", "DELETE /v1/projects/p/schedules/s", "POST /v1/projects/p/todos"} {
+	for _, line := range []string{"POST /v1/projects/p/schedules/s/run", "DELETE /v1/projects/p/schedules/s", "PUT /v1/projects/p/todos/order"} {
 		method, path, _ := strings.Cut(line, " ")
 		if lanFieldsOf(method, path) != nil {
 			t.Errorf("%s is held to a list of fields", line)

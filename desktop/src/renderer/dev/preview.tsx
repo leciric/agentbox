@@ -89,8 +89,9 @@
 //                           resize streams made-up output
 //   ?composer=idle          the project's chat, agent-99's and the phone's with
 //                           every setting on their composer and a microphone; or
-//                           busy, plan and ask (a permission mode other than the
-//                           default), as busy,plan; told, a message to an agent
+//                           busy, plan and ask (the mode that asks, in place of the
+//                           fixture's Bypass Permissions), as busy,plan; told, a
+//                           message to an agent
 //   ?chat=awaiting          agent-41's chat: its turn ended on a CI watch still
 //                           running, so its header and its rail row say Awaiting
 //   ?chat=untracked         agent-97's (OpenCode) chat, whose header warns that
@@ -101,6 +102,9 @@
 //   ?chat=stopped|paused    a stopped (or paused) agent's stored conversation,
 //                           readable, with Start (Resume) on the composer.
 //                           Start, or sending a message, wakes it after 1.5s
+//   ?chat=waits             an agent's chat whose last turn says what it waited
+//                           for, and whose running one the model leaves without
+//                           an answer
 //   ?chat=limited           a running agent's chat stopped on its Claude Code
 //                           account's usage limit, with another account that
 //                           has room; "Continue on work" moves it there
@@ -117,14 +121,22 @@
 //                           50ms batches (dev/stream.tsx), on "Stream a reply"
 //   ?chat=audio             a message sent with audio files, played in place by a
 //                           card (&wide=1 at 720px instead of a 340px panel)
+//   ?app=project&replay=1   an agent's run played back over it (dev/replay.ts);
+//                           &long=1 for one of 7,000 moments
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
 //   ?chat=continued         an agent's chat that sat idle past its prompt cache
 //                           and was carried on from a summary: the marker
 //                           between its turns, which opens on the transfer
-//   ?wsl=create|nowsl|features|restart|firmware|nested|resume
+//   ?wsl=create|unfinished|removed|manual|stuck|nowsl|features|restart|
+//        firmware|nested|resume
 //                           Windows' first screen before setup, stopped at
-//                           each step: the distro to make, WSL to install
+//                           each step: the distro to make, or half made, whose
+//                           setup starts by itself (&machine=failed fails it,
+//                           &reloaded=1 with the window reloaded since),
+//                           removed while the app was open, put off
+//                           (install.ps1 -NoSetup), or unknown, which don't
+//                           start; WSL to install
 //                           (Set up WSL fixes it; &restart=1: Windows has to
 //                           restart to finish), the Virtual Machine Platform
 //                           off, a restart pending, virtualization off in the
@@ -151,6 +163,9 @@
 //                           that limits its Claude Code accounts, beside
 //                           Settings' GitHub accounts with a rename the dev
 //                           bridge answers
+//   ?repos=signed-out|expired|limited|reading|sso with ?addproject=clone or
+//                           ?firstrun=project: no GitHub account to find a
+//                           repository in, or what is wrong with the one there
 //   ?firstrun=tool|image|login|github|project|check
 //                           with ?app=home, a new installation's first run at
 //                           that step, its daemon up (fixtures.ts seedFirstRun);
@@ -195,7 +210,7 @@
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
 //   ?computers=long         like many, plus computers with a long name and host on Connect and the hub
-//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?computers=many         Settings → Places and the switcher with a hub, its computers and its server
 //   ?mounted=1              another Connect computer's agents and lead sessions,
 //                           mounted in the project: agent-07@k3d9x2m1pq (online),
 //                           agent-08@h5c1v7l9ds (its computer off), and their sessions
@@ -333,6 +348,10 @@
 //   ?people=here|typing     with ?app=project, Kelvin in the project's chat (and Ana on an agent):
 //                           the presence line above the composer, with the "ready to
 //                           review" banner docked to it; typing, Kelvin is typing too
+//   &notices=cache-expired,tasks,…
+//                           with ?app=project or an agent's: these notices above
+//                           the composer together (dev/notices.ts lists them);
+//                           &people=here|typing and &pages=lead add theirs
 //   ?app=home|project|pulls|issues|agent-99|settings
 //                           the whole App, sidebar, top bar, page and panel, as
 //                           the window shows it, open on Home, the project's
@@ -412,7 +431,7 @@
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
 //   ?pool=1                 three pools on two hubs connected (Settings →
-//                           General → Pools), each with its arch, Kata or
+//                           Places), each with its arch, Kata or
 //                           runc, Spot, node size and load; the
 //                           project's agents placed on one, and three agents
 //                           on it: agent-110 in its queue, agent-111 waiting
@@ -494,8 +513,10 @@ import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
+import type { EncryptedPool } from '../components/PoolEncryption';
+import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
-import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedNoGitHub, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -516,8 +537,10 @@ function MaybeBench({ scope, children }: { scope: MediaScope; children: ReactNod
 
 import { mockMedia, NotificationsPreview, seedNotifications } from './notifications';
 import { seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
+import { seedNotices } from './notices';
 import { PipFinish, seedPip } from './pip';
 import { seedPick } from './pick';
+import { seedReplay } from './replay';
 import { seedTimelines } from './timeline';
 import { seedIssues } from './issues';
 import { setUiOffice } from '../lib/uiOffice';
@@ -579,7 +602,7 @@ const newAgent = params.get('newagent') === '1';
 const whatsNew = params.get('whatsnew') === '1';
 const moveAgent = params.get('move') === '1';
 const addProject = params.get('addproject'); // 'existing' | 'new' | 'clone': the Add a project dialog on that tab
-const pool = params.get('pool') === '1';
+const pool = params.get('pool') === '1' || params.get('pool') === 'away'; // 'away': its hub can't be reached
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
@@ -600,6 +623,7 @@ const windowsBeforeSetup: HostSetupStatus = {
   resizing: false,
   vm: null,
   wsl: windowsWSL(wsl),
+  wslLaunch: { attempted: false, seen: wsl === 'removed' || wsl === 'starting', fixing: false },
 };
 
 // windowsWSL is `agentbox wsl status --json` for ?wsl=: each step the setup
@@ -619,11 +643,17 @@ function windowsWSL(which: string | null): WSLStatus {
     case 'nested':
       return { ...notSetUp, problem: 'No nested virtualization', setup: { ...pc, step: 'nested-off', firmware: undefined, vm: 'Hyper-V', firmwareSettings: false } };
     case 'resume':
-      return { ...notSetUp, setup: { ...pc, step: '', resume: true } };
+      return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing', resume: true } };
+    case 'unfinished':
+      return { ...notSetUp, user: 'leandro', exists: true, state: 'Stopped', version: 2, problem: "AgentBox's WSL distro is only half set up: run agentbox wsl init, which finishes it", setup: { ...pc, step: '', distro: 'unfinished' } };
+    case 'manual':
+      return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing', manual: true } };
+    case 'stuck':
+      return { ...notSetUp, problem: "wsl.exe didn't answer `wsl --list --verbose` in 30s: WSL seems stuck. In PowerShell: wsl --shutdown, then start AgentBox again", setup: { ...pc, step: '' } };
     case 'starting':
       return { wsl: '2.4.13.0', name: 'AgentBox', user: 'leandro', exists: true, state: 'Running', version: 2 };
   }
-  return { ...notSetUp, setup: { ...pc, step: '' } };
+  return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing' } };
 }
 
 // windowsBeforeSetup makes the dev bridge a Windows machine on first launch:
@@ -652,8 +682,28 @@ function windowsBeforeSetupBridge(): void {
     const timer = setInterval(() => fn(state()), 1_000);
     return () => clearInterval(timer);
   };
-  const run = machineRunBridge(windowsInit);
+  const windowsFailure = "Couldn't set up AgentBox's WSL distro: downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz: connection reset by peer";
+  const run = machineRunBridge(windowsInit, windowsFailure);
+  let auto: Promise<unknown> | undefined;
+  // &reloaded=1: this window was reloaded while the setup it started failed.
+  const reloaded = params.get('reloaded') === '1';
+  if (reloaded) {
+    windowsBeforeSetup.wslLaunch!.attempted = true;
+    auto = Promise.reject(new Error(windowsFailure));
+    auto.catch(() => {});
+  }
   bridge.hostSetup = {
+    // The main process's: once per launch, here per page load.
+    startAuto: async () => {
+      const launch = windowsBeforeSetup.wslLaunch!;
+      if (launch.attempted) return false;
+      launch.attempted = true;
+      auto = run.run();
+      auto.catch(() => {});
+      return true;
+    },
+    lastRun: async () => (auto ? { state: reloaded ? 'failed' : 'running', since: Date.now(), output: reloaded ? windowsInit.join('') : '' } : null),
+    followRun: async () => void (await auto),
     status: async () => windowsBeforeSetup,
     ...run,
     // What `agentbox wsl fix` says around Windows' administrator prompt.
@@ -662,7 +712,9 @@ function windowsBeforeSetupBridge(): void {
     fixWSL: async () => {
       run.say('> agentbox wsl fix\n');
       run.say('Setting up WSL: Windows asks for an administrator once, then shows the progress in a window of its own\n');
+      windowsBeforeSetup.wslLaunch!.fixing = true;
       await new Promise((r) => setTimeout(r, 2_500));
+      windowsBeforeSetup.wslLaunch!.fixing = false;
       if (params.get('restart')) {
         run.say('WSL is installed, and Windows has to restart to finish: restart it, then open AgentBox again, which carries on by itself\n');
         windowsBeforeSetup.wsl = windowsWSL('restart');
@@ -699,14 +751,14 @@ const linuxInit = [
 
 // machineRunBridge is hostSetup's run and onOutput for ?machine=: what the
 // command prints, at once, then running on (never resolving) or failing.
-function machineRunBridge(output: string[]) {
+function machineRunBridge(output: string[], failure = "agentbox vm init failed: downloading the Debian cloud image: read tcp 10.0.2.15:51022->151.101.2.132:443: connection reset by peer") {
   const listeners = new Set<(text: string) => void>();
   return {
     run: () =>
       new Promise<{ restarted: boolean }>((_, reject) => {
         setTimeout(() => output.forEach((text) => listeners.forEach((fn) => fn(text))), 50);
         if (machineRun === 'failed')
-          setTimeout(() => reject(new Error("agentbox vm init failed: downloading the Debian cloud image: read tcp 10.0.2.15:51022->151.101.2.132:443: connection reset by peer")), 150);
+          setTimeout(() => reject(new Error(failure)), 150);
       }),
     onOutput: (fn: (text: string) => void) => {
       listeners.add(fn);
@@ -878,18 +930,27 @@ if (chat === 'imagewait') {
   const auth = api.auth;
   api.auth = async () => ({ ...(await auth()), claudeAccounts: [signedIn] });
 }
-// ?pool=1: two pools connected (Settings → General → Pools), the project's
+// ?pool=1: two pools connected (Settings → Places), the project's
 // agents placed on one of them, and three agents on it: agent-110 third in
 // the pool's queue, agent-111 queued long enough that the pool waits for a
 // machine in the cluster, agent-112 running in its pod. The other projects
 // have no origin on GitHub, so their pools are greyed with the reason.
 // Two hubs: hub.acme.dev serving two of its pools (its default, on Arm with
 // runc, and Kata on x86 Spot nodes), and another hub's GPU pool.
-const poolFixtures: T.Pool[] = [
+// &encryption=1: each says a state of its encryption, as T.Pool.encryption.
+const poolFixtures: EncryptedPool[] = [
   { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', spot: false, nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
   { name: 'aks-kata', hub: 'https://hub.acme.dev', hubPool: 'kata', projects: [], info: { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 } },
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', spot: false, nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
 ];
+if (params.get('encryption')) {
+  const states = [
+    { state: 'encrypted', fingerprint: 'c1f4-90ab-77de' },
+    { state: 'needs-key', reason: 'Its machines take only encrypted connections, and it was connected with no key.' },
+    { state: 'failing', reason: 'The machine agentbox-runner-7x2kq has another key than the one this pool was connected with.', fingerprint: '5b02-e1c9-440f' },
+  ];
+  poolFixtures.forEach((p, i) => (p.encryption = states[i % states.length]));
+}
 // What POST /v1/pools/discover answers for any hub: three pools, two of
 // them connected above.
 const hubPoolOffers: T.PoolInfo[] = [
@@ -917,8 +978,9 @@ if (pool) {
     { ...onTeam, ref: `${PROJECT}/agent-111`, name: 'agent-111', instance: 'ab-agentbox-agent-111', title: 'Index the audit log by tenant', branch: 'agentbox/audit-index', state: 'initializing', poolQueue: { position: 1, waiting: true }, createJob: 'job-create-111' },
     { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17', poolRunner: { pod: 'agentbox-runner-7x2kq', node: 'aks-agents-38212945-vmss000004' } },
   );
+  if (params.get('pool') === 'away') Object.assign(fixtures.agents.find((a) => a.name === 'agent-112')!, { chat: 'running', unreachable: true });
   for (const p of fixtures.projects) {
-    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
+    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox', accountProfileName: 'Work', places: { allComputers: true, allowed: ['pool:team', 'pool:aks-kata'], default: 'pool:team', ownAllowed: false, ownDefault: false } });
   }
   const more = Number(params.get('poolprojects') ?? 0);
   const base = fixtures.projects.find((p) => p.name === PROJECT)!;
@@ -970,7 +1032,7 @@ if (pool) {
     if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
     // The projects as seeded above, the pool's project on GitHub: the
     // daemon's answer, which the move dialog reads afresh.
-    if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
+    if (method === 'GET' && path === '/v1/projects' && !settingsPage && !appView) return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
     // Continue on another machine: the move is a job that ends a few
     // seconds later, with the agent where it was asked to go.
     const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
@@ -1069,6 +1131,13 @@ if (chat === 'lead') {
 if (params.get('switch') && appView?.startsWith('agent-')) switchAgentTool(`${PROJECT}/${appView}`);
 // An agent stopped on its account's limit, with the composer's accounts.
 const limitedRef = `${PROJECT}/limited`;
+const waitsRef = `${PROJECT}/agent-99`;
+if (chat === 'waits') {
+  queryClient.setQueryData(['chat', waitsRef], waitsChat(waitsRef));
+  seedSignedIn(queryClient);
+  queryClient.setQueryDefaults(['orgSkills'], { queryFn: () => [] });
+  queryClient.setQueryData(['orgSkills', 'account', fixtures.agents.find((a) => a.ref === waitsRef)?.claudeAccount], []);
+}
 if (chat === 'limited') {
   const [personal, work] = claudeLimits();
   const spent = { ...personal, status: 'rejected', windows: personal.windows.map((w) => (w.name === 'five_hour' ? { ...w, utilization: 1 } : w)) };
@@ -1224,6 +1293,9 @@ if (tabsScenario === 'idle') queryClient.setQueryData(['pages', PROJECT], { conn
 // The fixture agents' timelines (dev/timeline.ts), for the right panel's
 // Timeline tab, the review's and Today.
 if (appView) seedTimelines();
+// &replay=1: agent-12's run played back (dev/replay.ts); &long=1, a run of
+// 7,000 moments.
+if (params.get('replay')) seedReplay(params.get('long') === '1');
 if (appView === 'issues') seedIssues(queryClient);
 // &office=1: the Office in the sidebar (lib/uiOffice.ts); ?app=office opens it.
 setUiOffice(params.get('office') === '1' || appView === 'office');
@@ -1372,6 +1444,10 @@ if (imageUpdate) seedImageUpdate(queryClient);
 // The whole app can open Settings from its sidebar, which needs Setup's
 // checks: the bare { ready: true } the lists answer with has none.
 if (settingsPage || appView) seedSettings(queryClient);
+if (pool) {
+  seedPlaces(queryClient);
+  answerPlaces(queryClient, poolFixtures, params.get('connect') === 'linked');
+}
 if (params.get('signedout') === '1') seedSignedOut(queryClient);
 // &leadtool=gemini: the project's chat's leads on Gemini CLI, as the daemon
 // has them once it is picked (T.ChatSession.tool), with its own models.
@@ -1408,12 +1484,21 @@ if (composer) {
   seedSignedIn(queryClient);
 }
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
+// After the first run, which signs in to GitHub.
+if (params.get('repos') === 'signed-out') seedNoGitHub(queryClient);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);
 if (params.get('enforce') === '1') { seedDefaults(queryClient); queryClient.setQueryData<T.Settings>(['settings'], (s) => s && { ...s, enforceAgentDefaults: true }); }
 if (params.get('nightly') === '1') seedNightly(queryClient);
 if (params.get('cache') === 'due') {
   seedCacheCard(queryClient);
   chooseSession(PROJECT, 'prod-login-500s');
+}
+// &notices=a,b,… with ?app=project (the lead's chat) or an agent's: those
+// notices above its composer together (dev/notices.ts).
+const notices = params.get('notices')?.split(',');
+if (notices && appView) {
+  if (appView === 'project') chooseSession(PROJECT, 'prod-login-500s');
+  seedNotices(queryClient, appView === 'project' ? `${PROJECT}/lead.prod-login-500s` : `${PROJECT}/${appView}`, notices, fixtures.agents);
 }
 if (params.get('tabgroups')) chooseSession(PROJECT, 'main');
 // ?mounted=1&session=<id>: the chat opens on that session, such as
@@ -1424,6 +1509,11 @@ if (params.get('restarthold') === '1') seedRestartHold(queryClient);
 // ?settle=demo: the Onboarding copy session, its work all in, settles into
 // History a few seconds in, with its Undo toast.
 if (appView) settleDemo(queryClient);
+// After the demo's own answers, which are the agents'.
+if (params.get('agents') === 'fail') {
+  failingAgentsBridge();
+  queryClient.removeQueries({ queryKey: ['agents'] });
+}
 if (chvSize) seedLinuxVM(queryClient, chvSize);
 const macVZ = params.get('mac'); // 'brew' | 'driver' | 'manual' | 'nodriver' | 'ready' | null
 if (macVZ) seedMacVZ(queryClient, macVZ);
@@ -1814,6 +1904,10 @@ function Preview() {
           <div style={{ height: '100%', margin: -24 }} data-image-wait-preview>
             <ChatTab agent={fixtures.agents.find((a) => a.ref === imageWaitRef)!} starting={false} autoStart={false} onStart={() => {}} />
           </div>
+        ) : chat === 'waits' ? (
+          <div style={{ height: '100%', margin: -24 }}>
+            <ChatTab agent={{ ...fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!, ref: waitsRef, state: 'running', ai: 'claude' }} starting={false} onStart={() => {}} autoStart={false} />
+          </div>
         ) : chat === 'limited' ? (
           <div style={{ height: '100%', margin: -24 }}>
             <LimitedChatPreview agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} />
@@ -2149,6 +2243,7 @@ function settingsBridge(): void {
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pr-steering$/.test(path)) return answer({ on: false, prefix: '@agentbox', watching: false, users: [], own: [] } satisfies T.PRSteering);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
     // A project's other machines (GET /v1/projects/{project}/machines), for
     // the "Runs on" picker: a Connect computer with the project, one without
@@ -2259,6 +2354,16 @@ function switchAgentTool(ref: string): void {
     if (key && (key[0] === 'chat' || key[0] === 'agents')) return Promise.resolve();
     return invalidate(filters);
   }) as typeof invalidate;
+}
+
+// failingAgentsBridge is a daemon that can't list the agents (?agents=fail):
+// the projects are there, and what they are up to isn't known.
+function failingAgentsBridge(): void {
+  type Bridge = { request: (method: string, path: string, body?: unknown) => Promise<unknown> };
+  const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) =>
+    method === 'GET' && (path === '/v1/agents' || path.endsWith('/fleet')) ? { status: 400, body: JSON.stringify({ error: 'the agents can’t be listed' }), contentType: 'application/json' } : inner(method, path, body);
 }
 
 // slowListsBridge answers the lists the sidebar and Home read from
@@ -2424,9 +2529,10 @@ if (phoneMode === 'frame') {
   else linuxBeforeSetupBridge(({ setup: null, nokvm: 'novirt', 'kvm-denied': 'denied', 'kvm-module': 'module' } as const)[linuxHost as 'setup' | 'nokvm' | 'kvm-denied' | 'kvm-module']);
   // After the bridge: some of what App imports reaches for it as it loads.
   const { App } = await import('../App');
-  if (machineRun) {
+  // Windows' starts by itself.
+  if (machineRun && !wsl) {
     const { startMachine } = await import('../lib/machineRun');
-    void startMachine(wsl ? undefined : { vm: true, cpus: 8, memoryCap: '24GiB' });
+    void startMachine({ vm: true, cpus: 8, memoryCap: '24GiB' });
   }
   const appClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
   connectEvents(appClient);

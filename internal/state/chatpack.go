@@ -42,6 +42,12 @@ import (
 // older AgentBox exported from another database, pack number and all: items
 // are found in a pack by id, so it never reads as somebody else's.
 
+// toPackSQL reads which of a chat's items PackChat looks at.
+const toPackSQL = `SELECT id FROM chat_items
+	WHERE project = ? AND agent = ? AND pack IS NULL AND length(data) > ? AND json_valid(data)
+		AND json_extract(data, '$.kind') IN ('tool', 'thought')
+	ORDER BY position`
+
 // PackedNote stands in a stub for what is in the pack.
 const PackedNote = "[compressed by a newer AgentBox]"
 
@@ -54,7 +60,7 @@ const (
 	// packed.
 	packAtLeast = 400
 	// packedTitle is how much of a long title a stub keeps, and
-	// packedTitleEnd how much of that is its end, which ToolCallsNamed asks
+	// packedTitleEnd how much of that is its end, which PageCalls asks
 	// about. A command's title is the whole command.
 	packedTitle    = 200
 	packedTitleEnd = 60
@@ -284,10 +290,7 @@ var errPackChanged = errors.New("the chat changed while it was being compressed"
 // for next time.
 func (s *Store) PackChat(ctx context.Context, c PastChat, pause func(took time.Duration) error) (PackResult, error) {
 	var res PackResult
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM chat_items
-		WHERE project = ? AND agent = ? AND pack IS NULL AND length(data) > ? AND json_valid(data)
-			AND json_extract(data, '$.kind') IN ('tool', 'thought')
-		ORDER BY position`, c.Project, c.Agent, packAtLeast)
+	rows, err := s.db.QueryContext(ctx, toPackSQL, c.Project, c.Agent, packAtLeast)
 	if err != nil {
 		return res, err
 	}

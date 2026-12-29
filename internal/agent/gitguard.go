@@ -44,8 +44,11 @@ type gitGuardDevice struct {
 }
 
 // gitDirDevices are the devices that mount repo's .git into the machine of
-// the agent whose worktree is worktree, parent first.
-func gitDirDevices(repo gitrepo.Repo, worktree string) ([]gitGuardDevice, error) {
+// the agent whose worktree is worktree, parent first. An untrusted agent's
+// (untrusted.go) are all read-only but its own folder: refs and objects are the
+// project's and every other agent's too, so whatever a stranger's code wrote
+// there, the next agent made would start from, with the project's secrets.
+func gitDirDevices(repo gitrepo.Repo, worktree string, untrusted bool) ([]gitGuardDevice, error) {
 	gitDir := repo.GitDir
 	admin, err := repo.WorktreeAdminDir(worktree)
 	if err != nil {
@@ -63,6 +66,9 @@ func gitDirDevices(repo gitrepo.Repo, worktree string) ([]gitGuardDevice, error)
 		return gitGuardDevice{name, opts}
 	}
 	devices := []gitGuardDevice{disk(gitDirDevice, gitDir, true)}
+	if untrusted {
+		return append(devices, disk(gitRWDevice+"packed", packed, true), disk(gitRWDevice+"worktree", admin, false)), nil
+	}
 	for _, sub := range []string{"objects", "refs", "logs", "lfs", "rr-cache"} {
 		path := filepath.Join(gitDir, sub)
 		if sub == "rr-cache" {
@@ -112,7 +118,7 @@ func (m *Manager) mountGitDir(ctx context.Context, a state.Agent, devices map[st
 	if err != nil {
 		return err
 	}
-	want, err := gitDirDevices(repo, a.Worktree)
+	want, err := gitDirDevices(repo, a.Worktree, a.Untrusted != nil)
 	if err != nil {
 		return err
 	}

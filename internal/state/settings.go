@@ -194,6 +194,10 @@ const (
 	// (agent.MemoryWorkers). On until turned off, read with FlagOn; off, a
 	// command's workers are its share of the cores alone.
 	SettingFewerWorkersForMemory = "fewer_workers_for_memory"
+	// SettingSlowHeavyWriters says whether an agent that keeps writing a lot
+	// to the disk is slowed (daemon/diskcap.go). On until turned off, read
+	// with FlagOn.
+	SettingSlowHeavyWriters = "slow_heavy_writers"
 	// SettingCreditAITool says whether agents' commits and pull requests may
 	// credit the AI tool that wrote them: its Co-authored-by trailer and its
 	// "Generated with …" line. Off until somebody turns it on (Flag), and

@@ -68,7 +68,7 @@ func TestAFinishedPageCallIsStoredBeforeItIsPublished(t *testing.T) {
 			return
 		}
 		stored := false
-		rows, err := store.ToolCallsNamed(context.Background(), testAgent.Project, hatch.Publish, hatch.Update)
+		rows, err := store.PageCalls(context.Background(), testAgent.Project)
 		for _, row := range rows {
 			var got api.ChatItem
 			if json.Unmarshal(row.Data, &got) == nil && got.ID == it.ID && got.Tool != nil && got.Tool.Status == "completed" {

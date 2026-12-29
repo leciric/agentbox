@@ -131,6 +131,7 @@ export interface Project {
   reviewModel: string;
   reviewRounds: number;
   placement?: string;
+  places: ProjectPlaces;
   prWatching: boolean;
   prSteering: boolean;
   createdAt: string;
@@ -153,12 +154,46 @@ export interface PRSteerUser {
   addedAt: string;
 }
 
+export interface PullFork {
+  repo?: string;
+  ownerId?: number;
+  authorId?: number;
+  trust: string;
+  moved?: boolean;
+}
+
+export interface UntrustedPull {
+  number: number;
+  url?: string;
+  title?: string;
+  repo?: string;
+  author?: string;
+  ref?: string;
+}
+
+export interface ForkAuthors {
+  problem?: string;
+  users: PRSteerUser[];
+}
+
+export interface AllowForkPullRequest {
+  headSha: string;
+}
+
 export interface UpdatePRSteeringRequest {
   on: boolean;
 }
 
 export interface AddPRSteerUserRequest {
   login: string;
+}
+
+export interface OverviewItem {
+  project: string;
+  part: string;
+  status: number;
+  body?: unknown;
+  late?: boolean;
 }
 
 export interface ProjectActivity {
@@ -287,6 +322,7 @@ export interface UpdateProjectRequest {
   reviewModel?: string;
   reviewRounds?: number;
   placement?: string;
+  places?: UpdateProjectPlaces;
 }
 
 export interface Section {
@@ -348,6 +384,28 @@ export interface NotesRequest {
   text: string;
 }
 
+export interface AgentFiles {
+  hasFile: boolean;
+  files: AgentFile[];
+  skipped: SkippedFile[];
+  send: boolean;
+}
+
+export interface AgentFile {
+  path: string;
+  size: number;
+  listed: boolean;
+}
+
+export interface SkippedFile {
+  path: string;
+  reason: string;
+}
+
+export interface AgentFilesRequest {
+  send: boolean;
+}
+
 export interface Instructions {
   text: string;
   updatedAt?: string;
@@ -397,6 +455,7 @@ export interface Settings {
   continueAfterRestart: boolean;
   compactIdleChats: boolean;
   fewerWorkersForMemory: boolean;
+  slowHeavyWriters: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
@@ -526,6 +585,7 @@ export interface UpdateSettingsRequest {
   continueAfterRestart?: boolean;
   compactIdleChats?: boolean;
   fewerWorkersForMemory?: boolean;
+  slowHeavyWriters?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
@@ -591,6 +651,7 @@ export interface UpdateSettingsRequest {
 }
 
 export interface Agent {
+  untrusted?: UntrustedPull;
   ref: string;
   project: string;
   name: string;
@@ -615,6 +676,8 @@ export interface Agent {
   chat?: string;
   leadSession?: string;
   stalledSince?: string;
+  context?: AgentContext;
+  stuck?: AgentStuck;
   background?: string[];
   outcome?: string;
   outcomeNote?: string;
@@ -627,6 +690,7 @@ export interface Agent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -735,6 +799,7 @@ export interface ContinueArchivedRequest {
 
 export interface CreateAgentRequest {
   task?: string;
+  pull?: number;
   issue?: number;
   project: string;
   machine?: string;
@@ -1000,6 +1065,9 @@ export interface TimingTotals {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
 }
 
 export interface AgentTiming {
@@ -1017,6 +1085,9 @@ export interface AgentTiming {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
   lastAt: string;
 }
 
@@ -1049,6 +1120,20 @@ export interface TimedCommand {
   ms: number;
 }
 
+export interface TimingPart {
+  part: string;
+  ms: number;
+}
+
+export interface TimedWait {
+  agent: string;
+  turn: string;
+  part: string;
+  for?: string;
+  at: string;
+  ms: number;
+}
+
 export interface TimingReport {
   since?: string;
   until: string;
@@ -1065,10 +1150,14 @@ export interface TimingReport {
   commands: number;
   commandMS: number;
   failedCommands: number;
+  parts: TimingPart[];
+  limitMS: number;
+  limitWaits: number;
   agents: AgentTiming[];
   tools: ToolTiming[];
   slowCalls: TimedCall[];
   slowCommands: TimedCommand[];
+  longWaits: TimedWait[];
 }
 
 export interface Job {
@@ -1082,6 +1171,7 @@ export interface Job {
   finishedAt?: string;
   ai?: string;
   notice?: string;
+  machine?: string;
 }
 
 export interface HostUsage {
@@ -1473,6 +1563,7 @@ export interface AgentChange {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   reclaimed?: string;
   hold?: string;
   queuePosition?: number;
@@ -1483,6 +1574,16 @@ export interface AgentChange {
 export interface FileOverlap {
   agent: string;
   files: string[];
+}
+
+export interface AgentContext {
+  percent: number;
+  at?: string;
+}
+
+export interface AgentStuck {
+  git: string;
+  since: string;
 }
 
 export interface QueuedAgentRequest {
@@ -1862,6 +1963,55 @@ export interface TimelinePage {
   item: string;
 }
 
+export interface Replay {
+  start: string;
+  end: string;
+  working?: boolean;
+  times: number[];
+  kinds: string[];
+  pageSize: number;
+  pages: string[];
+  marks: ReplayMark[];
+  files: string[];
+  changes: ReplayChange[];
+  media: MediaItem[];
+}
+
+export interface ReplayMark {
+  kind: string;
+  at: number;
+  title: string;
+  text?: string;
+  ref?: string;
+  url?: string;
+}
+
+export interface ReplayChange {
+  at: number;
+  file: number;
+  added?: number;
+  removed?: number;
+  gone?: boolean;
+}
+
+export interface ReplayPage {
+  page: number;
+  moments: ReplayMoment[];
+}
+
+export interface ReplayMoment {
+  item: string;
+  kind: string;
+  text?: string;
+  command?: string;
+  output?: string;
+  paths?: string[];
+  lines?: string[];
+  status?: string;
+  took?: number;
+  subagent?: boolean;
+}
+
 export interface AddMediaRequest {
   path: string;
   kind?: string;
@@ -2139,6 +2289,23 @@ export interface GitHubRepo {
   private: boolean;
   pushedAt?: string;
   cloneUrl: string;
+  readOnly?: boolean;
+  archived?: boolean;
+}
+
+export interface GitHubRepoSearch {
+  account?: string;
+  login?: string;
+  repos: GitHubRepo[];
+  matches: number;
+  read: number;
+  reading?: boolean;
+  truncated?: boolean;
+  ssoOrgs?: string[];
+  ssoUnnamed?: number;
+  accessUrl?: string;
+  fineGrained?: boolean;
+  error?: GitHubError;
 }
 
 export interface CursorKeyRequest {
@@ -2204,7 +2371,98 @@ export interface AccountProfile {
   copilotAccount: string;
   openCodeAccounts: Record<string, string>;
   allowedAccounts: Record<string, string[]>;
+  places: ProfilePlaces;
   projects: string[];
+}
+
+export interface Places {
+  places: Place[];
+  errors: string[];
+}
+
+export interface Place {
+  id: string;
+  kind: string;
+  name: string;
+  self?: boolean;
+  from?: string;
+  hostname?: string;
+  version?: string;
+  url?: string;
+  state: string;
+  error?: string;
+  approvalCode?: string;
+  lastSeenAt?: string;
+  load?: PlaceLoad;
+  profiles: PlaceProfile[];
+  projects: PlaceProject[];
+  canOpen: boolean;
+  accountHub?: string;
+  accountName?: string;
+  pools: PlacePool[];
+}
+
+export interface PlacePool {
+  id: string;
+  name: string;
+  hubPool?: string;
+  state: string;
+  error?: string;
+  load?: PlaceLoad;
+  info?: PoolInfo;
+  profiles: PlaceProfile[];
+  projects: PlaceProject[];
+  fromAccount?: boolean;
+}
+
+export interface PlaceLoad {
+  running: number;
+  queued: number;
+  max?: number;
+  memoryTotal?: number;
+  memoryAvailable?: number;
+}
+
+export interface PlaceProfile {
+  id: number;
+  name: string;
+  default: boolean;
+}
+
+export interface PlaceProject {
+  name: string;
+  default: boolean;
+}
+
+export interface ProfilePlaces {
+  allComputers: boolean;
+  allowed: string[];
+  default: string;
+  accountPools?: string[];
+}
+
+export interface ProjectPlaces {
+  allComputers: boolean;
+  allowed: string[];
+  default: string;
+  ownAllowed: boolean;
+  ownDefault: boolean;
+  problem?: string;
+  accountPools?: string[];
+}
+
+export interface UpdateProfilePlaces {
+  allComputers?: boolean;
+  allowed?: string[];
+  default?: string;
+}
+
+export interface UpdateProjectPlaces {
+  allComputers?: boolean;
+  allowed?: string[];
+  default?: string;
+  ownAllowed?: boolean;
+  ownDefault?: boolean;
 }
 
 export interface CreateAccountProfileRequest {
@@ -2221,6 +2479,7 @@ export interface UpdateAccountProfileRequest {
   copilotAccount?: string;
   openCodeAccounts?: Record<string, string>;
   allowedAccounts?: Record<string, string[]>;
+  places?: UpdateProfilePlaces;
 }
 
 export interface AssignAccountProfileRequest {
@@ -2780,6 +3039,7 @@ export interface PullRequest {
   baseBranch?: string;
   headBranch?: string;
   fork?: boolean;
+  from?: PullFork;
   headSha?: string;
   author?: string;
   authorAvatar?: string;
@@ -2914,6 +3174,7 @@ export interface PullRequestDetail {
   baseBranch?: string;
   headBranch?: string;
   fork?: boolean;
+  from?: PullFork;
   headSha?: string;
   author?: string;
   authorAvatar?: string;
@@ -2928,6 +3189,19 @@ export interface PullRequestDetail {
   changedFiles: number;
   fetchedAt?: string;
   stale?: boolean;
+}
+
+export interface ForgeLink {
+  kind: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  checks?: string;
+  draft?: boolean;
+  author?: string;
+  url: string;
+  project?: string;
 }
 
 export interface PullCheck {
@@ -3033,6 +3307,7 @@ export interface RetireAdvice {
 }
 
 export interface FleetAgent {
+  untrusted?: UntrustedPull;
   ref: string;
   project: string;
   name: string;
@@ -3057,6 +3332,8 @@ export interface FleetAgent {
   chat?: string;
   leadSession?: string;
   stalledSince?: string;
+  context?: AgentContext;
+  stuck?: AgentStuck;
   background?: string[];
   outcome?: string;
   outcomeNote?: string;
@@ -3069,6 +3346,7 @@ export interface FleetAgent {
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
+  unreachable?: boolean;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -3222,6 +3500,7 @@ export interface AgentEvent {
   changes?: AgentChanges;
   pr?: PullRequest;
   flagged?: FlaggedFile[];
+  untrusted?: UntrustedPull;
   flaggedUnread?: boolean;
   outcome?: string;
   resumeAt?: string;
@@ -3586,6 +3865,7 @@ export interface HubInfo {
   version: string;
   claimed: boolean;
   passwords?: boolean;
+  accounts?: boolean;
 }
 
 export interface HubLoginRequest {
@@ -3683,6 +3963,7 @@ export interface PoolInfo {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
   running: number;
   queued: number;
 }
@@ -3694,6 +3975,7 @@ export interface PoolDescriptor {
   spot: boolean;
   nodeSize?: string;
   maxRunners?: number;
+  encrypted?: boolean;
 }
 
 export interface Pool {
@@ -3703,6 +3985,15 @@ export interface Pool {
   hubPool?: string;
   info?: PoolInfo;
   infoError?: string;
+  encryption?: PoolEncryption;
+  fromAccount?: boolean;
+  problem?: string;
+}
+
+export interface PoolEncryption {
+  state: string;
+  reason?: string;
+  fingerprint?: string;
 }
 
 export interface HubPoolsRequest {
@@ -3719,6 +4010,7 @@ export interface PoolConnectRequest {
   hub: string;
   token: string;
   hubPool?: string;
+  key?: string;
 }
 
 export interface PoolQueue {
@@ -4074,6 +4366,40 @@ export interface ConnectOpen {
   approvalCode?: string;
 }
 
+export interface ConnectHubs {
+  hubs: ConnectHub[];
+  adding?: ConnectHubAdding;
+  unsupported?: string;
+  error?: string;
+}
+
+export interface ConnectHub {
+  id: string;
+  name: string;
+  url: string;
+  online: boolean;
+  error?: string;
+  pools: string[];
+  added: string;
+}
+
+export interface ConnectHubAdding {
+  url: string;
+  name: string;
+  approveUrl: string;
+  expires: string;
+  error?: string;
+}
+
+export interface AddConnectHubRequest {
+  url: string;
+  name?: string;
+}
+
+export interface PoolKeyRequest {
+  key: string;
+}
+
 export interface ProjectSync {
   enabled: boolean;
   linked: boolean;
@@ -4358,6 +4684,7 @@ export interface ChatSession {
   adapter?: string;
   turnStartedAt?: string;
   stalledSince?: string;
+  quietSince?: string;
   options: ChatOption[];
   commands: ChatCommand[];
   contextUsed?: number;
@@ -4752,6 +5079,8 @@ export interface Todo {
   position: number;
   job?: string;
   agent?: string;
+  spare?: boolean;
+  spareAt?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -4761,6 +5090,7 @@ export interface Todo {
 export interface TodoRequest {
   text?: string;
   done?: boolean;
+  spare?: boolean;
 }
 
 export interface TodoOrder {
@@ -4787,6 +5117,47 @@ export interface TodoChange {
   project: string;
 }
 
+export interface QuotaPlan {
+  project: string;
+  settings: QuotaPlanSettings;
+  account?: string;
+  limit?: ClaudeLimit;
+  why: string;
+  until?: string;
+  window?: string;
+  detail?: string;
+  beginsAt?: string;
+  resetsAt?: string;
+  running: number;
+  maxRunning: number;
+  todos: QuotaTodo[];
+}
+
+export interface QuotaPlanSettings {
+  on: boolean;
+  beforeHours: number;
+  stopPercent: number;
+  quietFrom?: string;
+  quietTo?: string;
+}
+
+export interface QuotaTodo {
+  id: string;
+  text: string;
+  position: number;
+  at?: string;
+  waitsForAgent?: boolean;
+  behind?: string;
+}
+
+export interface QuotaPlanRequest {
+  on?: boolean;
+  beforeHours?: number;
+  stopPercent?: number;
+  quietFrom?: string;
+  quietTo?: string;
+}
+
 export interface ChatAgentPermission {
   agent: string;
   ref: string;
@@ -4802,6 +5173,8 @@ export interface ChatTurnResult {
   state: string;
   stopReason?: string;
   endedAt: string;
+  startedAt?: string;
+  waits?: TimingPart[];
   background?: string[];
 }
 
@@ -5464,6 +5837,8 @@ export interface ClaudeLimitWindow {
   label: string;
   utilization: number;
   resetsAt: string;
+  old?: boolean;
+  leftAtReset?: number;
 }
 
 export interface Recap {
@@ -5841,6 +6216,30 @@ export interface DiagnosticsStalls {
   stalls: TraceSpan[];
 }
 
+export interface DiagnosticsCreates {
+  since: string;
+  creates: AgentCreate[];
+}
+
+export interface AgentCreate {
+  agent?: string;
+  project?: string;
+  start: string;
+  durationMs: number;
+  error?: string;
+  steps: CreateStep[];
+  untracedMs: number;
+}
+
+export interface CreateStep {
+  name: string;
+  startMs: number;
+  durationMs: number;
+  error?: string;
+  after?: boolean;
+  calls?: CreateStep[];
+}
+
 export interface VMResourceSample {
   at: string;
   cpu: number;
@@ -6032,6 +6431,10 @@ export const NotifyFinished = "finished";
 export const NotifyFailed = "failed";
 export const EventPulls = "pulls";
 export const EventIssues = "issues";
+export const ForkUntrusted = "untrusted";
+export const ForkAllowed = "allowed";
+export const ForkAuthor = "author";
+export const ForkOwn = "own";
 export const EventRemoteAgents = "remote-agents";
 export const EventTheme = "theme";
 export const EventSettings = "settings";
@@ -6145,6 +6548,11 @@ export const AgentModelAuto = "auto";
 export const DefaultFinishCheck = "scripts/check.sh";
 export const ConsolidationModelCheap = "cheap";
 export const ConsolidationModelChat = "";
+export const OverviewLead = "lead";
+export const OverviewSessions = "sessions";
+export const OverviewQuestions = "questions";
+export const OverviewIcon = "icon";
+export const OverviewFleet = "fleet";
 export const EventGroup = "group";
 export const EventChat = "chat";
 export const EventChatCache = "chat.cache";
@@ -6331,6 +6739,7 @@ export const FeatureMenuOpenTerminal = "menu.agent.open_terminal";
 export const FeatureMenuInfo = "menu.agent.info";
 export const FeatureMenuLifecycle = "menu.agent.lifecycle";
 export const FeatureMenuRetire = "menu.agent.retire";
+export const FeatureMenuReplay = "menu.agent.replay";
 export const FeatureMenuMove = "menu.agent.move";
 export const FeatureMenuCopyBranch = "menu.agent.copy_branch";
 export const FeatureMenuOpenPullRequest = "menu.agent.open_pr";
@@ -6348,6 +6757,8 @@ export const VMMissing = "missing";
 export const SpanLevelWarn = "warn";
 export const SpanSourceApp = "app";
 export const EventCustomization = "customization";
+export const EventProfiles = "profiles";
+export const PlaceLocal = "local";
 export const EventSpeech = "speech";
 export const SpeechEngineLocal = "local";
 export const SpeechEngineOpenAI = "openai";

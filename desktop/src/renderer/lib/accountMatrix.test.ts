@@ -60,8 +60,10 @@ test('applyPatch shows a tick and a star before the daemon answers', () => {
 
 test('throughProfile takes the profile for every tool the project does not override', () => {
   const p = project({ codexAccount: 'solo', claudeAccount: 'mine', accountOverrides: ['codex'], allowedAccounts: { codex: ['solo'], claude: ['mine'] } });
-  const profile = { id: 2, name: 'Work', default: false, claudeAccount: 'work', codexAccount: 'team', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: { claude: ['work'], codex: ['team'] }, projects: [] } as T.AccountProfile;
+  const profile = { id: 2, name: 'Work', default: false, claudeAccount: 'work', codexAccount: 'team', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: { claude: ['work'], codex: ['team'] }, places: { allComputers: false, allowed: ['local', 'pool:eu'], default: 'pool:eu' }, projects: [] } as T.AccountProfile;
+  p.places = { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: true };
   const q = throughProfile(p, profile);
+  assert.deepEqual(q.places, { allComputers: false, allowed: ['local', 'pool:eu'], default: 'local', ownAllowed: false, ownDefault: true, problem: undefined });
   assert.equal(q.accountProfileName, 'Work');
   assert.equal(q.claudeAccount, 'work');
   assert.deepEqual(q.claudeAccounts, ['work']);

@@ -59,6 +59,11 @@ function NewAgentForm({ project, todo, onDone, onOpen }: { project: string; todo
     onSuccess: (job) => {
       onDone();
       void queryClient.invalidateQueries({ queryKey: ['todos', project] });
+      if (job.machine) {
+        // Another computer's job, which can't be followed here.
+        toast.success(t('web.phone.newAgent.elsewhere'), { description: t('project.newAgent.onComputerDetail') });
+        return;
+      }
       toast(t('web.phone.newAgent.creating'));
       watchJob(queryClient, job, (ended) => {
         const name = madeAgent(ended);

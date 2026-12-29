@@ -24,8 +24,8 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
-	"agentbox/internal/connectors/connectorstest"
 	"agentbox/internal/bridgecheck"
+	"agentbox/internal/connectors/connectorstest"
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
 	"agentbox/internal/image"
@@ -127,6 +127,7 @@ type testConfig struct {
 // test runs, so no test has to set the environment while another runs.
 func TestMain(m *testing.M) {
 	connectorstest.MaybeStdio()
+	maybeSteer()
 	firewall = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("no firewall in tests")
 	}
@@ -162,6 +163,9 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cleanup()
+	if hubBinaryDir != "" {
+		_ = os.RemoveAll(hubBinaryDir)
+	}
 	os.Exit(code)
 }
 
@@ -220,7 +224,13 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	for k, v := range env {
 		fmt.Fprintf(&exports, "export %s='%s'\n", k, strings.ReplaceAll(v, "'", `'\''`))
 	}
-	bin := filepath.Join(root, "incus")
+	// A file of this daemon's own: what an earlier one on the same root left
+	// running reads its script to the end, not this one's.
+	binDir, err := os.MkdirTemp(root, "incus-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(binDir, "incus")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+exports.String()+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -385,9 +395,15 @@ func (d testDaemon) setInstances(t *testing.T, instances string) {
 	}
 }
 
+// patience is how long a test waits for something that must happen before it
+// says it didn't. Only a failing test waits it out, so it is far more than a
+// machine shared with other agents' work takes: 10 seconds weren't enough
+// for one to create an agent.
+const patience = time.Minute
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
 			return
 		}
@@ -745,7 +761,7 @@ func TestFailedCreateJobRollsBack(t *testing.T) {
 			if ev.Type == api.EventJob && json.Unmarshal(ev.Data, &info) == nil && info.ID == j.ID {
 				statuses = append(statuses, info.Status)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(patience):
 			t.Fatalf("job events so far: %v", statuses)
 		}
 	}

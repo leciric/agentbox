@@ -16,6 +16,8 @@ import (
 	"github.com/gorilla/websocket"
 	incusclient "github.com/lxc/incus/v7/client"
 	"github.com/lxc/incus/v7/shared/api"
+
+	"agentbox/internal/trace"
 )
 
 // ExitError is a command run in an instance through the API that exited with
@@ -110,7 +112,13 @@ func (c Client) UserExec(ctx context.Context, name, user, command string, stdin 
 // command given up on (a timed-out git, a check retried every pass) went on
 // holding the machine's CPU and memory, another of it stacking up with each
 // retry. Nothing is written to stdout or stderr after it returns.
-func (c Client) exec(ctx context.Context, name string, command []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func (c Client) exec(ctx context.Context, name string, command []string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
+	if trace.Within(ctx) {
+		// Part of something being measured. What it ran isn't said: it may
+		// carry a secret.
+		_, span := startSpan(ctx, []string{"exec", name})
+		defer func() { span.End(err) }()
+	}
 	s, err := c.server(ctx)
 	if err != nil {
 		return -1, err
@@ -146,7 +154,7 @@ func (c Client) exec(ctx context.Context, name string, command []string, stdin i
 	if op == nil {
 		return -1, err
 	}
-	code := -1
+	code = -1
 	if status, ok := op.Get().Metadata["return"].(float64); ok {
 		code = int(status)
 	}

@@ -380,6 +380,18 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	for n, pr := range watch.Asked {
 		read[n] = pr
 	}
+	// A stranger's pull request is no agent's, whatever they called its branch
+	// and whichever agent's commit it is at: following it would have them send
+	// that agent to work, and retire it by closing it.
+	judge := s.forkJudge(ctx, p, client.Kind())
+	var forks []state.ForkPull
+	for _, pr := range watch.Open {
+		if pr.Fork {
+			forks = append(forks, forkOfWatched(p.Name, pr))
+		}
+	}
+	s.sawForks(ctx, judge, forks)
+	strangers := judge.strangers(watch.Open)
 	followed := map[int]state.PRWatch{}
 	for _, row := range rows {
 		followed[row.Number] = row
@@ -394,6 +406,9 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	// nothing to review into "Ready to review" (lateFinish), watch or not.
 	opened := map[string]api.PullRequest{}
 	for _, pr := range watch.Open {
+		if strangers[pr.Number] {
+			continue
+		}
 		for _, h := range heads {
 			if _, seen := opened[h.agent]; !seen && h.claimsHead(pr.HeadBranch, pr.HeadSHA) {
 				opened[h.agent] = *watchedToAPI(pr)
@@ -403,7 +418,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	}
 	s.lateFinishForPRs(agents, opened)
 	for _, pr := range watch.Open {
-		if _, ok := followed[pr.Number]; ok || !watchPRs {
+		if _, ok := followed[pr.Number]; ok || !watchPRs || strangers[pr.Number] {
 			continue
 		}
 		for _, h := range heads {
@@ -501,7 +516,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	s.prWatch.mu.Lock()
 	r.flaky = flaky
 	s.prWatch.mu.Unlock()
-	s.fireEventTriggers(ctx, p, repo, triggers, watch, heads)
+	s.fireEventTriggers(ctx, p, repo, triggers, watch, heads, judge)
 	if ended {
 		// What the project remembers as waiting on it may be over too.
 		s.closeAnchoredSoon(p.Name)
@@ -724,6 +739,7 @@ func watchedToAPI(pr github.WatchedPR) *api.PullRequest {
 	return &api.PullRequest{
 		Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, URL: pr.URL, Draft: pr.Draft,
 		UpdatedAt: &updated, BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, HeadSHA: pr.HeadSHA,
+		Fork: pr.Fork, From: pullFork(pr.Fork, pr.Head), Author: pr.Author,
 		Conflict: pr.Mergeable == "conflicting", Review: pr.Review, Watched: true,
 	}
 }

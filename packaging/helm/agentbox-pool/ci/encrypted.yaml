@@ -1,0 +1,5 @@
+# End-to-end encryption, with the runner key in a Secret of your own.
+runnerSecret:
+  value: abx_q_ci
+encryption:
+  existingSecret: agentbox-runner-key

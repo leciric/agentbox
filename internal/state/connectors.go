@@ -220,6 +220,9 @@ func (s *Store) AgentConnectors(ctx context.Context, project, agent string) ([]C
 	case err != nil:
 		return nil, err
 	}
+	if a.Untrusted != nil {
+		return nil, nil // a stranger's pull request reaches none, its own included
+	}
 	found, err := s.queryConnectors(ctx, `WHERE (project = ? AND agent IN ('', ?)) OR (project = '' AND agent = '')
 		ORDER BY name, agent = '', project = ''`, project, agent)
 	if err != nil {

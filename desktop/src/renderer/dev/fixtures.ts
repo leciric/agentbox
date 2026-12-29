@@ -427,7 +427,13 @@ export function buildFixtures(): FixtureData {
     agent({ ref: `${PROJECT}/agent-96`, title: 'Fix the agent rail overflowing on wide text', ai: 'cursor', chat: 'running', leadSession: 'main' }),
     agent({ ref: `${PROJECT}/agent-97`, title: 'Long path agent', ai: 'opencode', chat: 'ready', leadSession: 'onboarding-copy' }),
     agent({ ref: `${PROJECT}/agent-98`, title: 'Question agent', ai: 'codex', chat: 'waiting', leadSession: 'prod-login-500s' }),
-    agent({ ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal() }),
+    agent({
+      ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal(),
+      // ?untrusted=1: made for a pull request from a fork nobody allowed.
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('untrusted') === '1' && {
+        githubAccount: '', untrusted: { number: 12, repo: 'mallory-dev/pawly', author: 'mallory-dev', title: 'Faster reminders list' },
+      }),
+    }),
     agent({ ref: `${PROJECT}/agent-60`, title: 'Waits for a free slot', state: 'queued', queuePosition: 2, waiting: '2 of 2 agents running' }),
     agent({ ref: `${PROJECT}/agent-61`, title: 'Touches files agent-12 also changed', chat: 'running', overlaps: [{ agent: 'agent-12', files: ['internal/daemon/start.go', 'desktop/src/renderer/components/Sidebar.tsx'] }] }),
     // Its turn ended on a CI watch it left running in the background: awaiting,
@@ -799,6 +805,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -857,6 +864,7 @@ export function buildFixtures(): FixtureData {
       accountProfile: 1,
       accountProfileName: 'Default',
       accountOverrides: [],
+      places: { allComputers: true, allowed: [], default: 'local', ownAllowed: false, ownDefault: false },
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -1208,7 +1216,7 @@ export function pullRequests(): T.ProjectPullRequests {
       },
       // A fork's pull request whose head branch is called main, and two onto
       // main that must not be shown standing on it.
-      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true },
+      { ...stacked(526, 'docs: fix a typo in the README', 'main', 'main', '', 2, 2), author: 'SDRCasagrande', fork: true, headSha: '4be1c0ffee', from: { repo: 'SDRCasagrande/agentbox', ownerId: 4412093, authorId: 4412093, trust: T.ForkUntrusted } },
       stacked(489, 'feat: remind on a snooze', 'agentbox/snooze', 'main', 'agent-31', 40, 5),
       stacked(458, 'fix: the time zone of a reminder', 'agentbox/reminder-tz', 'main', 'agent-32', 12, 3),
       {
@@ -1399,8 +1407,29 @@ export function untrackedChat(): T.ChatThread {
   };
 }
 
+// waitsChat is a chat whose finished turn waited, most of it for a permission
+// nobody answered overnight, and whose running one the model has left without
+// an answer.
+export function waitsChat(ref: string): T.ChatThread {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const night = 9 * 3600_000;
+  return {
+    agent: ref,
+    seq: 6,
+    session: { state: 'running', tool: 'claude', options: [], commands: [], turnStartedAt: at(8 * 60_000), quietSince: at(6 * 60_000) },
+    items: [
+      { id: 'n1', turn: 'n1', kind: 'user', text: 'Restart the dev server and check the page.', createdAt: at(night), updatedAt: at(night),
+        result: { state: 'completed', stopReason: 'end_turn', endedAt: at(night - 28_999_000), waits: [{ part: 'permission', ms: 28_666_000 }, { part: 'silent', ms: 312_000 }] } },
+      { id: 'n2', turn: 'n1', kind: 'tool', tool: { callId: 'n2', name: 'Bash', title: 'pgrep -f vite | xargs -r kill', kind: 'execute', status: 'completed', command: 'pgrep -f vite | xargs -r kill' }, createdAt: at(night - 4_000), updatedAt: at(night - 28_670_000) },
+      { id: 'n3', turn: 'n1', kind: 'assistant', text: 'The dev server is running again, and the page loads.', createdAt: at(night - 28_999_000), updatedAt: at(night - 28_999_000) },
+      { id: 'n4', turn: 'n4', kind: 'user', text: 'Now run the tests.', createdAt: at(8 * 60_000), updatedAt: at(8 * 60_000) },
+      { id: 'n5', turn: 'n4', kind: 'tool', tool: { callId: 'n5', name: 'Bash', title: 'npm test', kind: 'execute', status: 'completed', command: 'npm test' }, createdAt: at(7 * 60_000), updatedAt: at(6 * 60_000) },
+    ],
+  };
+}
+
 // leadOptions are what Claude Code's adapter offers a lead's chat, for the
-// composer's setup chip ("Claude Code · Opus") and the menus inside it.
+// composer's setup chip ("Claude Code · Opus"), its menus and the mode chip.
 export function leadOptions(): T.ChatOption[] {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', value: 'opus', choices: [{ value: 'opus', name: 'Opus' }, { value: 'sonnet', name: 'Sonnet' }, { value: 'haiku', name: 'Haiku' }] },
@@ -1413,10 +1442,10 @@ export function leadOptions(): T.ChatOption[] {
 }
 
 // composerChat is a thread whose composer is in the states ?composer= lists:
-// busy (a turn running, its context part used), plan, ask (a permission mode
-// other than the chat's default), told (a message sent to agent-98 ends it).
-// Without plan or ask, everything is as it is
-// by default.
+// busy (a turn running, its context part used), plan, ask (the mode that
+// asks, in place of Bypass Permissions, the chat's default), told (a message
+// sent to agent-98 ends it). Without plan or ask, everything is as it is by
+// default.
 export function composerChat(thread: T.ChatThread, states: string[]): T.ChatThread {
   const options = leadOptions().map((o) => (o.id === 'plan' ? { ...o, value: String(states.includes('plan')) } : o.id === 'mode' && states.includes('ask') ? { ...o, value: 'default' } : o));
   const at = new Date(Date.now() - 60_000).toISOString();
@@ -2281,6 +2310,7 @@ let defaultsSettings = {
   continueAfterRestart: true,
   compactIdleChats: true,
   fewerWorkersForMemory: true,
+  slowHeavyWriters: true,
   creditAITool: false,
   forgeGitLab: false,
   builtWithBadge: false,
@@ -2446,6 +2476,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'continueAfterRestart',
     'compactIdleChats',
     'fewerWorkersForMemory',
+    'slowHeavyWriters',
     'creditAITool',
     'builtWithBadge',
     'claudeCompactWindow',
@@ -2608,14 +2639,6 @@ export function seedFirstRun(queryClient: QueryClient, step: string): void {
   queryClient.setQueryData(['auth'], devState.auth);
   queryClient.setQueryData(['projects'], devState.projects);
   queryClient.setQueryData(['jobs'], at === 1 ? [devState.job] : []);
-  firstRunRepos = [
-    { fullName: 'leciric/pawly', description: 'Reminders for pet care: vet visits, walks and meds', private: true, pushedAt: new Date(Date.now() - 2 * 3600_000).toISOString(), cloneUrl: 'https://github.com/leciric/pawly.git' },
-    { fullName: 'leciric/agentbox', description: 'Run several AI coding agents against one project at once', private: false, pushedAt: new Date(Date.now() - 5 * 3600_000).toISOString(), cloneUrl: 'https://github.com/leciric/agentbox.git' },
-    { fullName: 'linting/site', description: 'linting.dev', private: false, pushedAt: new Date(Date.now() - 3 * 86400_000).toISOString(), cloneUrl: 'https://github.com/linting/site.git' },
-    { fullName: 'linting/hatch', description: 'Publish HTML pages and get a link', private: true, pushedAt: new Date(Date.now() - 9 * 86400_000).toISOString(), cloneUrl: 'https://github.com/linting/hatch.git' },
-    { fullName: 'leciric/dotfiles', private: false, pushedAt: new Date(Date.now() - 40 * 86400_000).toISOString(), cloneUrl: 'https://github.com/leciric/dotfiles.git' },
-  ];
-  queryClient.setQueryData(['githubRepos'], firstRunRepos);
   firstRunDoctor = {
     version: 'preview',
     checks: [
@@ -2629,8 +2652,55 @@ export function seedFirstRun(queryClient: QueryClient, step: string): void {
   queryClient.setQueryData(['doctor'], firstRunDoctor);
 }
 
+// The GitHub account's repositories RepoPicker finds one in, as the dev bridge
+// answers them; ?repos= says what is wrong with them (preview.tsx).
+const repoOf = (fullName: string, hours: number, description = '', more: Partial<T.GitHubRepo> = {}): T.GitHubRepo => ({
+  fullName,
+  description,
+  private: false,
+  pushedAt: new Date(Date.now() - hours * 3600_000).toISOString(),
+  cloneUrl: `https://github.com/${fullName}.git`,
+  ...more,
+});
+const previewRepos: T.GitHubRepo[] = [
+  repoOf('leciric/pawly', 2, 'Reminders for pet care: vet visits, walks and meds', { private: true }),
+  repoOf('leciric/agentbox', 5, 'Run several AI coding agents against one project at once'),
+  repoOf('linting/site', 72, 'linting.dev'),
+  repoOf('linting/hatch', 216, 'Publish HTML pages and get a link', { private: true }),
+  repoOf('friend/pawly-widgets', 400, 'Home screen widgets for Pawly', { readOnly: true }),
+  repoOf('leciric/dotfiles', 960),
+  repoOf('acme-corporation-international/a-repository-with-a-very-long-name-that-does-not-fit', 1200, 'A description that is also far longer than the row it is shown in, so it has to be cut short somewhere', { private: true }),
+  repoOf('leciric/pawly-2019', 60_000, 'The first Pawly, before the rewrite', { archived: true, readOnly: true }),
+  ...Array.from({ length: 60 }, (_, i) => repoOf(`linting/service-${i + 1}`, 61_000 + i * 24)),
+];
+
+function repoSearch(path: string): T.GitHubRepoSearch {
+  const asked = new URLSearchParams(path.split('?')[1]);
+  const wrong = new URLSearchParams(location.search).get('repos');
+  const account = asked.get('account') || 'default';
+  if (wrong === 'expired') return { account, repos: [], matches: 0, read: 0, error: { kind: T.GitHubBadToken, account, login: 'leciric' } };
+  const words = (asked.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const matched = previewRepos.filter((r) => words.every((w) => `${r.fullName} ${r.description}`.toLowerCase().includes(w)));
+  return {
+    account,
+    login: 'leciric',
+    repos: matched.slice(0, 50),
+    matches: matched.length,
+    read: previewRepos.length,
+    accessUrl: 'https://github.com/settings/connections/applications/preview',
+    ...(wrong === 'reading' ? { reading: true } : {}),
+    ...(wrong === 'sso' ? { ssoOrgs: ['acme'], ssoUnnamed: 1 } : {}),
+    ...(wrong === 'limited' ? { error: { kind: T.GitHubRateLimited, account, login: 'leciric', resetAt: new Date(Date.now() + 20 * 60_000).toISOString() } } : {}),
+  };
+}
+
+// seedNoGitHub is a machine with no GitHub account (?repos=signed-out).
+export function seedNoGitHub(queryClient: QueryClient): void {
+  devState.auth = { ...devState.auth!, github: false, githubUser: undefined, githubAccounts: [] };
+  queryClient.setQueryData(['auth'], devState.auth);
+}
+
 // What the dev bridge answers the first run with (seedFirstRun).
-let firstRunRepos: T.GitHubRepo[] | undefined;
 let firstRunDoctor: T.DoctorReport | undefined;
 
 // seedSignedOut is Claude Code with no login: the composer's banner, and Send
@@ -2689,7 +2759,7 @@ export function seedSettings(queryClient: QueryClient): void {
   // Work, which may use only the work Codex account, and chooses its own
   // Claude Code account.
   const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
-    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, places: { allComputers: true, allowed: [], default: 'local' }, projects: [], ...p,
   });
   devState.accountProfiles = [
     profile(1, 'Default', {}),
@@ -3197,7 +3267,7 @@ export function installDevBridge(): void {
       if (method === 'GET' && path === '/v1/usage-stats/pending') return { status: 200, body: JSON.stringify(usageStatsPending), contentType: 'application/json' };
       if (method === 'GET' && path.startsWith('/v1/stopped-machines')) return { status: 200, body: JSON.stringify(fixtureStoppedMachines(path)), contentType: 'application/json' };
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/github/repos' && firstRunRepos) return { status: 200, body: JSON.stringify(firstRunRepos), contentType: 'application/json' };
+      if (method === 'GET' && path.startsWith('/v1/github/repos/search')) return { status: 200, body: JSON.stringify(repoSearch(path)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/doctor' && firstRunDoctor) return { status: 200, body: JSON.stringify(firstRunDoctor), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview || defaultsSettings.autoApproveBypass)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);
@@ -3452,6 +3522,7 @@ export function installDevBridge(): void {
         if (method === 'PATCH') {
           if (typeof req.name === 'string') prof.name = req.name;
           for (const k of ['claudeAccount', 'codexAccount', 'cursorAccount', 'geminiAccount', 'copilotAccount'] as const) if (typeof req[k] === 'string') prof[k] = req[k] as string;
+          if (req.places) prof.places = { ...prof.places, ...(req.places as T.UpdateProfilePlaces) };
           prof.allowedAccounts = { ...prof.allowedAccounts };
           for (const [key, l] of Object.entries((req.allowedAccounts as Record<string, string[]>) ?? {})) {
             if (l.length > 0) prof.allowedAccounts[key] = l;
@@ -3467,6 +3538,14 @@ export function installDevBridge(): void {
       if (patched && req?.githubAccount !== undefined) {
         const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
         project.githubAccount = req.githubAccount;
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      if (patched && req?.places) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        const change = req.places;
+        const from = devState.accountProfiles?.find((p) => p.id === project.accountProfile)?.places ?? project.places;
+        const own = { ownAllowed: change.ownAllowed ?? (change.allowed || change.allComputers !== undefined ? true : project.places.ownAllowed), ownDefault: change.ownDefault ?? (change.default ? true : project.places.ownDefault) };
+        project.places = { ...project.places, ...change, ...(own.ownAllowed ? {} : { allComputers: from.allComputers, allowed: from.allowed }), ...(own.ownDefault ? {} : { default: from.default }), ...own };
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
       // And the tool its agents run and what they start on with it, which a

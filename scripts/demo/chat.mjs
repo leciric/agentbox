@@ -211,8 +211,9 @@ try {
     check('Claude Code starts behind its ACP adapter, inside the agent', th.session.state === 'ready' && /Claude Agent/.test(th.session.adapter), JSON.stringify(th.session).slice(0, 300));
     const processes = quiet('exec', A1, '--', 'pgrep -af claude-agent-acp | head -1');
     check('the adapter runs in the agent as its user, in the worktree', processes.includes('claude-agent-acp'), processes);
+    const modeChips = await page.locator('[data-chat-mode]').count();
     await page.locator('[data-chat-setup]').click();
-    check('the composer offers its models and permission modes', (await page.locator('[data-chat-setup-sub="model"]').count()) === 1 && (await page.locator('[data-chat-setup-sub="mode"]').count()) === 1);
+    check('the composer offers its models and permission modes', (await page.locator('[data-chat-setup-sub="model"]').count()) === 1 && modeChips === 1);
     await page.keyboard.press('Escape');
   });
 

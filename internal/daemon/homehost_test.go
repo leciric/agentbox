@@ -35,7 +35,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 
 	// A host with an adapter that says what it was started with.
 	bin := t.TempDir()
-	adapter := "#!/bin/sh\necho \"$(pwd) token=${CLAUDE_CODE_OAUTH_TOKEN:-none} exe=$CLAUDE_CODE_EXECUTABLE\"\ncat\n"
+	adapter := "#!/bin/sh\necho \"$(pwd) token=${CLAUDE_CODE_OAUTH_TOKEN:-none} exe=$CLAUDE_CODE_EXECUTABLE chat=$AGENTBOX_FOR_CHAT\"\ncat\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude-agent-acp"), []byte(adapter), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = h.Serve(hctx, conn) }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for d.srv.homeHost.Runner() == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper never attached")
@@ -80,7 +80,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 		t.Errorf("notice = %q, moved %v", proc.Notice, proc.Moved)
 	}
 	line, _ := bufio.NewReader(proc.Stdout).ReadString('\n')
-	if want := dir + " token=agentbox-token exe=/host/bin/claude\n"; line != want {
+	if want := dir + " token=agentbox-token exe=/host/bin/claude chat=" + a.Ref() + "\n"; line != want {
 		t.Errorf("the adapter said %q, want %q", line, want)
 	}
 	brief, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
@@ -94,7 +94,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 
 	// The app closing puts it back in the VM, and says so.
 	cancel()
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(patience)
 	for d.srv.homeHost.Runner() != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper never went")

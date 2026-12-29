@@ -54,6 +54,19 @@ lets us redistribute them; their sources: [moby](https://github.com/moby/moby),
 The chart's `runner.docker.enabled` sets all three. A privileged pod can reach
 its node: see the chart's README.
 
+## The disk
+
+With `AGENTBOX_RUNNER_DISK` naming a directory (a mount from the machine's disk),
+`entrypoint.sh` first runs `agentbox runner-disk enter` (`internal/runnerdisk`):
+everything the container writes goes in that directory, encrypted with a key made
+there for it, unless `AGENTBOX_RUNNER_DISK_ENCRYPTION=off`; a container that can't
+encrypt exits before it claims a placement. `AGENTBOX_RUNNER_DISK_LIMIT` caps it
+when it is a file (dm-crypt). It needs a **privileged** container. The hub's
+`--runners` and the chart's `runner.diskEncryption` set it.
+
+`entrypoint.sh --bake-tools` installs the agent tools and exits: a hub that runs its
+own runners makes its machine's image with it, once. Never push such an image.
+
 ## Build
 
 From the repository root:
@@ -79,6 +92,12 @@ For one platform, loaded locally: `--platform linux/amd64 --load`.
   hub's URL from `AGENTBOX_POOL_HUB` (or `--hub`) and the pool's runner secret
   (`abx_q_…`) from `AGENTBOX_RUNNER_SECRET`, which should come from a
   Kubernetes Secret; it unsets it before running anything.
+- With an identity in the file `AGENTBOX_RUNNER_KEY_FILE` names (or in
+  `AGENTBOX_RUNNER_KEY`), it serves only computers with a connect key of the same
+  pool, encrypted end to end. `agentbox runner identity --out <file>` makes one from
+  the pool's runner key, which it also takes as it is: but an agent is root in its
+  pod, so keep the runner key out of it, as the chart does. A variable that is set
+  and empty, or a file that isn't there, stops the runner rather than run it in the clear.
 - On SIGTERM it pushes the work in progress before exiting: give the pod a
   `terminationGracePeriodSeconds` of 120 or so for a large worktree.
 - Chromium needs a large `/dev/shm`: mount a memory `emptyDir` there too.

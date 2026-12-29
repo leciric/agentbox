@@ -16,10 +16,6 @@ import (
 // a connector's tool the daemon calls before each agent is created or after
 // it is retired.
 func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, any) error) mcp.Tool {
-	var vars strings.Builder
-	for _, v := range hooks.Variables {
-		fmt.Fprintf(&vars, "{{%s}} %s; ", v.Name, v.About)
-	}
 	return mcp.Tool{
 		Name: "hooks",
 		Description: "This project's agent lifecycle hooks: a call to one of its connectors' tools (list_connectors) that AgentBox " +
@@ -38,8 +34,8 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 			"connector": str("the connector's name, from list_connectors"),
 			"tool":      str("the connector's tool to call, as the connector names it (without mcp__<name>__)"),
 			"arguments": map[string]any{"type": "object", "description": "the tool's arguments as a JSON object, whose strings may " +
-				"hold placeholders: a string that is only one placeholder becomes its value (a number, an object), otherwise it is " +
-				"written in as text. " + vars.String()},
+				"hold placeholders, like {{title}}, {{task}}, {{branch}} or {{pr.url}}: list says every one. A string that is only one " +
+				"placeholder becomes its value (a number, an object), otherwise it is written in as text."},
 			"required":        map[string]any{"type": "boolean", "description": "before_create only: refuse the create when it fails"},
 			"when":            str("vars.<name> or !vars.<name>; \"\" always"),
 			"timeout_seconds": map[string]any{"type": "integer", "description": "how long one call may take, up to 300; leave it out for 30"},
@@ -87,13 +83,13 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 					return "", err
 				}
 				if len(list) == 0 {
-					return "This project has no hooks. create makes one.", nil
+					return "This project has no hooks. create makes one.\n" + hookPlaceholders(), nil
 				}
 				var b strings.Builder
 				for _, h := range list {
 					b.WriteString("- " + describeHook(h) + "\n")
 				}
-				return b.String(), nil
+				return b.String() + hookPlaceholders(), nil
 			case "create":
 				h, err := c.LeadAddHook(ctx, req)
 				if err != nil {
@@ -130,6 +126,17 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 			return "", fmt.Errorf("unknown action %q: use list, create, edit, delete or test", in.Action)
 		},
 	}
+}
+
+// hookPlaceholders lists what a hook's arguments may hold. list answers with
+// it, as a hook is rarely made and a schema is sent with every request.
+func hookPlaceholders() string {
+	var b strings.Builder
+	b.WriteString("\nPlaceholders for arguments:")
+	for _, v := range hooks.Variables {
+		fmt.Fprintf(&b, "\n- {{%s}} %s", v.Name, v.About)
+	}
+	return b.String()
 }
 
 // describeHook is one hook in a line or two, for the lead.

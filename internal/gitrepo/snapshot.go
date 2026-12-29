@@ -106,7 +106,7 @@ func RestoreWorktree(worktree, snapshot string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := run(worktree, "reset", "--quiet", "--hard", head); err != nil {
+	if _, err := run(worktree, sparse(worktree, "reset", "--quiet", "--hard", head)...); err != nil {
 		return err
 	}
 	if _, err := run(worktree, "clean", "--force", "-d", "--quiet"); err != nil {
@@ -118,10 +118,10 @@ func RestoreWorktree(worktree, snapshot string) error {
 // ApplyTree makes a clean worktree's files match commit's tree without moving
 // HEAD or staging anything, so the differences show up as uncommitted changes.
 func ApplyTree(worktree, commit string) error {
-	if _, err := run(worktree, "read-tree", "-m", "-u", "HEAD", commit); err != nil {
+	if _, err := run(worktree, sparse(worktree, "read-tree", "-m", "-u", "HEAD", commit)...); err != nil {
 		return err
 	}
-	_, err := run(worktree, "reset", "--quiet")
+	_, err := run(worktree, sparse(worktree, "reset", "--quiet")...)
 	return err
 }
 

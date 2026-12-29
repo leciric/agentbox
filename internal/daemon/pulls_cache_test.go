@@ -20,33 +20,45 @@ import (
 	"agentbox/internal/testutil"
 )
 
-// slowGitHub is a stub GitHub that takes its time over the pull request list,
-// the way the real one does, and counts what was asked of it. Holding the
+// slowGitHub is a stub GitHub that answers for the pull request list when the
+// test lets it (hold), and counts what was asked of it. Holding the
 // answer back is the whole point: what the daemon does while GitHub hasn't
 // answered is what this file is about.
 type slowGitHub struct {
 	mu    sync.Mutex
 	calls map[string]int
-	list  string // the body of the pull request list
-	delay time.Duration
+	list  string        // the body of the pull request list
+	held  chan struct{} // the list waits for it to close; nil, it is answered at once
 	// byCommit is the body GitHub answers for the pull requests of a commit;
 	// a commit missing from it was never pushed.
 	byCommit map[string]string
 	down     bool // every request fails, as when the network is
 }
 
-func newSlowGitHub(t *testing.T, d testDaemon, list string, delay time.Duration) *slowGitHub {
+func newSlowGitHub(t *testing.T, d testDaemon, list string) *slowGitHub {
 	t.Helper()
-	g := &slowGitHub{calls: map[string]int{}, list: list, delay: delay, byCommit: map[string]string{}}
+	g := &slowGitHub{calls: map[string]int{}, list: list, byCommit: map[string]string{}}
 	stub := httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(stub.Close)
 	d.setGitHub(t, stub.URL)
 	return g
 }
 
+// hold keeps the pull request list unanswered until answer is called: however
+// slow the machine, what the test does before that comes first.
+func (g *slowGitHub) hold(t *testing.T) (answer func()) {
+	held := make(chan struct{})
+	g.mu.Lock()
+	g.held = held
+	g.mu.Unlock()
+	answer = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(answer) // or the stub would never close
+	return answer
+}
+
 func (g *slowGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	what, delay, list := r.URL.Path, g.delay, g.list
+	what, held, list := r.URL.Path, g.held, g.list
 	// A list read is the open query; the closed one rides along with it.
 	if what != "/repos/acme/hello-stack/pulls" || r.URL.Query().Get("state") == "open" {
 		g.calls[what]++
@@ -72,7 +84,9 @@ func (g *slowGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(r.URL.Path, "/pulls/"):
 		_, _ = w.Write([]byte(`{"state":"open","draft":false,"additions":1,"deletions":0,"comments":0}`))
 	case strings.HasSuffix(r.URL.Path, "/pulls"):
-		time.Sleep(delay)
+		if held != nil {
+			<-held
+		}
 		_, _ = w.Write([]byte(listForState(list, r)))
 	default:
 		_, _ = w.Write([]byte(`{"default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true,"permissions":{"push":true}}`))
@@ -193,19 +207,24 @@ func TestPullRequestsAreServedStaleWhileGitHubIsReRead(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	offset := testClock(d)
-	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"), 700*time.Millisecond)
+	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"))
 	pullsProject(t, d, "agent-01")
+	answer := gh.hold(t)
+	// One that waited for GitHub, which answers only after it, would time out.
+	atOnce := func(what string) api.ProjectPullRequests {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		defer cancel()
+		out, err := d.client.ProjectPullRequests(ctx, "hello-stack")
+		if err != nil {
+			t.Fatalf("%s, with GitHub not answering: %v; it should answer at once", what, err)
+		}
+		return out
+	}
 
 	// The first request doesn't wait for GitHub: it says it has nothing yet,
 	// and that it is reading.
-	start := time.Now()
-	first, err := d.client.ProjectPullRequests(context.Background(), "hello-stack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 300*time.Millisecond {
-		t.Errorf("the first request waited %v for GitHub; it should answer at once", took)
-	}
+	first := atOnce("the first request")
 	if !first.Refreshing || first.FetchedAt != nil || len(first.PullRequests) != 0 {
 		t.Errorf("first request = %+v, want an empty answer that says it's refreshing", first)
 	}
@@ -214,6 +233,7 @@ func TestPullRequestsAreServedStaleWhileGitHubIsReRead(t *testing.T) {
 	}
 
 	// Once GitHub has answered, the list is there, with when it was read.
+	answer()
 	out := pullsOf(t, d, "hello-stack")
 	if len(out.PullRequests) != 1 || out.PullRequests[0].Number != 10 {
 		t.Fatalf("after the first read = %+v", out.PullRequests)
@@ -225,20 +245,15 @@ func TestPullRequestsAreServedStaleWhileGitHubIsReRead(t *testing.T) {
 	// GitHub moves on, and the entry goes stale. The next request still
 	// answers at once — with what it had.
 	gh.setList(pullsList("agentbox/agent-01", "agentbox/agent-02"))
+	answer = gh.hold(t)
 	offset.Store(int64(2 * pullsTTL))
-	start = time.Now()
-	stale, err := d.client.ProjectPullRequests(context.Background(), "hello-stack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 300*time.Millisecond {
-		t.Errorf("a stale request waited %v for GitHub; it should serve what it has", took)
-	}
+	stale := atOnce("a stale request")
 	if len(stale.PullRequests) != 1 || !stale.Refreshing || stale.FetchedAt == nil {
 		t.Errorf("stale request = %+v, want the old list, refreshing, with its age", stale)
 	}
 
 	// And the new list arrives behind it.
+	answer()
 	waitFor(t, "the refreshed list", func() bool {
 		out, err := d.client.ProjectPullRequests(context.Background(), "hello-stack")
 		return err == nil && len(out.PullRequests) == 2
@@ -251,15 +266,13 @@ func TestPullRequestsAreServedStaleWhileGitHubIsReRead(t *testing.T) {
 func TestMergingKeepsThePullRequestsListed(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01", "agentbox/agent-02"), 0)
+	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01", "agentbox/agent-02"))
 	pullsProject(t, d)
 	if out := pullsOf(t, d, "hello-stack"); len(out.PullRequests) != 2 {
 		t.Fatalf("before the merge = %+v", out.PullRequests)
 	}
 
-	gh.mu.Lock()
-	gh.delay = 700 * time.Millisecond
-	gh.mu.Unlock()
+	answer := gh.hold(t)
 	gh.setList(pullsPage(listedPR{11, "agentbox/agent-02", "sha-1"}))
 	ctx := context.Background()
 	if _, err := d.client.MergePullRequest(ctx, "hello-stack", 10, "merge"); err != nil {
@@ -281,6 +294,7 @@ func TestMergingKeepsThePullRequestsListed(t *testing.T) {
 		t.Errorf("the fleet right after the merge = %+v, %v; want the answer it had", fleet, err)
 	}
 
+	answer()
 	waitFor(t, "the list read after the merge", func() bool {
 		out, err := d.client.ProjectPullRequests(ctx, "hello-stack")
 		return err == nil && !out.Refreshing && len(out.PullRequests) == 1
@@ -293,13 +307,11 @@ func TestAReadAMergeOvertookIsReadAgain(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	offset := testClock(d)
-	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01", "agentbox/agent-02"), 0)
+	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01", "agentbox/agent-02"))
 	pullsProject(t, d)
 	pullsOf(t, d, "hello-stack")
 
-	gh.mu.Lock()
-	gh.delay = 700 * time.Millisecond
-	gh.mu.Unlock()
+	answer := gh.hold(t)
 	offset.Store(int64(2 * pullsTTL))
 	ctx := context.Background()
 	if out, err := d.client.ProjectPullRequests(ctx, "hello-stack"); err != nil || !out.Refreshing {
@@ -308,6 +320,7 @@ func TestAReadAMergeOvertookIsReadAgain(t *testing.T) {
 	if _, err := d.client.MergePullRequest(ctx, "hello-stack", 10, "merge"); err != nil {
 		t.Fatal(err)
 	}
+	answer()
 	waitFor(t, "a read after the overtaken one", func() bool {
 		entry, refreshing := d.srv.pulls.state("acme/hello-stack")
 		return !refreshing && !entry.stale && gh.count("/repos/acme/hello-stack/pulls") == 3
@@ -319,8 +332,9 @@ func TestAReadAMergeOvertookIsReadAgain(t *testing.T) {
 func TestPullRequestRefreshIsSingleFlight(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"), 500*time.Millisecond)
+	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"))
 	pullsProject(t, d, "agent-01")
+	answer := gh.hold(t)
 
 	var wg sync.WaitGroup
 	for range 20 {
@@ -333,6 +347,7 @@ func TestPullRequestRefreshIsSingleFlight(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	answer()
 	pullsOf(t, d, "hello-stack")
 	if n := gh.count("/repos/acme/hello-stack/pulls"); n != 1 {
 		t.Errorf("20 requests made %d list calls, want 1", n)
@@ -348,7 +363,7 @@ func TestPullRequestRefreshIsSingleFlight(t *testing.T) {
 func TestFleetMatchesAgentsAgainstOneList(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01", "agent-02", "agent-03", "agent-04")
 
 	one := commitOn(t, agents["agent-01"], "one.txt")
@@ -424,7 +439,7 @@ func TestFleetMatchesAgentsAgainstOneList(t *testing.T) {
 func TestFleetLooksUpAPullRequestByTheAgentsCommits(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01", "agent-02")
 
 	old := commitOn(t, agents["agent-01"], "old.txt")
@@ -552,7 +567,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	offset := testClock(d)
-	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"), 0)
+	gh := newSlowGitHub(t, d, pullsList("agentbox/agent-01"))
 	pullsProject(t, d, "agent-01")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -582,7 +597,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if change.Project != "hello-stack" || change.GitHub != "acme/hello-stack" || change.FetchedAt.IsZero() || change.Unchanged {
 			t.Errorf("first event = %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the first read never announced itself")
 	}
 
@@ -596,7 +611,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if !change.Unchanged {
 			t.Errorf("nothing moved, but the event says something did: %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("a refresh that found nothing new never said it ended")
 	}
 
@@ -611,7 +626,7 @@ func TestPullRequestRefreshAnnouncesWhatMoved(t *testing.T) {
 		if change.Unchanged {
 			t.Errorf("a new pull request was announced as nothing new: %+v", change)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("a new pull request never announced itself")
 	}
 

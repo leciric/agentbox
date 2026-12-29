@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ const maxTodo = 4000
 func toAPITodo(t state.Todo) api.Todo {
 	out := api.Todo{
 		ID: t.ID, Project: t.Project, Text: t.Text, Done: t.Done, Position: t.Position, Job: t.Job, Agent: t.Agent,
-		CreatedBy: t.CreatedBy, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		CreatedBy: t.CreatedBy, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Spare: t.Spare,
 	}
 	if strings.HasPrefix(out.Job, todoClaim) {
 		// A start's claim, for the moment before its job exists: not a job
@@ -35,6 +36,10 @@ func toAPITodo(t state.Todo) api.Todo {
 	if !t.DoneAt.IsZero() {
 		at := t.DoneAt
 		out.DoneAt = &at
+	}
+	if !t.SpareAt.IsZero() {
+		at := t.SpareAt
+		out.SpareAt = &at
 	}
 	return out
 }
@@ -48,6 +53,38 @@ func todoText(p *string) (string, error) {
 		return "", fmt.Errorf("a todo is at most %d characters", maxTodo)
 	}
 	return text, nil
+}
+
+// spareAllowed refuses a mark that isn't the user's or their chat's to make: a
+// marked todo starts an agent later, from nobody's request, so a paired
+// AgentBox would get one its slots don't count. A phone is refused by
+// lanBodies.
+func spareAllowed(ctx context.Context, req api.TodoRequest) error {
+	if _, peer := sharePeerFrom(ctx); peer && req.Spare != nil && *req.Spare {
+		return shareRefused{what: "mark a todo to run when there's quota to spare, which only the owner does: start it instead"}
+	}
+	return nil
+}
+
+// keepsMarked says whoever ctx is from may not change what a todo marked to
+// run starts, its text or its being open (state.TodoPatch.KeepRun): that
+// decides an agent nobody asks for then. A paired AgentBox may not, as its
+// slots wouldn't count the agent, nor may a phone that can't start agents.
+// The owner and their chat may.
+func (s *Server) keepsMarked(ctx context.Context) (bool, error) {
+	if _, peer := sharePeerFrom(ctx); peer {
+		return true, nil
+	}
+	if !fromPhone(ctx) {
+		return false, nil
+	}
+	phones, err := s.store.Phones(ctx)
+	if err != nil {
+		return false, err
+	}
+	id, _ := ctx.Value(lanPhoneKey{}).(string)
+	may := slices.ContainsFunc(phones, func(p state.Phone) bool { return p.ID == id && p.Can(state.PhoneScopeAgents) })
+	return !may, nil
 }
 
 // todoChanged tells the app the project's list changed, and records what
@@ -96,11 +133,15 @@ func (s *Server) addTodo(createdBy string) func(http.ResponseWriter, *http.Reque
 		if err != nil {
 			return err
 		}
+		if err := spareAllowed(r.Context(), req); err != nil {
+			return err
+		}
 		now := nowMilli()
 		t := state.Todo{ID: newID(), Project: p.Name, Text: text, CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now}
 		if req.Done != nil && *req.Done {
 			t.Done, t.DoneAt = true, now
 		}
+		t.Spare = req.Spare != nil && *req.Spare
 		if t, err = s.store.AddTodo(r.Context(), t); err != nil {
 			return err
 		}
@@ -114,7 +155,25 @@ func (s *Server) updateTodo(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	patch := state.TodoPatch{Done: req.Done}
+	if err := spareAllowed(r.Context(), req); err != nil {
+		return err
+	}
+	if req.Spare != nil && *req.Spare {
+		// Marked, it would start again by itself once that agent is gone.
+		t, err := s.store.TodoByID(r.Context(), r.PathValue("project"), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if err := s.todoTaken(r.Context(), t, time.Now()); err != nil {
+			return err
+		}
+	}
+	keep, err := s.keepsMarked(r.Context())
+	if err != nil {
+		return err
+	}
+	starting, _ := s.quotaCreating.Load(r.PathValue("project"))
+	patch := state.TodoPatch{Done: req.Done, Spare: req.Spare, KeepRun: keep, MarkPending: starting == r.PathValue("id")}
 	if req.Text != nil {
 		text, err := todoText(req.Text)
 		if err != nil {
@@ -124,6 +183,12 @@ func (s *Server) updateTodo(w http.ResponseWriter, r *http.Request) error {
 	}
 	t, flipped, err := s.store.PatchTodo(r.Context(), r.PathValue("project"), r.PathValue("id"), patch, nowMilli())
 	if err != nil {
+		if errors.Is(err, state.ErrTodoMarked) {
+			if _, peer := sharePeerFrom(r.Context()); peer {
+				return shareRefused{what: "change the text of, or reopen, a todo marked to run when there's quota to spare"}
+			}
+			return fmt.Errorf("%w. Do it on your computer, or let this phone start agents under Phone in AgentBox's settings", err)
+		}
 		return err
 	}
 	event := ""
@@ -195,36 +260,49 @@ func (s *Server) startTodo(byLead bool) func(http.ResponseWriter, *http.Request)
 				return err
 			}
 		}
-		if err := s.todoTaken(ctx, t, time.Now()); err != nil {
-			return err
-		}
-		now := nowMilli()
-		claim := fmt.Sprintf("%s%d-%s", todoClaim, now.UnixMilli(), newID())
-		ok, err := s.store.ClaimTodo(ctx, t.Project, t.ID, t.Job, t.Agent, claim, now)
+		create := api.CreateAgentRequest{Task: task, AI: req.AI, Model: req.Model, Effort: req.Effort}
+		t, job, err := s.handTodo(ctx, t, create, byLead, false, time.Now())
 		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("todo %s is being started already: %w", t.ID, state.ErrExists)
-		}
-		create := api.CreateAgentRequest{Project: t.Project, Title: titleFrom(t.Text), Task: task, AI: req.AI, Model: req.Model, Effort: req.Effort}
-		job, err := s.createAgentJob(ctx, create, byLead)
-		if err != nil {
-			if rerr := s.store.ReleaseTodo(s.background(), t.Project, t.ID, claim, t.Job, t.Agent); rerr != nil {
-				s.logf("todos: giving back %s/%s after a failed start: %v", t.Project, t.ID, rerr)
-			}
-			return err
-		}
-		if err := s.store.SetTodoJob(s.background(), t.Project, t.ID, claim, job.ID); err != nil {
 			return err
 		}
 		go s.nameTodoAgent(s.background(), t.Project, job.ID)
-		if t, err = s.store.TodoByID(ctx, t.Project, t.ID); err != nil {
-			return err
-		}
-		s.todoChanged(ctx, t, "todo_started")
 		return writeJSON(w, http.StatusAccepted, api.TodoStart{Todo: toAPITodo(t), Job: job})
 	}
+}
+
+// handTodo claims t and starts the job that makes its agent, as create says,
+// for a start by hand and for the quota planner's (planned). The caller sees
+// to nameTodoAgent.
+func (s *Server) handTodo(ctx context.Context, t state.Todo, create api.CreateAgentRequest, byLead, planned bool, now time.Time) (state.Todo, api.Job, error) {
+	fail := func(err error) (state.Todo, api.Job, error) { return t, api.Job{}, err }
+	if err := s.todoTaken(ctx, t, now); err != nil {
+		return fail(err)
+	}
+	now = time.UnixMilli(now.UnixMilli())
+	claim := fmt.Sprintf("%s%d-%s", todoClaim, now.UnixMilli(), newID())
+	ok, err := s.store.ClaimTodo(ctx, t, claim, planned, now)
+	if err != nil {
+		return fail(err)
+	}
+	if !ok {
+		return fail(fmt.Errorf("todo %s is being started already: %w", t.ID, state.ErrExists))
+	}
+	create.Project, create.Title = t.Project, titleFrom(t.Text)
+	job, err := s.createAgentJob(ctx, create, byLead)
+	if err != nil {
+		if rerr := s.store.ReleaseTodo(s.background(), t, claim); rerr != nil {
+			s.logf("todos: giving back %s/%s after a failed start: %v", t.Project, t.ID, rerr)
+		}
+		return fail(err)
+	}
+	if err := s.store.SetTodoJob(s.background(), t.Project, t.ID, claim, job.ID); err != nil {
+		return fail(err)
+	}
+	if t, err = s.store.TodoByID(ctx, t.Project, t.ID); err != nil {
+		return fail(err)
+	}
+	s.todoChanged(ctx, t, "todo_started")
+	return t, job, nil
 }
 
 // todoClaim starts the job column of a todo whose start has claimed it and

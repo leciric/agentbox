@@ -22,6 +22,9 @@
 //     nothing. That costs one `git config` per call, so it is skipped for the
 //     subcommands that never run any of them (Safe).
 //
+// It also keeps every command but gc from starting git's automatic clean-up
+// (noCleanup).
+//
 // remote.<name>.uploadpack and receivepack keep their first value, so no -c
 // undoes them: a fetch or push passes UploadPack or ReceivePack, and
 // --end-of-options before a remote that came from config. The -c settings
@@ -60,6 +63,13 @@ var fixed = []string{
 	"protocol.http.allow=always",
 	"protocol.https.allow=always",
 }
+
+// noCleanup keeps a command from starting git's background clean-up: after a
+// fetch or a merge it can repack the whole repository while agents build. It
+// is for the one command, never written to a config. gc goes without it, since
+// with gc.auto=0 `gc --auto` does nothing: AgentBox runs that one on purpose
+// (gitrepo.Repo.GCAuto).
+var noCleanup = []string{"gc.auto=0", "maintenance.auto=false"}
 
 var allowed = map[string]bool{}
 
@@ -107,6 +117,11 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	}
 	env := append(os.Environ(), fixedEnv...)
 	sub, at := subcommand(args)
+	if sub != "gc" {
+		for _, kv := range noCleanup {
+			pre = append(pre, "-c", kv)
+		}
+	}
 	if extDiff[sub] {
 		// An empty diff.external isn't none: git would run "". This also
 		// covers diff.<driver>.command.

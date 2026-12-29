@@ -176,6 +176,58 @@ func TestRequestErrorsAreSentAsJSONRPCErrors(t *testing.T) {
 	}
 }
 
+// Some agents echo the request's id back as text: the reply is that
+// request's all the same, when it is exactly the number sent.
+func TestCallAnsweredWithATextID(t *testing.T) {
+	c, agent, _ := connect(t)
+	type result struct {
+		From string `json:"from"`
+	}
+	done := make(chan error, 1)
+	var got result
+	go func() { done <- c.Call(context.Background(), "session/new", nil, &got) }()
+	id := string(agent.next(t).ID)
+	for _, other := range []string{"0" + id, "+" + id, " " + id, id + ".0", "x", "99"} {
+		agent.send(t, `{"jsonrpc":"2.0","id":"`+other+`","result":{"from":"`+other+`"}}`)
+	}
+	agent.send(t, `{"jsonrpc":"2.0","id":"`+id+`","result":{"from":"the agent"}}`)
+	select {
+	case err := <-done:
+		if err != nil || got.From != "the agent" {
+			t.Fatalf("Call() = %+v, %v", got, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a reply with a text id was dropped")
+	}
+}
+
+// A pool agent's adapter, reattached to, answers the earlier daemon's request
+// the same way. Other text ids still reach nobody.
+func TestOrphanAnsweredWithATextID(t *testing.T) {
+	toAgent, fromClient := io.Pipe()
+	toClient, fromAgent := io.Pipe()
+	t.Cleanup(func() {
+		_ = fromAgent.Close()
+		_ = toAgent.Close()
+	})
+	orphans := make(chan string, 4)
+	NewConnWith(toClient, fromClient, &recorder{}, ConnOptions{FirstID: 100, Orphan: func(result json.RawMessage, _ *Error) {
+		orphans <- string(result)
+	}})
+	agent := newFakeAgent(toAgent, fromAgent)
+	agent.send(t, `{"jsonrpc":"2.0","id":"07","result":"not a number we sent"}`)
+	agent.send(t, `{"jsonrpc":"2.0","id":"100","result":"not the earlier daemon's"}`)
+	agent.send(t, `{"jsonrpc":"2.0","id":"7","result":"the turn's end"}`)
+	select {
+	case got := <-orphans:
+		if got != `"the turn's end"` {
+			t.Fatalf("the orphan was %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a reply with a text id was dropped")
+	}
+}
+
 func TestPendingCallsFailWhenTheAgentExits(t *testing.T) {
 	c, agent, _ := connect(t)
 	done := make(chan error, 1)

@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strings"
 
+	"agentbox/internal/api"
 	"agentbox/internal/credentials"
+	"agentbox/internal/hostos"
 	"agentbox/internal/image"
 	"agentbox/internal/opencode"
 	"agentbox/internal/state"
@@ -218,7 +220,7 @@ func notAllowed(p state.Project, key, account string) error {
 	if provider != "" {
 		what += " (" + provider + ")"
 	}
-	return fmt.Errorf("%s may only use the %s accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts",
+	return fmt.Errorf("%s may only use the %s accounts %s, not %q: use one of those, or allow it for the project under Settings → Profiles",
 		p.Name, what, strings.Join(p.Allowed[key], ", "), account)
 }
 
@@ -239,6 +241,8 @@ func (m *Manager) toolAccountsHint(tool string) string {
 // relative to it: its own tool's from the accounts it was created with, and
 // the others' from its project's (the machine's defaults when that fails),
 // so a command the agent runs finds them as the old single logins were found.
+// An untrusted agent gets its own tool's alone, which a stranger's code can
+// read too.
 func (m *Manager) toolLoginFiles(ctx context.Context, a state.Agent) (map[string][]byte, error) {
 	var p state.Project
 	if !a.IsHome() {
@@ -249,6 +253,9 @@ func (m *Manager) toolLoginFiles(ctx context.Context, a state.Agent) (map[string
 	}
 	files := map[string][]byte{}
 	for _, tool := range credentials.AccountTools {
+		if a.Untrusted != nil && tool != a.AI {
+			continue
+		}
 		auth, err := m.toolLoginFile(p, a, tool)
 		if err != nil {
 			if tool == a.AI {
@@ -400,7 +407,7 @@ func (m *Manager) importOpenCodeAccounts(ctx context.Context, a state.Agent, ver
 			return err
 		}
 	}
-	export, used, err := m.Creds.OpenCodeImport(openCodeChosen(p, a))
+	export, used, err := m.Creds.OpenCodeImport(openCodeChosen(p, a), openCodeOnly(a)...)
 	if err != nil {
 		return err
 	}
@@ -501,7 +508,7 @@ func (m *Manager) toolLoginFile(p state.Project, a state.Agent, tool string) ([]
 		if own {
 			chosen = openCodeChosen(p, a)
 		}
-		auth, _, err := m.Creds.OpenCodeAuth(chosen)
+		auth, _, err := m.Creds.OpenCodeAuth(chosen, openCodeOnly(a)...)
 		return auth, err
 	default:
 		name := projectToolAccount(p, tool)
@@ -589,9 +596,10 @@ func (m *Manager) writeLeadLogin(ctx context.Context, a state.Agent, home string
 		run := func(ctx context.Context, args []string, stdin io.Reader) error {
 			cmd := exec.CommandContext(ctx, command, args...)
 			cmd.Dir = home
-			cmd.Env = []string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8"}
+			cmd.Env = hostos.CrossWSL([]string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8", forChat(a)}, api.ForChatEnv)
 			// The lead's HOME, which the lead writes: what OpenCode loads
-			// from it (its plugins) must not run in the hub's process.
+			// from it (its plugins) must not run in the hub's process, nor
+			// pass for the user.
 			cmd = m.LeadCommand(cmd)
 			cmd.Stdin = stdin
 			var out bytes.Buffer
@@ -686,6 +694,10 @@ func (m *Manager) SetAccount(ctx context.Context, a state.Agent, want Logins) (s
 	logins, err := m.CheckLogin(a.AI, p, want)
 	if err != nil {
 		return a, err
+	}
+	if a.Untrusted != nil {
+		// Another account of the provider it has, never another provider.
+		maps.DeleteFunc(logins.OpenCode, func(provider, _ string) bool { return a.OpenCodeAccounts[provider] == "" })
 	}
 	a.CodexAccount, a.OpenCodeAccounts, a.CursorAccount, a.GeminiAccount, a.CopilotAccount = logins.Codex, logins.OpenCode, logins.Cursor, logins.Gemini, logins.Copilot
 	inst, err := m.Runtime.Instance(ctx, a.Instance)

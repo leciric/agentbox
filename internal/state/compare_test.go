@@ -15,68 +15,82 @@ import (
 // project, an agent and a chat in it, it migrates to this one and keeps them,
 // and Compare finds all of it in the migrated copy.
 func TestAnEarlierReleasesStateMigratesAndCompares(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	for version := 2; version <= len(migrations); version++ {
+	// The old schema is built once, a migration at a time, and copied at each
+	// version: building every version from the first took minutes.
+	schema := filepath.Join(t.TempDir(), "schema.db")
+	base, err := sql.Open("sqlite", "file:"+schema+"?_pragma=synchronous(OFF)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = base.Close() }()
+	for version := 1; version <= len(migrations); version++ {
+		if _, err := base.ExecContext(ctx, migrations[version-1]); err != nil {
+			t.Fatalf("migration %d: %v", version, err)
+		}
+		if version < 2 {
+			continue
+		}
 		dir := t.TempDir()
 		old := filepath.Join(dir, "old.db")
-		db, err := sql.Open("sqlite", "file:"+old)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, m := range migrations[:version] {
-			if _, err := db.ExecContext(ctx, m); err != nil {
-				t.Fatalf("version %d: migration %d: %v", version, i+1, err)
+		copyFile(t, schema, old)
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			t.Parallel()
+			db, err := sql.Open("sqlite", "file:"+old)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		seed := []string{
-			`INSERT INTO projects (name, root, created_at) VALUES ('shop', '/home/u/shop', 1)`,
-			`INSERT INTO agents (project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at)
+			seed := []string{
+				`INSERT INTO projects (name, root, created_at) VALUES ('shop', '/home/u/shop', 1)`,
+				`INSERT INTO agents (project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at)
 			 VALUES ('shop', 'agent-01', 'ab-shop-agent-01', 'claude', 1, 'agentbox/checkout', 'main', 'abc', '/home/u/.local/share/agentbox/worktrees/shop/agent-01', 'ready', 1)`,
-		}
-		have, err := tables(ctx, db)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if have["chat_items"] {
-			seed = append(seed, `INSERT INTO chat_items (project, agent, id, position, data) VALUES ('shop', 'agent-01', 'i1', 0, '{}')`)
-		}
-		for _, q := range seed {
-			if _, err := db.ExecContext(ctx, q); err != nil {
-				t.Fatalf("version %d: %s: %v", version, q, err)
 			}
-		}
-		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
-			t.Fatal(err)
-		}
-		_ = db.Close()
+			have, err := tables(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if have["chat_items"] {
+				seed = append(seed, `INSERT INTO chat_items (project, agent, id, position, data) VALUES ('shop', 'agent-01', 'i1', 0, '{}')`)
+			}
+			for _, q := range seed {
+				if _, err := db.ExecContext(ctx, q); err != nil {
+					t.Fatalf("version %d: %s: %v", version, q, err)
+				}
+			}
+			if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
 
-		migrated := filepath.Join(dir, "state.db")
-		copyFile(t, old, migrated)
-		st, err := Open(migrated)
-		if err != nil {
-			t.Fatalf("version %d: migrating: %v", version, err)
-		}
-		if _, err := st.Agent(ctx, "shop", "agent-01"); err != nil {
-			t.Fatalf("version %d: the agent after migrating: %v", version, err)
-		}
-		from, err := OpenReadOnly(old)
-		if err != nil {
-			t.Fatal(err)
-		}
-		carried, err := Compare(ctx, from, st.DB())
-		if err != nil {
-			t.Fatalf("version %d: %v", version, err)
-		}
-		for _, c := range carried {
-			if c.To < c.From {
-				t.Errorf("version %d: %s has %d rows after migrating, of %d", version, c.Table, c.To, c.From)
+			migrated := filepath.Join(dir, "state.db")
+			copyFile(t, old, migrated)
+			st, err := Open(migrated)
+			if err != nil {
+				t.Fatalf("version %d: migrating: %v", version, err)
 			}
-		}
-		if len(carried) == 0 || carried[0].Table != "projects" || carried[0].From != 1 {
-			t.Errorf("version %d: Compare = %+v, want the one project first", version, carried)
-		}
-		_ = from.Close()
-		_ = st.Close()
+			if _, err := st.Agent(ctx, "shop", "agent-01"); err != nil {
+				t.Fatalf("version %d: the agent after migrating: %v", version, err)
+			}
+			from, err := OpenReadOnly(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			carried, err := Compare(ctx, from, st.DB())
+			if err != nil {
+				t.Fatalf("version %d: %v", version, err)
+			}
+			for _, c := range carried {
+				if c.To < c.From {
+					t.Errorf("version %d: %s has %d rows after migrating, of %d", version, c.Table, c.To, c.From)
+				}
+			}
+			if len(carried) == 0 || carried[0].Table != "projects" || carried[0].From != 1 {
+				t.Errorf("version %d: Compare = %+v, want the one project first", version, carried)
+			}
+			_ = from.Close()
+			_ = st.Close()
+		})
 	}
 }
 

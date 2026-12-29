@@ -9,6 +9,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/gitrepo"
 )
 
 // Disk space nothing else gives back (agent.OrphanWorktrees and the rest,
@@ -17,6 +18,7 @@ import (
 // daemon starts, removes worktree directories no agent has and restore
 // snapshots older than the setting; Settings → Storage's Free space does
 // that now, after showing it, and clears stopped agents' build output too.
+// The same pass cleans up projects' repositories (cleanUpRepos).
 // Nothing here runs `git worktree prune`, deletes a file that is in no
 // commit, or touches a running machine's or a pool agent's worktree.
 
@@ -42,12 +44,13 @@ func (s *Server) sweepStaleWorktrees(ctx context.Context) {
 	}
 }
 
-// reclaimStale removes agentless worktrees and old restore snapshots, and
-// logs each one.
+// reclaimStale cleans up repositories, then removes agentless worktrees and
+// old restore snapshots, and logs each one removed.
 func (s *Server) reclaimStale(ctx context.Context, now time.Time) {
 	if s.shareBusy() {
 		return
 	}
+	s.cleanUpRepos(ctx)
 	m := s.manager(s.cfg.Log)
 	orphans, err := m.OrphanWorktrees(ctx, now, false)
 	if err != nil {
@@ -77,6 +80,29 @@ func (s *Server) reclaimStale(ctx context.Context, now time.Time) {
 	if len(snaps) > 0 {
 		n := m.PruneRestoreSnapshots(ctx, snaps)
 		s.logf("deleted %d restore snapshots of agents removed more than %d days ago", n, int(retention/(24*time.Hour)))
+	}
+}
+
+// cleanUpRepos has git clean up each project's repository if it is due
+// (gitrepo.Repo.GCAuto). AgentBox's other git commands start no clean-up, so
+// without this a repository only AgentBox works in would grow for ever.
+func (s *Server) cleanUpRepos(ctx context.Context) {
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		s.logf("cleaning up repositories: %v", err)
+		return
+	}
+	for _, p := range projects {
+		repo, err := gitrepo.Open(p.Root)
+		if err != nil {
+			continue // gone, or no longer a repository
+		}
+		if err := repo.GCAuto(ctx); err != nil && ctx.Err() == nil {
+			s.logf("%s: git gc --auto: %v", p.Name, err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
 

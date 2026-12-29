@@ -30,8 +30,20 @@ type Progress struct {
 	// RunningTool names that call: the tool's own name, or its title, and
 	// the subagent it runs in, if it does.
 	RunningTool string
+	// Beside is what may be running beside the main loop, though no tool call
+	// of its is: a subagent, a command in the background, or, for a turn
+	// begun before AgentBox restarted, work this daemon can't see. "" for
+	// nothing: only then is a silence the model's.
+	Beside string
 	// Waiting says the turn is waiting on a person: a permission request.
-	Waiting bool
+	// WaitingSince is since when, and WaitingFor the tool it asks about.
+	Waiting      bool
+	WaitingSince time.Time
+	WaitingFor   string
+	// Starting says its AI tool hasn't started yet.
+	Starting bool
+	// Quiet is when the turn was marked quiet (SetQuiet), from.
+	Quiet *time.Time
 	// Stalled is when the turn was marked stalled (SetStalled), from.
 	Stalled *time.Time
 }
@@ -57,7 +69,8 @@ func (c *conversation) progress() (p Progress, ok bool) {
 	if t == nil {
 		return Progress{}, false
 	}
-	p = Progress{Turn: t.id, StartedAt: t.startedAt, LastProgress: t.progressAt, Waiting: len(c.pending) > 0}
+	p = Progress{Turn: t.id, StartedAt: t.startedAt, LastProgress: t.progressAt, Waiting: len(c.pending) > 0,
+		WaitingSince: t.permFrom, WaitingFor: t.permFor, Starting: c.adapter == nil || !c.adapter.ready}
 	// A subagent's call comes first: the agent's own running call is then
 	// most likely the Agent call that started it, which says less. A
 	// subagent in the background has no call of the agent's running at all.
@@ -70,8 +83,21 @@ func (c *conversation) progress() (p Progress, ok bool) {
 			}
 		}
 	}
-	if it := runningTool(c.tools); it != nil && !p.ToolRunning {
+	if it := c.callRunning(); it != nil && !p.ToolRunning {
 		p.ToolRunning, p.RunningTool = true, toolLabel(it.Tool)
+	}
+	switch ad := c.adapter; {
+	case t.adopted:
+		p.Beside = "work from before AgentBox restarted, if any"
+	case ad == nil:
+	case subagentsRunning(ad):
+		p.Beside = "a subagent"
+	case len(ad.background()) > 0:
+		p.Beside = "a command in the background"
+	}
+	if c.session.QuietSince != nil {
+		since := *c.session.QuietSince
+		p.Quiet = &since
 	}
 	if c.session.StalledSince != nil {
 		since := *c.session.StalledSince
@@ -143,8 +169,8 @@ func (c *conversation) progressed() {
 		return
 	}
 	c.turn.progressAt = c.m.now()
-	if c.session.StalledSince != nil {
-		c.session.StalledSince = nil
+	if c.session.StalledSince != nil || c.session.QuietSince != nil {
+		c.session.StalledSince, c.session.QuietSince = nil, nil
 		c.markSession()
 	}
 }

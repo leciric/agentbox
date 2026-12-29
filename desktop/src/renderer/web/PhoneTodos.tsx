@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { api } from '../lib/api';
-import { useT } from '../lib/i18n';
+import { formatDateTime, useT } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import type { Nav } from './nav';
 import { AreaField, ScopeNote, SheetForm } from './PhoneFields';
@@ -132,6 +132,8 @@ function TodoRow({ todo, agent, can, onCheck, onStart, onActions, onAgent }: { t
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] py-2.5">
         <p className={cn('line-clamp-4 whitespace-pre-wrap break-words text-body [overflow-wrap:anywhere]', todo.done ? 'text-subtle line-through' : 'text-primary')}>{todo.text}</p>
         {todo.createdBy === 'lead' && <p className="text-caption text-faint">{t('mobile.todos.byLead')}</p>}
+        {todo.spare && !todo.done && <p className="text-caption text-brand-300" data-phone-todo-spare>{t('quota.badge')}</p>}
+        {todo.spareAt && <p className="text-caption text-faint">{t('quota.startedAt', { when: formatDateTime(todo.spareAt) })}</p>}
         {making && (
           <p className="flex items-center gap-1.5 pt-0.5 text-caption text-subtle" data-phone-todo-making>
             <LoaderCircle className="size-3 animate-spin" /> {t('web.phone.todo.creating')}

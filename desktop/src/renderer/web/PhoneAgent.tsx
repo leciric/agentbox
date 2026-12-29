@@ -73,7 +73,11 @@ function Agent({ agent, tab, chats, can, header, nav }: Props & { agent: T.Agent
         ) : (
           <Chat agent={agent} thread={thread.data} />
         )}
-        {tab !== 'chat' && <AgentReviewCard agent={agent} />}
+        {tab !== 'chat' && (
+          <div className="px-3 pb-3 empty:hidden">
+            <AgentReviewCard agent={agent} />
+          </div>
+        )}
       </div>
     </>
   );

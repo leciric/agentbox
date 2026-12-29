@@ -140,3 +140,49 @@ func TestTimingSums(t *testing.T) {
 		t.Errorf("agent-1's calls everywhere = %+v, %v", calls, err)
 	}
 }
+
+// A turn's parts add up by agent; a row from before parts were kept puts what
+// it doesn't account for in "other", and never less than nothing; what one
+// daemon saw of a turn another ended is no turn of its own.
+func TestTimingParts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	now := time.Now()
+	turn := func(ago, wall, model time.Duration, status string, parts map[string]time.Duration) state.TimingRow {
+		return state.TimingRow{Kind: state.TimingTurn, Project: "acme", Agent: "agent-1", Turn: "t1", At: now.Add(-ago), Wall: wall, Model: model, ModelCalls: 1, FirstToken: time.Second, Status: status, Parts: parts}
+	}
+	st.RecordTiming(
+		turn(5*time.Hour, 10*time.Minute, 4*time.Minute, "completed", nil),
+		turn(4*time.Hour, 10*time.Minute, 12*time.Minute, "completed", nil), // counted twice, then
+		turn(3*time.Hour, time.Hour, 10*time.Minute, state.TimingDetached, map[string]time.Duration{"permission": 50 * time.Minute}),
+		turn(time.Hour, 30*time.Minute, 20*time.Minute, "completed", map[string]time.Duration{"permission": 9 * time.Minute, "other": time.Minute}),
+		state.TimingRow{Kind: state.TimingWait, Project: "acme", Agent: "agent-1", Name: "limit", At: now.Add(-6 * time.Hour), Wall: time.Hour},
+		state.TimingRow{Kind: state.TimingWait, Project: "acme", Agent: "agent-1", Name: "permission", At: now.Add(-3 * time.Hour), Wall: 50 * time.Minute},
+	)
+	if err := st.FlushTiming(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sums, err := st.TimingSums(ctx, state.TimingFilter{})
+	if err != nil || len(sums) != 1 {
+		t.Fatalf("sums = %+v, %v", sums, err)
+	}
+	s := sums[0]
+	if s.Answered > s.Turns || s.FirstToken != 3*time.Second {
+		t.Errorf("%d turns answered of %d, first tokens %v: what an earlier daemon saw counts twice", s.Answered, s.Turns, s.FirstToken)
+	}
+	if s.Turns != 3 || s.Parts["permission"] != 59*time.Minute || s.Parts["other"] != 7*time.Minute || s.Limits != 1 || s.Limited != time.Hour {
+		t.Errorf("sums = %+v", s)
+	}
+	until, err := st.TimedUntil(ctx, "acme", "agent-1", "t1")
+	if want := now.Add(-2 * time.Hour); err != nil || until.UnixMilli() != want.UnixMilli() {
+		t.Errorf("timed until %v, %v; want %v", until, err, want)
+	}
+	if until, err := st.TimedUntil(ctx, "acme", "agent-1", "t2"); err != nil || !until.IsZero() {
+		t.Errorf("a turn no daemon left: %v, %v", until, err)
+	}
+	rows, err := st.SlowestTimings(ctx, state.TimingTurn, state.TimingFilter{}, 1)
+	if err != nil || rows[0].Parts["permission"] != 50*time.Minute {
+		t.Errorf("read back %+v, %v", rows, err)
+	}
+}

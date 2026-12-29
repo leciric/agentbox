@@ -40,6 +40,7 @@ import {
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { LastRead } from './LastRead';
 import { DiffTable, useHighlighted } from './DiffTable';
+import { ForkTrust } from './ForkPull';
 import { LabelRemoveButton } from './LabelRemoveButton';
 import { Markdown } from './chat/Markdown';
 import { Badge, type BadgeVariant } from './ui/badge';
@@ -289,6 +290,7 @@ export function PullRequestView({
             ))}
           </div>
           <LastRead of={detail.data} source="GitHub" />
+          {!bare && <ForkTrust project={project} pr={pr} />}
           <TabsList className={cn('mt-1 justify-self-start', view && 'hidden')}>
             <TabsTrigger value="description">{t('pulls.detail.tab.description')}</TabsTrigger>
             <TabsTrigger value="files" data-pull-files-tab>

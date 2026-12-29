@@ -74,6 +74,10 @@ type Server struct {
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int
+	// PoolRefuses, when set, is why the pool named can start no runner, which
+	// a daemon asking for one is answered instead of being queued for ever;
+	// "" queues it. The hub's own runners set it (agentbox-hub --runners).
+	PoolRefuses func(pool string) string
 	// Pools are the named pools the hub serves (pools.go); none serves one,
 	// called hubapi.PoolDefault.
 	Pools []HubPool
@@ -139,6 +143,15 @@ type Server struct {
 	// connectSigningKey signs the hub's requests to computers linked
 	// through its Connect API (connectapi.go), once loaded.
 	connectSigningKey ed25519.PrivateKey
+
+	// AccountServices are the AgentBox Connect services whose accounts the
+	// hub may be put on (accounts.go): DefaultAccountServices when empty.
+	AccountServices []string
+	// accountsHTTP calls them; nil is a client with a timeout. For tests.
+	accountsHTTP *http.Client
+	// accountsChecking is set until a hub that just started has asked, or
+	// tried to, which computers may still use it (WatchAccounts).
+	accountsChecking atomic.Bool
 }
 
 type tunnel struct {
@@ -239,6 +252,7 @@ func (s *Server) Handler() http.Handler {
 	s.poolRoutes(h)
 	s.userRoutes(h)
 	s.connectRoutes(mux)
+	s.accountRoutes(mux, h)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))

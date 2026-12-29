@@ -27,6 +27,19 @@ var (
 	homeTmpl = template.Must(template.New("home").Funcs(template.FuncMap{"join": strings.Join}).Parse(homeSource))
 )
 
+// Untrusted is the pull request from a fork an untrusted agent works on.
+type Untrusted struct {
+	Number int
+	URL    string
+	// From is whose it is, like "mallory/app, by @mallory".
+	From string
+	// Ref is where its commits are in the repository, "" when AgentBox
+	// couldn't fetch them.
+	Ref string
+	// Main is the project's own branch, whose files are the user's.
+	Main string
+}
+
 type Data struct {
 	Project string // the project's slug, as refs and URLs write it
 	// ProjectName is what the user calls the project; empty is Project.
@@ -58,6 +71,10 @@ type Data struct {
 	// Mac's localhost (agentbox ios forward).
 	IOSPorts []int
 	GitHub   bool // AgentBox shares a GitHub token with agents
+	// Untrusted is set for an agent made for a pull request from a fork the
+	// user hasn't allowed: it was given nothing of the user's, and the brief
+	// says so and why.
+	Untrusted *Untrusted
 	// Forge is "GitLab" when the project's origin is on a GitLab host whose
 	// token the agent has (GITLAB_TOKEN), and "" for GitHub or no forge.
 	Forge string

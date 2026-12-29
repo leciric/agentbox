@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
@@ -31,6 +32,10 @@ func (s *Server) agentChatRunners(w http.ResponseWriter, r *http.Request) error 
 	return writeJSON(w, http.StatusOK, out)
 }
 
+// poolToolsWait is how long the tool picker waits for a pool agent's machine
+// to say which tools it has.
+const poolToolsWait = 3 * time.Second
+
 func (s *Server) agentRunners(ctx context.Context, a state.Agent) (api.LeadRunners, error) {
 	p, err := s.store.Project(ctx, a.Project)
 	if err != nil {
@@ -40,7 +45,13 @@ func (s *Server) agentRunners(ctx context.Context, a state.Agent) (api.LeadRunne
 	out := api.LeadRunners{Tool: a.AI, ToolAccounts: map[string]string{}, ToolChosen: map[string]string{}}
 	// A machine that isn't running can't say what it has: every tool is
 	// offered on its logins, and the switch itself says to start it first.
-	inMachine, _ := m.ToolsInMachine(ctx, a)
+	// Nor can a pool's that doesn't answer, which the picker doesn't wait for.
+	mctx, cancel := ctx, context.CancelFunc(func() {})
+	if onPool(a) {
+		mctx, cancel = context.WithTimeout(ctx, poolToolsWait)
+	}
+	inMachine, _ := m.ToolsInMachine(mctx, a)
+	cancel()
 	claudeAccounts, err := s.leadAccountRows(ctx, p)
 	if err != nil {
 		return out, err

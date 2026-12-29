@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 	"agentbox/internal/state"
@@ -48,6 +49,9 @@ func (s *Server) requestConnector(instance string) func(http.ResponseWriter, *ht
 func (s *Server) requestConnectorFor(ctx context.Context, a state.Agent, req api.ConnectorRequest) (state.Question, error) {
 	if a.IsLead() {
 		return state.Question{}, errNotAnAgent
+	}
+	if err := agent.RefuseUntrusted(a, "a connector"); err != nil {
+		return state.Question{}, err
 	}
 	name := strings.TrimSpace(req.Name)
 	if err := connectors.ValidateName(name); err != nil {

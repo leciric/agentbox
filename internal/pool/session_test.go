@@ -3,6 +3,7 @@
 package pool_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -44,7 +45,7 @@ func TestPoolSessionSurvivesPreemption(t *testing.T) {
 	}
 	u := me(t)
 	const session = "0b5e-55a1-0n"
-	setup := runnerapi.Setup{Repo: repo, Branch: "main", Commit: main, User: u, Session: session}
+	setup := runnerapi.Setup{Repo: repo, Branch: "main", Commit: main, User: u, Session: session, SessionKey: bytes.Repeat([]byte{7}, 32)}
 
 	// start places the agent and has a runner (a pod) of its own take and
 	// set it up, answering the runner's workspace, home, SIGTERM and end.
@@ -163,5 +164,24 @@ echo '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}'; sleep 600`
 	}
 	if found, _ := filepath.Glob(filepath.Join(home3, ".claude", "projects", "*", "*.jsonl")); len(found) != 0 {
 		t.Fatalf("another agent's runner has %q", found)
+	}
+
+	// The hub holds nothing it can read, and one it changed, or made up,
+	// doesn't come back as the agent's.
+	kept := hub.Session(session)
+	if !strings.HasPrefix(string(kept), hubapi.PoolSessionSealed) || strings.Contains(string(kept), "turn") {
+		t.Fatalf("the hub holds %.60q", kept)
+	}
+	changed := bytes.Clone(kept)
+	changed[len(changed)-1] ^= 1
+	packed, err := claudesession.Pack(dir2, session, ws2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"changed": changed, "made-up": packed} {
+		hub.SetSession(session, data)
+		if _, _, info, _, _ := start(name, "main"); info.SessionRestored {
+			t.Errorf("a session the hub %s came back", name)
+		}
 	}
 }

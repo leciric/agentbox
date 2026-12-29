@@ -73,7 +73,7 @@ flowchart LR
 - [The token ledger and Claude accounts](tokens.md) — `token_usage`, `agentbox tokens`, multiple
   Claude accounts, and their five-hour and weekly limits.
 - [Diagnostics](diagnostics.md) — the daemon's local performance trace and stalls,
-  `agentbox trace summary`, where agents' time goes (`agentbox timing`), and the diagnostics API.
+  `agentbox trace summary`, how an agent was made (`agentbox trace creates`), where agents' time goes (`agentbox timing`), and the diagnostics API.
 - [The Linux VM's disk](vm-disk.md) — why it once stopped twice a second, the settings and tests
   that keep it fast, and how to measure it.
 - [Connectors](connectors.md) — MCP servers (Notion, Linear, or a program on your computer) that agents use, signed in
@@ -81,6 +81,8 @@ flowchart LR
 - [SnapShots](snapshots.md) — a shortcut, or `agentbox snap`, that sends the window you're in to a
   chat as a bug report, with its accessibility tree.
 - [Secrets](secrets.md) — API keys added to agents' requests from outside their machines, or put in their environment.
+- [Where agents run](places.md) — this computer, your others and hubs' pools: which of them each
+  profile's projects may use, and the default one.
 - [A hub](hub.md) — `npx agentbox-hub`, its setup link, connecting the app and your environments
   to it, and approving and revoking devices.
 - [Using AgentBox from another app](other-apps.md) — Claude Code, Cursor, Claude, ChatGPT and other

@@ -327,13 +327,12 @@ func Tools(ctx context.Context) []mcp.Tool {
 }
 
 // afterAction ends the description of every tool that does something.
-const afterAction = " Answers with a screenshot once the screen has stopped changing, so there is no need to take " +
-	"one yourself; pass screenshot false while chaining steps whose results you don't need to see."
+const afterAction = " Answers with a screenshot of the result."
 
 func lookProp() map[string]any {
 	return map[string]any{
-		"screenshot": boolean("answer with a screenshot of the result; true by default"),
-		"what":       str("optional: what this acts on, in a few words, like \"Settings tab\" or \"the search field\": while recording, the step is titled with it"),
+		"screenshot": boolean("false while chaining steps whose results you don't need to see; true by default"),
+		"what":       str("optional: what this acts on, like \"Settings tab\": a recording titles the step with it"),
 	}
 }
 

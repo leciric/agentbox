@@ -26,8 +26,8 @@ type openCodeCredential struct {
 // gets with `opencode auth import`: one credential per provider, named after
 // the account that was chosen for it, in the shape `auth export` prints. It is
 // OpenCodeAuth's OpenCode 2 counterpart; auth is nil when there is no provider
-// at all.
-func (s Store) OpenCodeImport(chosen map[string]string) (auth []byte, used map[string]string, err error) {
+// at all, and only is as OpenCodeAuth's.
+func (s Store) OpenCodeImport(chosen map[string]string, only ...string) (auth []byte, used map[string]string, err error) {
 	providers, err := s.OpenCodeProviders()
 	if err != nil {
 		return nil, nil, err
@@ -40,6 +40,9 @@ func (s Store) OpenCodeImport(chosen map[string]string) (auth []byte, used map[s
 	used = map[string]string{}
 	creds := make([]openCodeCredential, 0, len(providers))
 	for _, provider := range providers {
+		if len(only) > 0 && !slices.Contains(only, provider) {
+			continue
+		}
 		b, name, err := s.ToolAuth(ToolOpenCode, provider, chosen[provider])
 		if err != nil {
 			return nil, nil, err

@@ -56,6 +56,9 @@ type Schedule struct {
 	Title   string
 	// Task is what the lead, or the new agent, is told to do.
 	Task string
+	// Pull is the pull request one run of an event trigger is about, 0 for
+	// none. It is never stored.
+	Pull int
 	// Kind, At, Every, Cron and Timezone are when it runs (schedule.Spec).
 	Kind     string
 	At       time.Time

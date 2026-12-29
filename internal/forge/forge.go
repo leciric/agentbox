@@ -117,6 +117,12 @@ type Forge interface {
 	Issue(ctx context.Context, repo Repo, number int) (Issue, []IssueComment, error)
 	CreateIssue(ctx context.Context, repo Repo, issue NewIssue) (Issue, error)
 
+	// Lookup is what a number names, read in one request, for a link that is
+	// pointed at: a pull request with its checks, or an issue. isPull says
+	// which one is meant where the forge numbers them apart (GitLab); GitHub
+	// numbers them together and answers with whichever it is.
+	Lookup(ctx context.Context, repo Repo, number int, isPull bool) (Reference, error)
+
 	// Image fetches an image a pull request's description links to, with the
 	// token when the forge hosts it. ErrUnsupported when the forge has none.
 	Image(ctx context.Context, repo Repo, src string) (*http.Response, error)

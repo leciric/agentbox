@@ -11,7 +11,7 @@ import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input } from './ui/input';
 
-// The dialogs Settings → Computers (Computers.tsx) opens for a hub: approving a
+// The dialogs Settings → Places (Computers.tsx) opens for a hub: approving a
 // device there and its devices. Signing a computer in to a hub is Settings →
 // Connect, as for AgentBox Connect.
 // PairingDetails says what a pairing would connect, for whoever approves it.

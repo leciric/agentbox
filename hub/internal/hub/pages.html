@@ -339,6 +339,11 @@
         <div class="empty" id="pool-tokens-empty" hidden>No pool token yet. Make one for each person who places agents on the pool.</div>
       </section>
       <section class="panel">
+        <div class="head"><h2>AgentBox Connect accounts <span class="count" id="accounts-count"></span></h2></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Account</th><th>Added</th><th>Computers</th><th></th></tr></thead><tbody id="accounts"></tbody></table></div>
+        <div class="empty" id="accounts-empty" hidden>On no account. On a computer signed in to AgentBox Connect, run <code>agentbox connect hub add {{.URL}}</code>: each of the account's computers then gets a pool token of its own, listed above under the computer's name.</div>
+      </section>
+      <section class="panel">
         <div class="head"><h2>Runner secrets <span class="count" id="runners-count"></span></h2></div>
         <div class="table-wrap"><table class="t cards"><thead><tr><th>Label</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody id="runner-secrets"></tbody></table></div>
         <div class="empty" id="runner-secrets-empty" hidden>No runner secret yet: the pool's runner pods can't claim anything until there is one.</div>
@@ -1495,6 +1500,26 @@
       fill($('runner-secrets'), $('runner-secrets-empty'), runners.map(row));
     } catch (err) { errorRow($('pool-tokens'), err, 5); }
   }
+  async function loadAccounts() {
+    try {
+      const accounts = await api('GET', '/v1/accounts');
+      $('accounts-count').textContent = accounts.length || '';
+      fill($('accounts'), $('accounts-empty'), accounts.map((a) => {
+        const remove = el('button', { class: 'sm danger', onclick: async () => {
+          if (!await ask(`Take the hub off ${a.email}'s account?`, 'Its computers can\'t place agents any more, and every placement they made ends.', 'Take it off')) return;
+          remove.disabled = true;
+          try { await api('DELETE', '/v1/accounts/' + encodeURIComponent(a.id)); toast(`${a.email} can't use the hub any more.`, true); } catch (err) { toast(err.message); }
+          loadAccounts(); loadSecrets();
+        } }, 'Take it off');
+        return el('tr', {}, [
+          el('td', { class: 'first' }, el('span', { class: 'name' }, a.email), span('sub mono', a.service)),
+          el('td', { 'data-label': 'Added', class: 'num' }, time(a.createdAt, when(a.createdAt))),
+          el('td', { 'data-label': 'Computers', class: 'num' }, String(a.computers)),
+          el('td', { class: 'act' }, remove),
+        ]);
+      }));
+    } catch (err) { errorRow($('accounts'), err, 4); }
+  }
   async function makePoolToken() {
     const kind = secretKind;
     $('pool-error').hidden = true;
@@ -1524,6 +1549,7 @@
       $('pool-secret').hidden = true; $('pool-secret-value').textContent = ''; $('pool-secret-copy').textContent = 'Copy';
     });
     loadSecrets();
+    loadAccounts();
   }
 
   // ---- Devices and environments ----

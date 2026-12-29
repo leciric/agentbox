@@ -258,6 +258,19 @@ func (s *Server) diagnosticsStalls(w http.ResponseWriter, r *http.Request) error
 	return writeJSON(w, http.StatusOK, api.DiagnosticsStalls{Since: since, Stalls: stalls})
 }
 
+func (s *Server) diagnosticsCreates(w http.ResponseWriter, r *http.Request) error {
+	d, err := diagnosticsWindow(r, "since", 24*time.Hour, 7*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	since := time.Now().Add(-d)
+	spans, err := trace.Read(s.traceDir(), trace.SpansFile, since)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, api.DiagnosticsCreates{Since: since, Creates: trace.Creates(spans)})
+}
+
 func (s *Server) diagnosticsResources(w http.ResponseWriter, r *http.Request) error {
 	d, err := diagnosticsWindow(r, "window", resourceWindow, resourceWindow)
 	if err != nil {

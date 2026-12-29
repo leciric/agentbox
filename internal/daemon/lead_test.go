@@ -223,7 +223,7 @@ func TestOpeningTheProjectChatStartsItsToolWithoutATurn(t *testing.T) {
 		if !a.IsLead() || a.Worktree != d.paths.Worktree("hello-stack", state.LeadName) {
 			t.Errorf("launched %+v, want the project's lead in its own worktree", a)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("opening the chat started no AI tool")
 	}
 	info, err := d.client.ProjectChat(ctx, "hello-stack")

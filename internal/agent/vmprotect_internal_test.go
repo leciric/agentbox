@@ -51,14 +51,27 @@ func TestAdoptArgsMoveThePidIntoAProtectedScope(t *testing.T) {
 func TestServiceProtectionsProtectTheSliceAndIncus(t *testing.T) {
 	t.Parallel()
 	got := map[string]string{}
-	for _, u := range serviceProtections() {
+	for _, u := range serviceProtections(16 * gib) {
 		got[u.unit] = strings.Join(u.props, " ")
 	}
-	if !strings.Contains(got["system.slice"], "MemoryMin=1610612736 MemoryLow=3221225472 MemorySwapMax=0") {
+	if !strings.Contains(got["system.slice"], "MemoryMin=3221225472 MemoryLow=4294967296 MemorySwapMax=0") {
 		t.Errorf("system.slice: %q", got["system.slice"])
 	}
-	if !strings.Contains(got["incus.service"], "MemoryMin=536870912 MemorySwapMax=0") {
+	if !strings.Contains(got["incus.service"], "MemoryMin=1073741824 MemorySwapMax=0") {
 		t.Errorf("incus.service: %q", got["incus.service"])
+	}
+}
+
+// A small VM's services are guaranteed a quarter of it, so their file cache
+// isn't kept at the price of its agents.
+func TestServicesMin(t *testing.T) {
+	t.Parallel()
+	for total, want := range map[int64]int64{
+		0: ServicesMin, 4 * gib: ServicesMin / 2, 8 * gib: 2 * gib, 16 * gib: 3 * gib, 64 * gib: 3 * gib,
+	} {
+		if got := servicesMin(total); got != want {
+			t.Errorf("servicesMin(%s) = %s, want %s", HumanBytes(total), HumanBytes(got), HumanBytes(want))
+		}
 	}
 }
 

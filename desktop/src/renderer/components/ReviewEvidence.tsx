@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, ChevronLeft, ChevronRight, Clock, GitMerge, LoaderCircle, Moon, Play, Undo2 } from 'lucide-react';
+import { Ban, Check, ChevronLeft, ChevronRight, Clock, GitMerge, History, LoaderCircle, Moon, Play, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -13,6 +13,7 @@ import { pagesFor } from '../lib/pages';
 import { latestAdversarial, latestReview, mergeBlock, mergeBlockReason, proofOf } from '../lib/review';
 import { runState, testReports, testTotals } from '../lib/reviewCase';
 import { checksOf } from '../lib/reviewDeck';
+import { openReplay } from '../lib/replay';
 import { awaitingReview } from '../lib/work';
 import { cn, errorMessage } from '../lib/utils';
 import { clickZoomed, type Size, type View } from '../lib/zoom';
@@ -48,7 +49,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 // never the only way to say yes. The claims, their marks
 // and the case are still kept and served (the phone's review walks them,
 // ReadyToReview.tsx ReviewCarousel); this page just doesn't walk them.
-export function EvidenceReview({ item, work, onNext, onReopen }: { item: T.ReviewItem; work?: T.WorkItem; onNext: () => void; onReopen?: (item: T.ReviewItem) => void }) {
+export function EvidenceReview({ item, work, onNext, onReopen, onClose }: { item: T.ReviewItem; work?: T.WorkItem; onNext: () => void; onReopen?: (item: T.ReviewItem) => void; onClose?: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const past = !!work?.past;
@@ -294,6 +295,10 @@ export function EvidenceReview({ item, work, onNext, onReopen }: { item: T.Revie
             </button>
           )}
           <ChecksBadge checks={checks} onOpen={() => setOpen('checks')} />
+          <Button size="sm" variant="ghost" className="h-7 shrink-0 max-sm:px-2" onClick={() => openReplay({ ref: item.ref, title, past, onLeave: onClose })} aria-label={t('agent.menu.replay')} data-review-replay>
+            <History />
+            <span className="max-sm:hidden">{t('agent.menu.replay')}</span>
+          </Button>
         </header>
 
         <section className="grid gap-1.5 px-4 pb-4 pt-1 sm:px-6" data-review-said>

@@ -603,10 +603,12 @@ export function Composer({
           : t('chat.composer.placeholder');
 
   return (
-    <div className="relative" data-chat-composer>
+    // The notices and the box below them are one column, spaced as ChatTab
+    // spaces what it puts above this one.
+    <div className="relative flex flex-col gap-2" data-chat-composer>
       {plan && <TasksBadge plan={plan} />}
       {signedOut ? (
-        <Attached tone="amber" className={nudged ? 'bg-amber-400/25 ring-2 ring-amber-300/80' : undefined}>
+        <ComposerNotice tone="amber" className={nudged ? 'bg-amber-400/25 ring-2 ring-amber-300/80' : undefined}>
           <div className="flex items-center gap-2 text-ui" data-chat-signed-out data-nudged={nudged || undefined}>
             <LogIn className="size-3.5 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-amber-100/90">{t('chat.composer.signedOut')}</p>
@@ -617,9 +619,9 @@ export function Composer({
               {t('chat.composer.logIn')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : asleep && reviewCard ? null : asleep ? (
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-center gap-2 text-ui" data-chat-asleep={asleep.state}>
             {asleep.starting || inFlight ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted" /> : <Moon className="size-3.5 shrink-0 text-muted" />}
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">{t('chat.composer.asleep', { state: asleep.state, name: agent.name })}</p>
@@ -632,7 +634,7 @@ export function Composer({
               {t('chat.composer.wake', { state: asleep.state })}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : requests.length > 0 && thread ? (
         <PermissionBanner agent={agent} thread={thread} request={requests[0]} count={requests.length} />
       ) : cacheCard ? (
@@ -662,7 +664,7 @@ export function Composer({
           }}
         />
       ) : session?.limited && !busy ? (
-        <Attached tone="amber">
+        <ComposerNotice tone="amber">
           <div className="flex items-start gap-2 text-ui">
             <Hourglass className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-amber-100/90">{limitMessage(session)}</p>
@@ -685,9 +687,9 @@ export function Composer({
               {t('chat.limit.resumeNow')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.state === 'error' && !busy ? (
-        <Attached tone="rose">
+        <ComposerNotice tone="rose">
           <div className="flex items-start gap-2 text-ui">
             <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-rose-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-rose-100/90">{session.error}</p>
@@ -695,19 +697,19 @@ export function Composer({
               {retry.isPending ? t('chat.composer.starting') : t('chat.composer.startAgain')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.state === 'starting' && !busy ? (
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-center gap-2 text-ui text-muted">
             <LoaderCircle className="size-3.5 animate-spin" />
             {session.detail || t('chat.composer.startingTool', { tool })}
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : session?.toolsChanged || session?.quietChanged ? (
         // The connectors, or whether leads are quiet, changed since the AI tool started, which reads its
         // MCP servers only then. The daemon restarts it before the next
         // message when it can resume the session; "Reload now" doesn't wait.
-        <Attached tone="neutral">
+        <ComposerNotice tone="neutral">
           <div className="flex items-start gap-2 text-ui" data-chat-tools-changed>
             <Plug className="mt-0.5 size-3.5 shrink-0 text-muted" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">
@@ -723,7 +725,7 @@ export function Composer({
               {t('chat.composer.reloadNow')}
             </button>
           </div>
-        </Attached>
+        </ComposerNotice>
       ) : null}
 
       <div
@@ -1067,9 +1069,10 @@ const tones = {
   neutral: 'border-line-strong bg-attached-neutral/90',
 };
 
-// Attached is a banner that sits on the composer's top edge.
-function Attached({ tone, className, children }: { tone: keyof typeof tones; className?: string; children: ReactNode }) {
-  return <div className={cn('relative mx-auto -mb-4 w-[calc(100%-2.5rem)] animate-slide-up rounded-t-2xl border border-b-0 px-3.5 pb-6 pt-2.5 backdrop-blur-xl transition-[box-shadow,background-color] duration-300', tones[tone], className)}>{children}</div>;
+// ComposerNotice is a card above the composer, as wide as it. It takes no
+// margin of its own: the column it is in spaces the cards.
+function ComposerNotice({ tone, className, children }: { tone: keyof typeof tones; className?: string; children: ReactNode }) {
+  return <div className={cn('animate-slide-up rounded-2xl border px-3.5 pb-2 pt-2.5 backdrop-blur-xl transition-[box-shadow,background-color] duration-300', tones[tone], className)}>{children}</div>;
 }
 
 function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; thread: T.ChatThread; request: T.ChatItem; count: number }) {
@@ -1081,7 +1084,7 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
   const detail = approval ? permission.detail : tool?.command || (tool?.paths?.[0] && relativePath(tool.paths[0], agent.worktree));
   const diffs = permission.diffs?.length ? permission.diffs : tool?.diffs;
   return (
-    <Attached tone="amber">
+    <ComposerNotice tone="amber">
       <div data-chat-permission={request.id}>
         <div className="flex items-center gap-2 text-caption">
           <ShieldAlert className="size-3.5 shrink-0 text-amber-300" />
@@ -1116,7 +1119,7 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
           keys
         />
       </div>
-    </Attached>
+    </ComposerNotice>
   );
 }
 
@@ -1191,7 +1194,7 @@ function CacheCard({
   const compacting = choose.isPending && choose.variables?.compact;
   const waiting = held ?? (choose.isPending ? choose.variables?.message : fresh.isPending ? fresh.variables : null);
   return (
-    <Attached tone="amber">
+    <ComposerNotice tone="amber">
       <div data-chat-cache={expired ? 'expired' : 'expiring'}>
         <div className="flex items-center gap-2 text-caption">
           <Hourglass className="size-3.5 shrink-0 text-amber-300" />
@@ -1237,7 +1240,7 @@ function CacheCard({
           </button>
         </div>
       </div>
-    </Attached>
+    </ComposerNotice>
   );
 }
 
@@ -1257,7 +1260,7 @@ function TasksBadge({ plan }: { plan: T.ChatPlanEntry[] }) {
   const finished = done === plan.length;
   const current = plan.find((e) => e.status === 'in_progress') ?? plan.find((e) => e.status === 'pending');
   return (
-    <Attached tone="neutral">
+    <ComposerNotice tone="neutral">
       <button className="flex w-full items-center gap-2 text-left text-caption" aria-expanded={open} onClick={() => setOpen(!open)} data-chat-tasks>
         <ListTodo className="size-3.5 shrink-0 text-muted" />
         <span className="shrink-0 text-subtle">{t('chat.tasks.label')}</span>
@@ -1284,7 +1287,7 @@ function TasksBadge({ plan }: { plan: T.ChatPlanEntry[] }) {
           ))}
         </ol>
       )}
-    </Attached>
+    </ComposerNotice>
   );
 }
 
@@ -1295,9 +1298,10 @@ function modeIcon(option: T.ChatOption): LucideIcon {
   return modeIcons[option.choices.find((c) => c.value === option.value)?.kind ?? ''] ?? Lock;
 }
 
-// SessionOptions are the tool's settings, all in the setup chip's menu: its
-// model, context window, reasoning effort and permission mode, Plan, and
-// anything else it offers. The context window is AgentBox's own option, not
+// SessionOptions are the tool's settings: the permission mode in a chip of its
+// own (ModeChip), so it can always be read, and the rest in the setup chip's
+// menu: its model, context window, reasoning effort, Plan, and anything else it
+// offers. The context window is AgentBox's own option, not
 // the tool's (D91): the daemon only sends it when the model has more than one
 // window to choose from, and sends it whether or not a session is running.
 function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSession }) {
@@ -1340,6 +1344,8 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
   // Plan is a toggle, not one of the mode's choices (internal/chat/plan.go):
   // the chat plans, then runs on the mode chosen.
   const plan = options.find((o) => o.id === ChatOptionPlan && o.type === 'boolean');
+  // A mode with one choice, beside Plan, sets nothing.
+  const offeredMode = mode && (!plan || mode.choices.length > 1) ? mode : undefined;
   const others = options.filter((o) => o !== model && o !== contextWindow && o !== effort && o !== mode && o !== plan);
   const pick = (option: T.ChatOption) => (value: string) => value !== option.value && set.mutate({ id: option.id, value });
   const contextSize = model ? confirmed.current.get(model.value) : undefined;
@@ -1358,33 +1364,64 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
         model={model}
         contextWindow={contextWindow}
         effort={effort}
-        // A mode with one choice, beside Plan, sets nothing.
-        mode={mode && (!plan || mode.choices.length > 1) ? mode : undefined}
         plan={plan}
         others={others}
         contextSize={contextSize}
         pending={pending}
         pick={pick}
       />
+      {offeredMode && <ModeChip mode={offeredMode} onPick={pick(offeredMode)} />}
       {loadingMark}
     </div>
   );
 }
 
-// SetupChip is the composer's one control for what runs the chat: the tool and
-// its model, read as "Claude Code · Opus". Everything it is set to is in its
-// menu, a submenu each: the AI tool and account, the model, the context
-// window, the effort, the tool's other settings, and the permission mode, with
-// Plan's toggle last. What the chip adds to the tool and model is only what is
-// out of the ordinary: Plan on, a permission mode other than the chat's
-// default, and a setting the tool no longer offers.
+// ModeChip is the permission mode, beside the setup chip and read at all
+// times, the default mode too: its icon and name, opening the choices. In a
+// narrow composer it folds to the icon, and its tooltip says the rest.
+function ModeChip({ mode, onPick }: { mode: T.ChatOption; onPick: (value: string) => void }) {
+  const t = useT();
+  const Icon = modeIcon(mode);
+  const name = valueName(mode);
+  const label = t('chat.options.modeLabel', { mode: name });
+  return (
+    <Menu>
+      <Tip label={label} side="top">
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(
+              'flex h-7 min-w-7 items-center justify-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised',
+              unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-muted',
+            )}
+            data-chat-mode={mode.value}
+          >
+            <Icon className="size-3.5 shrink-0" />
+            <span className="truncate @max-[30rem]/composer:hidden">{name}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-faint @max-[30rem]/composer:hidden" />
+          </button>
+        </MenuTrigger>
+      </Tip>
+      <MenuContent align="start" side="top" className="max-h-[min(24rem,75dvh)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto">
+        <OptionChoices option={mode} onPick={onPick} />
+      </MenuContent>
+    </Menu>
+  );
+}
+
+// SetupChip is the composer's control for what runs the chat: the tool and its
+// model, read as "Claude Code · Opus". What it is set to is in its menu, a
+// submenu each: the AI tool and account, the model, the context window, the
+// effort and the tool's other settings, with Plan's toggle last (the permission
+// mode is ModeChip's). What the chip adds to the tool and model is only what is
+// out of the ordinary: Plan on, and a setting the tool no longer offers.
 function SetupChip({
   agent,
   runner,
   model,
   contextWindow,
   effort,
-  mode,
   plan,
   others,
   contextSize,
@@ -1396,7 +1433,6 @@ function SetupChip({
   model?: T.ChatOption;
   contextWindow?: T.ChatOption;
   effort?: T.ChatOption;
-  mode?: T.ChatOption;
   plan?: T.ChatOption;
   others: T.ChatOption[];
   contextSize?: number;
@@ -1430,12 +1466,11 @@ function SetupChip({
   const planning = plan?.value === 'true';
   const marks = [
     ...(planning ? [{ id: 'plan', Icon: PencilRuler, text: t('chat.options.plan'), tone: 'text-brand-200' }] : []),
-    ...(mode && mode.value !== mode.default ? [{ id: 'mode', Icon: modeIcon(mode), text: valueName(mode), tone: unavailableValue(mode.choices, mode.value) ? 'text-amber-300' : 'text-primary' }] : []),
     ...(effort && unavailableValue(effort.choices, effort.value) ? [{ id: 'effort', Icon: CircleAlert, text: valueName(effort), tone: 'text-amber-300' }] : []),
   ];
-  const parts = [toolName, modelName, size, effort && `${effort.name}: ${valueName(effort)}`, mode && valueName(mode), planning && t('chat.options.plan')].filter(Boolean).join(' · ');
+  const parts = [toolName, modelName, size, effort && `${effort.name}: ${valueName(effort)}`, planning && t('chat.options.plan')].filter(Boolean).join(' · ');
   const label = t('chat.setup.labelAll', { setup: parts });
-  const nothing = !runner && !model && !contextWindow && !effort && !mode && !plan && others.length === 0;
+  const nothing = !runner && !model && !contextWindow && !effort && !plan && others.length === 0;
   const chip = (
     <span className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-ui [&_svg]:size-4 [&_svg]:shrink-0', missing ? 'text-amber-300' : 'text-muted')}>
       {missing ? <CircleAlert className="text-amber-400" /> : <ToolMark ai={tool} />}
@@ -1506,7 +1541,6 @@ function SetupChip({
       content: <OptionChoices option={{ ...option, choices: [on, off] }} onPick={pick(option)} />,
     });
   }
-  if (mode) choices(mode, mode.id, modeIcon(mode));
   const open = items.find((it) => it.id === page);
   return (
     <Menu

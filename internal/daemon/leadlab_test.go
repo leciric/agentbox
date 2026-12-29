@@ -67,7 +67,7 @@ func TestLeadChatLab(t *testing.T) {
 	// The daemon, with the real leads' functions, the agents' left alone.
 	sc := newSharedCgroups()
 	sc.leadsDir = parent
-	sc.setAgents = func(int64) error { return nil }
+	sc.setAgents = func(agent.VMMemory) error { return nil }
 	sc.setLeads = func(int64) error { return nil }
 	sc.agentsDir = filepath.Join(parent, "no-agents")
 	s := &Server{cfg: Config{Log: &labLog{t: t}}, shared: sc, loggedOnce: map[string]string{}, vmMemory: agent.HostMemory}

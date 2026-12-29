@@ -13,13 +13,13 @@ import (
 
 // Config is how a runner runs (see runner.go, on Linux).
 type Config struct {
-	Hub, Secret, Hostname, Version     string
-	Workspace, SecretsDir, AgentSocket string
-	ClaimFor, IdleAfter, PushEvery     time.Duration
-	Prepare                            func(context.Context) error
-	ReadyFile                          string
-	HTTP                               *http.Client
-	Log                                io.Writer
+	Hub, Secret, Hostname, Version, Key string
+	Workspace, SecretsDir, AgentSocket  string
+	ClaimFor, IdleAfter, PushEvery      time.Duration
+	Prepare                             func(context.Context) error
+	ReadyFile                           string
+	HTTP                                *http.Client
+	Log                                 io.Writer
 }
 
 // ErrNothingToClaim is what Run ends with when nothing was there to claim.

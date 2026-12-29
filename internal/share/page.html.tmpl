@@ -8,35 +8,7 @@
 <meta name="generator" content="AgentBox">
 <title>{{.Title}} · AgentBox</title>
 <style>
-:root {
-  --bg: #f6f6f8; --surface: #ffffff; --raised: #f1f1f4; --text: #18181b; --secondary: #3f3f46;
-  --muted: #71717a; --faint: #a1a1aa; --line: #e4e4e9; --line-strong: #d4d4dc;
-  --brand: #7c3aed; --brand-soft: #ede9fe; --brand-text: #6d28d9;
-  --add: #059669; --del: #e11d48; --add-bg: #ecfdf5; --del-bg: #fff1f2;
-  --code-bg: #f4f4f7; --shadow: 0 1px 2px rgb(24 24 27 / .04), 0 4px 16px rgb(24 24 27 / .05);
-  --k-task: #71717a; --k-read: #64748b; --k-plan: #0284c7; --k-edit: #7c3aed; --k-test: #059669;
-  --k-run: #0891b2; --k-desktop: #d97706; --k-page: #db2777; --k-pr: #6d28d9; --dot-ink: #fff;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0b0b0e; --surface: #141419; --raised: #1b1b22; --text: #ececf1; --secondary: #c8c8d0;
-    --muted: #9a9aa6; --faint: #6b6b78; --line: #24242c; --line-strong: #33333d;
-    --brand: #a78bfa; --brand-soft: #2a2140; --brand-text: #c4b5fd;
-    --add: #34d399; --del: #fb7185; --add-bg: #0d2a20; --del-bg: #2f1219;
-    --code-bg: #101015; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25);
-    --k-task: #a1a1aa; --k-read: #94a3b8; --k-plan: #38bdf8; --k-edit: #a78bfa; --k-test: #34d399;
-    --k-run: #22d3ee; --k-desktop: #fbbf24; --k-page: #f472b6; --k-pr: #a78bfa; --dot-ink: #0b0b0e;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0b0b0e; --surface: #141419; --raised: #1b1b22; --text: #ececf1; --secondary: #c8c8d0;
-  --muted: #9a9aa6; --faint: #6b6b78; --line: #24242c; --line-strong: #33333d;
-  --brand: #a78bfa; --brand-soft: #2a2140; --brand-text: #c4b5fd;
-  --add: #34d399; --del: #fb7185; --add-bg: #0d2a20; --del-bg: #2f1219;
-  --code-bg: #101015; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25);
-  --k-task: #a1a1aa; --k-read: #94a3b8; --k-plan: #38bdf8; --k-edit: #a78bfa; --k-test: #34d399;
-  --k-run: #22d3ee; --k-desktop: #fbbf24; --k-page: #f472b6; --k-pr: #a78bfa; --dot-ink: #0b0b0e;
-}
+{{template "colours"}}
 * { box-sizing: border-box; }
 html { background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
 body { margin: 0; font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
@@ -360,3 +332,32 @@ dialog p { color: #ddd; text-align: center; font-size: 13px; margin: 8px 0 0; }
 </html>
 {{define "logo"}}<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="ab-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#4f46e5"/></linearGradient></defs><rect x="24" y="24" width="464" height="464" rx="112" fill="url(#ab-bg)"/><g transform="translate(106 106) scale(12.5)" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></g></svg>{{end}}
 {{define "icon"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{if eq . "task"}}<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>{{else if eq . "read"}}<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>{{else if eq . "plan"}}<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8M13 12h8M13 18h8"/>{{else if eq . "edit"}}<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>{{else if eq . "test"}}<path d="M9 3h6"/><path d="M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/>{{else if eq . "desktop"}}<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>{{else if eq . "page"}}<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>{{else if eq . "pr"}}<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>{{else}}<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>{{end}}</svg>{{end}}
+{{define "colours"}}:root {
+  --bg: #f6f6f8; --surface: #ffffff; --raised: #f1f1f4; --text: #18181b; --secondary: #3f3f46;
+  --muted: #71717a; --faint: #a1a1aa; --line: #e4e4e9; --line-strong: #d4d4dc;
+  --brand: #7c3aed; --brand-soft: #ede9fe; --brand-text: #6d28d9;
+  --add: #059669; --del: #e11d48; --add-bg: #ecfdf5; --del-bg: #fff1f2;
+  --code-bg: #f4f4f7; --shadow: 0 1px 2px rgb(24 24 27 / .04), 0 4px 16px rgb(24 24 27 / .05);
+  --k-task: #71717a; --k-read: #64748b; --k-plan: #0284c7; --k-edit: #7c3aed; --k-test: #059669;
+  --k-run: #0891b2; --k-desktop: #d97706; --k-page: #db2777; --k-pr: #6d28d9; --dot-ink: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0b0e; --surface: #141419; --raised: #1b1b22; --text: #ececf1; --secondary: #c8c8d0;
+    --muted: #9a9aa6; --faint: #6b6b78; --line: #24242c; --line-strong: #33333d;
+    --brand: #a78bfa; --brand-soft: #2a2140; --brand-text: #c4b5fd;
+    --add: #34d399; --del: #fb7185; --add-bg: #0d2a20; --del-bg: #2f1219;
+    --code-bg: #101015; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25);
+    --k-task: #a1a1aa; --k-read: #94a3b8; --k-plan: #38bdf8; --k-edit: #a78bfa; --k-test: #34d399;
+    --k-run: #22d3ee; --k-desktop: #fbbf24; --k-page: #f472b6; --k-pr: #a78bfa; --dot-ink: #0b0b0e;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0b0e; --surface: #141419; --raised: #1b1b22; --text: #ececf1; --secondary: #c8c8d0;
+  --muted: #9a9aa6; --faint: #6b6b78; --line: #24242c; --line-strong: #33333d;
+  --brand: #a78bfa; --brand-soft: #2a2140; --brand-text: #c4b5fd;
+  --add: #34d399; --del: #fb7185; --add-bg: #0d2a20; --del-bg: #2f1219;
+  --code-bg: #101015; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25);
+  --k-task: #a1a1aa; --k-read: #94a3b8; --k-plan: #38bdf8; --k-edit: #a78bfa; --k-test: #34d399;
+  --k-run: #22d3ee; --k-desktop: #fbbf24; --k-page: #f472b6; --k-pr: #a78bfa; --dot-ink: #0b0b0e;
+}{{end}}

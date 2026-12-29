@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -257,6 +258,11 @@ func (s *Server) connectDo(ctx context.Context, p connect.Peer, method, path str
 			_ = resp.Body.Close()
 			s.endConnectSession(ctx, p.ID, sess)
 			continue
+		case resp.StatusCode == http.StatusUnauthorized && try == 0:
+			// Ended since it was opened, by another request replacing it say:
+			// connectSession finds that out, or the one that took its place.
+			_ = resp.Body.Close()
+			continue
 		case resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == 530:
 			_ = resp.Body.Close()
 			return nil, errConnectOff{p.Name, fmt.Errorf("its address answered %d", resp.StatusCode)}
@@ -359,6 +365,11 @@ func (s *Server) leadOnConnectMachine(w http.ResponseWriter, r *http.Request, pr
 	if !connectLeadRoute(r.Method, route) {
 		return fmt.Errorf("%s %s can't be sent to %s, a computer of this AgentBox Connect account: only listing, creating, telling, reading and retiring agents can", r.Method, route, p.Name)
 	}
+	if makesAgent(r.Method, route) {
+		if err := s.checkSentCreate(r, project, connectOriginPrefix+p.ID, p.Name); err != nil {
+			return err
+		}
+	}
 	repo, err := s.projectRepo(r.Context(), project)
 	if err != nil {
 		return err
@@ -438,6 +449,8 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 			return err
 		}
 		return writeJSON(w, http.StatusOK, peerProjectAnswer{Has: true, Project: found.Name})
+	case r.Method == http.MethodGet && path == "/load":
+		return writeJSON(w, http.StatusOK, s.placeLoadHere(r.Context()))
 	case r.Method == http.MethodPost && path == "/events":
 		return s.peerEventIn(w, r, peer)
 	case strings.HasPrefix(path, "/api/"):
@@ -447,7 +460,7 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 		return nil
 	case strings.HasPrefix(path, "/env/"):
 		// A window there switched to this computer.
-		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/env"), true)
+		s.connectPeerServeEnv(w, r, strings.TrimPrefix(path, "/env"))
 		return nil
 	case r.Method == http.MethodGet && path == "/stream":
 		s.connectPeerStream(w, r)
@@ -530,14 +543,18 @@ func (s *Server) deliverConnectEvent(id, name string, ev peerEvent) {
 // createAgentOnMachine is the app's create (POST /v1/agents) with a machine:
 // sent to it as the project's lead sends its create_agent there
 // (leadOnMachine), so the agent's notices come back to the project's chat.
+// When nobody named it (placeNew chose it), the reply is a job here, ended
+// already, that says so: what follows the job it is answered finds one.
 func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest) error {
 	machine := strings.TrimSpace(req.Machine)
 	if peer, ok := sharePeerFrom(r.Context()); ok && peer.ID != "" {
 		return shareRefused{"run agents on this AgentBox's other machines"}
 	}
-	if _, err := s.store.Project(r.Context(), req.Project); err != nil {
+	p, err := s.store.Project(r.Context(), req.Project)
+	if err != nil {
 		return err
 	}
+	to := req.Machine
 	req.Machine = ""
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -549,8 +566,31 @@ func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, re
 		return err
 	}
 	out.Header.Set("Content-Type", "application/json")
-	s.leadRoutes(req.Project, "").ServeHTTP(w, out)
-	return nil
+	rec := httptest.NewRecorder()
+	s.leadRoutes(p.Name, req.LeadSession).ServeHTTP(rec, out)
+	var j api.Job
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &j) != nil {
+		copyRecorded(w, rec)
+		return nil
+	}
+	j.Machine = to
+	if req.PlaceNotice == "" {
+		return writeJSON(w, http.StatusAccepted, j)
+	}
+	said, err := s.jobs.start("create", p.Name, func(_ context.Context, log io.Writer) (any, error) {
+		_, _ = fmt.Fprintf(log, "%s Job %s there makes it.\n", req.PlaceNotice, j.ID)
+		return nil, nil
+	})
+	if err == nil {
+		var ended api.Job
+		if ended, err = said.follow(r.Context(), 0, func(string) error { return nil }); err == nil {
+			ended.AI, ended.Machine, ended.Notice = j.AI, j.Machine, strings.TrimSpace(j.Notice+" "+req.PlaceNotice)
+			return writeJSON(w, http.StatusAccepted, ended)
+		}
+	}
+	// It is being made all the same: that must not read as a failure.
+	s.logf("connect: saying where %s's agent went: %v", p.Name, err)
+	return writeJSON(w, http.StatusAccepted, j)
 }
 
 // projectMachines answers GET /v1/projects/{project}/machines: the

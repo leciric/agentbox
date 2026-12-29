@@ -71,6 +71,10 @@ func (s *Server) runSchedules(ctx context.Context) {
 	s.settleScheduleRuns(ctx)
 	for {
 		s.fireDueSchedules(ctx, time.Now())
+		// The quota planner has no moment of its own to wake at: what it waits
+		// for changes with every chat, so it looks each time the runner does,
+		// which is at least once a minute.
+		s.planQuota(ctx, time.Now())
 		wait := maxScheduleIdle
 		if next, ok, err := s.store.NextScheduleTime(ctx); err == nil && ok {
 			wait = min(wait, max(time.Until(next), 0)+50*time.Millisecond)
@@ -391,8 +395,11 @@ func (s *Server) settleBegunRun(ctx context.Context, run state.ScheduleRun) bool
 // scheduleToAgent gives the task to an agent: the last run's, when the
 // schedule reuses it and it is still there, or a new one.
 func (s *Server) scheduleToAgent(ctx context.Context, sc state.Schedule, run *state.ScheduleRun) error {
+	req := api.CreateAgentRequest{Project: sc.Project, Title: sc.Title, Task: sc.Task, Pull: sc.Pull}
 	if sc.Session == state.ScheduleSessionReuse {
-		if a, ok := s.lastScheduleAgent(ctx, sc); ok {
+		// Not the last run's agent when either run is about a stranger's pull
+		// request: that one has what this one mustn't, or the other way round.
+		if a, ok := s.lastScheduleAgent(ctx, sc); ok && a.Untrusted == nil && !s.isDistrusted(ctx, req) {
 			s.leadAsked(a)
 			if _, err := s.tellAgent(ctx, a, sc.Task); err != nil {
 				return err
@@ -402,7 +409,6 @@ func (s *Server) scheduleToAgent(ctx context.Context, sc state.Schedule, run *st
 			return nil
 		}
 	}
-	req := api.CreateAgentRequest{Project: sc.Project, Title: sc.Title, Task: sc.Task}
 	if sc.Model != "" {
 		req.Model = &sc.Model
 	}

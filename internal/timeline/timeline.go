@@ -121,17 +121,7 @@ func (b *builder) add(it api.ChatItem) {
 			Item:  it.ID,
 		})
 	case "plan":
-		lines := make([]string, 0, len(it.Plan))
-		for _, e := range it.Plan {
-			mark := "[ ] "
-			switch e.Status {
-			case "completed":
-				mark = "[x] "
-			case "in_progress":
-				mark = "[~] "
-			}
-			lines = append(lines, mark+e.Content)
-		}
+		lines := planLines(it.Plan)
 		// A plan is set out once and ticked off as it goes: a later plan item
 		// replaces the lines of the plan step before it, if nothing came between.
 		if n := len(b.steps); n > 0 && b.steps[n-1].Kind == api.TimelineKindPlan {
@@ -162,6 +152,22 @@ func (b *builder) add(it api.ChatItem) {
 			b.tool(it)
 		}
 	}
+}
+
+// planLines are a plan's entries, each marked with where it is.
+func planLines(plan []api.ChatPlanEntry) []string {
+	lines := make([]string, 0, len(plan))
+	for _, e := range plan {
+		mark := "[ ] "
+		switch e.Status {
+		case "completed":
+			mark = "[x] "
+		case "in_progress":
+			mark = "[~] "
+		}
+		lines = append(lines, mark+e.Content)
+	}
+	return lines
 }
 
 func (b *builder) tool(it api.ChatItem) {
@@ -241,7 +247,7 @@ func (b *builder) tool(it api.ChatItem) {
 
 var (
 	testCommand = regexp.MustCompile(`(^|[\s;&|(/])(go test|gotestsum|(npm|pnpm|yarn|bun)\b[^|;&]*\btest\b|npx (vitest|jest|playwright test|mocha)|vitest|jest|pytest|py\.test|tox|cargo (test|nextest)|mix test|rspec|deno test|phpunit|ctest|(make|just) (test|check)\b|\S*gradlew? \S*test|mvn \S*test|check-coverage)`)
-	prCommand   = regexp.MustCompile(`(^|[\s;&|(])gh pr (create|edit|ready)\b`)
+	prCommand   = regexp.MustCompile(`(^|[\s;&|(])(gh|agentbox) pr (create|edit|ready)\b`)
 	// agentbox's own media, browser and phone commands are how an agent
 	// shows its work on its desktop.
 	desktopCommand = regexp.MustCompile(`(^|[\s;&|(])agentbox (media|browser|android|desktop)\b`)

@@ -33,7 +33,7 @@ func (s *Server) protectVM() {
 	} else if did != "" {
 		s.logf("memory protection: %s", did)
 	}
-	if err := agent.ProtectServices(); err != nil {
+	if err := agent.ProtectServices(s.vmMemory()); err != nil {
 		s.logf("memory protection: Incus and the VM's services: %v", err)
 	}
 	pid := os.Getpid()

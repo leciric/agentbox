@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/hostos"
@@ -97,7 +98,9 @@ func TestASecondDaemonLeavesTheVMAlone(t *testing.T) {
 	if hostos.OwnsVM() {
 		t.Error("the second daemon took the VM for its own")
 	}
-	d.srv.watchShared(1<<34, 1<<34)
+	d.srv.setAgentsLimit()
+	d.srv.runDiskCaps(t.Context())
+	d.srv.watchShared(1 << 34)
 	if err := d.srv.setPackageCache(t.Context(), nil, nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +149,7 @@ func TestTheVMsOwnDaemonMovesItsDataAndClearsLeftoverChats(t *testing.T) {
 	d := startTestDaemon(t, root, "exit 0\n", testConfig{setup: func(s *Server) {
 		s.shared = newSharedCgroups()
 		// The limits are the VM's, which a test can't write.
-		s.shared.setAgents = func(int64) error { return nil }
+		s.shared.setAgents = func(agent.VMMemory) error { return nil }
 		s.shared.setLeads = func(int64) error { return nil }
 	}})
 	if !hostos.OwnsVM() {
@@ -160,7 +163,9 @@ func TestTheVMsOwnDaemonMovesItsDataAndClearsLeftoverChats(t *testing.T) {
 			t.Errorf("%s links to %q, %v", it.name, to, err)
 		}
 	}
-	d.srv.watchShared(1<<34, 1<<34)
+	d.srv.setAgentsLimit()
+	d.srv.stepDiskCaps(time.Now())
+	d.srv.watchShared(1 << 34)
 	if b, _ := os.ReadFile(filepath.Join(vm.chat, "cgroup.kill")); string(b) != "1" {
 		t.Errorf("the chat an earlier daemon left wasn't cleared: cgroup.kill = %q", b)
 	}

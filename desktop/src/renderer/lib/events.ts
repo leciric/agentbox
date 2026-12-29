@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { ConnectionState } from '../../preload';
 import * as T from '../../shared/api.ts';
-import { api, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
+import { api, overview, sessionOfRef, sessionRef, untitledTopic } from './api.ts';
 import { agentReviewPrefix, questionsKey, withQuestion } from './inboxPages.ts';
 import { applyMediaEvent, setMediaUnseen } from './mediaPages.ts';
 import { pastAgentsKey } from './pastAgents.ts';
@@ -127,6 +127,12 @@ function reviewsMoved(queryClient: QueryClient, project?: string): void {
   void queryClient.invalidateQueries({ queryKey: workKey });
 }
 
+// leasedKeys are the queries whose events the daemon sends only while the app
+// keeps asking: the worktrees' watches (internal/daemon/filetree.go) and the
+// agents' live resources (presence.go) lapse while it is away, so changes to
+// them may have had no event at all. Reading a folder again watches it again.
+const leasedKeys = new Set(['fileTree', 'file', 'files', 'fileStatus', 'agentResources']);
+
 export function connectEvents(queryClient: QueryClient): void {
   window.agentbox.onEvent((raw) => {
     const event = raw as T.Event;
@@ -156,6 +162,9 @@ export function connectEvents(queryClient: QueryClient): void {
         if (chat.item?.kind === 'goal') void queryClient.invalidateQueries({ queryKey: ['agents'] });
         // A message sends a finished agent back to work: no longer to review.
         if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: [agentReviewPrefix, chat.agent] });
+        // An open replay of an agent at rest goes on with its new turn, and
+        // reads itself again from there while it works.
+        if (chat.item?.kind === 'user') void queryClient.invalidateQueries({ queryKey: ['replay', chat.agent] });
         // A tool call that finished may have changed files the tree shows.
         if (chat.item && changesFiles(chat.item)) refreshFiles(queryClient, chat.agent, api.fileStatus);
         // A page published on Hatch joins the project's pages.
@@ -174,6 +183,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // agent moved between them.
         const change = event.data as T.LeadSessionsChange;
         void queryClient.invalidateQueries({ queryKey: ['leadSessions', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['projectChat', change.project], exact: true });
         void queryClient.invalidateQueries({ queryKey: ['fleet', change.project] });
         void queryClient.invalidateQueries({ queryKey: ['sessionOutput', change.project] });
         break;
@@ -229,6 +239,7 @@ export function connectEvents(queryClient: QueryClient): void {
         // A todo was added, changed, moved, deleted or handed to an agent.
         const change = event.data as T.TodoChange;
         void queryClient.invalidateQueries({ queryKey: ['todos', change.project] });
+        void queryClient.invalidateQueries({ queryKey: ['quotaPlan', change.project] });
         break;
       }
       case T.EventQuestion: {
@@ -269,6 +280,11 @@ export function connectEvents(queryClient: QueryClient): void {
         // restyles the window, while the chat is still answering.
         queryClient.setQueryData(['customization'], event.data as T.CustomizationStatus);
         break;
+      case T.EventProfiles:
+        // An account profile or where projects' agents may run changed: here,
+        // or a chat's profiles tool at the user's asking.
+        for (const key of ['accountProfiles', 'places', 'projects', 'pools']) void queryClient.invalidateQueries({ queryKey: [key] });
+        break;
       case T.EventSpeech:
         // A model's download moved on, or a speech setting changed.
         queryClient.setQueryData(['speech'], event.data as T.SpeechStatus);
@@ -298,7 +314,7 @@ export function connectEvents(queryClient: QueryClient): void {
         queryClient.setQueryData(['restartHold'], event.data as T.RestartHold);
         break;
       case T.EventLAN:
-        // Phones: turned on or off, one paired or revoked (Settings → Computers).
+        // Phones: turned on or off, one paired or revoked (Settings → Places).
         // Other apps without a hub too: their local port and the tunnel
         // (Settings, Other apps).
         void queryClient.invalidateQueries({ queryKey: ['lan'] });
@@ -312,6 +328,8 @@ export function connectEvents(queryClient: QueryClient): void {
         void queryClient.invalidateQueries({ queryKey: ['connect'] });
         // And the account's computers, read again behind the list shown.
         void queryClient.invalidateQueries({ queryKey: ['connect-machines'] });
+        void queryClient.invalidateQueries({ queryKey: ['connect-hubs'] });
+        void queryClient.invalidateQueries({ queryKey: ['places'] });
         break;
       case T.EventShare:
         // Another AgentBox paired, unpaired or given projects (Settings,
@@ -415,7 +433,7 @@ export function connectEvents(queryClient: QueryClient): void {
         if (!change.removed && agents?.some((a) => a.ref === change.ref)) {
           queryClient.setQueryData<T.Agent[]>(
             ['agents'],
-            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
+            agents.map((a) => (a.ref === change.ref ? { ...a, state: change.state, ip: change.ip ?? '', memory: change.memory, reclaimed: change.reclaimed, waitingForImage: change.waitingForImage, poolQueue: change.poolQueue, poolRunner: change.poolRunner, unreachable: change.unreachable, queuePosition: change.queuePosition, waiting: change.waiting, overlaps: change.overlaps } : a)),
           );
         } else {
           void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -488,16 +506,33 @@ export function connectEvents(queryClient: QueryClient): void {
     }
   });
 
+  // A window that has just opened saw none of the events a stream resumed
+  // with is spared.
+  let wasConnected = false;
   const setConnection = (state: ConnectionState) => {
     const reconnected = state.state === 'connected' && connection.state !== 'connected';
     connection = state;
     notify();
     if (reconnected) {
-      // A restarted daemon numbers chat events from the start again.
-      resetChatEvents();
-      void queryClient.invalidateQueries();
+      if (state.resumed && wasConnected) {
+        // Every event since it broke is on its way here: what is shown will
+        // be right, but for what was asked for meanwhile and couldn't be had,
+        // or is still being asked for over the link that broke, and for what
+        // the daemon only follows while the app keeps asking (leasedKeys).
+        void queryClient.invalidateQueries({
+          predicate: ({ queryKey, state: q }) =>
+            q.status === 'error' || q.fetchStatus !== 'idle' || q.fetchFailureCount > 0 || q.errorUpdatedAt > q.dataUpdatedAt || leasedKeys.has(String(queryKey[0])),
+        });
+      } else {
+        // What was sent while the stream was away is only in what is read from
+        // now on, and a restarted daemon numbers chat events from the start again.
+        resetChatEvents();
+        overview.forget();
+        void queryClient.invalidateQueries();
+      }
       loadHere();
     }
+    wasConnected ||= state.state === 'connected';
   };
   window.agentbox.onConnection(setConnection);
   void window.agentbox.connection().then(setConnection);

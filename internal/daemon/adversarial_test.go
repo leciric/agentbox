@@ -519,7 +519,7 @@ func awaitGate(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
@@ -803,6 +803,35 @@ func TestPolicyCantHold(t *testing.T) {
 		if why := policyCantHold(state.Agent{AI: tc.ai, Autonomous: tc.autonomous}); (why == "") != tc.holds {
 			t.Errorf("policyCantHold(%s, autonomous %v) = %q", tc.ai, tc.autonomous, why)
 		}
+	}
+}
+
+// The reviewer may run the tests a branch touches. On a stranger's pull
+// request those are the stranger's code, so only the diff is checked.
+func TestAdversarialRunsNothingOnAFork(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"Looked it over."}}
+	adv := &adversary{answers: []string{advFail}}
+	d, lead, a := adversarialDaemon(t, tool, adv, nil, api.AdversarialRouteLead)
+	if _, err := d.srv.store.DB().ExecContext(t.Context(), `UPDATE agents SET untrusted = '{"number":12,"repo":"mallory/app"}' WHERE project = ? AND name = ?`, a.Project, a.Name); err != nil {
+		t.Fatal(err)
+	}
+	a, err := d.srv.store.Agent(t.Context(), a.Project, a.Name)
+	if err != nil || a.Untrusted == nil {
+		t.Fatalf("the agent is %+v, %v", a.Untrusted, err)
+	}
+	commitFiles(t, a.Worktree, map[string]string{"config.go": "package x\n\nconst n = 1 //nolint:gosec\n"})
+	finishWork(t, d, a, true)
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	reviews := adversarialOf(t, d, a.Project)
+	if len(reviews) != 1 || !strings.Contains(reviews[0].Note, "from a fork") || len(reviews[0].Findings) != 0 {
+		t.Fatalf("reviews = %+v, want one that says why no model reviewed it", reviews)
+	}
+	if !slices.ContainsFunc(reviews[0].Checks, func(c api.AdversarialFinding) bool { return c.Kind == diffcheck.LintSuppressed }) {
+		t.Errorf("checks = %+v, want the diff's own check still made", reviews[0].Checks)
+	}
+	if n := adv.asked(); n != 0 {
+		t.Errorf("a reviewer that may run tests was asked %d time(s)", n)
 	}
 }
 
@@ -1181,7 +1210,7 @@ func TestNoFinishAcceptedDuringALateWake(t *testing.T) {
 	hold.release.open()
 	select {
 	case <-third:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the third finish was never accepted")
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 	"agentbox/internal/connectors/connectorstest"
+	"agentbox/internal/hostos"
 	"agentbox/internal/hubtest"
 	"agentbox/internal/state"
 )
@@ -308,5 +311,96 @@ func TestServerRefusesCommandConnectors(t *testing.T) {
 	}
 	if found, err := d.client.Connectors(ctx, ""); err != nil || len(found) != 0 {
 		t.Errorf("its connectors = %+v, %v", found, err)
+	}
+}
+
+// On Windows the daemon in the WSL distro is the computer's side: the user
+// approves on its socket, which the project chats' shells reach too.
+func TestCommandConnectorsInWSL(t *testing.T) {
+	t.Setenv(hostos.Env, hostos.Windows)
+	d := startTestDaemon(t, t.TempDir(), connectorsIncus)
+	ctx := context.Background()
+	dir := t.TempDir()
+	set := func() error {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.client.SetConnector(ctx, "", "studio", api.SetConnectorRequest{Command: &api.SetConnectorCommand{Command: exe, Args: []string{connectorstest.StdioArg, dir}}})
+		return err
+	}
+	if err := set(); err == nil || !strings.Contains(err.Error(), "another daemon") {
+		t.Fatalf("a daemon that isn't the installation's took one: %v", err)
+	}
+	hostos.SetVMOwner(true)
+	t.Cleanup(func() { hostos.SetVMOwner(false) })
+	if err := set(); err != nil {
+		t.Fatal(err)
+	}
+	if d.srv.commandHost.Windows == nil {
+		t.Error("its host doesn't know of Windows programs")
+	}
+	serving, stop := context.WithCancel(ctx)
+	served := make(chan struct{})
+	go func() { defer close(served); d.srv.startCommandHost(serving) }()
+	t.Cleanup(func() { stop(); <-served })
+	waitFor(t, "the daemon's own side to attach", d.srv.connectors.Commands.Connected)
+
+	c, err := d.client.Connector(ctx, "", "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := d.client.HostConnector(ctx, c.Command.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A chat's shell, by its process.
+	chat := exec.Command("sleep", "60")
+	chat.Env = []string{"PATH=" + os.Getenv("PATH"), api.LeadEnv + "=hello-stack/main"}
+	if err := chat.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = chat.Process.Kill(); _ = chat.Wait() })
+	mux, _ := d.srv.apiRoutes()
+	as := func(pid int, method, path, body string) (int, string) {
+		r := httptest.NewRequestWithContext(context.WithValue(ctx, peerKey{}, pid), method, path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	path := api.HostConnectorsPath + "/" + c.Command.ID
+	approve := mustJSON(api.ApproveHostConnectorRequest{Fingerprint: shown.Fingerprint, Path: shown.Path})
+	for _, call := range [][3]string{{"GET", path, ""}, {"POST", path + "/approve", approve}} {
+		if code, said := as(chat.Process.Pid, call[0], call[1], call[2]); code < 400 || !strings.Contains(said, "only the user approves") {
+			t.Errorf("a chat's %s %s: HTTP %d %s", call[0], call[1], code, said)
+		}
+	}
+	for _, link := range []string{"/link", "/link/r1"} {
+		if code, said := as(chat.Process.Pid, "GET", api.HostConnectorsPath+link, ""); code < 400 || !strings.Contains(said, "nothing else attaches") {
+			t.Errorf("a chat attaches at %s: HTTP %d %s", link, code, said)
+		}
+	}
+	if c, err := d.client.CheckConnector(ctx, "studio"); err != nil || c.Status != api.ConnectorApproval {
+		t.Fatalf("before the user approved it: %s, %v", mustJSON(c), err)
+	}
+	if _, err := d.client.ApproveHostConnector(ctx, c.Command.ID, api.ApproveHostConnectorRequest{Fingerprint: shown.Fingerprint, Path: shown.Path}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the approval", func() bool {
+		c, err := d.client.Connector(ctx, "", "studio")
+		return err == nil && c.Status == api.ConnectorConnected
+	})
+	if c, err := d.client.CheckConnector(ctx, "studio"); err != nil || c.Status != api.ConnectorConnected {
+		t.Errorf("a program of the distro's, approved: %s, %v", mustJSON(c), err)
+	}
+}
+
+func TestCommandConnectorsOnAMac(t *testing.T) {
+	t.Setenv(hostos.Env, "darwin")
+	d := startTestDaemon(t, t.TempDir(), connectorsIncus)
+	_, err := d.client.SetConnector(context.Background(), "", "studio", api.SetConnectorRequest{Command: &api.SetConnectorCommand{Command: "/bin/true"}})
+	if err == nil || !strings.Contains(err.Error(), "isn't there yet on a Mac") {
+		t.Errorf("a Mac took one: %v", err)
 	}
 }

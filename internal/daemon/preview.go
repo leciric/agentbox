@@ -172,6 +172,9 @@ func (s *Server) lookupPreviewTarget(ctx context.Context, project, name string) 
 	to := previewTarget{ip: info.IP, at: time.Now()}
 	if _, onPool := agent.PoolOf(a); onPool {
 		// A pool's machine has no address: it is there while it runs.
+		if info.Unreachable {
+			return previewTarget{}, fmt.Errorf("%s's pool can't be reached right now", key)
+		}
 		if info.State != "running" {
 			return previewTarget{}, fmt.Errorf("%s is %s", key, info.State)
 		}

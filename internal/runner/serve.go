@@ -117,6 +117,7 @@ func (r *runner) info() runnerapi.Info {
 		Branch:          r.claim.Request.Branch,
 		Ready:           r.setup != nil,
 		Detach:          true,
+		Encrypted:       r.identity != nil,
 		Head:            r.head,
 		Restored:        r.restored,
 		SessionRestored: r.sessionRestored,

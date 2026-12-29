@@ -120,6 +120,8 @@ func (s *Server) agentInfo(st agent.Status) api.Agent {
 	if p, ok := s.chat.Progress(info.Ref); ok {
 		info.StalledSince = p.Stalled
 	}
+	info.Context = contextOf(s.chat.ContextFill(info.Ref))
+	info.Stuck = stuckOf(st, info)
 	return info
 }
 

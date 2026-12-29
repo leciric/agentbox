@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentbox/hubapi"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/claudesession"
 	"agentbox/internal/github"
@@ -40,35 +41,46 @@ func PoolOf(a state.Agent) (string, bool) {
 }
 
 // placementFor is the pool an agent of p is created on: the one asked for, or
-// the project's; "" is this machine. A pool must be connected, and the
-// project's origin on GitHub, which the runner clones, and the pool must serve
-// the project.
-func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrepo.Repo, asked string) (string, error) {
+// the project's default; "" is this machine. The project's places must allow it
+// (state.Places). A pool must be connected, and the project's origin on
+// GitHub, which the runner clones. A default that is another computer is the
+// daemon's to send there, which it does before it gets here.
+func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string) (string, error) {
 	placement := asked
 	if placement == "" {
-		placement = p.Placement
+		placement = p.Places.Default
+		if m.PoolOnly != "" {
+			placement = pool.PoolPrefix + m.PoolOnly
+		}
 	}
-	if placement == "" && m.PoolOnly != "" {
-		placement = pool.PoolPrefix + m.PoolOnly
+	if strings.HasPrefix(placement, state.PlaceMachinePrefix) {
+		return "", fmt.Errorf("%s's new agents go to another computer by default, and this one can't be made there: name a place", p.Name)
 	}
 	name, err := pool.ParsePlacement(placement)
 	if err == nil {
 		err = m.checkPoolOnly(name)
 	}
-	if err != nil || name == "" {
+	if err != nil {
 		return "", err
+	}
+	if name == "" {
+		return "", p.CheckPlace(state.PlaceLocal, "")
 	}
 	if m.Pools == nil {
 		return "", fmt.Errorf("this AgentBox can't place agents on pools: %w", errNoPools)
 	}
-	if _, err := pool.Find(m.Pools.PoolsFile, name); err != nil {
+	c, err := pool.Find(m.Pools.PoolsFile, name)
+	if err != nil {
+		return "", err
+	}
+	if err := c.Usable(); err != nil {
+		return "", err
+	}
+	if err := m.poolAllows(p, name); err != nil {
 		return "", err
 	}
 	if _, err := github.RepoOf(repo.Root); err != nil {
 		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
-	}
-	if err := m.poolAllows(ctx, name, p.Name); err != nil {
-		return "", err
 	}
 	if p.Nesting {
 		return "", errors.New("a pool's machines can't run Incus: turn nesting off for this project, or place its agents locally")
@@ -94,16 +106,13 @@ func (m *Manager) checkPoolOnly(name string) error {
 	return fmt.Errorf("the pool %s: %w, %s", name, ErrPoolOnly, m.PoolOnly)
 }
 
-// poolAllows refuses a pool that doesn't serve project.
-func (m *Manager) poolAllows(ctx context.Context, name, project string) error {
-	ok, err := m.Store.PoolAllows(ctx, name, project)
-	if err != nil {
-		return err
+// poolAllows refuses a pool p's places don't allow. An AgentBox server's one
+// pool is always allowed: it has nowhere else.
+func (m *Manager) poolAllows(p state.Project, name string) error {
+	if m.PoolOnly == name && name != "" {
+		return nil
 	}
-	if !ok {
-		return pool.NotAllowed(name, project)
-	}
-	return nil
+	return p.CheckPlace(pool.PoolPrefix+name, "")
 }
 
 // tempRef is where the daemon pushes an agent's starting commit, for its
@@ -138,7 +147,7 @@ func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo 
 		}
 		*undo = append(*undo, undoWIP)
 	}
-	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task)
+	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task, true)
 	if err != nil {
 		return a, step, err
 	}
@@ -153,7 +162,7 @@ func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo 
 // starting commit pushed to the agent's temporary ref, a runner claimed and
 // set up with the agent's credentials, its socket back to AgentBox, and its
 // configuration, brief and terminal as on any machine.
-func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.Repo, task string) (state.Agent, string, error) {
+func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.Repo, task string, creating bool) (state.Agent, string, error) {
 	poolName, _ := PoolOf(a)
 	c, err := m.Pools.Client(poolName)
 	if err != nil {
@@ -239,11 +248,15 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	if gitName == "" || gitEmail == "" {
 		gitName, gitEmail = "AgentBox", "agentbox@users.noreply.github.com"
 	}
+	sessionKey, err := pool.SessionKey(m.Pools.PoolsFile, poolName, remote, a.Branch)
+	if err != nil {
+		return a, "setting the runner up", err
+	}
 	info, err := c.Setup(ctx, placed.ID, runnerapi.Setup{
 		Repo: remote, Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
 		User:     runnerapi.User{Name: m.User.Name, UID: m.User.UID, GID: m.User.GID},
 		GitToken: token, GitName: gitName, GitEmail: gitEmail,
-		Session: m.poolSession(ctx, a),
+		Session: m.poolSession(ctx, a), SessionKey: sessionKey,
 	})
 	if err != nil {
 		return a, "setting the runner up", err
@@ -262,8 +275,13 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 		m.logf("Its Claude Code session is back, for its chat to resume")
 	}
 	m.keepPoolSocket(a)
+	files, err := m.sendAgentFiles(ctx, a, repo, creating)
+	if err != nil {
+		return a, "env files", err
+	}
+	m.recordFiles(ctx, a, files)
 	m.logf("Configuring git, AI tool logins and the agent brief")
-	if err := m.configure(ctx, a, "", nil, task); err != nil {
+	if err := m.configure(ctx, a, "", files, task); err != nil {
 		return a, "configure", err
 	}
 	m.logf("Starting the tmux session")
@@ -325,9 +343,18 @@ func (m *Manager) KeepPoolAgents(ctx context.Context) error {
 }
 
 // startOnPool starts a pool agent: nothing when its runner is connected, a new
-// placement otherwise, which picks its work in progress back up.
-func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
-	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+// placement otherwise, which picks its work in progress back up. A new
+// placement of a stopped agent is as much a placement as its first, so the
+// project's places must still allow the pool; replacing says that the agent was
+// running and lost its runner, and it stays where it runs.
+func (m *Manager) startOnPool(ctx context.Context, a state.Agent, replacing bool) error {
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
+	if errors.Is(err, agentrt.ErrUnreachable) {
+		// Its machine most likely runs on, with work its runner hasn't
+		// pushed: a new placement would end it.
+		return fmt.Errorf("%s's pool can't be reached, so its machine is left as it is: %w", a.Ref(), err)
+	}
+	if err == nil && inst.Status == "Running" {
 		m.keepPoolSocket(a)
 		return m.ensureSession(ctx, a)
 	}
@@ -336,14 +363,12 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 		// ending that placement below would undo it.
 		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	}
-	_, repo, err := m.project(ctx, a.Project)
+	p, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return err
 	}
-	// A new placement is as much a placement as the first: the pool must
-	// still serve the project.
-	if name, ok := PoolOf(a); ok {
-		if err := m.poolAllows(ctx, name, a.Project); err != nil {
+	if name, ok := PoolOf(a); ok && !replacing {
+		if err := m.poolAllows(p, name); err != nil {
 			return err
 		}
 	}
@@ -352,7 +377,7 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 		// doesn't linger.
 		_ = m.Runtime.ForceStop(ctx, a.Instance)
 	}
-	if _, step, err := m.placeOnPool(ctx, a, repo, ""); err != nil {
+	if _, step, err := m.placeOnPool(ctx, a, repo, "", false); err != nil {
 		return &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
 	return nil
@@ -396,7 +421,7 @@ func (m *Manager) ReplaceLost(ctx context.Context, a state.Agent, lost pool.Lost
 			a.Ref(), lost.Reason(), ReplaceAttempts, ReplaceWithin, ErrReplaceExhausted)
 	}
 	m.logf("%s's machine was lost: %s. Placing it again on a new runner", a.Ref(), lost.Reason())
-	if err := m.startOnPool(ctx, a); err != nil {
+	if err := m.startOnPool(ctx, a, true); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"agentbox/internal/redact"
@@ -51,9 +50,17 @@ type Chat struct {
 	IdleContext int64
 }
 
+// The reads of one chat in order, which chat_items_by_position answers
+// without sorting (TestChatReadsDoNotSort).
+const (
+	chatRowsSQL       = `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `
+	chatItemsWhere    = `project = ? AND agent = ? ORDER BY position`
+	lastChatItemWhere = `project = ? AND agent = ? ORDER BY position DESC LIMIT 1`
+)
+
 // ChatItems returns an agent's conversation, in order.
 func (s *Store) ChatItems(ctx context.Context, project, agent string) ([]ChatItem, error) {
-	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position`, project, agent)
+	items, err := s.chatRows(ctx, chatItemsWhere, project, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +77,7 @@ func (s *Store) chatRows(ctx context.Context, where string, args ...any) ([]Proj
 	var items []ProjectChatItem
 	err := Unpacked(ctx, s.db, func() ([]*PackedItem, error) {
 		items = nil
-		rows, err := s.db.QueryContext(ctx, `SELECT agent, id, position, data, coalesce(pack, 0) FROM chat_items WHERE `+where, args...)
+		rows, err := s.db.QueryContext(ctx, chatRowsSQL+where, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +113,7 @@ func (s *Store) chatRows(ctx context.Context, where string, args ...any) ([]Proj
 // long ago it last did anything. ok is false for an agent that has never
 // been written to.
 func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	items, err := s.chatRows(ctx, `project = ? AND agent = ? ORDER BY position DESC LIMIT 1`, project, agent)
+	items, err := s.chatRows(ctx, lastChatItemWhere, project, agent)
 	if err != nil || len(items) == 0 {
 		return ChatItem{}, false, err
 	}
@@ -119,26 +126,34 @@ func (s *Store) LastChatItem(ctx context.Context, project, agent string) (ChatIt
 // thought. ok is false when there is none. Only the last two are ever packed,
 // so it unpacks nothing.
 func (s *Store) LastChatLine(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	return s.lastChatText(ctx, project, agent, `'user', 'assistant'`)
+	return s.lastChatText(ctx, project, agent, lineKinds)
 }
 
 // LastChatAnswer is LastChatLine for what the AI tool said alone, so it too
 // skips a quiet lead's work.
 func (s *Store) LastChatAnswer(ctx context.Context, project, agent string) (ChatItem, bool, error) {
-	return s.lastChatText(ctx, project, agent, `'assistant'`)
+	return s.lastChatText(ctx, project, agent, answerKinds)
+}
+
+// The kinds LastChatLine and LastChatAnswer look for.
+const (
+	lineKinds   = `'user', 'assistant'`
+	answerKinds = `'assistant'`
+)
+
+func lastChatTextSQL(kinds string) string {
+	return `SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? AND json_valid(data)
+		AND json_extract(data, '$.kind') IN (` + kinds + `) AND coalesce(json_extract(data, '$.hidden'), 0) = 0
+		AND coalesce(json_extract(data, '$.work'), 0) = 0
+		AND coalesce(json_extract(data, '$.woken'), 0) = 0 AND coalesce(json_extract(data, '$.parent'), '') = ''
+		AND coalesce(json_extract(data, '$.text'), '') != ''
+		ORDER BY position DESC LIMIT 1`
 }
 
 func (s *Store) lastChatText(ctx context.Context, project, agent, kinds string) (ChatItem, bool, error) {
 	var it ChatItem
 	var data string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, position, data FROM chat_items WHERE project = ? AND agent = ? AND json_valid(data)
-		AND json_extract(data, '$.kind') IN (`+kinds+`) AND coalesce(json_extract(data, '$.hidden'), 0) = 0
-		AND coalesce(json_extract(data, '$.work'), 0) = 0
-		AND coalesce(json_extract(data, '$.woken'), 0) = 0 AND coalesce(json_extract(data, '$.parent'), '') = ''
-		AND coalesce(json_extract(data, '$.text'), '') != ''
-		ORDER BY position DESC LIMIT 1`,
-		project, agent).Scan(&it.ID, &it.Position, &data)
+	err := s.db.QueryRowContext(ctx, lastChatTextSQL(kinds), project, agent).Scan(&it.ID, &it.Position, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatItem{}, false, nil
 	}
@@ -155,23 +170,20 @@ type ProjectChatItem struct {
 	ChatItem
 }
 
-// ToolCallsNamed returns the tool calls of all of a project's chats, its
-// lead's and its agents', whose name or title ends with one of suffixes,
-// in each chat's order (chats one after another). Matching ignores case.
-func (s *Store) ToolCallsNamed(ctx context.Context, project string, suffixes ...string) ([]ProjectChatItem, error) {
-	if len(suffixes) == 0 {
-		return nil, nil
-	}
-	var match []string
-	args := []any{project}
-	for _, suffix := range suffixes {
-		match = append(match, `lower(coalesce(json_extract(data, '$.tool.name'), '')) LIKE ? ESCAPE '\'`,
-			`lower(coalesce(json_extract(data, '$.tool.title'), '')) LIKE ? ESCAPE '\'`)
-		like := "%" + likeEscaper.Replace(strings.ToLower(suffix))
-		args = append(args, like, like)
-	}
-	return s.chatRows(ctx, `project = ? AND json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (`+strings.Join(match, " OR ")+`)
-		ORDER BY agent, position`, args...)
+// pageCalls picks the calls PageCalls returns, in the words of the index
+// chat_items_pages, which SQLite uses only for a query that repeats them.
+const pageCalls = `json_valid(data) AND json_extract(data, '$.kind') = 'tool' AND (
+	json_extract(data, '$.tool.name') LIKE '%publish\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%publish\_page' ESCAPE '\'
+	OR json_extract(data, '$.tool.name') LIKE '%update\_page' ESCAPE '\' OR json_extract(data, '$.tool.title') LIKE '%update\_page' ESCAPE '\')`
+
+const pageCallsWhere = `project = ? AND ` + pageCalls + ` ORDER BY agent, position`
+
+// PageCalls returns the tool calls of all of a project's chats, its lead's
+// and its agents', whose name or title ends with publish_page or update_page
+// (hatch.Publish, hatch.Update), in each chat's order (chats one after
+// another). Matching ignores case.
+func (s *Store) PageCalls(ctx context.Context, project string) ([]ProjectChatItem, error) {
+	return s.chatRows(ctx, pageCallsWhere, project)
 }
 
 // SaveChatItems adds or replaces items, all of them or none. The secrets
@@ -180,6 +192,12 @@ func (s *Store) ToolCallsNamed(ctx context.Context, project string, suffixes ...
 func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items []ChatItem) error {
 	if len(items) == 0 {
 		return nil
+	}
+	// Before the transaction, which has every other writer waiting for it.
+	masked := make([]string, len(items))
+	for i, it := range items {
+		data, _ := redact.MaskJSON(it.Data)
+		masked[i] = string(data)
 	}
 	tx, err := trace.BeginTx(ctx, s.db)
 	if err != nil {
@@ -193,9 +211,8 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
-	for _, it := range items {
-		data, _ := redact.MaskJSON(it.Data)
-		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, string(data)); err != nil {
+	for i, it := range items {
+		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, masked[i]); err != nil {
 			return err
 		}
 	}
@@ -296,12 +313,18 @@ const heldMark = `"held":true`
 // chat's own computer has a use for.
 func HeldChatItem(it ChatItem) bool { return bytes.Contains(it.Data, []byte(heldMark)) }
 
+// chatFingerprintQuery reads no item's text: which are held is known to
+// chat_items_shown (its WHERE, verbatim), and octet_length is in the row's
+// header, where length has to count the characters.
+const chatFingerprintQuery = `SELECT COUNT(*), MAX(position), SUM(octet_length(data)) FROM chat_items INDEXED BY chat_items_shown
+	WHERE project = ? AND agent = ? AND json_valid(data) AND NOT coalesce(json_extract(data, '$.held'), 0)`
+
 // ChatFingerprint is cheap to read and changes whenever an agent's
 // conversation does: how many items, the last one's position, and their
 // size together. A scheduled run that isn't in the chat (HeldChatItem) is no
 // change to it.
 func (s *Store) ChatFingerprint(ctx context.Context, project, agent string) (string, error) {
 	var n, last, size sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ? AND instr(data, ?) = 0`, project, agent, heldMark).Scan(&n, &last, &size)
+	err := s.db.QueryRowContext(ctx, chatFingerprintQuery, project, agent).Scan(&n, &last, &size)
 	return fmt.Sprintf("%d:%d:%d", n.Int64, last.Int64, size.Int64), err
 }

@@ -25,8 +25,8 @@ const killAdvice = "Run fewer packages or workers at once: one package or one te
 
 // Memory is the kernel's to protect, as in T3 Code (19 Nov 2026, the user's
 // decision): each agent's machine has a hard memory.max (agent.MemoryLimit),
-// and every agent's together a memory.high and memory.max under
-// agentbox.agents (agent/sharedmemory.go), so a process that outgrows what
+// and every agent's together a memory.max under agentbox.agents
+// (agent/sharedmemory.go), so a process that outgrows what
 // it may have is killed at once, and the agent is told what was killed, at
 // what size and for which limit (watchMemory). Nothing waits or is paused
 // for memory: an agent's machine boots when asked (admission.go), and a
@@ -175,6 +175,9 @@ func (s *Server) runPressure(ctx context.Context) {
 		return // a test steps it itself
 	}
 	s.protectDaemon()
+	var limit sync.WaitGroup
+	defer limit.Wait() // stopping waits for its last write
+	limit.Go(func() { s.runAgentsLimit(ctx) })
 	go func() {
 		ticker := time.NewTicker(s.pressureEvery)
 		defer ticker.Stop()
@@ -523,10 +526,10 @@ func (s *Server) watchMemory(ctx context.Context) {
 	}
 	share := s.agentMemoryShare(ctx)
 	total := s.vmMemory()
-	agentsHit, agentsLimit := s.watchShared(s.vmMemoryNow(), s.reachableMemory(total, time.Now()))
+	agentsHit, agentsLimit := s.watchShared(s.reachableMemory(total, time.Now()))
 	limit := agent.MemoryLimit(total, share)
 	caps := agent.AgentCaps(limit, s.vmSwap(), share)
-	var pooled []state.Agent
+	var pooled, readyHere []state.Agent
 	defer func() {
 		if len(pooled) > 0 {
 			go s.watchPoolKills(context.WithoutCancel(ctx), pooled)
@@ -567,6 +570,7 @@ func (s *Server) watchMemory(ctx context.Context) {
 		}
 		ready := a.Status == state.AgentReady
 		if ready {
+			readyHere = append(readyHere, a)
 			s.raiseOOMScore(a.Ref(), a.Instance)
 			s.watchThrash(ctx, a, limit)
 		}
@@ -610,6 +614,7 @@ func (s *Server) watchMemory(ctx context.Context) {
 			go s.tellKilled(context.WithoutCancel(ctx), a, now.Kills-seen.Kills, k)
 		}
 	}
+	s.watchSharedThrash(ctx, readyHere)
 }
 
 // vmAtCap is the VM's memory cap when the VM has grown all the way to it,
@@ -667,30 +672,14 @@ type thrashState struct {
 // memory instead, at most every thrashToldEvery. limit is its memory.max.
 func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 	now, ok := s.thrash(a.Instance)
-	s.mu.Lock()
-	if !ok {
-		delete(s.thrashing, a.Instance)
-		s.mu.Unlock()
-		return
-	}
-	st := s.thrashing[a.Instance]
-	switch {
-	case !now.Spent:
-		st.since = agent.ThrashSample{}
-	case st.since.At.IsZero():
-		st.since = now
-	}
-	act := now.Spent && now.At.Sub(st.since.At) >= thrashFor && now.StalledShare(st.since) >= agent.ThrashShare
-	stalled := now.StalledShare(st.since)
-	if act {
-		st.since = agent.ThrashSample{}
-	}
-	mayTell := st.told.IsZero() || now.At.Sub(st.told) >= thrashToldEvery
-	s.thrashing[a.Instance] = st
-	s.mu.Unlock()
+	act, stalled := s.thrashedFor(a.Instance, now, ok)
 	if !act {
 		return
 	}
+	s.mu.Lock()
+	told := s.thrashing[a.Instance].told
+	s.mu.Unlock()
+	mayTell := told.IsZero() || now.At.Sub(told) >= thrashToldEvery
 	k, err := s.killLargest(a.Instance, agent.ThrashMinVictim(limit))
 	if err != nil {
 		s.logOnce("thrash "+a.Instance, fmt.Sprintf("memory: %s is thrashing at its limit: %v", a.Ref(), err))
@@ -725,13 +714,44 @@ func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 		}()
 		return
 	}
-	v := *k.Killed
+	s.tellThrashKilled(ctx, a, *k.Killed, limit, true, fmt.Sprintf("your machine had held %s for %s,", held, thrashFor))
+}
+
+// thrashedFor takes a look, now, at the cgroup known as key, and says
+// whether it has been thrashing for thrashFor, and the share of the time it
+// was stalled; ok is false when it isn't there to look at.
+func (s *Server) thrashedFor(key string, now agent.ThrashSample, ok bool) (act bool, stalled float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		delete(s.thrashing, key)
+		return false, 0
+	}
+	st := s.thrashing[key]
+	switch {
+	case !now.Spent:
+		st.since = agent.ThrashSample{}
+	case st.since.At.IsZero():
+		st.since = now
+	}
+	stalled = now.StalledShare(st.since)
+	act = now.Spent && now.At.Sub(st.since.At) >= thrashFor && stalled >= agent.ThrashShare
+	if act {
+		st.since = agent.ThrashSample{}
+	}
+	s.thrashing[key] = st
+	return act, stalled
+}
+
+// tellThrashKilled notes that v was killed in a's machine for thrashing at
+// limit, its own or the one the agents share, and tells the agent why.
+func (s *Server) tellThrashKilled(ctx context.Context, a state.Agent, v agent.OOMVictim, limit int64, own bool, why string) {
 	s.noteKill(a.Instance, v, "thrash")
 	s.countOOMKills(1)
-	text := fmt.Sprintf("`%s` (pid %d, using %s) was killed for memory: your machine had held %s for %s, "+
+	text := fmt.Sprintf("`%s` (pid %d, using %s) was killed for memory: %s "+
 		"and was reading its programs back from the disk more than running them. "+
 		killAdvice,
-		v.Name, v.PID, agent.HumanBytes(v.RSS), held, thrashFor)
+		v.Name, v.PID, agent.HumanBytes(v.RSS), why)
 	s.logf("memory: %s: %s", a.Ref(), text)
 	go func() {
 		ctx := context.WithoutCancel(ctx)
@@ -739,7 +759,7 @@ func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 			s.logf("memory: telling %s a process was killed: %v", a.Ref(), err)
 		}
 		s.captureEvent(ctx, a.Project, a.Name, "oom_kill", map[string]any{
-			"kills": 1, "limit": limit, "own_limit": true, "thrashing": true,
+			"kills": 1, "limit": limit, "own_limit": own, "thrashing": true,
 			"process": v.Name, "pid": v.PID, "rss": v.RSS,
 		}, "")
 	}()

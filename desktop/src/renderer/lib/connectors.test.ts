@@ -171,9 +171,9 @@ test('connectorURLProblem takes the common servers and says what is wrong with t
   assert.equal(connectorURLProblem('mcp.linear.app/mcp'), undefined);
   assert.deepEqual(connectorURLProblem(''), { message: 'Paste the server’s address, like https://mcp.example.com/mcp.', empty: true });
   assert.match(connectorURLProblem('http://example.com/mcp')!.message, /^Use https/);
-  assert.match(connectorURLProblem('https://localhost:3000/mcp')!.message, /on this machine/);
-  assert.match(connectorURLProblem('https://127.0.0.1/mcp')!.message, /on this machine/);
-  assert.match(connectorURLProblem('https://[::1]/mcp')!.message, /on this machine/);
+  assert.match(connectorURLProblem('https://localhost:3000/mcp')!.message, /on this computer/);
+  assert.match(connectorURLProblem('https://127.0.0.1/mcp')!.message, /on this computer/);
+  assert.match(connectorURLProblem('https://[::1]/mcp')!.message, /on this computer/);
   assert.match(connectorURLProblem('https://me:pw@example.com/mcp')!.message, /user name/);
   assert.match(connectorURLProblem('https://exa mple.com')!.message, /isn’t a web address/);
   assert.match(connectorURLProblem('ftp://example.com')!.message, /isn’t a web address/);
@@ -269,6 +269,8 @@ test('the command form says what is wrong with each field', () => {
   const ok = { name: 'roblox', command: '~/.local/bin/roblox-studio-mcp', env: [{ name: 'KEY', value: 'v' }], taken: [] };
   assert.deepEqual(commandFormProblems(ok), {});
   assert.deepEqual(commandFormProblems({ ...ok, command: '/opt/my app/run' }), {});
+  assert.deepEqual(commandFormProblems({ ...ok, command: 'C:\\Program Files\\nodejs\\npx.cmd' }), {});
+  assert.deepEqual(commandFormProblems({ ...ok, command: 'C:/Program Files/nodejs/npx.cmd' }), {});
   assert.equal(commandFormProblems({ ...ok, command: '' }).command?.empty, true);
   // What the daemon would refuse, or run as one program's name.
   for (const command of ['./run', 'bin/run', 'npx -y server']) assert.ok(commandFormProblems({ ...ok, command }).command?.message, command);

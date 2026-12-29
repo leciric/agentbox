@@ -119,7 +119,7 @@ export function ReviewDialog({
         if (!open) onSession(null);
       }}
     >
-      {current && !phone && <EvidenceReview key={current.ref} item={current} work={work?.(current.ref)} onNext={advance} onReopen={(i) => onSession({ item: i, order: null, project: session?.project })} />}
+      {current && !phone && <EvidenceReview key={current.ref} item={current} work={work?.(current.ref)} onNext={advance} onReopen={(i) => onSession({ item: i, order: null, project: session?.project })} onClose={() => onSession(null)} />}
       {current && phone && (
         <ReviewCarousel
           key={current.ref}

@@ -44,6 +44,17 @@ func (d *Distro) Init(ctx context.Context) error {
 	if err := d.fitMemory(); err != nil {
 		_, _ = fmt.Fprintf(d.Log, "note: %v\n", err)
 	}
+	// One at a time: an app that quit leaves its init running, and the next
+	// launch starts another.
+	unlock, err := d.lockSetup(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// Running it is asking for setup, whatever was said before.
+	if err := d.editMarks(func(m *setupMarks) { m.Manual = false }); err != nil {
+		return err
+	}
 	st, err := d.State(ctx)
 	if err != nil {
 		return err
@@ -61,6 +72,11 @@ func (d *Distro) Init(ctx context.Context) error {
 		if err := d.explainSetup(ctx, nil); err != nil {
 			return err
 		}
+		// From here a setup cut short leaves a distro to finish, not to use.
+		// Not saved, it would be taken for a complete one: stop before making it.
+		if err := d.editMarks(func(m *setupMarks) { m.Unfinished = true }); err != nil {
+			return err
+		}
 		if err := d.Import(ctx); err != nil {
 			if errors.Is(err, ErrNoVirtualization) {
 				d.markNoWSL2(ctx)
@@ -70,8 +86,16 @@ func (d *Distro) Init(ctx context.Context) error {
 			}
 			return err
 		}
+		if err := d.editMarks(func(m *setupMarks) { m.NoWSL2 = "" }); err != nil {
+			return err
+		}
 	} else if st.Version == 1 {
-		return d.ready(ctx)
+		if err := d.explainSetup(ctx, nil); err != nil {
+			return err
+		}
+		if err := d.convert(ctx); err != nil {
+			return err
+		}
 	}
 
 	_, _ = fmt.Fprintf(d.Log, "==> Making %s's user, %s, and turning systemd on\n", d.Name, d.User)
@@ -110,8 +134,45 @@ func (d *Distro) Init(ctx context.Context) error {
 	if err := d.StartDaemon(ctx); err != nil {
 		return err
 	}
-	d.writeMarks(setupMarks{}) // nothing left to resume
+	return d.writeMarks(setupMarks{}) // nothing left to resume
+}
+
+// convert moves the distro from WSL 1 to WSL 2, which is what the user would
+// be told to do. Nothing of AgentBox's has run in it: Incus can't in WSL 1.
+func (d *Distro) convert(ctx context.Context) error {
+	if err := d.editMarks(func(m *setupMarks) { m.Unfinished = true }); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(d.Log, "==> Converting %s from WSL 1 to WSL 2\n", d.Name)
+	_ = d.Shutdown(ctx) // a running one can't be converted
+	if _, err := d.run(ctx, nil, "--set-version", d.Name, "2"); err != nil {
+		return explainImport(err)
+	}
 	return nil
+}
+
+// lockSetup waits for any other init to end, and keeps others out until the
+// function it returns runs.
+func (d *Distro) lockSetup(ctx context.Context) (func(), error) {
+	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(d.Dir, "setup.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for said := false; !tryLock(f); said = true {
+		if !said {
+			d.progress("Another setup of %s is still running: waiting for it to end", d.Name)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return func() { _ = f.Close() }, nil // which unlocks it
 }
 
 // explainSetup is what stops init before it makes the distro: the first
@@ -214,26 +275,33 @@ func (d *Distro) rootfs(ctx context.Context) (string, error) {
 		}
 	}
 	dst := filepath.Join(d.Dir, "rootfs.tar.gz")
+	// What an earlier try downloaded, and failed to import.
+	if want != "" && fileDigest(dst) == want {
+		_, _ = fmt.Fprintf(d.Log, "==> Using the Ubuntu image downloaded before\n")
+		return dst, nil
+	}
 	_, _ = fmt.Fprintf(d.Log, "==> Downloading %s\n", src)
 	if err := download(ctx, src, dst, d.downloads); err != nil {
 		return "", err
 	}
 	if check {
-		f, err := os.Open(dst)
-		if err != nil {
-			return "", err
-		}
-		got, err := digest(f)
-		_ = f.Close()
-		if err != nil {
-			return "", err
-		}
-		if got != want {
+		if got := fileDigest(dst); got != want {
 			_ = os.Remove(dst)
 			return "", fmt.Errorf("the Ubuntu image's checksum is %s, not the %s its SHA256SUMS says", got, want)
 		}
 	}
 	return dst, nil
+}
+
+// fileDigest is a file's SHA-256, "" for one that can't be read.
+func fileDigest(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	sum, _ := digest(f)
+	return sum
 }
 
 func findSum(sums, name string) string {
@@ -335,6 +403,9 @@ func (d *Distro) Upgrade(ctx context.Context) error {
 	if err := d.ready(ctx); err != nil {
 		return err
 	}
+	if d.readMarks().Unfinished {
+		return ErrUnfinished
+	}
 	installed, err := d.EnsureBinary(ctx)
 	if err != nil {
 		return err
@@ -360,8 +431,11 @@ func (d *Distro) Unregister(ctx context.Context) error {
 	if !st.Exists {
 		return errors.New(d.Name + " doesn't exist")
 	}
-	_, err = d.run(ctx, nil, "--unregister", d.Name)
-	return err
+	if _, err := d.run(ctx, nil, "--unregister", d.Name); err != nil {
+		return err
+	}
+	// They were about the distro that's gone, but for Manual, the user's choice.
+	return d.editMarks(func(m *setupMarks) { *m = setupMarks{Manual: m.Manual} })
 }
 
 // Shell opens a login shell in the distro, in this console.
@@ -458,24 +532,32 @@ func probeTar(path string) error {
 // told before the 300 MB Ubuntu image is downloaded. It returns an error only
 // for that; any other failure is the real import's to meet and say.
 func (d *Distro) checkVirtualization(ctx context.Context) error {
+	_, err := d.probeWSL2(ctx)
+	return err
+}
+
+// probeWSL2 is checkVirtualization, and whether the probe was made: false with
+// no error is a probe that failed for another reason, which says nothing of
+// whether WSL 2 works.
+func (d *Distro) probeWSL2(ctx context.Context) (bool, error) {
 	probe := d.Name + "-probe"
 	dir, err := os.MkdirTemp(d.Dir, "probe-")
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	tarball := filepath.Join(dir, "probe.tar")
 	if err := probeTar(tarball); err != nil {
-		return nil
+		return false, nil
 	}
 	_, err = d.run(ctx, nil, "--import", probe, filepath.Join(dir, "disk"), tarball, "--version", "2")
 	if err == nil {
 		_, _ = d.run(ctx, nil, "--unregister", probe)
-		return nil
+		return true, nil
 	}
 	var we *wslError
 	if errors.As(err, &we) && noVirtualization(we.said) {
-		return explainImport(err)
+		return false, explainImport(err)
 	}
-	return nil
+	return false, nil
 }

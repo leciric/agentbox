@@ -97,12 +97,15 @@ func (c *Client) Bench(ctx context.Context, id string, o BenchOptions) []BenchRe
 	}
 
 	// The mux first, once: everything after it rides on it.
-	if !c.NoMux {
+	if !c.NoMux || c.Pool.Encrypted() {
 		start := time.Now()
 		_, _, err := c.session(ctx, id)
 		r := BenchResult{Op: "open the runner's mux (once)", Samples: []time.Duration{time.Since(start)}}
 		if err != nil {
-			r.Samples, r.Err = nil, errors.New("this runner has no mux: it is reached the old way")
+			r.Samples, r.Err = nil, err
+			if errors.Is(err, errNoMux) {
+				r.Err = errors.New("this runner has no mux: it is reached the old way")
+			}
 		}
 		out = append(out, r)
 	}

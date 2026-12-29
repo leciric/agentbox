@@ -208,7 +208,7 @@ function TodoRow({
   const t = useT();
   // How the job making its agent goes, as the event stream says (shared/jobs.ts).
   const making = useMaking(todo.agent ? undefined : todo.job)?.way === 'making';
-  const meta = [todo.createdBy === 'lead' ? t('mobile.todos.byLead') : '', making ? t('web.phone.todo.creating') : '', todo.agent && !agent ? t('mobile.todos.givenTo', { agent: todo.agent }) : ''].filter(Boolean).join(' · ');
+  const meta = [todo.spare && !todo.done ? t('quota.badge') : '', todo.createdBy === 'lead' ? t('mobile.todos.byLead') : '', making ? t('web.phone.todo.creating') : '', todo.agent && !agent ? t('mobile.todos.givenTo', { agent: todo.agent }) : ''].filter(Boolean).join(' · ');
   const Box = todo.done ? CircleCheck : Circle;
   return (
     <View style={styles.row} testID={`todo-${todo.id}`}>

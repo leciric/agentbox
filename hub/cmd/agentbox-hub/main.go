@@ -70,12 +70,14 @@ func newServerCmd() *cobra.Command {
 	var poolCost, poolRetention, metricsListen, internalListen string
 	var pools, poolsFile string
 	var everyoneAdmin bool
+	var connectServices string
 	var trustedProxies string
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
 	var agentbox bool
 	var agentboxData string
+	var rf runnerFlags
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Run a hub: accounts, and the environments (machines running AgentBox) that connect to it",
@@ -142,6 +144,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 				files = os.DirFS(web)
 			}
+			if err := rf.fromEnv(cmd.Flags().Changed); err != nil {
+				return err
+			}
 			s := &hub.Server{Store: store, Log: cmd.ErrOrStderr(), Web: files, Version: version, URL: publicURL}
 			if cluster != nil {
 				s.Cluster = cluster.Cluster
@@ -154,6 +159,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 			}
 			s.PoolMax = poolMax
+			if s.PoolMax == 0 {
+				s.PoolMax = rf.max
+			}
 			if v := cmp.Or(poolCost, os.Getenv("AGENTBOX_HUB_POOL_COST")); v != "" {
 				if s.PoolCost, err = hub.ParsePoolCost(v); err != nil {
 					return err
@@ -182,6 +190,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.TrustedProxies, err = hub.ParseTrustedProxies(cmp.Or(trustedProxies, os.Getenv("AGENTBOX_HUB_TRUSTED_PROXIES"))); err != nil {
 				return err
 			}
+			if s.AccountServices, err = hub.ParseAccountServices(cmp.Or(connectServices, os.Getenv("AGENTBOX_HUB_CONNECT_SERVICES"))); err != nil {
+				return err
+			}
 			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
 				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
 			}
@@ -207,6 +218,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			s.DrainDelay = drainDelay
 			// The heartbeat goes on while the replica drains: the others
 			// still pass it requests for the tunnels it hasn't handed over.
+			// Before it serves: until it has asked, it takes no token of an
+			// account's computer.
+			s.WatchAccounts(ctx)
 			clusterCtx, stopCluster := context.WithCancel(context.WithoutCancel(ctx))
 			defer stopCluster()
 			var isrv *http.Server
@@ -297,8 +311,17 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				defer func() { _ = msrv.Close() }()
 				_, _ = fmt.Fprintf(out, "Prometheus metrics on %s/metrics\n", addressOf(addr))
 			}
+			local, err := rf.runners(ctx, s, cluster != nil)
+			if err != nil {
+				return err
+			}
 			h := s.Handler()
 			ready.Store(&h)
+			if local != nil {
+				runnersDone := make(chan struct{})
+				go func() { defer close(runnersDone); local.Run(ctx) }()
+				defer func() { <-runnersDone }() // deleting an agent's files
+			}
 			var agentboxDone chan error
 			if agentbox {
 				agentboxDone = make(chan error, 1)
@@ -333,7 +356,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "the address to serve on")
 	cmd.Flags().StringVar(&poolCost, "pool-cost", "", "what the agent pool's machines cost, as JSON (the Helm chart's hub.cost), which the console estimates the pool's cost from (default: $AGENTBOX_HUB_POOL_COST; none: not shown)")
 	cmd.Flags().IntVar(&poolMax, "pool-max", 0, "the most runner pods the agent pool runs at once (KEDA's maxReplicaCount), which the console shows the pool against (default: $AGENTBOX_HUB_POOL_MAX; none: not shown)")
-	cmd.Flags().StringVar(&pools, "pools", "", `the agent pools the hub serves, as a JSON list of {"name", "default" (true on the one that placements and runners naming no pool use; else the first), "description", "arch" (amd64, arm64), "isolation" (runc, kata), "spot", "nodeSize", "maxRunners", "cost"}, each with its own queue (default: $AGENTBOX_HUB_POOLS; none: one pool, called default)`)
+	cmd.Flags().StringVar(&pools, "pools", "", `the agent pools the hub serves, as a JSON list of {"name", "default" (true on the one that placements and runners naming no pool use; else the first), "description", "arch" (amd64, arm64), "isolation" (runc, kata), "spot", "nodeSize", "maxRunners", "encrypted" (true when its runners have a runner key), "cost"}, each with its own queue (default: $AGENTBOX_HUB_POOLS; none: one pool, called default)`)
 	cmd.Flags().StringVar(&poolsFile, "pools-file", "", "a file holding --pools' JSON, such as one mounted from a ConfigMap (default: $AGENTBOX_HUB_POOLS_FILE)")
 	cmd.Flags().StringVar(&poolRetention, "pool-retention", "", "how long the hub keeps an agent pool placement after it ended, for the console's history and report, like 90d or 720h; at least 1d (default: $AGENTBOX_HUB_POOL_RETENTION; none or 0: for ever)")
 	cmd.Flags().StringVar(&metricsListen, "metrics-listen", "", "an address to serve the agent pool's Prometheus metrics on, at /metrics, apart from the hub's own, like 0.0.0.0:9090 (default: $AGENTBOX_HUB_METRICS_LISTEN; none: not served)")
@@ -341,9 +364,11 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
 	cmd.Flags().StringVar(&trustedProxies, "trusted-proxies", "", "the addresses or ranges (10.0.0.0/8), separated by commas, of the proxies in front of the hub, such as an Ingress controller, whose X-Forwarded-For says who a request is from: the limits on failed sign-ins and phones' pairing codes count each client by it, not all of them as the proxy (default: $AGENTBOX_HUB_TRUSTED_PROXIES; none: every request is from the address it came from)")
+	cmd.Flags().StringVar(&connectServices, "connect-services", "", "the AgentBox Connect services whose accounts the hub's admins may put it on, separated by commas (default: $AGENTBOX_HUB_CONNECT_SERVICES, or https://connect.useagentbox.dev)")
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
 	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")
+	rf.add(cmd.Flags())
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")
@@ -353,7 +378,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&ts.tailnet, "tailscale-tailnet", "", "with --transport tailscale, the tailnet environments join, as its admin console names it (default: $AGENTBOX_HUB_TAILSCALE_TAILNET, or \"-\", the key's own)")
 	cmd.Flags().StringVar(&ts.tag, "tailscale-tag", "", "with --transport tailscale, the tag environments' nodes get (default: $AGENTBOX_HUB_TAILSCALE_TAG, or "+hub.DefaultTailscaleTag+")")
 	cmd.Flags().StringVar(&ts.clientID, "tailscale-oauth-client", "", "with --transport tailscale, the ID of an OAuth client that makes each environment a key, with its secret in $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET or the file $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET_FILE (default: $AGENTBOX_HUB_TAILSCALE_OAUTH_CLIENT; none: the auth key in $AGENTBOX_HUB_TAILSCALE_AUTHKEY or the file $AGENTBOX_HUB_TAILSCALE_AUTHKEY_FILE)")
-	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL))
+	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL), newInstallCmd(), newUninstallCmd(), newDiskCmd())
 	return cmd
 }
 

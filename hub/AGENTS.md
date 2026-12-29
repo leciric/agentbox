@@ -28,3 +28,8 @@ hub/scripts/npm-build.sh 0.0.0-dev     # the npm packages, in hub/npm/dist/
 
 CI runs no Go tests, the hub's included; a change to `hub/`, `hubapi/` or `go.mod`
 builds its npm packages and runs `npx agentbox-hub --version` from them (the Hub job).
+
+`agentbox-hub --runners` (`hub/internal/runners`, `cmd/agentbox-hub/runners.go`) runs the pool's runners on
+the hub's own machine through the `docker` command. The hub never touches agents' files itself: all of it is
+`agentbox runner-disk` (`internal/runnerdisk`) in the runner image, which Kubernetes pods use too. Try it
+for real with `AGENTBOX_TEST_MACHINE_HUB` (`internal/pool/machinehub_test.go`), on ext4 with `encrypt`.

@@ -38,7 +38,12 @@ type rawMR struct {
 	HasConflicts        bool       `json:"has_conflicts"`
 	DetailedMergeStatus string     `json:"detailed_merge_status"`
 	ChangesCount        string     `json:"changes_count"`
-	Author              *struct {
+	// The two differ for a merge request from a fork; the source is null once
+	// the fork is deleted.
+	SourceProjectID *int64 `json:"source_project_id"`
+	TargetProjectID int64  `json:"target_project_id"`
+	Author          *struct {
+		ID        int64  `json:"id"`
 		Username  string `json:"username"`
 		AvatarURL string `json:"avatar_url"`
 	} `json:"author"`
@@ -96,6 +101,20 @@ func stateOf(s string) string {
 	}
 }
 
+// fork is whether the source branch is in another project, and who opened it.
+// GitLab names that project only by its number, which would take another
+// request to look up, so neither its path nor its owner is known.
+func (mr rawMR) fork() (bool, forge.ForkHead) {
+	if mr.TargetProjectID == 0 || (mr.SourceProjectID != nil && *mr.SourceProjectID == mr.TargetProjectID) {
+		return false, forge.ForkHead{}
+	}
+	var h forge.ForkHead
+	if mr.Author != nil {
+		h.AuthorID = mr.Author.ID
+	}
+	return true, h
+}
+
 func (mr rawMR) pullRequest() forge.PullRequest {
 	out := forge.PullRequest{
 		Number: mr.IID, Title: mr.Title, State: stateOf(mr.State), URL: mr.WebURL,
@@ -103,6 +122,7 @@ func (mr rawMR) pullRequest() forge.PullRequest {
 		BaseBranch: mr.TargetBranch, HeadBranch: mr.SourceBranch, HeadSHA: mr.SHA,
 		Labels: mr.Labels,
 	}
+	out.Fork, out.Head = mr.fork()
 	if mr.Author != nil {
 		out.Author, out.AuthorAvatar = mr.Author.Username, mr.Author.AvatarURL
 	}

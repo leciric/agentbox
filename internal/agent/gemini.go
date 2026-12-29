@@ -159,6 +159,9 @@ func (m *Manager) syncGeminiKeyFile(ctx context.Context, a state.Agent) error {
 // else it names a login Gemini CLI can't find, and it stops on that rather
 // than offering to sign in. Its chat sets it with the key (ChatAuth).
 func (m *Manager) geminiAuthType(ctx context.Context, a state.Agent) string {
+	if a.Untrusted != nil && a.AI != "gemini" {
+		return "" // it has no login of Gemini CLI's (toolLoginFiles)
+	}
 	account := a.GeminiAccount
 	if a.AI != "gemini" && !a.IsHome() {
 		if p, err := m.Store.Project(ctx, a.Project); err == nil {

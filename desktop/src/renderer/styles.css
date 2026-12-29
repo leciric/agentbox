@@ -1731,3 +1731,11 @@ body:has([data-office-chat]) [data-sonner-toaster][data-x-position="right"] {
   background-color: var(--ab-surface-strong);
   color: var(--ab-title);
 }
+
+/* A terminal link's card (components/TerminalLinkCard.tsx) is only read: the
+   pointer goes through it, and through the box Radix places it with too. That
+   box covers the link for a moment as a card grows, and the pointer would
+   leave the link, which closes the card. */
+[data-radix-popper-content-wrapper]:has(> [data-terminal-link]) {
+  pointer-events: none;
+}

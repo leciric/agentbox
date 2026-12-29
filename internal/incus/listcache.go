@@ -100,6 +100,20 @@ func cachedListing(ctx context.Context, key listKey, fetch func(context.Context)
 	}
 }
 
+// storedListing is the listing kept for key, if it is still good to give.
+func storedListing(ctx context.Context, key listKey) (any, bool) {
+	if ctx.Value(freshKey{}) != nil {
+		return nil, false
+	}
+	listCache.Lock()
+	defer listCache.Unlock()
+	e := listCache.entries[key]
+	if e == nil || e.val == nil || time.Since(e.at) >= listTTL {
+		return nil, false
+	}
+	return e.val, true
+}
+
 // mutates reports whether the incus arguments change something an instance
 // listing shows (state, config, devices, existence), as opposed to reading.
 func mutates(args []string) bool {

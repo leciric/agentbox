@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConnectionState, HostSetupStatus } from '../../preload';
-import { setupCard } from './setup.ts';
+import { resumesWSLSetup, setupCard, startsWSLSetup, wslSetupPending } from './setup.ts';
 
 const windowsBeforeSetup: HostSetupStatus = {
   pkexec: null,
@@ -72,4 +72,74 @@ test("no Linux card once the VM is made, or on a machine that runs AgentBox itse
   assert.equal(setupCard({ state: 'disconnected', error: 'x' }, { ...linuxBeforeSetup, chv: { ...linuxBeforeSetup.chv!, state: 'off' } }), null);
   // A host-mode installation's daemon is its own: the move is offered once it answers.
   assert.equal(setupCard({ state: 'disconnected', error: 'x' }, { ...linuxBeforeSetup, linux: { ...linux, mode: 'host' }, chv: null }), null);
+});
+
+test("the distro's setup starts by itself, once, only when it's known to be missing or half made", () => {
+  const down: ConnectionState = { state: 'disconnected', error: 'x' };
+  const idle = { state: 'idle' as const, lines: [] };
+  const fresh = { attempted: false, seen: false, fixing: false };
+  type Setup = NonNullable<NonNullable<HostSetupStatus['wsl']>['setup']>;
+  const at = (setup: Partial<Setup> | undefined, more: Partial<HostSetupStatus> = {}): HostSetupStatus => ({
+    ...windowsBeforeSetup,
+    wsl: { ...windowsBeforeSetup.wsl!, setup: setup && { step: '', ...setup } },
+    wslLaunch: fresh,
+    ...more,
+  });
+  const starts = (status: HostSetupStatus | undefined, connection = down, run: Parameters<typeof startsWSLSetup>[2] = idle) => startsWSLSetup(connection, status, run);
+
+  assert.equal(starts(at({ distro: 'missing' })), true, 'missing');
+  assert.equal(starts(at({ distro: 'missing' }), { state: 'connecting' }), true, 'missing, between two attempts at the daemon');
+  assert.equal(starts(at({ distro: 'unfinished' })), true, 'half made');
+  assert.equal(starts(at({ distro: 'unfinished' }, { wslLaunch: { ...fresh, seen: true } })), true, 'half made, so seen');
+  assert.equal(starts(at({ distro: 'missing', resume: true })), true, 'after the restart');
+
+  // Something else first.
+  for (const step of ['windows-old', 'wsl-missing', 'wsl-old', 'features-off', 'firmware-off', 'nested-off', 'restart', 'wsl2-unavailable'] as const)
+    assert.equal(starts(at({ step, distro: 'missing' })), false, step);
+  assert.equal(starts(at({ distro: 'missing' }, { wslLaunch: { ...fresh, fixing: true } })), false, 'wsl fix running');
+
+  // A distro that's there, stopped or its daemon unreachable, or not known.
+  assert.equal(starts(at(undefined)), false, 'complete');
+  assert.equal(starts(at({})), false, "wsl.exe didn't say");
+  assert.equal(starts(at({ distro: 'missing' }), { state: 'connected' }), false, 'connected');
+
+  // Once per launch, and never after a failure.
+  assert.equal(starts(at({ distro: 'missing' }, { wslLaunch: { ...fresh, attempted: true } })), false, 'attempted');
+  assert.equal(starts(at({ distro: 'missing' }, { running: true })), false, 'running elsewhere');
+  for (const state of ['running', 'failed', 'done'] as const) assert.equal(starts(at({ distro: 'missing' }), down, { state, lines: [] }), false, state);
+
+  // Not when the user removed it, or asked to start it themselves.
+  assert.equal(starts(at({ distro: 'missing' }, { wslLaunch: { ...fresh, seen: true } })), false, 'removed');
+  assert.equal(starts(at({ distro: 'missing', manual: true })), false, 'install.ps1 -NoSetup');
+
+  // Other systems, and before the status is read.
+  assert.equal(starts({ ...windowsBeforeSetup, wsl: null }), false);
+  assert.equal(starts(undefined), false);
+});
+
+test("a run this window isn't following is picked up, only while there's a distro to set up", () => {
+  const launch = { attempted: true, seen: false, fixing: false };
+  const status: HostSetupStatus = { ...windowsBeforeSetup, wslLaunch: launch };
+  const down: ConnectionState = { state: 'disconnected', error: 'x' };
+  const resumes = (o: Partial<HostSetupStatus>, state: 'idle' | 'running' | 'failed' | 'done' = 'idle', connection = down) =>
+    resumesWSLSetup(connection, { ...status, ...o }, { state, lines: [] });
+  assert.equal(resumes({}), true, 'reloaded, whether it runs or failed');
+  assert.equal(resumes({ wslLaunch: { ...launch, attempted: false } }), false, 'none this launch');
+  assert.equal(resumes({}, 'failed'), false, 'shown already');
+  assert.equal(resumes({ running: true }, 'failed'), true, 'another window tries again');
+  assert.equal(resumes({ running: true }, 'running'), false, 'its own');
+  assert.equal(resumes({}, 'idle', { state: 'connected' }), false, 'connected');
+  assert.equal(resumes({ wsl: null }), false, 'not Windows');
+  assert.equal(resumesWSLSetup(down, undefined, { state: 'idle', lines: [] }), false);
+});
+
+test('a run that worked is still pending until the status is read again', () => {
+  const pending = (state: 'idle' | 'running' | 'failed' | 'done', running = false, checked?: boolean) => wslSetupPending({ state, lines: [], checked }, running);
+  assert.equal(pending('done'), true);
+  assert.equal(pending('done', false, true), false, 'the distro is gone again: a button');
+  assert.equal(pending('running'), true);
+  assert.equal(pending('idle'), false);
+  assert.equal(pending('idle', true), true);
+  assert.equal(pending('failed'), false);
+  assert.equal(pending('failed', true), false);
 });

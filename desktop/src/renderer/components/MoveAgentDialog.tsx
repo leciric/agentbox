@@ -5,14 +5,14 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { agentboxPlaces, placementValue, places } from '../lib/placement';
+import { agentboxPlaces, placementValue, places, type PlaceKind } from '../lib/placement';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
-import { PlacementPicker, usePools } from './Placement';
+import { PlacementPicker, useComputers, usePools } from './Placement';
 import { useServer } from './ServerOff';
 
-// MoveAgentDialog is "Continue on another machine": the agent moves between
-// this machine and a pool with its branch, its uncommitted work and its
+// MoveAgentDialog is "Continue in another place": the agent moves between
+// this computer and a hub's pool with its branch, its uncommitted work and its
 // conversation, and carries on there (POST …/move, agent.Manager.Move). It
 // says plainly what comes along and what doesn't, since what ran in the old
 // machine is gone once it moves. To a paired AgentBox (movepeer.go) it goes
@@ -26,12 +26,15 @@ export function MoveAgentDialog({ agent, open, onOpenChange }: { agent: T.Agent;
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
   const share = useQuery({ queryKey: ['share'], queryFn: api.share, enabled: open });
   const project = projects.data?.find((p) => p.name === agent.project);
+  const computers = useComputers(agent.project, open && !server);
   const here = placementValue(agent.placement);
-  // Between this machine and a pool, or from this machine to a paired
-  // AgentBox: an agent on a pool can only come back here.
-  const options = [...places(project, pools.data ?? [], false, server), ...agentboxPlaces(share.data?.remotes ?? [])].filter(
-    (o) => o.value !== here && (here === 'local' || o.kind === 'local'),
-  );
+  // Between this computer and a pool, or from this computer to a paired
+  // AgentBox: an agent on a pool can only come back here first. The places
+  // that leaves out are listed with that as the reason.
+  const cannot = (kind: PlaceKind) => (kind === 'computer' ? t('placement.noMoveToComputer') : here !== 'local' && kind !== 'local' ? t('placement.moveBackFirst') : undefined);
+  const options = [...places(project, pools.data ?? [], server, computers), ...agentboxPlaces(share.data?.remotes ?? [])]
+    .filter((o) => o.value !== here)
+    .map((o) => ({ ...o, unavailable: o.unavailable ?? cannot(o.kind) }));
   // The place picked, else the first one it can go to: what loads after the
   // dialog opens (the pools, the project) changes what is offered.
   const [picked, setPicked] = useState('');

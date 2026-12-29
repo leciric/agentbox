@@ -75,4 +75,24 @@ func TestLightListingAsksForNoState(t *testing.T) {
 			t.Errorf("light listing has %+v, want %+v", light[i], want)
 		}
 	}
+	// A full listing just taken says what a light one would, until something
+	// changes an instance.
+	if _, err := (Client{}).Instances(Fresh(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	before := len(asked)
+	status, err := Client{}.Statuses(ctx)
+	if err != nil || status["ab-p-agent-01"] != "Running" || status["ab-p-agent-02"] != "Stopped" {
+		t.Errorf("statuses from the full listing: %v, %v", status, err)
+	}
+	if at, err := (Client{}).Started(ctx); err != nil || !at["ab-p-agent-01"].Equal(started) {
+		t.Errorf("starts from the full listing: %v, %v", at, err)
+	}
+	if len(asked) != before {
+		t.Errorf("Incus was asked %q again for what a full listing had just said", asked[before:])
+	}
+	invalidateListings()
+	if _, err := (Client{}).Statuses(ctx); err != nil || len(asked) != before+1 {
+		t.Errorf("after a change Incus was asked %q (%v), want one light listing", asked[before:], err)
+	}
 }
