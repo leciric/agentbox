@@ -2698,6 +2698,22 @@ var migrations = []string{
 	`ALTER TABLE agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE agents ADD COLUMN given_files TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE archived_agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
+	// How far the user has read each chat (chatreads.go), while
+	// SettingChatReadMarker is on: item is the last item read and position
+	// where it is, epoch goes up each time that may have gone back, and marked
+	// is the item "Mark as unread from here" named. A row that isn't known has
+	// no position, only its epoch.
+	`CREATE TABLE chat_reads (
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		known      INTEGER NOT NULL,
+		item       TEXT NOT NULL,
+		position   INTEGER NOT NULL,
+		epoch      INTEGER NOT NULL DEFAULT 0,
+		marked     TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3792,6 +3808,7 @@ var projectOwned = []string{
 	"chat_items", // and its packs, by trigger
 	"chats",
 	"chat_packed",
+	"chat_reads",
 	"archived_agents",
 	// Its secrets and connectors can't be read by anything once it's gone.
 	"secrets",

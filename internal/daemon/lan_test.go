@@ -656,6 +656,18 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/archived-agents/p/a/diff", ""},
 		// A chat's item whole, what the phone's lean page left out of it.
 		{"GET", "/v1/agents/p/a/chat/items/x", "read"},
+		// How far a chat was read: the phone's to read and to say.
+		{"GET", "/v1/chat-reads", "read"},
+		{"GET", "/v1/agents/p/a/chat/read", "read"},
+		{"GET", "/v1/projects/p/sessions/s/chat/read", "read"},
+		{"PUT", "/v1/agents/p/a/chat/read", "read"},
+		{"PUT", "/v1/projects/p/chat/read", "read"},
+		{"PUT", "/v1/projects/_home/sessions/s/chat/read", "read"},
+		{"POST", "/v1/agents/p/a/chat/unread", "read"},
+		{"POST", "/v1/projects/p/sessions/s/chat/unread", "read"},
+		{"DELETE", "/v1/agents/p/a/chat/read", ""},
+		{"POST", "/v1/agents/p/a/chat/read/x", ""},
+		{"PUT", "/v1/chat-reads", ""},
 		{"GET", "/v1/projects/p/sessions/s/chat/items/x", "read"},
 		{"DELETE", "/v1/agents/p/a/chat/items/x", ""},
 		// A pull request's files and diffs are read.

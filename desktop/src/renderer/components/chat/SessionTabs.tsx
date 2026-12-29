@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type * as T from '../../../shared/api';
 import { useT } from '../../lib/i18n';
 import { isUnread, SESSION_COLORS, sessionColor, sessionStatus, useSeenAt, wakeTime } from '../../lib/sessions';
+import { useChatsUnread } from '../../lib/useChatsUnread';
 import { dropAt, groupSum, tabRow, type DropBox, type Drop, type Dragged } from '../../../shared/tabGroups';
 import { SessionStatusMark } from './SessionStatusMark';
 import { keysHint, sessionKeys } from '../../lib/shortcuts';
@@ -91,6 +92,7 @@ export function SessionTabs({
 }: SessionTabsProps) {
   const t = useT();
   const seen = useSeenAt();
+  const marked = useChatsUnread();
   const [renaming, setRenaming] = useState<string>();
   // The group whose menu is open, and whether on its editor.
   const [menu, setMenu] = useState<{ group: string; editing: boolean }>();
@@ -181,7 +183,7 @@ export function SessionTabs({
 
   const tab = (s: T.LeadSession, opts: { group?: T.LeadSessionGroup; joined?: boolean } = {}) => {
     const on = s.id === current;
-    const unread = !on && isUnread(s, seen[s.ref]);
+    const unread = marked.has(s.ref) || (!on && isUnread(s, seen[s.ref]));
     const color = sessionColor(sessions, s);
     const iconOnly = tight >= 1 && !!s.pinned;
     // A session mounted from another Connect computer (T.LeadSession.computer)
@@ -347,7 +349,7 @@ export function SessionTabs({
   const groupItem = (g: T.LeadSessionGroup, members: T.LeadSession[]) => {
     const here = members.find((s) => s.id === current);
     const joined = g.collapsed && here;
-    const sum = groupSum(members, g.collapsed ? current : undefined, seen);
+    const sum = groupSum(members, g.collapsed ? current : undefined, seen, marked);
     const open = menu?.group === g.id;
     const into = drop?.kind === 'into' && drop.group === g.id;
     const name = g.name || t('sessions.group.unnamed');
@@ -568,6 +570,7 @@ function GroupMenu({
   onCloseAll: () => void;
 }) {
   const t = useT();
+  const marked = useChatsUnread();
   return (
     <div className="flex flex-col">
       {editing ? (
@@ -589,7 +592,7 @@ function GroupMenu({
           <div key={s.id} className={cn('group/line flex items-center gap-2 rounded-lg px-2.5 py-1 text-ui', on ? 'bg-surface-raised text-primary' : 'text-secondary hover:bg-surface-raised')} data-session-group-line={s.id}>
             <button type="button" onClick={() => onChoose(s.id)} className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left outline-none focus-visible:underline" data-session-group-choose={s.id}>
               <span className="flex w-4 shrink-0 justify-center">
-                <SessionStatusMark session={s} unread={!on && isUnread(s, seen[s.ref])} />
+                <SessionStatusMark session={s} unread={marked.has(s.ref) || (!on && isUnread(s, seen[s.ref]))} />
               </span>
               <span className="min-w-0 flex-1 truncate">{s.topic}</span>
               {s.agents > 0 && <span className="shrink-0 text-caption tabular-nums text-faint">{s.agents}</span>}

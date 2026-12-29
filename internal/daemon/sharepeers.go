@@ -810,7 +810,7 @@ func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.Sha
 				}
 				continue
 			}
-			if ev.Type == api.EventLAN || ev.Type == api.EventShare || !shareNoticeFor(ev.Type, ev.Data, p.ID) {
+			if ev.Type == api.EventLAN || ev.Type == api.EventShare || ev.Type == api.EventChatRead || !shareNoticeFor(ev.Type, ev.Data, p.ID) {
 				continue
 			}
 			if p.Shares(eventProject(ev.Data)) && send(ev) != nil {
@@ -855,6 +855,9 @@ var shareNever = []struct {
 	re   *regexp.Regexp
 }{
 	{"secrets and credentials", regexp.MustCompile(`^\S+ (/v1/auth(/|$)|.*/(secrets|credentials?|browser-cookies)(/|$))`)},
+	// It is one person's place, not the chat's: a peer's reading would move
+	// the owner's.
+	{"how far the owner has read a chat", regexp.MustCompile(`^\S+ .*/chat/(read|unread)/?$`)},
 	{"connectors", regexp.MustCompile(`^\S+ .*/connectors?(/|$)`)},
 	{"pairing and the phone, share, remote and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share)(/|$)`)},
 	{"adding, changing or removing projects", regexp.MustCompile(`^(POST /v1/projects|\S+ /v1/projects/(layout|clone)|PATCH /v1/projects/[^/]+|DELETE /v1/projects/[^/]+|POST /v1/projects/[^/]+/retire|(POST|DELETE) /v1/projects/[^/]+/base(/revert)?)/?$`)},

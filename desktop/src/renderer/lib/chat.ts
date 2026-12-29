@@ -198,9 +198,11 @@ export const holds = (thread: T.ChatThread | null | undefined, id: string) => !!
 
 // openWindow opens a window on the item id. A window that reaches the chat's
 // thread is joined to it instead. It answers whether the chat shows the item
-// now: false for one the daemon no longer has (cleared meanwhile).
-export async function openWindow(queryClient: QueryClient, ref: string, id: string): Promise<boolean> {
+// now: false for one the daemon no longer has (cleared meanwhile), and when
+// wanted, asked once the page is here, says it no longer is.
+export async function openWindow(queryClient: QueryClient, ref: string, id: string, wanted: () => boolean = () => true): Promise<boolean> {
   const page = await api.chat(ref, { around: id, limit: windowSide });
+  if (!wanted()) return false;
   if (!holds(page, id)) return false;
   const events = recent.get(ref) ?? [];
   if (events.some((ev) => ev.seq > page.seq && ev.cleared)) return false;

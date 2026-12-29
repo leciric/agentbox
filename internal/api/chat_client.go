@@ -302,6 +302,30 @@ func (c *Client) SendChat(ctx context.Context, ref, text string, images ...ChatI
 	return out, c.chatDo(ctx, http.MethodPost, ref, "/messages", ChatMessageRequest{Text: text, Images: images}, &out)
 }
 
+// ChatRead is how far the user has read a chat.
+func (c *Client) ChatRead(ctx context.Context, ref string) (ChatRead, error) {
+	var out ChatRead
+	return out, c.chatDo(ctx, http.MethodGet, ref, "/read", nil, &out)
+}
+
+// ReadChat says the user has read a chat up to an item.
+func (c *Client) ReadChat(ctx context.Context, ref string, req ReadChatRequest) (ChatRead, error) {
+	var out ChatRead
+	return out, c.chatDo(ctx, http.MethodPut, ref, "/read", req, &out)
+}
+
+// UnreadChat marks a chat unread from an item on.
+func (c *Client) UnreadChat(ctx context.Context, ref, item string) (ChatRead, error) {
+	var out ChatRead
+	return out, c.chatDo(ctx, http.MethodPost, ref, "/unread", UnreadChatRequest{Item: item}, &out)
+}
+
+// ChatsUnread lists the chats marked unread and not read since.
+func (c *Client) ChatsUnread(ctx context.Context) (ChatsUnread, error) {
+	var out ChatsUnread
+	return out, c.do(ctx, http.MethodGet, "/v1/chat-reads", nil, &out)
+}
+
 // SendChatMessage sends a message with pictures and files.
 func (c *Client) SendChatMessage(ctx context.Context, ref string, msg ChatMessageRequest) (ChatItem, error) {
 	var out ChatItem

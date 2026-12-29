@@ -25,7 +25,7 @@ const restoringSuffix = "~restoring"
 func RestoringName(name string) string { return name + restoringSuffix }
 
 // chatTables are the tables a conversation is filed in by agent name.
-var chatTables = []string{"chat_items", "chats", "running_turns"}
+var chatTables = []string{"chat_items", "chats", "running_turns", "chat_reads"}
 
 // HoldForRestore holds the past agent project/name, and its conversation,
 // aside under RestoringName, and returns it as it was.

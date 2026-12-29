@@ -823,6 +823,8 @@ pub struct Settings {
     pub cockpit_mode: bool,
     #[serde(rename = "quietLead")]
     pub quiet_lead: bool,
+    #[serde(rename = "chatReadMarker")]
+    pub chat_read_marker: bool,
     #[serde(rename = "adversarialReview")]
     pub adversarial_review: bool,
     #[serde(rename = "adversarialReviewRoute")]
@@ -1104,6 +1106,8 @@ pub struct UpdateSettingsRequest {
     pub cockpit_mode: Option<bool>,
     #[serde(rename = "quietLead", skip_serializing_if = "Option::is_none")]
     pub quiet_lead: Option<bool>,
+    #[serde(rename = "chatReadMarker", skip_serializing_if = "Option::is_none")]
+    pub chat_read_marker: Option<bool>,
     #[serde(rename = "adversarialReview", skip_serializing_if = "Option::is_none")]
     pub adversarial_review: Option<bool>,
     #[serde(
@@ -8110,6 +8114,44 @@ pub struct ChatStatus {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ChatRead {
+    pub agent: String,
+    pub on: bool,
+    pub known: bool,
+    pub item: String,
+    pub position: i64,
+    pub epoch: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub marked: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub first: String,
+    pub unread: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub end: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadChatRequest {
+    pub item: String,
+    pub epoch: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnreadChatRequest {
+    pub item: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatsUnread {
+    #[serde(deserialize_with = "nullable")]
+    pub marked: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AgentGoal {
     pub objective: String,
     pub source: String,
@@ -10763,6 +10805,7 @@ pub const OVERVIEW_FLEET: &str = "fleet";
 pub const EVENT_GROUP: &str = "group";
 pub const EVENT_CHAT: &str = "chat";
 pub const EVENT_CHAT_CACHE: &str = "chat.cache";
+pub const EVENT_CHAT_READ: &str = "chat.read";
 pub const EVENT_LEAD_SESSIONS: &str = "lead.sessions";
 pub const EVENT_SESSIONS_SETTLED: &str = "lead.sessions.settled";
 pub const EVENT_LEAD_SESSION_STATUS: &str = "lead.session.status";
