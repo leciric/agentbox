@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
 import { chatKey, dropWindow, holds, openWindow } from '../../lib/chat';
-import { applyChatRead, chatReadKey, newBelow, readThrough, readToEnd, unreadFrom, unreadIn } from '../../lib/chatRead';
+import { applyChatRead, chatReadKey, newBelow, readChatRead, readThrough, readToEnd, unreadFrom, unreadIn } from '../../lib/chatRead';
 import { useConnection } from '../../lib/events';
 import { isRemoteRef } from '../../lib/outbox';
 
@@ -99,7 +99,7 @@ export function useReadMarker(chat: Chat): ReadMarker {
   const on = useChatReadMarker(chatRef) && !past;
   const query = useQuery({
     queryKey: chatReadKey(chatRef),
-    queryFn: () => api.chatRead(chatRef),
+    queryFn: () => readChatRead(queryClient, chatRef, () => api.chatRead(chatRef)),
     enabled: on,
     staleTime: Infinity,
     retry: 1,
@@ -258,6 +258,8 @@ export function useReadMarker(chat: Chat): ReadMarker {
     // The rest is read as it is when one of these moves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read, live, win, visit]);
+  // The chat closed: the page it was reading isn't wanted any more.
+  useEffect(() => () => void (state.current.fetching = false), []);
   useLayoutEffect(hold, [hold, divider, live, win, visit]);
 
   // Marked unread from a message, here or in another window: the line goes

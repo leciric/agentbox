@@ -13,7 +13,7 @@ import { sessionsSettled } from './sessions.ts';
 import { applySeen } from './notifications.ts';
 import { onChatItem as onPageCall } from './pages.ts';
 import { applyChatEvent, resetChatEvents } from './chat.ts';
-import { applyChatRead, chatsUnreadKey, chatWentBack } from './chatRead.ts';
+import { applyChatRead, chatReadKey, chatsUnreadKey, chatWentBack } from './chatRead.ts';
 import { changesFiles, refreshFiles } from './files.ts';
 import { applyHere, loadHere } from './here.ts';
 import { applyOutbox } from './outbox.ts';
@@ -155,6 +155,9 @@ export function connectEvents(queryClient: QueryClient): void {
         const chat = event.data as T.ChatEvent;
         applyChatEvent(queryClient, chat);
         if (chat.cleared || chat.after) chatWentBack(queryClient, chat.agent);
+        // A group's new notice takes the place of its last, which may be one of
+        // the unread ones the daemon counted.
+        else if (chat.item?.group) void queryClient.invalidateQueries({ queryKey: chatReadKey(chat.agent) });
         // A session's state, or a new message in it, is what its tab and the
         // sidebar show.
         if (sessionOfRef(chat.agent) && (chat.session || (chat.item && (chat.item.kind === 'user' || chat.item.kind === 'assistant')))) {

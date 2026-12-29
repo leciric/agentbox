@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -113,6 +114,20 @@ func TestChatRead(t *testing.T) {
 	}
 	if r := read("i4", start.Epoch); r.Unread != 0 || r.First != "" {
 		t.Fatalf("read to the end = %+v", r)
+	}
+	nextRead(t, events)
+	// Whoever moved it hung up: the others are told all the same.
+	gone, hangUp := context.WithCancel(ctx)
+	hangUp()
+	a, err := d.srv.store.Agent(ctx, "hello-stack", "agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.answerChatRead(httptest.NewRecorder(), httptest.NewRequestWithContext(gone, "PUT", "/", nil), a, true); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := nextRead(t, events); !ok || r.Item != "i4" {
+		t.Fatalf("event %+v, %v; want read to i4", r, ok)
 	}
 	marked, err := d.client.UnreadChat(ctx, ref, "i3")
 	if err != nil || marked.Item != "i2" || marked.Marked != "i3" || marked.First != "i3" || marked.Unread != 2 || marked.Epoch == 0 {

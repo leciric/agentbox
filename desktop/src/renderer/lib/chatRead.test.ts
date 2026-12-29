@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
-import { applyChatRead, chatReadKey, chatsUnreadKey, chatWentBack, laterRead, newBelow, readThrough, readToEnd, unreadFrom, unreadIn } from './chatRead.ts';
+import { applyChatRead, chatReadKey, chatsUnreadKey, chatWentBack, laterRead, newBelow, readChatRead, readChatsUnread, readThrough, readToEnd, unreadFrom, unreadIn } from './chatRead.ts';
 
 const item = (id: string, over: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind: 'assistant', text: id, createdAt: '', updatedAt: '', ...over });
 const thread = (items: T.ChatItem[], over: Partial<T.ChatThread> = {}): T.ChatThread => ({ agent: 'p/a', seq: 1, session: { state: 'ready', tool: 'claude', options: [], commands: [] }, items, ...over });
@@ -85,6 +85,32 @@ test('in a window the count takes in what is between it and the end, and what ca
   assert.equal(newBelow(live, win, r, 'b1'), 31);
   assert.equal(newBelow(live, win, r, 'b2'), 30);
   assert.equal(newBelow(live, win, read({ item: 'z', first: 'y', unread: 30 }), 'b2'), undefined);
+});
+
+test('in a window a group counts once, at its last notice, wherever that is', () => {
+  const note = (id: string) => item(id, { kind: 'notice', group: 'g' });
+  const listed = new Set(['g']);
+  const live = thread([item('z1')], { older: true });
+  const r = read({ item: 'b1', first: 'm1', unread: 3, end: 'z1' });
+  // Its last notice is below in the window: only m1 was passed.
+  assert.equal(newBelow(live, thread([item('b1'), note('g1'), item('m1'), note('g2')], { newer: true }), r, 'm1', listed), 2);
+  // Or past the window, among the chat's latest.
+  assert.equal(newBelow(thread([note('g2'), item('z1')], { older: true }), thread([item('b1'), note('g1'), item('m1')], { newer: true }), r, 'm1', listed), 2);
+});
+
+test('a position or a mark said while an older answer was on its way stands', async () => {
+  const queryClient = new QueryClient();
+  const late = async <V>(answer: V, said: T.ChatRead) => (applyChatRead(queryClient, said), answer);
+  const mark = read({ item: 'a1', position: 1, epoch: 2, marked: 'a2' });
+  assert.equal((await readChatRead(queryClient, 'p/a', () => late(read({ item: 'a3', position: 4, epoch: 1 }), mark))).epoch, 2);
+  // With nothing said meanwhile the answer stands, whatever was held.
+  assert.equal((await readChatRead(queryClient, 'p/a', async () => read({ epoch: 1 }))).epoch, 1);
+
+  const other = read({ agent: 'p/b', epoch: 1, marked: 'b1' });
+  assert.deepEqual((await readChatsUnread(queryClient, () => late({ marked: ['p/c'] }, other))).marked, ['p/c', 'p/b']);
+  assert.deepEqual((await readChatsUnread(queryClient, () => late({ marked: ['p/b'] }, read({ agent: 'p/b', epoch: 1, position: 3 })))).marked, []);
+  assert.deepEqual((await readChatsUnread(queryClient, async () => ({ marked: ['p/b'] }))).marked, ['p/b']);
+  queryClient.clear();
 });
 
 test('of two positions, the later one stands: further on, or after going back', () => {

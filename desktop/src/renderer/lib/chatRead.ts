@@ -95,7 +95,12 @@ export function newBelow(live: T.ChatThread, win: T.ChatThread | null, read: Pic
   if (from === undefined) return undefined;
   const at = bottom === undefined ? -1 : shown.items.findIndex((it) => it.id === bottom);
   if (!win) return unreadIn(live.items, Math.max(from, at + 1), read.marked, listed).length;
-  const passed = unreadIn(win.items.slice(0, at + 1), from, read.marked, listed).length;
+  // Of a group's notices only the last is one, whether it is further down the
+  // window or past it.
+  const held = new Set(win.items.map((it) => it.id));
+  const all = [...win.items, ...live.items.filter((it) => !held.has(it.id))];
+  const above = new Set(win.items.slice(0, at + 1).map((it) => it.id));
+  const passed = unreadIn(all, from, read.marked, listed).filter((it) => above.has(it.id)).length;
   const end = read.end ? live.items.findIndex((it) => it.id === read.end) : -1;
   const since = end < 0 ? 0 : unreadIn(live.items, end + 1, undefined, listed).length;
   return Math.max(0, read.unread - passed + since);
@@ -126,4 +131,28 @@ export function applyChatRead(queryClient: QueryClient, read: T.ChatRead): void 
 export function chatWentBack(queryClient: QueryClient, ref: string): void {
   void queryClient.invalidateQueries({ queryKey: chatReadKey(ref) });
   void queryClient.invalidateQueries({ queryKey: chatsUnreadKey });
+}
+
+// readChatRead reads a chat's position with load. What was said of it while
+// that was on its way (applyChatRead) stands when it is the later one.
+export async function readChatRead(queryClient: QueryClient, ref: string, load: () => Promise<T.ChatRead>): Promise<T.ChatRead> {
+  const held = () => queryClient.getQueryData<T.ChatRead>(chatReadKey(ref));
+  const before = held();
+  const next = await load();
+  const now = held();
+  return now === before ? next : laterRead(now, next);
+}
+
+// readChatsUnread reads the chats marked unread with load, and puts right the
+// ones whose position was said while that was on its way.
+export async function readChatsUnread(queryClient: QueryClient, load: () => Promise<T.ChatsUnread>): Promise<T.ChatsUnread> {
+  const held = () => queryClient.getQueriesData<T.ChatRead>({ queryKey: ['chatRead'] }).flatMap(([, read]) => (read ? [read] : []));
+  const before = new Set(held());
+  const marked = new Set((await load()).marked);
+  for (const read of held()) {
+    if (before.has(read)) continue;
+    if (read.marked) marked.add(read.agent);
+    else marked.delete(read.agent);
+  }
+  return { marked: [...marked] };
 }

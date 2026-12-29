@@ -64,7 +64,12 @@ func (s *Server) groupsGone(ctx context.Context) func(group string) bool {
 // answerChatRead answers with how far a's chat is read, and tells the other
 // clients when it moved.
 func (s *Server) answerChatRead(w http.ResponseWriter, r *http.Request, a state.Agent, moved bool) error {
-	read, err := s.chatRead(r.Context(), a)
+	ctx := r.Context()
+	if moved {
+		// The others are told of it even when whoever moved it hung up.
+		ctx = context.WithoutCancel(ctx)
+	}
+	read, err := s.chatRead(ctx, a)
 	if err != nil {
 		return err
 	}
