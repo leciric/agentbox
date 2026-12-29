@@ -690,7 +690,7 @@ function ProjectStep({
           />
         </>
       )}
-      <Label htmlFor="first-run-repo">{t("project.add.urlLabel")}</Label>
+      <Label htmlFor="first-run-repo">{github ? t("project.repos.label") : t("project.add.urlLabel")}</Label>
       <RepoPicker
         id="first-run-repo"
         value={url}

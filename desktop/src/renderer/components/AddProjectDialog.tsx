@@ -308,7 +308,7 @@ export function AddProjectDialog({
                   />
                 </Field>
               )}
-              <Field label={t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
+              <Field label={githubAccounts.length > 0 ? t('project.repos.label') : t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
                 <RepoPicker
                   id="project-url"
                   value={url}

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, useT } from '../lib/i18n';
-import { missingRepos, moveActive, projectOf, startsLink } from '../lib/repoPicker';
+import { linkOf, looksLikeLink, missingRepos, moveActive, projectOf, startsLink } from '../lib/repoPicker';
 import { cn, errorMessage, githubErrorSentence, timeAgo } from '../lib/utils';
 import { Badge } from './ui/badge';
 import { Notice } from './ui/card';
@@ -181,6 +181,8 @@ export function RepoPicker({
           </button>
         )}
       </div>
+
+      {signedIn && looksLikeLink(linkOf(text)) && <p className="text-xs text-subtle" data-repos-url>{t('project.repos.fromURL')}</p>}
 
       {(signedIn === false || data?.error?.kind === T.GitHubNoAccount) && <p className="text-xs text-subtle" data-repos-sign-in>{t.rich('project.repos.signIn', { link: link(onSignIn) })}</p>}
 
