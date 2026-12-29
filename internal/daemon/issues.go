@@ -123,7 +123,7 @@ func (s *Server) leadIssues(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool, wait time.Duration) api.ProjectIssues {
 	account, _ := s.githubAccountFor(p)
 	out := api.ProjectIssues{Project: p.Name, GitHubAccount: account, Issues: []api.Issue{}, PickUpIssues: p.PickUpIssues, Label: api.IssueLabel}
-	since := s.last.since()
+	since := s.readSince(p)
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		out.GitHubError = s.githubErrorFor(p, repo, err)

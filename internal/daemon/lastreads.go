@@ -180,7 +180,9 @@ func readLast[T any](ctx context.Context, l *lastReads, a lastAsk[T]) (lastRead[
 			return
 		}
 		l.mu.Lock()
-		e.val, e.at, e.has, e.restored = v, at, true, true
+		if l.entries[k] == e { // or it was dropped once loaded
+			e.val, e.at, e.has, e.restored = v, at, true, true
+		}
 		l.mu.Unlock()
 	})
 
@@ -478,4 +480,14 @@ func (s *Server) forgetForgeReads() {
 func (s *Server) forgetProjectReads(project string) {
 	s.pulls.forget(project) // first: a read that starts now keeps nothing for it
 	s.last.forget(state.LastReadProject(project))
+}
+
+// readSince is lastReads.since for a read of p's with the account p says, p
+// loaded before. When its account was changed since, that read isn't kept.
+func (s *Server) readSince(p state.Project) int {
+	since := s.last.since()
+	if now, err := s.store.Project(s.background(), p.Name); err != nil || now.GitHubAccount != p.GitHubAccount {
+		return -1
+	}
+	return since
 }

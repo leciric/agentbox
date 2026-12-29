@@ -753,7 +753,7 @@ func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh 
 // answers this daemon, it answers with what the last one read. Nothing may be
 // decided from it (pullsEntry.old).
 func (s *Server) projectPullsShown(p state.Project, agents []state.Agent, fresh bool) (github.Repo, pullsEntry, []agentHead, bool, error) {
-	since := s.last.since()
+	since := s.readSince(p)
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return repo, pullsEntry{}, nil, false, err

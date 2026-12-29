@@ -268,6 +268,66 @@ func TestLastReadIsNotRestoredAsItIsDropped(t *testing.T) {
 	<-dropped
 }
 
+// Nor is one dropped between being loaded and being answered with.
+func TestLastReadLoadedThenDroppedIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	st := lastReadsStore(t)
+	var now atomic.Int64
+	mustRead(t, lastReadsAt(t, st, &now), newFakeSource("revoked").ask("project/a"))
+	l := lastReadsAt(t, st, &now)
+	a := newFakeSource("").ask("project/a")
+	a.read = func(context.Context) (string, error) { return "", errors.New("offline") }
+	k := state.LastReadKey{Kind: a.kind.name, Owner: a.owner, Key: a.key}
+	done := make(chan error, 1)
+	e := l.entry(k, a.kind.held)
+	l.disk.Lock() // held until e is gone, as a drop holds it
+	go func() { _, err := readLast(t.Context(), l, a); done <- err }()
+	time.Sleep(50 * time.Millisecond)
+	l.mu.Lock()
+	if l.entries[k] == e {
+		delete(l.entries, k)
+	}
+	l.mu.Unlock()
+	l.disk.Unlock() // the row is still there: loaded, for an entry that isn't
+	if err := <-done; err == nil {
+		t.Error("answered with what was dropped")
+	}
+}
+
+// A project loaded, then given another account: the read with the one it had
+// isn't kept.
+func TestPullsReadWithAProjectsOldAccountAreNotKept(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), `echo '[]'`)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, d, repo)
+	newOfflineGitHub(t, d)
+	p, err := d.srv.store.Project(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.store.SetProjectGitHubAccount(ctx, p.Name, "default"); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.forgetForgeReads()
+	if _, _, _, _, err := d.srv.projectPulls(p, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the read to end", func() bool {
+		e, reading := d.srv.pulls.state("acme/hello-stack")
+		return !reading && len(e.prs) == 1
+	})
+	d.srv.last.behind.Wait()
+	k := state.LastReadKey{Kind: "pulls", Owner: state.LastReadProject("hello-stack"), Key: "acme/hello-stack"}
+	if _, _, err := d.srv.store.LastRead(ctx, k); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("kept what the old account read: %v", err)
+	}
+}
+
 // A copy known to be of something else since is waited past, when asked to.
 func TestLastReadMovedIsWaitedFor(t *testing.T) {
 	t.Parallel()
@@ -313,12 +373,13 @@ func TestRemoteListsOvertakenByUnpairing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		code     int
-		drop     bool
+		drop     string // the request it is dropped during
 		projects int
 	}{
-		"found meanwhile": {code: http.StatusOK, drop: true},
-		"told so":         {code: http.StatusUnauthorized},
-		"no agents":       {code: http.StatusForbidden, projects: 1},
+		"during its projects": {code: http.StatusOK, drop: "/projects"},
+		"during its agents":   {code: http.StatusOK, drop: "/agents"},
+		"told so":             {code: http.StatusUnauthorized},
+		"no agents":           {code: http.StatusForbidden, projects: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -327,14 +388,14 @@ func TestRemoteListsOvertakenByUnpairing(t *testing.T) {
 			s.last = newLastReads(st, t.Context, t.Logf)
 			c := &remoteConn{token: "tok", agents: []json.RawMessage{json.RawMessage(`{"name":"agent-01"}`)}}
 			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/projects") {
-					_, _ = w.Write([]byte(`[{"name":"web"}]`))
-					return
-				}
-				if tc.drop {
+				if tc.drop != "" && strings.HasSuffix(r.URL.Path, tc.drop) {
 					c.mu.Lock()
 					s.dropRemoteLists(c)
 					c.mu.Unlock()
+				}
+				if strings.HasSuffix(r.URL.Path, "/projects") {
+					_, _ = w.Write([]byte(`[{"name":"web"}]`))
+					return
 				}
 				w.WriteHeader(tc.code)
 				_, _ = w.Write([]byte(`[]`))
