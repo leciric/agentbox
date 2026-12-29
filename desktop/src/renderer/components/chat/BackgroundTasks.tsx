@@ -3,14 +3,16 @@
 // as it is written. A subagent's chip goes to its card instead, which is
 // where everything it said and did is.
 import { useQuery } from '@tanstack/react-query';
-import { Bot, Check, CircleAlert, CircleSlash, Eye, Hourglass, LoaderCircle, SquareTerminal, TimerOff, Workflow } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleSlash, Eye, Hourglass, LoaderCircle, SquareTerminal, TimerOff, Workflow } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
+import { fitsOneLine, hiddenEdges, setBackgroundCollapsed, useBackgroundCollapsed, naturalWidth } from '../../lib/backgroundRow';
 import { withEarlier, withTail, type OutputBuffer } from '../../lib/backgroundOutput';
 import { formatDuration } from '../../lib/chat';
 import { formatDateTime, useT, type MessageKey } from '../../lib/i18n';
 import { cn } from '../../lib/utils';
+import { keepWheelVertical } from '../../lib/wheel';
 import { Button } from '../ui/button';
 import { Shine } from '../Shine';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -58,31 +60,141 @@ export function BackgroundRow({
       </div>
     );
   return (
-    <div className="mb-3 flex min-w-0 items-start gap-2 px-1 text-sm text-subtle" data-chat-background>
+    <div className="@container mb-3 flex min-w-0 items-start gap-2 px-1 text-sm text-subtle" data-chat-background>
       <Hourglass className="mt-1 size-4 shrink-0" />
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-        <span className="shrink-0 py-0.5">{t(waiting ? 'chat.background.awaiting' : 'chat.background.heading')}</span>
-        {tasks.map((task) => {
-          const Icon = kindIcon[task.kind as keyof typeof kindIcon] ?? Workflow;
-          const toCard = task.kind === 'subagent' && !!task.item && !!onRevealItem;
-          return (
-            <button
-              key={task.id}
-              className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-line-faint bg-surface-faint px-2 py-0.5 text-ui text-secondary transition-colors hover:border-line hover:bg-surface-raised hover:text-primary"
-              title={t(toCard ? 'chat.background.openSubagent' : 'chat.background.open')}
-              data-chat-background-task={task.id}
-              data-status={task.status}
-              onClick={() => (toCard ? onRevealItem(task.item!) : setOpen(task.id))}
-            >
-              <Icon className="size-3.5 shrink-0 text-subtle" strokeWidth={1.8} />
-              <span className="min-w-0 truncate">{task.title}</span>
-              <StatusIcon status={task.status} />
-              <span className="sr-only">{t(statusKey(task.status))}</span>
-            </button>
-          );
-        })}
-      </div>
+      <BackgroundChips
+        label={t(waiting ? 'chat.background.awaiting' : 'chat.background.heading')}
+        tasks={tasks}
+        onOpen={setOpen}
+        onRevealItem={onRevealItem}
+      />
       {shown && <BackgroundTaskDialog chatRef={chatRef} task={shown} onClose={() => setOpen(undefined)} />}
+    </div>
+  );
+}
+
+// BackgroundChips is the heading and the chips: wrapped, or on one line that
+// scrolls sideways under a heading that stays put. The heading toggles the two
+// only while the chips don't fit on one line. Both are the same elements, so a
+// task's news leaves the line where it was scrolled to.
+function BackgroundChips({
+  label,
+  tasks,
+  onOpen,
+  onRevealItem,
+}: {
+  label: string;
+  tasks: T.ChatBackgroundTask[];
+  onOpen: (id: string) => void;
+  onRevealItem?: (item: string) => void;
+}) {
+  const t = useT();
+  const collapsed = useBackgroundCollapsed();
+  const [overflows, setOverflows] = useState(false);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  // Saved as collapsed, a list that fits still shows as it is, with no toggle.
+  const folded = collapsed && overflows;
+  // The toggle stays while it has the focus, which would be lost with it.
+  const [focused, setFocused] = useState(false);
+  const toggles = overflows || focused;
+  const row = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const line = useRef<HTMLDivElement>(null);
+  const chipsId = useId();
+
+  const measureEdges = () => {
+    const el = line.current;
+    if (!el) return;
+    const next = folded ? hiddenEdges(el.scrollLeft, el.clientWidth, el.scrollWidth) : { start: false, end: false };
+    setEdges((held) => (held.start === next.start && held.end === next.end ? held : next));
+  };
+  const measure = () => {
+    measureEdges();
+    const box = row.current;
+    if (!box || !text.current || !line.current || box.clientWidth === 0) return;
+    // The label alone, without the toggle's chevron and count, so that offering
+    // the toggle doesn't change the answer.
+    const chips = [...line.current.children].map((chip) => {
+      const title = chip.querySelector('.truncate')!;
+      return naturalWidth(chip.getBoundingClientRect().width, title.getBoundingClientRect().width, title.scrollWidth);
+    });
+    const widths = [text.current.getBoundingClientRect().width, ...chips];
+    setOverflows(!fitsOneLine(box.clientWidth, widths, parseFloat(getComputedStyle(box).columnGap) || 0));
+  };
+  useLayoutEffect(measure);
+  const latest = useRef(measure);
+  latest.current = measure;
+  useEffect(() => {
+    const observer = new ResizeObserver(() => latest.current());
+    if (row.current) observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
+
+  // A mostly vertical trackpad gesture scrolls the chat, not the line.
+  useLayoutEffect(() => (folded && line.current ? keepWheelVertical(line.current) : undefined), [folded]);
+
+  const heading = <span ref={text}>{label}</span>;
+  return (
+    <div ref={row} className={cn('flex min-w-0 flex-1 gap-1.5', folded ? 'flex-col items-start @lg:flex-row' : 'flex-wrap items-center')}>
+      {toggles ? (
+        <button
+          className={cn(
+            'flex shrink-0 items-center gap-1 rounded-md py-0.5 text-left transition-colors hover:text-primary',
+            folded && 'border border-transparent',
+          )}
+          aria-expanded={!collapsed}
+          aria-controls={chipsId}
+          title={t(collapsed ? 'chat.background.expand' : 'chat.background.collapse')}
+          data-chat-background-toggle
+          onClick={() => setBackgroundCollapsed(!collapsed)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+        >
+          {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
+          {heading}
+          <span className="shrink-0 rounded-full bg-surface-raised px-1.5 text-caption tabular-nums">{tasks.length}</span>
+        </button>
+      ) : (
+        <span className="shrink-0 py-0.5">{heading}</span>
+      )}
+      <div className={folded ? 'relative w-full min-w-0 @lg:w-auto @lg:flex-1' : 'contents'}>
+        <div
+          ref={line}
+          id={chipsId}
+          // Relative, so the chips' screen-reader text scrolls with them instead
+          // of widening the chat. The padding keeps a focused chip's ring whole.
+          className={folded ? 'relative -m-1 flex scroll-px-8 gap-1.5 overflow-x-auto overscroll-x-contain p-1' : 'contents'}
+          onScroll={measureEdges}
+          data-chat-background-line={folded || undefined}
+        >
+          {tasks.map((task) => {
+            const Icon = kindIcon[task.kind as keyof typeof kindIcon] ?? Workflow;
+            const toCard = task.kind === 'subagent' && !!task.item && !!onRevealItem;
+            const hint = t(toCard ? 'chat.background.openSubagent' : 'chat.background.open');
+            return (
+              <button
+                key={task.id}
+                className={cn(
+                  'flex min-w-0 items-center gap-1.5 rounded-md border border-line-faint bg-surface-faint px-2 py-0.5 text-ui text-secondary transition-colors hover:border-line hover:bg-surface-raised hover:text-primary',
+                  folded ? 'max-w-56 shrink-0' : 'max-w-full',
+                )}
+                // Collapsed, the title may be cut short: the tooltip has it whole.
+                title={folded ? `${task.title} — ${hint}` : hint}
+                data-chat-background-task={task.id}
+                data-status={task.status}
+                onClick={() => (toCard ? onRevealItem(task.item!) : onOpen(task.id))}
+              >
+                <Icon className="size-3.5 shrink-0 text-subtle" strokeWidth={1.8} />
+                <span className="min-w-0 truncate">{task.title}</span>
+                <StatusIcon status={task.status} />
+                <span className="sr-only">{t(statusKey(task.status))}</span>
+              </button>
+            );
+          })}
+        </div>
+        {edges.start && <div aria-hidden className="pointer-events-none absolute top-0 -left-1 h-6.5 w-8 bg-gradient-to-r from-chat to-transparent" data-chat-background-more="start" />}
+        {edges.end && <div aria-hidden className="pointer-events-none absolute top-0 -right-1 h-6.5 w-8 bg-gradient-to-l from-chat to-transparent" data-chat-background-more="end" />}
+      </div>
     </div>
   );
 }

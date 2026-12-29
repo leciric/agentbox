@@ -3216,6 +3216,8 @@ export const enUS = {
   'chat.timeline.background': 'Awaiting background work: {tasks}',
   'chat.background.heading': 'Background work:',
   'chat.background.awaiting': 'Awaiting background work:',
+  'chat.background.collapse': 'Show all of them on one line',
+  'chat.background.expand': 'Show all of them',
   'chat.background.open': 'Show its status and output',
   'chat.background.openSubagent': 'Go to this subagent in the chat',
   'chat.background.kind.command': 'Shell command',
