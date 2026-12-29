@@ -2274,6 +2274,7 @@ function settingsBridge(): void {
         : [];
       return answer({ machines, ...(connectOffline && { fetchedAt: ago(60 * 14), stale: true }) } satisfies T.ConnectMachines);
     }
+    if (method === 'GET' && path === '/v1/connect/hubs') return answer({ hubs: [] } satisfies T.ConnectHubs);
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
     if (method === 'PATCH' && path === '/v1/remote/mcp') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateMCPRequest;

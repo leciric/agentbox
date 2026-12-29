@@ -3871,6 +3871,13 @@
     "click": "[data-computer-switcher]"
   },
   {
+    "id": "places-offline-dark",
+    "description": "Settings, Places with AgentBox Connect out of reach: the computers as last read, with the date over them — dark",
+    "query": "settings=computers&connect=offline&theme=dark",
+    "width": 1100,
+    "height": 900
+  },
+  {
     "id": "places-one-hub-dark",
     "description": "This computer and hubs alone: the list shows all the same — dark",
     "query": "app=project&pool=1&theme=dark",
