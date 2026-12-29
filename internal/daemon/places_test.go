@@ -389,21 +389,21 @@ func TestPlacesAfterARestartOffline(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	m := startConnectPair(t)
-	set := api.UpdateProfilePlaces{Allowed: &[]string{"local", "machine:connect:mB"}}
-	if _, err := m.desk.client.UpdateAccountProfile(ctx, 1, api.UpdateAccountProfileRequest{Places: &set}); err != nil {
+	set := api.UpdateProfilePlaces{Allowed: &[]string{"local", "machine:connect:mA"}}
+	if _, err := m.laptop.client.UpdateAccountProfile(ctx, 1, api.UpdateAccountProfileRequest{Places: &set}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.desk.client.Places(ctx); err != nil {
+	if _, err := m.laptop.client.Places(ctx); err != nil {
 		t.Fatal(err)
 	}
 	m.fl.other = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }
-	m.desk.restarted()
-	places, err := m.desk.client.Places(ctx)
+	m.laptop.restarted()
+	places, err := m.laptop.client.Places(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := placeOf(t, places, "machine:connect:mB"); p.Name != "Laptop" || p.State == api.PlaceGone || len(places.Errors) != 0 {
-		t.Errorf("Laptop = %+v, errors %q", p, places.Errors)
+	if p, _ := placeOf(t, places, "machine:connect:mA"); p.Name != "Desk" || p.State == api.PlaceGone || len(places.Errors) != 0 {
+		t.Errorf("Desk = %+v, errors %q", p, places.Errors)
 	}
 }
 
