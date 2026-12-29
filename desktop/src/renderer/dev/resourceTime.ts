@@ -1,4 +1,4 @@
-// ?time=1|empty|pool: the daemon's resource-time reports for the Time view
+// ?time=1|empty|pool|terminal: the daemon's resource-time reports for the Time view
 // (components/ResourceTime.tsx): an agent's Resources panel
 // (&app=agent-99&panel=resources:agent-99), the project's Settings → Time
 // (&app=project&section=time) and Settings → Diagnostics
@@ -37,6 +37,7 @@ const commands = [
 ];
 const nothing = split(0, 0, 0, 0, 0);
 const POOL = "pool agents aren't measured";
+const TERMINAL = "terminal agents aren't measured";
 
 export function resourceTimeRequest(state: string) {
   return (method: string, path: string): { status: number; body: string; contentType: string } | undefined => {
@@ -45,17 +46,18 @@ export function resourceTimeRequest(state: string) {
     const json = (body: unknown) => ({ status: 200, body: JSON.stringify(body), contentType: 'application/json' });
     const until = new Date().toISOString();
     const empty = state !== '1';
+    const notMeasured = state === 'pool' ? POOL : state === 'terminal' ? TERMINAL : undefined;
     const mine: T.AgentResourceTime = {
       project: PROJECT,
       agent: 'agent-99',
-      notMeasured: state === 'pool' ? POOL : undefined,
+      notMeasured,
       split: empty ? nothing : split(96, 141, 38, 55, 210, 12),
       stalls: empty ? {} : { cpu: stall(61, 14, 540), disk: stall(72, 31, 540), memory: stall(9, 2, 540) },
     };
     if (url.pathname.startsWith('/v1/agents/')) return json({ ...mine, until, commands: empty ? [] : commands.filter((c) => c.agent === mine.agent) } satisfies T.AgentResourceReport);
     if (url.pathname.startsWith('/v1/projects/')) {
       const agents: T.AgentResourceTime[] = empty
-        ? state === 'pool'
+        ? notMeasured
           ? [mine]
           : []
         : [
@@ -64,6 +66,7 @@ export function resourceTimeRequest(state: string) {
             // A removed agent whose name agent-96 has now.
             { project: PROJECT, agent: 'agent-96', removed: true, split: split(30, 41, 6, 0, 55), stalls: {} },
             { project: PROJECT, agent: 'agent-12', notMeasured: POOL, split: nothing, stalls: {} },
+            { project: PROJECT, agent: 'agent-42', notMeasured: TERMINAL, split: nothing, stalls: {} },
           ];
       return json({ project: PROJECT, until, split: empty ? nothing : split(160, 221, 49, 75, 510, 12), stalls: empty ? {} : mine.stalls, agents, commands: empty ? [] : commands } satisfies T.ProjectResourceReport);
     }

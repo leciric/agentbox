@@ -89,8 +89,16 @@ export function agentRows(agents: T.AgentResourceTime[], live: Pick<T.Agent, 're
 }
 
 // The daemon says why an agent isn't measured in English (internal/daemon,
-// notMeasuredPool); this one is known, so it can be said in the app's language.
-export const isPoolReason = (reason: string) => reason === "pool agents aren't measured";
+// resourcetime.go); the known reasons are said in the app's language.
+const reasonKeys = {
+  "pool agents aren't measured": 'time.reason.pool',
+  "terminal agents aren't measured": 'time.reason.terminal',
+} as const;
+
+// reasonText is a not-measured reason as it is shown: an unknown one as it arrives.
+export function reasonText(reason: string, t: (key: (typeof reasonKeys)[keyof typeof reasonKeys]) => string): string {
+  return Object.hasOwn(reasonKeys, reason) ? t(reasonKeys[reason as keyof typeof reasonKeys]) : reason;
+}
 
 // humanTime is a duration in at most two units: "45 s", "3 h 20 min".
 export function humanTime(ms: number): string {

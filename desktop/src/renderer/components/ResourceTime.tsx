@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
-import { agentRows, hasData, humanTime, isPoolReason, parts, percentText, ranges, sinceFor, stallRows, waited, waitedOn, type Range, type Resource, type SplitKey } from '../lib/resourceTime';
+import { agentRows, hasData, humanTime, parts, percentText, ranges, reasonText, sinceFor, stallRows, waited, waitedOn, type Range, type Resource, type SplitKey } from '../lib/resourceTime';
 import { cn, errorMessage } from '../lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -102,7 +102,7 @@ export function ResourceTime({ scope, onOpenAgent, className }: { scope: TimeSco
         <div className={cn('grid min-w-0 grid-cols-1 gap-3 transition-opacity', report.isPlaceholderData && 'opacity-60')} aria-busy={report.isFetching}>
           {data.notMeasured && (
             <Notice tone="info">
-              <span data-time-not-measured>{t('time.notMeasured', { reason: isPoolReason(data.notMeasured) ? t('time.reason.pool') : data.notMeasured })}</span>
+              <span data-time-not-measured>{t('time.notMeasured', { reason: reasonText(data.notMeasured, t) })}</span>
             </Notice>
           )}
           {empty && !data.notMeasured && (
@@ -272,7 +272,7 @@ function Agents({ agents, onOpenAgent }: { agents: T.AgentResourceTime[]; onOpen
               </span>
               <span className="ml-auto text-right text-caption tabular-nums text-subtle">
                 {a.notMeasured && a.split.measuredMs === 0
-                  ? t('time.notMeasured', { reason: isPoolReason(a.notMeasured) ? t('time.reason.pool') : a.notMeasured })
+                  ? t('time.notMeasured', { reason: reasonText(a.notMeasured, t) })
                   : a.split.measuredMs === 0
                     ? t('time.agents.noData')
                     : t('time.agents.wait', { wait: humanTime(a.split.resourceWaitMs), measured: humanTime(a.split.measuredMs) })}

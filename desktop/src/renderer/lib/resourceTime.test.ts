@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { agentRows, byWait, hasData, humanTime, isPoolReason, parts, percentText, sinceFor, stallRows, waited, waitedOn } from './resourceTime.ts';
+import { enUS } from '../../shared/i18n/en-US.ts';
+import { ptBR } from '../../shared/i18n/pt-BR.ts';
+import { agentRows, byWait, hasData, humanTime, parts, percentText, reasonText, sinceFor, stallRows, waited, waitedOn } from './resourceTime.ts';
 
 const split = (model = 0, compute = 0, resourceWait = 0, waiting = 0, idle = 0, unmeasured = 0): T.ResourceSplit => ({
   modelMs: model,
@@ -60,8 +62,17 @@ test('a call names what it waited for longest, and one that waited for nothing i
 test('agents go by resource wait, pool agents with nothing measured last', () => {
   const pool = "pool agents aren't measured";
   assert.deepEqual(byWait([time('a', 1), time('pool', 0, pool), time('b', 9), time('idle', 0)]).map((a) => a.agent), ['b', 'a', 'idle', 'pool']);
-  assert.equal(isPoolReason(pool), true);
-  assert.equal(isPoolReason('something else'), false);
+});
+
+test('the known not-measured reasons are translated, an unknown one shown as it arrives', () => {
+  for (const catalog of [enUS, ptBR]) {
+    const t = (key: keyof typeof enUS) => catalog[key];
+    assert.equal(reasonText("pool agents aren't measured", t), catalog['time.reason.pool']);
+    assert.equal(reasonText("terminal agents aren't measured", t), catalog['time.reason.terminal']);
+    assert.equal(reasonText('something else', t), 'something else');
+    assert.equal(reasonText('toString', t), 'toString');
+  }
+  assert.notEqual(ptBR['time.reason.terminal'], enUS['time.reason.terminal']);
 });
 
 test('a removed agent is not linked, nor taken for the agent that has its name now', () => {
