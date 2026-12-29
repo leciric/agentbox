@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
-import { applyChatRead, chatReadKey, chatsUnreadKey, laterRead, newBelow, readThrough, readToEnd, unreadFrom, unreadIn } from './chatRead.ts';
+import { applyChatRead, chatReadKey, chatsUnreadKey, chatWentBack, laterRead, newBelow, readThrough, readToEnd, unreadFrom, unreadIn } from './chatRead.ts';
 
 const item = (id: string, over: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind: 'assistant', text: id, createdAt: '', updatedAt: '', ...over });
 const thread = (items: T.ChatItem[], over: Partial<T.ChatThread> = {}): T.ChatThread => ({ agent: 'p/a', seq: 1, session: { state: 'ready', tool: 'claude', options: [], commands: [] }, items, ...over });
@@ -12,10 +12,11 @@ const chat = [item('u1', { kind: 'user' }), item('a1'), item('t1', { kind: 'tool
 const ids = (items: T.ChatItem[]) => items.map((it) => it.id);
 const all = () => true;
 
-type Case = { name: string; position: number; marked?: string; first: string; unread: number; items: T.ChatItem[] };
+type Case = { name: string; position: number; marked?: string; gone?: string[]; first: string; unread: number; items: T.ChatItem[] };
 for (const c of JSON.parse(readFileSync(new URL('../../../../internal/chat/testdata/unread.json', import.meta.url), 'utf8')) as Case[]) {
   test(`unread, as the daemon counts it: ${c.name}`, () => {
-    const unread = unreadIn(c.items, c.position + 1, c.marked);
+    const listed = new Set(c.items.flatMap((it) => (it.group && !c.gone?.includes(it.group) ? [it.group] : [])));
+    const unread = unreadIn(c.items, c.position + 1, c.marked, listed);
     assert.equal(unread.length, c.unread);
     assert.equal(unread[0]?.id ?? '', c.first);
   });
@@ -40,6 +41,21 @@ test('what was on screen is read, up to the first message that was not', () => {
   assert.equal(readThrough(chat, 1, undefined, all), 'a3');
   assert.equal(readThrough(chat, 1, undefined, (id) => id === 'a3'), undefined);
   assert.equal(readThrough(chat, 5, undefined, all), undefined);
+});
+
+test('what the timeline draws nothing for is passed over, not waited for', () => {
+  const seen = (id: string) => id !== 'w1' && id !== 'g1' && id !== 'a5';
+  // A quiet lead's work, marked unread and folded away.
+  const quiet = [item('a1'), item('w1', { work: true }), item('a2')];
+  assert.equal(readThrough(quiet, 1, 'w1', seen), undefined);
+  assert.equal(readThrough(quiet, 1, 'w1', seen, (it) => it.id !== 'w1'), 'a2');
+  assert.equal(readThrough(quiet.slice(0, 2), 1, 'w1', seen, (it) => it.id !== 'w1'), 'w1', 'at the end the mark goes too');
+  // A group's card, once the group has left the list, and while that isn't read.
+  const group = [item('a1'), item('g1', { kind: 'notice', group: 'g' }), item('a2'), item('a5')];
+  assert.equal(readThrough(group, 1, undefined, seen), undefined);
+  assert.equal(readThrough(group, 1, undefined, seen, () => true, new Set(['g'])), undefined);
+  assert.equal(readThrough(group, 1, undefined, seen, () => true, new Set()), 'a2');
+  assert.equal(newBelow(thread(group), null, read({ item: 'a1' }), 'a1', new Set()), 2);
 });
 
 test('a reply still streaming is not read, however long it was on screen', () => {
@@ -93,5 +109,15 @@ test('marking a chat unread lights its dot, and reading on puts it out', () => {
   applyChatRead(queryClient, read({ item: 'a3', position: 4, epoch: 1 }));
   assert.deepEqual(marked(), []);
   assert.deepEqual(ids(chat).at(-1), 'a3');
+  queryClient.clear();
+});
+
+test('a chat cleared or rolled back has its place and the unread dots read again', () => {
+  const queryClient = new QueryClient();
+  for (const ref of ['p/a', 'p/b']) queryClient.setQueryData(chatReadKey(ref), read({ agent: ref, marked: 'a2' }));
+  queryClient.setQueryData<T.ChatsUnread>(chatsUnreadKey, { marked: ['p/a'] });
+  chatWentBack(queryClient, 'p/a');
+  const stale = (key: string[]) => queryClient.getQueryState(key)!.isInvalidated;
+  assert.deepEqual([stale(chatReadKey('p/a')), stale(chatsUnreadKey), stale(chatReadKey('p/b'))], [true, true, false]);
   queryClient.clear();
 });

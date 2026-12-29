@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -46,9 +45,13 @@ func TestChatRead(t *testing.T) {
 	addAgent(t, d, repo, "hello-stack", "agent-01", "Reminders page")
 	const ref = "hello-stack/agent-01"
 	var rows []state.ChatItem
-	for i, kind := range []string{"user", "assistant", "tool", "assistant", "assistant"} {
+	for i, kind := range []string{"user", "assistant", "tool", "assistant", "assistant", "notice"} {
 		id := fmt.Sprintf("i%d", i)
 		it := api.ChatItem{ID: id, Turn: "i0", Kind: kind, Text: "Text", CreatedAt: time.Now()}
+		if kind == "notice" {
+			// Its group is on no list any more, so its card isn't drawn: never unread.
+			it.Group = "left"
+		}
 		if kind == "user" {
 			it.Result = &api.ChatTurnResult{State: "completed", EndedAt: time.Now()}
 		}
@@ -89,25 +92,26 @@ func TestChatRead(t *testing.T) {
 	if s, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{ChatReadMarker: &on}); err != nil || !s.ChatReadMarker {
 		t.Fatalf("turning it on: %+v, %v", s.ChatReadMarker, err)
 	}
-	if r, err := d.client.ChatRead(ctx, ref); err != nil || !r.On || r.Known || r.Unread != 0 || r.End != "i4" {
-		t.Fatalf("a chat with no position = %+v, %v; want none unread", r, err)
+	start, err := d.client.ChatRead(ctx, ref)
+	if err != nil || !start.On || start.Known || start.Unread != 0 || start.End != "i5" {
+		t.Fatalf("a chat with no position = %+v, %v; want none unread", start, err)
 	}
-	if r := read("i1", 0); r.Item != "i1" || r.First != "i3" || r.Unread != 2 {
+	if r := read("i1", start.Epoch); r.Item != "i1" || r.First != "i3" || r.Unread != 2 {
 		t.Fatalf("read to i1 = %+v, want 2 unread from i3", r)
 	}
 	if r, ok := nextRead(t, events); !ok || r.Agent != ref || r.Item != "i1" {
 		t.Fatalf("event %+v, %v; want %s read to i1", r, ok, ref)
 	}
-	if r := read("i0", 0); r.Item != "i1" {
+	if r := read("i0", start.Epoch); r.Item != "i1" {
 		t.Fatalf("a late write moved it back: %+v", r)
 	}
-	if r := read("gone", 0); r.Item != "i1" {
+	if r := read("gone", start.Epoch); r.Item != "i1" {
 		t.Fatalf("an item that is gone moved it: %+v", r)
 	}
 	if r, ok := nextRead(t, events); ok {
 		t.Fatalf("said %+v when nothing moved", r)
 	}
-	if r := read("i4", 0); r.Unread != 0 || r.First != "" {
+	if r := read("i4", start.Epoch); r.Unread != 0 || r.First != "" {
 		t.Fatalf("read to the end = %+v", r)
 	}
 	marked, err := d.client.UnreadChat(ctx, ref, "i3")
@@ -117,7 +121,7 @@ func TestChatRead(t *testing.T) {
 	if u, err := d.client.ChatsUnread(ctx); err != nil || len(u.Marked) != 1 || u.Marked[0] != ref {
 		t.Fatalf("ChatsUnread() = %+v, %v", u, err)
 	}
-	if r := read("i4", 0); r.Item != "i2" {
+	if r := read("i4", start.Epoch); r.Item != "i2" {
 		t.Fatalf("a write from before the mark undid it: %+v", r)
 	}
 	if r := read("i4", marked.Epoch); r.Item != "i4" || r.Marked != "" {
@@ -126,8 +130,7 @@ func TestChatRead(t *testing.T) {
 	if r, err := d.client.ChatRead(ctx, "hello-stack/lead"); err != nil || r.Known {
 		t.Fatalf("the project's chat = %+v, %v; want its own position", r, err)
 	}
-	var status interface{ StatusCode() int }
-	if _, err := d.client.UnreadChat(ctx, ref, "gone"); err == nil || errors.As(err, &status) && status.StatusCode() != 404 {
+	if _, err := d.client.UnreadChat(ctx, ref, "gone"); !api.IsNotFound(err) {
 		t.Fatalf("marking an item that is gone: %v", err)
 	}
 

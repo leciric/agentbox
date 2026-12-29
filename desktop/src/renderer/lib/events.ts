@@ -13,7 +13,7 @@ import { sessionsSettled } from './sessions.ts';
 import { applySeen } from './notifications.ts';
 import { onChatItem as onPageCall } from './pages.ts';
 import { applyChatEvent, resetChatEvents } from './chat.ts';
-import { applyChatRead, chatReadKey, chatsUnreadKey } from './chatRead.ts';
+import { applyChatRead, chatsUnreadKey, chatWentBack } from './chatRead.ts';
 import { changesFiles, refreshFiles } from './files.ts';
 import { applyHere, loadHere } from './here.ts';
 import { applyOutbox } from './outbox.ts';
@@ -154,8 +154,7 @@ export function connectEvents(queryClient: QueryClient): void {
       case T.EventChat: {
         const chat = event.data as T.ChatEvent;
         applyChatEvent(queryClient, chat);
-        // Cleared or rolled back, how far it was read went back with it.
-        if (chat.cleared || chat.after) void queryClient.invalidateQueries({ queryKey: chatReadKey(chat.agent) });
+        if (chat.cleared || chat.after) chatWentBack(queryClient, chat.agent);
         // A session's state, or a new message in it, is what its tab and the
         // sidebar show.
         if (sessionOfRef(chat.agent) && (chat.session || (chat.item && (chat.item.kind === 'user' || chat.item.kind === 'assistant')))) {

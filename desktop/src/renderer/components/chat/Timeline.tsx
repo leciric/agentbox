@@ -3,7 +3,7 @@ import { personColor } from '../../lib/people';
 import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as T from '../../../shared/api';
 import { api, isProjectChat } from '../../lib/api';
 import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/chat';
@@ -67,6 +67,14 @@ export function Timeline({
 }) {
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
+  // The line goes above a quiet lead's work too, marked unread: its turn opens
+  // for it, once, and can be folded again.
+  const [lineAt, setLineAt] = useState<string>();
+  const lineItem = newFrom === lineAt ? undefined : thread.items.find((it) => it.id === newFrom);
+  if (newFrom !== lineAt && (!newFrom || lineItem)) {
+    setLineAt(newFrom);
+    if (lineItem?.work) setOpenTurns((open) => new Set(open).add(lineItem.turn));
+  }
   // An agent's turns end in checkpoints to roll back to or fork from; a
   // project's chat has no worktree of its own to put back, and a pool's
   // machine has no snapshots to take them with.
@@ -104,14 +112,16 @@ export function Timeline({
   return (
     <ChatRefContext value={agent.ref}>
       <div className="flex flex-col" data-chat-timeline>
-        {rows.map((row) => [
-          newFrom !== undefined && row.key === newFrom && <NewMessages key="new-messages" />,
-          row.type === 'turn' ? (
-            <TurnMarker key={row.key} agent={agent} checkpoint={row.checkpoint} latest={row.checkpoint.number === latest} onOpenAgent={onOpenAgent} />
-          ) : (
-            <TimelineRow key={row.key} row={row} chatRef={agent.ref} ai={agent.ai} root={agent.worktree} finishes={finishes} starting={row.type === 'thinking' ? starting : undefined} onToggleTurn={toggleTurn} onRevealItem={revealItem} />
-          ),
-        ])}
+        {rows.map((row) => (
+          <Fragment key={row.key}>
+            {newFrom !== undefined && row.key === newFrom && <NewMessages />}
+            {row.type === 'turn' ? (
+              <TurnMarker agent={agent} checkpoint={row.checkpoint} latest={row.checkpoint.number === latest} onOpenAgent={onOpenAgent} />
+            ) : (
+              <TimelineRow row={row} chatRef={agent.ref} ai={agent.ai} root={agent.worktree} finishes={finishes} starting={row.type === 'thinking' ? starting : undefined} onToggleTurn={toggleTurn} onRevealItem={revealItem} />
+            )}
+          </Fragment>
+        ))}
       </div>
     </ChatRefContext>
   );

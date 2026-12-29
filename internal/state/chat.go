@@ -273,7 +273,7 @@ func (s *Store) ClearChat(ctx context.Context, project, agent string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_items WHERE project = ? AND agent = ?`, project, agent); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, clearChatReadSQL, project, agent); err != nil {
+	if _, err := tx.ExecContext(ctx, clearChatReadSQL, project, agent, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE chats SET session_id = '', handoff = '', idle_since = 0, idle_context = 0 WHERE project = ? AND agent = ?`, project, agent); err != nil {
@@ -285,11 +285,18 @@ func (s *Store) ClearChat(ctx context.Context, project, agent string) error {
 // TruncateChatItems removes every item from position keep on: what a rollback
 // takes out of a conversation.
 func (s *Store) TruncateChatItems(ctx context.Context, project, agent string, keep int64) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM chat_items WHERE project = ? AND agent = ? AND position >= ?`, project, agent, keep); err != nil {
+	tx, err := trace.BeginTx(ctx, s.db)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, truncateChatReadSQL, keep, project, agent)
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_items WHERE project = ? AND agent = ? AND position >= ?`, project, agent, keep); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, truncateChatReadSQL, project, agent, time.Now().UnixMilli(), keep); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // removeChat deletes everything kept about an agent's conversation, with the agent.

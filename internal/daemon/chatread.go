@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"agentbox/internal/api"
 	"agentbox/internal/state"
@@ -14,17 +15,10 @@ import (
 // screen, and open a chat where the user stopped. With it off nothing is read
 // or written, and there is nothing to: turning it forgets every position.
 
-// setChatReadMarker turns the setting on or off.
+// setChatReadMarker turns the setting on or off, which forgets every position.
 func (s *Server) setChatReadMarker(ctx context.Context, on bool) error {
-	was, err := s.store.Flag(ctx, state.SettingChatReadMarker)
-	if err != nil || was == on {
-		return err
-	}
-	if err := s.store.SetFlag(ctx, state.SettingChatReadMarker, on); err != nil {
-		return err
-	}
-	// Positions from before are old news: every chat starts as read to its end.
-	if err := s.store.ForgetChatReads(ctx); err != nil {
+	changed, err := s.store.SetChatReadMarker(ctx, on)
+	if err != nil || !changed {
 		return err
 	}
 	s.events.publish(api.EventSettings, struct{}{})
@@ -43,7 +37,28 @@ func (s *Server) chatRead(ctx context.Context, a state.Agent) (api.ChatRead, err
 		return out, err
 	}
 	out.On, out.Known, out.Item, out.Position, out.Epoch, out.Marked = true, known, r.Item, r.Position, r.Epoch, r.Marked
-	return out, s.chat.Unread(a, &out)
+	return out, s.chat.Unread(a, &out, s.groupsGone(ctx))
+}
+
+// groupsGone says which groups have left the list the app draws their cards
+// from (listGroups), read once, if one is asked about at all.
+func (s *Server) groupsGone(ctx context.Context) func(group string) bool {
+	listed := sync.OnceValue(func() map[string]bool {
+		groups, err := s.store.Groups(ctx, "", recentGroups)
+		if err != nil {
+			s.logf("reading the groups a chat tells of: %v", err)
+			return nil
+		}
+		out := map[string]bool{}
+		for _, g := range groups {
+			out[g.ID] = true
+		}
+		return out
+	})
+	return func(group string) bool {
+		all := listed()
+		return all != nil && !all[group]
+	}
 }
 
 // answerChatRead answers with how far a's chat is read, and tells the other
@@ -85,19 +100,21 @@ func (s *Server) readChat(from agentFrom) func(http.ResponseWriter, *http.Reques
 		if err != nil {
 			return err
 		}
-		at, ok := int64(-1), req.Item == ""
-		if on && !ok {
-			if at, _, _, ok, err = s.chat.ItemPosition(a, req.Item); err != nil {
-				return err
-			}
-		}
 		moved := false
-		// An item that is gone, cleared or rolled back meanwhile, moves nothing.
-		if on && ok {
+		advance := func(at int64, _ string, _ int64) (err error) {
 			moved, err = s.store.AdvanceChatRead(r.Context(), state.ChatRead{Project: a.Project, Agent: a.Name, Item: req.Item, Position: at, Epoch: req.Epoch})
-			if err != nil {
-				return err
-			}
+			return err
+		}
+		switch {
+		case !on:
+		case req.Item == "":
+			err = advance(-1, "", -1)
+		default:
+			// An item that is gone, cleared or rolled back meanwhile, moves nothing.
+			_, err = s.chat.AtItem(a, req.Item, advance)
+		}
+		if err != nil {
+			return err
 		}
 		return s.answerChatRead(w, r, a, moved)
 	}
@@ -121,18 +138,18 @@ func (s *Server) unreadChat(from agentFrom) func(http.ResponseWriter, *http.Requ
 		if !on {
 			return s.answerChatRead(w, r, a, false)
 		}
-		_, before, at, ok, err := s.chat.ItemPosition(a, req.Item)
+		moved := false
+		ok, err := s.chat.AtItem(a, req.Item, func(_ int64, before string, at int64) (err error) {
+			moved, err = s.store.MarkChatUnread(r.Context(), state.ChatRead{Project: a.Project, Agent: a.Name, Item: before, Position: at, Marked: req.Item})
+			return err
+		})
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return fmt.Errorf("message %q of %s: %w", req.Item, a.Ref(), state.ErrNotFound)
 		}
-		err = s.store.MarkChatUnread(r.Context(), state.ChatRead{Project: a.Project, Agent: a.Name, Item: before, Position: at, Marked: req.Item})
-		if err != nil {
-			return err
-		}
-		return s.answerChatRead(w, r, a, true)
+		return s.answerChatRead(w, r, a, moved)
 	}
 }
 

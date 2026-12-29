@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
 import { chatKey, dropWindow, holds, openWindow } from '../../lib/chat';
@@ -106,6 +106,11 @@ export function useReadMarker(chat: Chat): ReadMarker {
   });
   const read = on && query.data?.on ? query.data : undefined;
 
+  // The groups whose cards the timeline draws (GroupCard), undefined until read.
+  // One that can't be read draws none.
+  const groups = useQuery({ queryKey: ['groups'], queryFn: api.groups, enabled: on });
+  const listed = useMemo(() => (groups.data || groups.isError ? new Set(groups.data?.map((g) => g.id)) : undefined), [groups.data, groups.isError]);
+
   const [visit, setVisit] = useState(0);
   const [divider, setDivider] = useState<string>();
   const [bottom, setBottom] = useState<string>();
@@ -115,8 +120,8 @@ export function useReadMarker(chat: Chat): ReadMarker {
   // until the next. picked is one taken to a message past unread ones, which
   // only being on screen makes read.
   const state = useRef(newVisit(!openAt, openAt));
-  const now = useRef({ ...chat, read, on });
-  now.current = { ...chat, read, on };
+  const now = useRef({ ...chat, read, on, listed });
+  now.current = { ...chat, read, on, listed };
 
   // ——— Saying how far it was read ———
 
@@ -145,7 +150,7 @@ export function useReadMarker(chat: Chat): ReadMarker {
 
   const looking = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const look = useCallback(function look() {
-    const { read, live, win, scroller, covered, root, following } = now.current;
+    const { read, live, win, scroller, covered, root, following, listed } = now.current;
     const box = scroller.current;
     const s = state.current;
     if (!read || !live || !box || !root.current || s.opening || s.away) return;
@@ -167,7 +172,9 @@ export function useReadMarker(chat: Chat): ReadMarker {
     if (!read.known) return void (pending.current?.item !== readToEnd(items) && say(readToEnd(items)));
     // At the chat's end by its own way there, everything before it is read.
     const from = unreadFrom(items, read, (win ?? live).older) ?? (win || s.picked ? undefined : 0);
-    const to = from === undefined ? undefined : readThrough(items, from, read.marked, (id) => s.seen.has(id));
+    const shown = new Set(rows.map((row) => row.dataset.chatId));
+    const drawn = (it: T.ChatItem) => shown.has(it.id) || (!!it.group && !listed);
+    const to = from === undefined ? undefined : readThrough(items, from, read.marked, (id) => s.seen.has(id), drawn, listed);
     if (to && to !== pending.current?.item) say(to);
   }, [say]);
   const lookSoon = useCallback(() => {
@@ -178,10 +185,11 @@ export function useReadMarker(chat: Chat): ReadMarker {
       clearTimeout(looking.current);
       looking.current = undefined;
     },
-    [],
+    // Another chat in this one's place says its own place, not to this one.
+    [look],
   );
   // Whatever changed what the chat shows, or how far it is read.
-  useEffect(lookSoon, [lookSoon, live, win, read, divider, covered]);
+  useEffect(lookSoon, [lookSoon, live, win, read, divider, covered, listed]);
 
   // ——— Opening the chat where you stopped ———
 
@@ -195,7 +203,10 @@ export function useReadMarker(chat: Chat): ReadMarker {
   const begin = useCallback(
     (land: boolean) => {
       flush();
-      state.current = { ...newVisit(land, false), returning: true };
+      // Taken to a message past unread ones, it still is until it lands
+      // somewhere else: those above were never on screen.
+      const { picked, seen } = state.current;
+      state.current = { ...newVisit(land, picked), seen: picked ? seen : new Set(), returning: true };
     },
     [flush],
   );
@@ -211,7 +222,7 @@ export function useReadMarker(chat: Chat): ReadMarker {
       lookSoon();
     };
     const from = unreadFrom(live.items, read, live.older);
-    const first = from === undefined ? read.first : unreadIn(live.items, from, read.marked)[0]?.id;
+    const first = from === undefined ? read.first : unreadIn(live.items, from, read.marked, listed)[0]?.id;
     if (!first) {
       // Nothing unread that is held, and maybe some that isn't: ask once.
       if (from === undefined && !s.asked) {
@@ -225,15 +236,18 @@ export function useReadMarker(chat: Chat): ReadMarker {
     // Scrolled before the position came: the line shows, and nothing moves.
     if (!s.land || now.current.touched.current > s.start) return open(first);
     s.pinned = true;
+    s.picked = false;
     now.current.jump();
     if (holds(win ?? live, first)) return open(first);
     // Its page isn't the one shown: this comes back here once it is.
     if (win && holds(live, first)) return dropWindow(queryClient, chatRef);
     s.fetching = true;
-    openWindow(queryClient, chatRef, first)
+    // You went somewhere else meanwhile (stay), or left.
+    const wanted = () => state.current === s && s.fetching;
+    openWindow(queryClient, chatRef, first, wanted)
       .catch(() => false)
       .then((ok) => {
-        if (state.current !== s) return;
+        if (!wanted()) return;
         s.fetching = false;
         if (ok) return setVisit((n) => n + 1);
         // It is gone, or can't be read now: the end, as ever.
@@ -303,10 +317,10 @@ export function useReadMarker(chat: Chat): ReadMarker {
     const focused = () => {
       // Behind another window it was still in view: what came shows a line,
       // and nothing moves.
-      const { read, live, win } = now.current;
+      const { read, live, win, listed } = now.current;
       if (!state.current.away && !state.current.opening && read && live && !win) {
         const from = unreadFrom(live.items, read, live.older);
-        const first = from === undefined ? undefined : unreadIn(live.items, from, read.marked)[0]?.id;
+        const first = from === undefined ? undefined : unreadIn(live.items, from, read.marked, listed)[0]?.id;
         if (first && following.current) setDivider((is) => is ?? first);
       }
       look();
@@ -345,29 +359,40 @@ export function useReadMarker(chat: Chat): ReadMarker {
     shown.current = chatRef;
     state.current = newVisit(!openAt, openAt);
     if (divider) setDivider(undefined);
+    if (late) setLate(false);
   }
 
   useEffect(() => {
     if (!on || read) return;
     const wait = setTimeout(() => setLate(true), readWait);
     return () => clearTimeout(wait);
-  }, [on, read]);
+  }, [on, read, chatRef]);
 
   const pinned = useCallback(() => now.current.on && (state.current.pinned || state.current.returning), []);
   const scrolled = useCallback((moved: boolean) => {
     if (moved && state.current.pinned && Date.now() - now.current.touched.current < yours) state.current.pinned = false;
     lookSoon();
   }, [lookSoon]);
+  // stay is you going somewhere yourself: a visit that hasn't opened yet shows
+  // its line where it is, and takes you nowhere.
+  const stay = useCallback(() => {
+    const s = state.current;
+    s.pinned = false;
+    s.land = false;
+    if (!s.fetching) return;
+    s.fetching = false;
+    setVisit((n) => n + 1);
+  }, []);
   const jumped = useCallback(() => {
-    state.current.pinned = false;
+    stay();
     state.current.picked = true;
     state.current.seen = new Set();
-  }, []);
+  }, [stay]);
   const ended = useCallback(() => {
-    state.current.pinned = false;
+    stay();
     state.current.picked = false;
     lookSoon();
-  }, [lookSoon]);
+  }, [stay, lookSoon]);
   const sent = useCallback(() => {
     const { read, live } = now.current;
     if (!read) return;
@@ -381,7 +406,7 @@ export function useReadMarker(chat: Chat): ReadMarker {
   return {
     waiting: on && !openAt && !read && !late && query.isPending,
     divider: read ? divider : undefined,
-    below: read && live ? (newBelow(live, win, read, bottom) ?? 0) : 0,
+    below: read && live ? (newBelow(live, win, read, bottom, listed) ?? 0) : 0,
     pinned,
     hold,
     scrolled,

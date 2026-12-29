@@ -85,7 +85,7 @@ export function PhoneSessionRow(props: RowProps) {
             <GroupDot color={g.color} />
             {g.name && <span className="max-w-32 truncate">{g.name}</span>}
             <span className="text-caption tabular-nums text-subtle">{members.length}</span>
-            <GroupSumMark sum={groupSum(members, g.collapsed ? current : undefined, seen)} />
+            <GroupSumMark sum={groupSum(members, g.collapsed ? current : undefined, seen, marked)} />
             <ChevronDown className="size-3.5 text-subtle" />
           </span>
         </button>

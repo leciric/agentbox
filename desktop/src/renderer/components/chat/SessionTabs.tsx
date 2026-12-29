@@ -349,7 +349,7 @@ export function SessionTabs({
   const groupItem = (g: T.LeadSessionGroup, members: T.LeadSession[]) => {
     const here = members.find((s) => s.id === current);
     const joined = g.collapsed && here;
-    const sum = groupSum(members, g.collapsed ? current : undefined, seen);
+    const sum = groupSum(members, g.collapsed ? current : undefined, seen, marked);
     const open = menu?.group === g.id;
     const into = drop?.kind === 'into' && drop.group === g.id;
     const name = g.name || t('sessions.group.unnamed');

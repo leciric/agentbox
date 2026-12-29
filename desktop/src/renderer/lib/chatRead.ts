@@ -49,13 +49,14 @@ export function unreadFrom(items: readonly T.ChatItem[], read: Read, older = fal
 
 // unreadIn is the unread items from index from on: the readable ones, and the
 // one marked unread, whatever it is. Of a group's notices the timeline shows
-// only the last (latestGroupNotes).
-export function unreadIn(items: readonly T.ChatItem[], from: number, marked?: string): T.ChatItem[] {
+// only the last (latestGroupNotes), and none once the group has left the list
+// (GroupCard): listed is the ones on it, undefined while that isn't known.
+export function unreadIn(items: readonly T.ChatItem[], from: number, marked?: string, listed?: ReadonlySet<string>): T.ChatItem[] {
   const out: T.ChatItem[] = [];
   const groups = new Set<string>();
   for (let i = items.length - 1; i >= from; i--) {
     const it = items[i];
-    if (it.id !== marked && (!readable(it) || (it.group && groups.has(it.group)))) continue;
+    if (it.id !== marked && (!readable(it) || (it.group && (groups.has(it.group) || (listed && !listed.has(it.group)))))) continue;
     if (it.group) groups.add(it.group);
     out.push(it);
   }
@@ -64,11 +65,13 @@ export function unreadIn(items: readonly T.ChatItem[], from: number, marked?: st
 
 // readThrough is the item that having seen what seen says takes the position
 // to, undefined for no further: from the first unread one on, up to one that
-// wasn't on screen or isn't finished.
-export function readThrough(items: readonly T.ChatItem[], from: number, marked: string | undefined, seen: (id: string) => boolean): string | undefined {
+// wasn't on screen or isn't finished. One the timeline draws nothing for, like
+// a quiet lead's work marked unread and folded away, can't be on screen and is
+// passed over.
+export function readThrough(items: readonly T.ChatItem[], from: number, marked: string | undefined, seen: (id: string) => boolean, drawn: (it: T.ChatItem) => boolean = () => true, listed?: ReadonlySet<string>): string | undefined {
   let last: string | undefined;
-  for (const it of unreadIn(items, from, marked)) {
-    if (unfinished(it) || !seen(it.id)) break;
+  for (const it of unreadIn(items, from, marked, listed)) {
+    if (unfinished(it) || (drawn(it) && !seen(it.id))) break;
     last = it.id;
   }
   return last;
@@ -85,16 +88,16 @@ export function readToEnd(items: readonly T.ChatItem[]): string {
 // (bottom, undefined for none), or undefined when it can't be told. win is
 // the part of the chat shown when it isn't its end (chat.ts's openWindow):
 // what is between it and the end only the daemon has counted.
-export function newBelow(live: T.ChatThread, win: T.ChatThread | null, read: Pick<T.ChatRead, 'known' | 'item' | 'marked' | 'first' | 'unread' | 'end'>, bottom: string | undefined): number | undefined {
+export function newBelow(live: T.ChatThread, win: T.ChatThread | null, read: Pick<T.ChatRead, 'known' | 'item' | 'marked' | 'first' | 'unread' | 'end'>, bottom: string | undefined, listed?: ReadonlySet<string>): number | undefined {
   if (!read.known) return 0;
   const shown = win ?? live;
   const from = unreadFrom(shown.items, read, shown.older);
   if (from === undefined) return undefined;
   const at = bottom === undefined ? -1 : shown.items.findIndex((it) => it.id === bottom);
-  if (!win) return unreadIn(live.items, Math.max(from, at + 1), read.marked).length;
-  const passed = unreadIn(win.items.slice(0, at + 1), from, read.marked).length;
+  if (!win) return unreadIn(live.items, Math.max(from, at + 1), read.marked, listed).length;
+  const passed = unreadIn(win.items.slice(0, at + 1), from, read.marked, listed).length;
   const end = read.end ? live.items.findIndex((it) => it.id === read.end) : -1;
-  const since = end < 0 ? 0 : unreadIn(live.items, end + 1).length;
+  const since = end < 0 ? 0 : unreadIn(live.items, end + 1, undefined, listed).length;
   return Math.max(0, read.unread - passed + since);
 }
 
@@ -116,4 +119,11 @@ export function applyChatRead(queryClient: QueryClient, read: T.ChatRead): void 
     if (!was || was.marked.includes(read.agent) === !!read.marked) return was;
     return { marked: read.marked ? [...was.marked, read.agent] : was.marked.filter((ref) => ref !== read.agent) };
   });
+}
+
+// chatWentBack is a chat cleared or rolled back, which takes how far it was
+// read with it, and the message it was marked unread from.
+export function chatWentBack(queryClient: QueryClient, ref: string): void {
+  void queryClient.invalidateQueries({ queryKey: chatReadKey(ref) });
+  void queryClient.invalidateQueries({ queryKey: chatsUnreadKey });
 }

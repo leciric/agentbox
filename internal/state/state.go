@@ -2700,11 +2700,13 @@ var migrations = []string{
 	`ALTER TABLE archived_agents ADD COLUMN no_files INTEGER NOT NULL DEFAULT 0`,
 	// How far the user has read each chat (chatreads.go), while
 	// SettingChatReadMarker is on: item is the last item read and position
-	// where it is, epoch how many times that went back, and marked the item
-	// "Mark as unread from here" named.
+	// where it is, epoch goes up each time that may have gone back, and marked
+	// is the item "Mark as unread from here" named. A row that isn't known has
+	// no position, only its epoch.
 	`CREATE TABLE chat_reads (
 		project    TEXT NOT NULL,
 		agent      TEXT NOT NULL,
+		known      INTEGER NOT NULL,
 		item       TEXT NOT NULL,
 		position   INTEGER NOT NULL,
 		epoch      INTEGER NOT NULL DEFAULT 0,

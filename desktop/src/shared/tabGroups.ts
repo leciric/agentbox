@@ -43,7 +43,8 @@ export function jumpTo(row: readonly RowItem[], n: number, current: string | und
 // GroupSum is what a group's button says of the sessions in its menu: how
 // many things wait on you, whether one stopped, and, when neither, whether
 // one works or said something unseen. The session on screen isn't counted:
-// it is drawn joined to the button with its own mark.
+// it is drawn joined to the button with its own mark. marked is the chats
+// marked unread from a message, by ref: unread whatever was seen of them.
 export interface GroupSum {
   needsYou: number;
   failed: boolean;
@@ -51,13 +52,13 @@ export interface GroupSum {
   unread: boolean;
 }
 
-export function groupSum(sessions: readonly T.LeadSession[], current: string | undefined, seen: Readonly<Record<string, string>>): GroupSum {
+export function groupSum(sessions: readonly T.LeadSession[], current: string | undefined, seen: Readonly<Record<string, string>>, marked: ReadonlySet<string> = new Set()): GroupSum {
   const rest = sessions.filter((s) => s.id !== current);
   const needsYou = rest.reduce((n, s) => n + needsYouCount(s), 0);
   const failed = rest.some((s) => sessionStatus(s) === 'failed');
   const calm = needsYou === 0 && !failed;
   const working = calm && rest.some((s) => sessionStatus(s) === 'working');
-  const unread = calm && !working && rest.some((s) => isUnread(s, seen[s.ref]));
+  const unread = calm && !working && rest.some((s) => marked.has(s.ref) || isUnread(s, seen[s.ref]));
   return { needsYou, failed, working, unread };
 }
 

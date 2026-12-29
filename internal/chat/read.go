@@ -37,13 +37,14 @@ func readable(it api.ChatItem) bool {
 
 // unreadAfter is what of items is unread when read up to position: the first
 // one and how many. marked counts whatever it is. Of a group's notices the
-// timeline shows only the last.
-func unreadAfter(items []*api.ChatItem, position int64, marked string) (first string, n int) {
+// timeline shows only the last, and none once the group left the list, which
+// gone says.
+func unreadAfter(items []*api.ChatItem, position int64, marked string, gone func(group string) bool) (first string, n int) {
 	groups := map[string]bool{}
 	for i := len(items) - 1; i > int(position) && i >= 0; i-- {
 		it := items[i]
 		if it.ID != marked {
-			if !readable(*it) || it.Group != "" && groups[it.Group] {
+			if !readable(*it) || it.Group != "" && (groups[it.Group] || gone(it.Group)) {
 				continue
 			}
 		}
@@ -57,7 +58,8 @@ func unreadAfter(items []*api.ChatItem, position int64, marked string) (first st
 }
 
 // Unread fills in what of a's conversation is unread, read up to r.Position.
-func (m *Manager) Unread(a state.Agent, r *api.ChatRead) error {
+// gone says that a group's card is no longer drawn.
+func (m *Manager) Unread(a state.Agent, r *api.ChatRead, gone func(group string) bool) error {
 	c, err := m.conversation(a)
 	if err != nil {
 		return err
@@ -70,28 +72,30 @@ func (m *Manager) Unread(a state.Agent, r *api.ChatRead) error {
 		}
 	}
 	if r.Known {
-		r.First, r.Unread = unreadAfter(c.items, r.Position, r.Marked)
+		r.First, r.Unread = unreadAfter(c.items, r.Position, r.Marked, gone)
 	}
 	return nil
 }
 
-// ItemPosition is where the item id is in a's conversation, and the item a
-// client holds before it, with where that is: "" and -1 for none. ok is false
-// for an item the conversation doesn't have.
-func (m *Manager) ItemPosition(a state.Agent, id string) (at int64, before string, beforeAt int64, ok bool, err error) {
+// AtItem calls do with where the item id is in a's conversation, and the item
+// a client holds before it, with where that is: "" and -1 for none. The
+// conversation is locked meanwhile, so it can't be cleared or rolled back
+// before do has stored a position in it. ok is false, and do not called, for
+// an item the conversation doesn't have.
+func (m *Manager) AtItem(a state.Agent, id string, do func(at int64, before string, beforeAt int64) error) (ok bool, err error) {
 	c, err := m.conversation(a)
 	if err != nil {
-		return 0, "", -1, false, err
+		return false, err
 	}
 	defer c.mu.Unlock()
 	i := slices.IndexFunc(c.items, func(it *api.ChatItem) bool { return it.ID == id && !it.Held })
 	if i < 0 {
-		return 0, "", -1, false, nil
+		return false, nil
 	}
 	for k := i - 1; k >= 0; k-- {
 		if !c.items[k].Held {
-			return int64(i), c.items[k].ID, int64(k), true, nil
+			return true, do(int64(i), c.items[k].ID, int64(k))
 		}
 	}
-	return int64(i), "", -1, true, nil
+	return true, do(int64(i), "", -1)
 }
