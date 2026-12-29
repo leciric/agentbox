@@ -36,6 +36,7 @@ const (
 	TypRelay       = "agentbox-relay+jwt"         // the service to a machine
 	TypReply       = "agentbox-machine-reply+jwt" // a machine's answer to that
 	TypMachineAuth = "agentbox-machine-auth+jwt"  // a machine's own request to the service
+	TypHubAuth     = "agentbox-hub-auth+jwt"      // a hub on an account's own request to the service
 	TypDPoP        = "dpop+jwt"                   // a device proving its key (RFC 9449)
 )
 
@@ -149,8 +150,9 @@ type Device struct {
 	JKT  string `json:"jkt"`
 }
 
-// RelayRequest is the service asking this machine for something: "mint" a
-// credential for Device, "revoke" Device's sessions, or "unlink".
+// RelayRequest is the service asking this machine, or a hub on an account,
+// for something: "mint" a credential for Device, "revoke" Device's sessions
+// (on a hub, its pool token), or "unlink".
 type RelayRequest struct {
 	Iss    string  `json:"iss"`
 	Aud    string  `json:"aud"`

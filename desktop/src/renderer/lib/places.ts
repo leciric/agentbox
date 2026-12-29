@@ -6,8 +6,8 @@
 // tested without a page.
 //
 //   - computer: an AgentBox on a computer. Opening it moves this window there.
-//   - hub: known by signing in to it, by a pool connected with a token, or
-//     both. It has no window of its own to open, unless it also runs an
+//   - hub: known by signing in to it, by a pool connected with a token, by
+//     being on the AgentBox Connect account, or several of these. It has no window of its own to open, unless it also runs an
 //     AgentBox server (Computer.kind 'server'), which is then the hub's and
 //     not a row beside it.
 import type * as T from '../../shared/api';
@@ -62,6 +62,13 @@ export interface PlaceSources<A> {
   // thisMachineId is this computer's machine on AgentBox Connect, by which
   // another computer's daemon names it.
   thisMachineId?: string;
+}
+
+// hubAddress is a hub's address as somebody typed it, https unless they said
+// otherwise.
+export function hubAddress(typed: string): string {
+  const url = typed.trim().replace(/\/+$/, '');
+  return url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? `https://${url}` : url;
 }
 
 const hostKey = (url: string) => hostOf(url).toLowerCase();
@@ -162,7 +169,7 @@ export function hubsFromPools(pools: T.Pool[]): T.Place[] {
     const key = hostKey(p.hub);
     const hub = hubs.get(key) ?? { id: `hub:${key}`, kind: 'hub', name: key, url: p.hub, state: 'offline', profiles: [], projects: [], canOpen: false, pools: [] };
     if (p.info) hub.state = 'online';
-    hub.pools.push({ id: `pool:${p.name}`, name: p.name, hubPool: p.hubPool, state: p.info ? 'online' : 'offline', error: p.infoError, info: p.info, profiles: [], projects: [] });
+    hub.pools.push({ id: `pool:${p.name}`, name: p.name, hubPool: p.hubPool, state: p.info ? 'online' : 'offline', error: p.infoError, info: p.info, profiles: [], projects: [], fromAccount: p.fromAccount });
     hubs.set(key, hub);
   }
   return [...hubs.values()];

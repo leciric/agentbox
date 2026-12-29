@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
-	"time"
 
 	"agentbox/internal/api"
 )
@@ -34,7 +33,7 @@ func TestComputerHelloAndRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 	body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "iPhone", Bearer: true})
 	code, out := app.do("POST", "/lan/pair", string(body))
 	if code != http.StatusOK {

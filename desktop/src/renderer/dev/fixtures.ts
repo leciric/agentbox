@@ -2659,14 +2659,6 @@ export function seedFirstRun(queryClient: QueryClient, step: string): void {
   queryClient.setQueryData(['auth'], devState.auth);
   queryClient.setQueryData(['projects'], devState.projects);
   queryClient.setQueryData(['jobs'], at === 1 ? [devState.job] : []);
-  firstRunRepos = [
-    { fullName: 'leciric/pawly', description: 'Reminders for pet care: vet visits, walks and meds', private: true, pushedAt: new Date(Date.now() - 2 * 3600_000).toISOString(), cloneUrl: 'https://github.com/leciric/pawly.git' },
-    { fullName: 'leciric/agentbox', description: 'Run several AI coding agents against one project at once', private: false, pushedAt: new Date(Date.now() - 5 * 3600_000).toISOString(), cloneUrl: 'https://github.com/leciric/agentbox.git' },
-    { fullName: 'linting/site', description: 'linting.dev', private: false, pushedAt: new Date(Date.now() - 3 * 86400_000).toISOString(), cloneUrl: 'https://github.com/linting/site.git' },
-    { fullName: 'linting/hatch', description: 'Publish HTML pages and get a link', private: true, pushedAt: new Date(Date.now() - 9 * 86400_000).toISOString(), cloneUrl: 'https://github.com/linting/hatch.git' },
-    { fullName: 'leciric/dotfiles', private: false, pushedAt: new Date(Date.now() - 40 * 86400_000).toISOString(), cloneUrl: 'https://github.com/leciric/dotfiles.git' },
-  ];
-  queryClient.setQueryData(['githubRepos'], firstRunRepos);
   firstRunDoctor = {
     version: 'preview',
     checks: [
@@ -2680,8 +2672,55 @@ export function seedFirstRun(queryClient: QueryClient, step: string): void {
   queryClient.setQueryData(['doctor'], firstRunDoctor);
 }
 
+// The GitHub account's repositories RepoPicker finds one in, as the dev bridge
+// answers them; ?repos= says what is wrong with them (preview.tsx).
+const repoOf = (fullName: string, hours: number, description = '', more: Partial<T.GitHubRepo> = {}): T.GitHubRepo => ({
+  fullName,
+  description,
+  private: false,
+  pushedAt: new Date(Date.now() - hours * 3600_000).toISOString(),
+  cloneUrl: `https://github.com/${fullName}.git`,
+  ...more,
+});
+const previewRepos: T.GitHubRepo[] = [
+  repoOf('leciric/pawly', 2, 'Reminders for pet care: vet visits, walks and meds', { private: true }),
+  repoOf('leciric/agentbox', 5, 'Run several AI coding agents against one project at once'),
+  repoOf('linting/site', 72, 'linting.dev'),
+  repoOf('linting/hatch', 216, 'Publish HTML pages and get a link', { private: true }),
+  repoOf('friend/pawly-widgets', 400, 'Home screen widgets for Pawly', { readOnly: true }),
+  repoOf('leciric/dotfiles', 960),
+  repoOf('acme-corporation-international/a-repository-with-a-very-long-name-that-does-not-fit', 1200, 'A description that is also far longer than the row it is shown in, so it has to be cut short somewhere', { private: true }),
+  repoOf('leciric/pawly-2019', 60_000, 'The first Pawly, before the rewrite', { archived: true, readOnly: true }),
+  ...Array.from({ length: 60 }, (_, i) => repoOf(`linting/service-${i + 1}`, 61_000 + i * 24)),
+];
+
+function repoSearch(path: string): T.GitHubRepoSearch {
+  const asked = new URLSearchParams(path.split('?')[1]);
+  const wrong = new URLSearchParams(location.search).get('repos');
+  const account = asked.get('account') || 'default';
+  if (wrong === 'expired') return { account, repos: [], matches: 0, read: 0, error: { kind: T.GitHubBadToken, account, login: 'leciric' } };
+  const words = (asked.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const matched = previewRepos.filter((r) => words.every((w) => `${r.fullName} ${r.description}`.toLowerCase().includes(w)));
+  return {
+    account,
+    login: 'leciric',
+    repos: matched.slice(0, 50),
+    matches: matched.length,
+    read: previewRepos.length,
+    accessUrl: 'https://github.com/settings/connections/applications/preview',
+    ...(wrong === 'reading' ? { reading: true } : {}),
+    ...(wrong === 'sso' ? { ssoOrgs: ['acme'], ssoUnnamed: 1 } : {}),
+    ...(wrong === 'limited' ? { error: { kind: T.GitHubRateLimited, account, login: 'leciric', resetAt: new Date(Date.now() + 20 * 60_000).toISOString() } } : {}),
+  };
+}
+
+// seedNoGitHub is a machine with no GitHub account (?repos=signed-out).
+export function seedNoGitHub(queryClient: QueryClient): void {
+  devState.auth = { ...devState.auth!, github: false, githubUser: undefined, githubAccounts: [] };
+  queryClient.setQueryData(['auth'], devState.auth);
+}
+
 // What the dev bridge answers the first run with (seedFirstRun).
-let firstRunRepos: T.GitHubRepo[] | undefined;
 let firstRunDoctor: T.DoctorReport | undefined;
 
 // seedSignedOut is Claude Code with no login: the composer's banner, and Send
@@ -3248,7 +3287,7 @@ export function installDevBridge(): void {
       if (method === 'GET' && path === '/v1/usage-stats/pending') return { status: 200, body: JSON.stringify(usageStatsPending), contentType: 'application/json' };
       if (method === 'GET' && path.startsWith('/v1/stopped-machines')) return { status: 200, body: JSON.stringify(fixtureStoppedMachines(path)), contentType: 'application/json' };
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/github/repos' && firstRunRepos) return { status: 200, body: JSON.stringify(firstRunRepos), contentType: 'application/json' };
+      if (method === 'GET' && path.startsWith('/v1/github/repos/search')) return { status: 200, body: JSON.stringify(repoSearch(path)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/doctor' && firstRunDoctor) return { status: 200, body: JSON.stringify(firstRunDoctor), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview || defaultsSettings.autoApproveBypass)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);

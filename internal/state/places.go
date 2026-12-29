@@ -21,7 +21,10 @@ import (
 // for another computer, "pool:<name>". Every computer, those added later
 // included, is allowed at once with Places.AllComputers; a pool, which is
 // somewhere else's machines, is only ever allowed by name. Nothing is allowed
-// by being connected: a new pool is in no profile until it is put in one.
+// by being connected: a new pool is in no profile until it is put in one. The
+// exception is a pool of a hub on the user's own AgentBox Connect account
+// (Store.SetAccountPools): it is as much theirs as their computers, and is
+// allowed with them.
 //
 // What a place's name stands for can change: a pool forgotten, or connected
 // again to another hub, is taken out of every list first (ForgetPlace).
@@ -37,8 +40,11 @@ var ErrPlaceRefused = errors.New("place not allowed")
 
 // Places is where agents may run, and go by default.
 type Places struct {
-	// AllComputers allows this computer and every other one.
+	// AllComputers allows this computer and every other one, and AccountPools.
 	AllComputers bool
+	// AccountPools are the names of the pools of the hubs on the user's own
+	// Connect account, whichever are allowed (Store.SetAccountPools).
+	AccountPools []string
 	// Allowed are the ids of the places allowed by name, sorted.
 	Allowed []string
 	// Default is where an agent that names no place goes.
@@ -47,7 +53,8 @@ type Places struct {
 
 // Allows reports whether agents may run on the place id.
 func (p Places) Allows(id string) bool {
-	if p.AllComputers && !strings.HasPrefix(id, PlacePoolPrefix) {
+	name, pool := strings.CutPrefix(id, PlacePoolPrefix)
+	if p.AllComputers && (!pool || slices.Contains(p.AccountPools, name)) {
 		return true
 	}
 	return slices.Contains(p.Allowed, id)
@@ -61,7 +68,30 @@ func (p Places) Pools() []string {
 			out = append(out, name)
 		}
 	}
+	if p.AllComputers {
+		for _, name := range p.AccountPools {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
 	return out
+}
+
+// SetAccountPools says which connected pools are of hubs on the user's own
+// AgentBox Connect account (the pools' file, pool.Config.Account): every
+// profile and project read from now on has them in Places.AccountPools.
+func (s *Store) SetAccountPools(names []string) {
+	names = slices.Clone(names)
+	slices.Sort(names)
+	s.accountPools.Store(&names)
+}
+
+func (s *Store) accountPoolNames() []string {
+	if names := s.accountPools.Load(); names != nil {
+		return *names
+	}
+	return nil
 }
 
 // PlaceWords is a place's id in a sentence; a computer's is only its id, for
@@ -288,7 +318,7 @@ func (e placeRefused) Is(target error) bool { return target == ErrPlaceRefused }
 func (p *Project) usePlaces(a AccountProfile, own Places) {
 	places := a.Places
 	if a.ID == 0 { // a profile that is gone: no pool, as a new one has none
-		places = Places{AllComputers: true, Default: PlaceLocal}
+		places = Places{AllComputers: true, Default: PlaceLocal, AccountPools: own.AccountPools}
 	}
 	if p.OwnPlaces {
 		places.AllComputers, places.Allowed = own.AllComputers, own.Allowed
@@ -372,6 +402,9 @@ func (s *Store) setPoolProject(ctx context.Context, pool, project string, allow 
 		return nil
 	}
 	places := p.Places
+	if !allow && places.AllComputers && slices.Contains(places.AccountPools, pool) {
+		return fmt.Errorf("%s may use every computer, which the pools of the hubs on your AgentBox Connect account go with: choose its computers one by one instead, with agentbox project places %s --disallow %s", p.Name, p.Name, id)
+	}
 	if allow {
 		places.Allowed = append(slices.Clone(places.Allowed), id)
 		slices.Sort(places.Allowed)

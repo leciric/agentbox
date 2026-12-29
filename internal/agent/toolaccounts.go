@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strings"
 
+	"agentbox/internal/api"
 	"agentbox/internal/credentials"
+	"agentbox/internal/hostos"
 	"agentbox/internal/image"
 	"agentbox/internal/opencode"
 	"agentbox/internal/state"
@@ -594,7 +596,7 @@ func (m *Manager) writeLeadLogin(ctx context.Context, a state.Agent, home string
 		run := func(ctx context.Context, args []string, stdin io.Reader) error {
 			cmd := exec.CommandContext(ctx, command, args...)
 			cmd.Dir = home
-			cmd.Env = []string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8", forChat(a)}
+			cmd.Env = hostos.CrossWSL([]string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8", forChat(a)}, api.ForChatEnv)
 			// The lead's HOME, which the lead writes: what OpenCode loads
 			// from it (its plugins) must not run in the hub's process, nor
 			// pass for the user.

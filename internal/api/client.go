@@ -840,6 +840,17 @@ func (c *Client) GitHubRepos(ctx context.Context) ([]GitHubRepo, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/github/repos", nil, &out)
 }
 
+// SearchGitHubRepos finds an account's repositories by name, the default
+// account's when account is ""; refresh reads them from GitHub again.
+func (c *Client) SearchGitHubRepos(ctx context.Context, account, query string, refresh bool) (GitHubRepoSearch, error) {
+	q := url.Values{"account": {account}, "q": {query}}
+	if refresh {
+		q.Set("refresh", "1")
+	}
+	var out GitHubRepoSearch
+	return out, c.do(ctx, http.MethodGet, "/v1/github/repos/search?"+q.Encode(), nil, &out)
+}
+
 // GitHubLogin is how far the device-flow sign-in running as job has got.
 func (c *Client) GitHubLogin(ctx context.Context, job string) (GitHubLogin, error) {
 	var out GitHubLogin
@@ -1917,6 +1928,12 @@ func (c *Client) HubPools(ctx context.Context, req HubPoolsRequest) (HubPools, e
 func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRequest) (Pool, error) {
 	var out Pool
 	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
+}
+
+// SetPoolKey gives a pool its connect key, or with "" takes away the one it has.
+func (c *Client) SetPoolKey(ctx context.Context, name, key string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name)+"/key", PoolKeyRequest{Key: key}, &out)
 }
 
 // SetPoolProjects replaces the projects a pool serves.

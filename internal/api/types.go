@@ -248,6 +248,32 @@ type Project struct {
 	Remote *ProjectRemote `json:"remote,omitempty"`
 }
 
+// OverviewItem is one line of GET /v1/overview, which answers what the app asks
+// each project for as it starts, for all of them in one request. The query
+// names the projects under each part: ?lead=web&lead=api&fleet=web. Each part
+// of each project is a line of JSON of its own, sent as soon as it is known,
+// in whatever order: none waits for another's.
+type OverviewItem struct {
+	Project string `json:"project"`
+	Part    string `json:"part"` // OverviewLead and the rest
+	// Status and Body are what the part's own route answered: an error is
+	// this part's only.
+	Status int             `json:"status"`
+	Body   json.RawMessage `json:"body,omitempty"`
+	// Late is a part that wasn't ready in time, with no status or body: its
+	// own route has it. Every part asked for is a line, one way or the other.
+	Late bool `json:"late,omitempty"`
+}
+
+// The parts of an overview, each GET /v1/projects/{project}/<part>.
+const (
+	OverviewLead      = "lead"      // ProjectChat
+	OverviewSessions  = "sessions"  // []LeadSession, the open ones
+	OverviewQuestions = "questions" // []Question, the answered ones too
+	OverviewIcon      = "icon"      // ProjectIcon
+	OverviewFleet     = "fleet"     // Fleet
+)
+
 // ProjectActivity is when a project last did anything, and when the user
 // last wrote to it (GET /v1/project-activity), for ordering the sidebar.
 type ProjectActivity struct {
@@ -4304,7 +4330,21 @@ type Event struct {
 	Type string          `json:"type"` // job, job.log, agent, usage
 	Time time.Time       `json:"time"`
 	Data json.RawMessage `json:"data"`
+	// Seq is the event's place among the daemon's, 0 for one that has none.
+	// A stream gives it as the event's id (EventsResume), not in its data.
+	Seq uint64 `json:"-"`
 }
+
+// EventsResume is the query parameter, "1", with which a client of /v1/events
+// is told each event's id, and that it can ask for those after one: it sends
+// the last it saw in Last-Event-ID as it connects again. When the daemon still
+// has all of them the answer has the header EventsResumed, "1", and starts with
+// them. Without that header events may be missing, and the client reads again
+// what it shows.
+const (
+	EventsResume  = "resume"
+	EventsResumed = "AgentBox-Events-Resumed"
+)
 
 const (
 	EventJob     = "job"
@@ -5984,6 +6024,11 @@ type Pool struct {
 	// is encrypted end to end, past the hub. Nil from a daemon older than
 	// that, whose pools are all in the clear.
 	Encryption *PoolEncryption `json:"encryption,omitempty"`
+	// FromAccount says it came with a hub on the AgentBox Connect account this
+	// machine is signed in to, not by hand. Problem is why no new agent can go
+	// there, when AgentBox knows: its hub left the account, or it needs its key.
+	FromAccount bool   `json:"fromAccount,omitempty"`
+	Problem     string `json:"problem,omitempty"`
 }
 
 // What a pool's encryption is (PoolEncryption.State).
@@ -6097,6 +6142,12 @@ type PoolConnectRequest struct {
 	// to end; "" connects it in the clear, which a pool connected with a key
 	// before refuses.
 	Key string `json:"key,omitempty"`
+}
+
+// PoolKeyRequest is PUT /v1/pools/{name}/key: the pool's connect key
+// (abx_ck_…) for this machine, "" to forget the one it has.
+type PoolKeyRequest struct {
+	Key string `json:"key"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.
@@ -6427,6 +6478,47 @@ type GitHubRepo struct {
 	PushedAt string `json:"pushedAt,omitempty"`
 	// CloneURL is its https:// URL, what CloneProjectRequest.URL takes.
 	CloneURL string `json:"cloneUrl"`
+	// ReadOnly is whether the account can't push to it: it has no write
+	// access, or the repository is archived (Archived). It can be cloned and
+	// worked in, but its agents can't push their branches there.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	Archived bool `json:"archived,omitempty"`
+}
+
+// GitHubRepoSearch is the repositories one GitHub account can reach whose
+// name or description matches a query, or its most recently pushed ones for
+// no query (GET /v1/github/repos/search?account=&q=&refresh=1). The daemon
+// reads every repository of the account and keeps the list, so asking again
+// as someone types costs GitHub nothing. A failure to read GitHub is in
+// Error, beside whatever was read before it.
+type GitHubRepoSearch struct {
+	// Account is the stored account they were read with, the one asked for or
+	// the default, and Login who that is on GitHub, when it is known.
+	Account string       `json:"account,omitempty"`
+	Login   string       `json:"login,omitempty"`
+	Repos   []GitHubRepo `json:"repos"`
+	// Matches is how many match in all; Repos is only the first of them.
+	Matches int `json:"matches"`
+	// Read is how many repositories have been read, and Reading whether the
+	// rest are still being read: ask again in a moment.
+	Read    int  `json:"read"`
+	Reading bool `json:"reading,omitempty"`
+	// Truncated is whether the account has more than AgentBox reads.
+	Truncated bool `json:"truncated,omitempty"`
+	// SSOOrgs are the organisations GitHub said it left out until the login is
+	// authorised for their single sign-on, and SSOUnnamed how many more it
+	// left out whose names it doesn't tell.
+	SSOOrgs    []string `json:"ssoOrgs,omitempty"`
+	SSOUnnamed int      `json:"ssoUnnamed,omitempty"`
+	// AccessURL is where, on GitHub, the user asks an organisation to approve
+	// the app this login is from. GitHub says nothing when an organisation
+	// hides its private repositories from an app, so this only says that one
+	// could; absent for a token that isn't an app's.
+	AccessURL string `json:"accessUrl,omitempty"`
+	// FineGrained is whether the token is a fine-grained one, which reaches
+	// only the repositories it was given.
+	FineGrained bool         `json:"fineGrained,omitempty"`
+	Error       *GitHubError `json:"error,omitempty"`
 }
 
 // DebugStats is what `agentbox debug stats` prints: the daemon's process and

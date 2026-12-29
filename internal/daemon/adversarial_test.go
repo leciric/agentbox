@@ -519,7 +519,7 @@ func awaitGate(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
@@ -1210,7 +1210,7 @@ func TestNoFinishAcceptedDuringALateWake(t *testing.T) {
 	hold.release.open()
 	select {
 	case <-third:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the third finish was never accepted")
 	}
 }

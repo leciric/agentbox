@@ -10,8 +10,9 @@
 # WSL 2 ready the way the app's Setup does, with the agentbox.exe it just
 # installed: `agentbox wsl status` says what's in the way, and `agentbox wsl
 # fix` fixes what Windows can, behind one administrator prompt (WSL, the
-# Virtual Machine Platform, wsl --update). Then it opens AgentBox, whose
-# Setup makes the distro your agents run in, or shows what's left: a restart
+# Virtual Machine Platform, wsl --update). Then it opens AgentBox, which
+# downloads and sets up the distro your agents run in by itself (about 2 GB),
+# or shows what's left: a restart
 # (after which it carries on by itself), or virtualization to turn on in the
 # BIOS/UEFI. You never install Ubuntu yourself: AgentBox imports its own.
 #
@@ -25,7 +26,8 @@
 #   -Native    $env:AGENTBOX_INSTALL_NATIVE = 1     the native app (experimental) instead
 #   -Channel   $env:AGENTBOX_CHANNEL = 'nightly'    the newest nightly, not the newest release
 #   -NoOpen    $env:AGENTBOX_INSTALL_NO_OPEN = 1    don't open AgentBox afterwards
-#   -NoSetup   $env:AGENTBOX_INSTALL_NO_SETUP = 1   leave WSL to the app's Setup
+#   -NoSetup   $env:AGENTBOX_INSTALL_NO_SETUP = 1   don't set anything up: WSL and the distro
+#                                                   wait for you to start them in the app's Setup
 #
 #   & ([scriptblock]::Create((irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1))) -Check
 #
@@ -43,14 +45,49 @@ param(
     [string]$Channel
 )
 
+# Find-AgentBoxCli is the agentbox.exe the app installed, or $null.
+function Find-AgentBoxCli {
+    param([string]$Shortcut)
+
+    $exe = $null
+    try {
+        $target = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).TargetPath
+        $exe = Join-Path (Split-Path $target) 'resources\bin\agentbox.exe'
+    } catch { }
+    if ($exe -and (Test-Path $exe)) { return $exe }
+    foreach ($dir in @('agentbox-desktop', 'AgentBox', 'agentbox-native')) {
+        $p = "$env:LOCALAPPDATA\Programs\$dir\resources\bin\agentbox.exe"
+        if (Test-Path $p) { return $p }
+    }
+    return $null
+}
+
+# Set-AutoSetup tells the app whether to set the distro up by itself, with
+# `agentbox wsl auto-setup`: off for -NoSetup, and on again without it. It
+# returns whether it could.
+function Set-AutoSetup {
+    param($Machine, [string]$Shortcut, [string]$Value)
+
+    if ($Machine.calls) {
+        Add-Content -Path $Machine.calls -Value "agentbox.exe wsl auto-setup $Value"
+        return (-not $Machine.autoSetupFails)
+    }
+    $exe = Find-AgentBoxCli -Shortcut $Shortcut
+    if (-not $exe) { return $false }
+    # Windows PowerShell turns what a program says on stderr into an error.
+    try { & $exe wsl auto-setup $Value 2>$null | Out-Null } catch { return $false }
+    return ($LASTEXITCODE -eq 0)
+}
+
 # Initialize-WSL runs `agentbox wsl status` with the agentbox.exe the app
 # installed and, when WSL needs anything Windows can do, `agentbox wsl fix`:
 # the app's Setup button, behind the same one administrator prompt. It says
 # what's left, and returns whether Windows has to restart. A fake machine
 # (AGENTBOX_INSTALL_FAKE) gives the step in wslStep and fix's exit status in
-# wslFix, and what would run goes to its calls.
+# wslFix, and what would run goes to its calls. The native app has no setup that
+# starts by itself, so it is never said to carry on.
 function Initialize-WSL {
-    param($Machine, [string]$Shortcut)
+    param($Machine, [string]$Shortcut, [bool]$Native)
 
     if ($Machine.calls) {
         $step = [string]$Machine.wslStep
@@ -59,18 +96,8 @@ function Initialize-WSL {
         Add-Content -Path $Machine.calls -Value 'agentbox.exe wsl fix'
         $code = [int]$Machine.wslFix
     } else {
-        $exe = $null
-        try {
-            $target = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).TargetPath
-            $exe = Join-Path (Split-Path $target) 'resources\bin\agentbox.exe'
-        } catch { }
-        if (-not $exe -or -not (Test-Path $exe)) {
-            foreach ($dir in @('agentbox-desktop', 'AgentBox', 'agentbox-native')) {
-                $p = Join-Path $env:LOCALAPPDATA "Programs\$dir\resources\bin\agentbox.exe"
-                if (Test-Path $p) { $exe = $p; break }
-            }
-        }
-        if (-not $exe -or -not (Test-Path $exe)) { return $false }
+        $exe = Find-AgentBoxCli -Shortcut $Shortcut
+        if (-not $exe) { return $false }
         $status = $null
         try { $status = (& $exe wsl status --json 2>$null | Out-String) | ConvertFrom-Json } catch { }
         if (-not $status -or -not $status.setup -or -not $status.setup.fixable) {
@@ -84,7 +111,11 @@ function Initialize-WSL {
     }
     switch ($code) {
         0 { Write-Host '==> WSL 2 is ready' }
-        3 { Write-Host "==> WSL is set up, and Windows has to restart to finish. Restart it, and AgentBox opens and carries on by itself." }
+        3 {
+            $then = 'AgentBox opens and carries on by itself.'
+            if ($Native) { $then = 'AgentBox opens: go on with the button in its Setup.' }
+            Write-Host "==> WSL is set up, and Windows has to restart to finish. Restart it, and $then"
+        }
         4 { Write-Host "==> WSL is set up as far as Windows can. What's left is outside Windows: AgentBox's Setup shows how." }
         default { Write-Host "==> Setting up WSL didn't finish (exit status $code): AgentBox's Setup can try again, with the same button." }
     }
@@ -277,8 +308,23 @@ function Install-AgentBox {
         # --- WSL ------------------------------------------------------------
 
         # What the app's Setup does first, with the agentbox.exe beside it.
-        if (-not $NoSetup) {
-            $restart = Initialize-WSL -Machine $machine -Shortcut $shortcut
+        $does = 'it downloads and sets up the WSL distro your agents run in by itself (about 2 GB).'
+        if ($Native) { $does = "press the button in its Setup to make the WSL distro your agents run in (about 2 GB)." }
+        if ($NoSetup) {
+            $does = "nothing is set up until you start it in AgentBox's Setup."
+            if (-not (Set-AutoSetup -Machine $machine -Shortcut $shortcut -Value 'off')) {
+                # Opened now, it could start the setup that was asked not to.
+                $cli = Find-AgentBoxCli -Shortcut $shortcut
+                if (-not $cli) { $cli = "$env:LOCALAPPDATA\Programs\agentbox-desktop\resources\bin\agentbox.exe" }
+                Write-Host "AgentBox $version is installed, but -NoSetup couldn't be saved, so it wasn't opened: opening it can start setting up the WSL distro. Before you open it, run this in PowerShell, and again if it says a setup is running:"
+                Write-Host "  & '$($cli -replace "'", "''")' wsl auto-setup off"
+                return 0
+            }
+        } else {
+            if (-not (Set-AutoSetup -Machine $machine -Shortcut $shortcut -Value 'on') -and -not $Native) {
+                $does = "if it doesn't start setting up the WSL distro your agents run in, press the button in its Setup (about 2 GB)."
+            }
+            $restart = Initialize-WSL -Machine $machine -Shortcut $shortcut -Native $Native
             if ($restart -and (Test-Path $shortcut) -and -not $machine.calls) {
                 # Open AgentBox once you sign in again, where setup carries on.
                 try {
@@ -290,10 +336,10 @@ function Install-AgentBox {
         }
 
         if ($NoOpen -or -not (Test-Path $shortcut)) {
-            Write-Host "AgentBox $version is installed. Open $name from the Start menu: its Setup makes the WSL distro your agents run in."
+            Write-Host "AgentBox $version is installed. Open $name from the Start menu: $does"
             return 0
         }
-        Write-Host "AgentBox $version is installed, and opening: its Setup makes the WSL distro your agents run in."
+        Write-Host "AgentBox $version is installed, and opening: $does"
         if ($machine.calls) {
             Add-Content -Path $machine.calls -Value "open $name.lnk"
         } else {

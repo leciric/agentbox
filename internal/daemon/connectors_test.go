@@ -116,7 +116,7 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if code, page, err := connectorstest.SignIn(res.AuthorizationURL); err != nil || code != http.StatusOK || !strings.Contains(page, "signed in to notion") {
 		t.Fatalf("the browser: %d %v\n%s", code, err, page)
 	}
-	for timeout := time.After(10 * time.Second); ; {
+	for timeout := time.After(patience); ; {
 		select {
 		case c := <-events:
 			if c.Name != "notion" || c.Status != api.ConnectorConnected {
@@ -395,7 +395,7 @@ func (s *relaySession) read(t *testing.T) map[string]any {
 			t.Fatal("the relay's stdout ended")
 		}
 		return m
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("nothing came out of the relay")
 	}
 	return nil

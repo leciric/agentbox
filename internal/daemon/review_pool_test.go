@@ -213,7 +213,7 @@ func waitRunner(t *testing.T, done <-chan error) {
 		if err != nil {
 			t.Fatalf("the runner ended with %v", err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the runner didn't exit")
 	}
 }

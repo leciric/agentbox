@@ -145,7 +145,7 @@ func TestSessionStatusIsListedAndPushed(t *testing.T) {
 
 func nextStatus(t *testing.T, events <-chan api.Event) api.LeadSessionStatusChange {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(patience)
 	for {
 		select {
 		case ev := <-events:

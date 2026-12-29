@@ -75,7 +75,7 @@ func TestSnapIsHeldAnnouncedAndSentAsABugReport(t *testing.T) {
 		if ev.ID != held.ID || ev.App != "firefox" {
 			t.Errorf("the event = %+v", ev)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Error("no snap event")
 	}
 	if list, _ := d.client.Snaps(ctx); len(list) != 1 || list[0].ID != held.ID {

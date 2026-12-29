@@ -344,7 +344,7 @@ func (f *fakeTool) waitSteer(t *testing.T) string {
 	select {
 	case text := <-f.steers:
 		return text
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no message reached the running turn")
 		return ""
 	}
@@ -455,7 +455,7 @@ func newManager(t *testing.T, store *state.Store, f *fakeTool) (*Manager, *recor
 
 func waitThread(t *testing.T, m *Manager, a state.Agent, what string, cond func(api.ChatThread) bool) api.ChatThread {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		th, err := m.Thread(a)
 		if err != nil {

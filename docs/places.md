@@ -7,7 +7,9 @@ A **place** is anywhere your projects' agents can run:
 - **this computer**, `local`;
 - **another of your computers**, on [AgentBox Connect](connect.md) or on a [hub](hub.md) account;
 - **a hub's pool**, `pool:<name>`: machines from a Kubernetes cluster. The hub itself isn't a place:
-  its pools are.
+  its pools are. You connect a pool with its token, or put your hub on your
+  [AgentBox Connect account](connect.md#a-hub-on-your-account), which gives its pools to every computer
+  on it.
 
 An **account profile** says which places its projects' agents may use and which one new agents go to
 by default, beside the AI accounts they use. Every project has a profile; new ones get the default
@@ -24,7 +26,8 @@ agentbox profile places Client --disallow computers --allow local   # only this 
 ```
 
 Computers and pools are named by the id `agentbox places` shows, or by their names. `computers` stands
-for every computer at once, those you add later included, which is what a new profile allows.
+for every computer at once, those you add later included, which is what a new profile allows. The pools
+of the hubs on your AgentBox Connect account go with them.
 
 ## What a profile allows
 
@@ -34,7 +37,10 @@ for every computer at once, those you add later included, which is what a new pr
   agent, moving one, forking one, or running a task on several.
 - **Agents already running stay** when you take their place out of the profile, on a pool that
   replaces a runner too. A stopped one isn't started again on a pool its project may no longer use.
-- **A pool you connect is in no profile** until you allow it. Disconnecting one takes it out of them
+- **A pool that came with a hub on your account** is allowed wherever every computer is, and by name
+  elsewhere. To keep a profile's projects off it, choose its computers one by one:
+  `agentbox profile places Client --disallow pool:team` does that, keeping the others.
+- **A pool you connect with a token is in no profile** until you allow it. Disconnecting one takes it out of them
   all, and so does connecting another hub's pool under the same name.
 - Another AgentBox you [share a project](connect.md) with isn't a place of yours: whether its computer
   runs the project's agents is set where you share the project.
@@ -53,7 +59,7 @@ neither can take it, and never goes to a pool you didn't choose.
 | someone you share the project with, `--catch-up`, a project's base | always runs on this computer |
 
 - A default can't take an agent when it is a computer that is off or doesn't have the project, a pool that
-  isn't connected, or a place the profile no longer allows. A pool also needs the project's origin to be on
+  isn't connected or needs its connect key, or a place the profile no longer allows. A pool also needs the project's origin to be on
   GitHub.
 - Continuing a past agent goes back to where it ran, if that is still allowed, else to this computer.
   Restoring one always brings it back on this computer.

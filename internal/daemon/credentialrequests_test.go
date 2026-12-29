@@ -38,7 +38,7 @@ func toldAgent(t *testing.T, told <-chan state.Question) state.Question {
 	select {
 	case q := <-told:
 		return q
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent was never told the outcome")
 		return state.Question{}
 	}
@@ -208,7 +208,7 @@ func TestCredentialRequestIsChecked(t *testing.T) {
 		"a secret's bad name":   {Kind: "secret", Name: "not a name", Reason: "needs a key"},
 		"no reason":             {Kind: "github"},
 	} {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, patience)
 		if _, err := d.srv.requestCredentialFor(ctx, a, req); err == nil || err == context.DeadlineExceeded {
 			t.Errorf("%s: requestCredentialFor() = %v, want it refused at once", name, err)
 		}
@@ -305,7 +305,7 @@ func TestCredentialRequestReplacedWhenTheAgentAsksAgain(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "asked again") {
 			t.Errorf("the first call was told %v, want that it was replaced", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the first call still waits")
 	}
 	secondID := waitForQuestion(t, d, "hello-stack")

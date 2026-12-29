@@ -231,6 +231,8 @@ export function commandFormProblems(f: { name: string; command: string; env: Com
 
 function programProblem(command: string): FieldProblem | undefined {
   if (command === '') return { message: t('project.connectors.command.programEmpty'), empty: true };
+  // A Windows program's path, whose folders have spaces.
+  if (/^[A-Za-z]:[\\/]/.test(command)) return undefined;
   if (command.includes('/') && !/^(~?\/)/.test(command)) return { message: t('project.connectors.command.programRelative') };
   // A whole command line pasted in the program's field: it is run as it is,
   // with no shell to split it.

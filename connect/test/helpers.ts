@@ -2,7 +2,7 @@
 // machines behind their tunnels, all answered by one fetch.
 
 import { env } from 'cloudflare:test';
-import { TYP_MACHINE_AUTH, TYP_REPLY, b64url, jwkThumbprint, parseJWS, pkceS256, randomToken, sha256, signEd25519, verifyEd25519 } from '../src/crypto';
+import { TYP_HUB_AUTH, TYP_MACHINE_AUTH, TYP_REPLY, b64url, jwkThumbprint, parseJWS, pkceS256, randomToken, sha256, signEd25519, verifyEd25519 } from '../src/crypto';
 import { handle } from '../src/index';
 
 const enc = new TextEncoder();
@@ -18,6 +18,9 @@ export class World {
   cf: { method: string; path: string; body: unknown }[] = [];
   people = new Map<string, Person>(); // provider code -> person
   machines = new Map<string, FakeMachine>(); // hostname -> machine
+  hubs = new Map<string, FakeHub>(); // host -> hub
+  dns = new Map<string, string[]>(); // host -> addresses, 203.0.114.7 unless set
+  asked: string[] = []; // every address fetched but Cloudflare's API
   waits: Promise<unknown>[] = [];
   serviceKey = '';
   private tunnels = 0;
@@ -26,6 +29,14 @@ export class World {
     const req = new Request(input, init);
     const url = new URL(req.url);
     if (url.host === 'api.cloudflare.com') return this.cloudflare(req, url);
+    this.asked.push(url.toString());
+    if (url.host === 'cloudflare-dns.com') {
+      const ips = this.dns.get(url.searchParams.get('name')!) ?? ['203.0.114.7'];
+      const v6 = url.searchParams.get('type') === 'AAAA';
+      return Response.json({ Answer: ips.filter((ip) => ip.includes(':') === v6).map((data) => ({ type: v6 ? 28 : 1, data })) });
+    }
+    const hub = this.hubs.get(url.host);
+    if (hub) return hub.serve(req, url, this.serviceKey);
     if (url.host === 'github.com' && url.pathname === '/login/oauth/access_token') {
       const f = new URLSearchParams(new TextDecoder().decode(await req.arrayBuffer()));
       return Response.json({ access_token: `gh:${f.get('code')}` });
@@ -114,6 +125,35 @@ export class World {
     this.serviceKey = t.serviceKey;
     this.machines.set(m.hostname, m);
     return m;
+  }
+
+  // as makes a signed call to the service as a machine, with a DPoP proof of
+  // key when there is one.
+  async as(m: FakeMachine, method: string, path: string, body?: unknown, key?: FakeDevice): Promise<Response> {
+    return this.call(path, {
+      method,
+      headers: { Authorization: await m.auth(method, path), ...(key ? { DPoP: await key.proof(method, `https://connect.test${path}`) } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  // addHub registers a new fake hub at host from computer m, as its admin
+  // allows it.
+  async addHub(m: FakeMachine, host = 'hub.example.com', name = 'Team hub'): Promise<FakeHub> {
+    const h = this.hubs.get(host) ?? (await FakeHub.make());
+    this.hubs.set(host, h);
+    const start = (await (await this.as(m, 'POST', '/v1/machine/hubs', { url: `https://${host}/`, name })).json()) as { approveUrl: string };
+    const code = new URL(start.approveUrl).searchParams.get('code')!;
+    const res = await this.claimHub(h, code);
+    if (res.status !== 200) throw new Error(`claim: ${res.status} ${await res.text()}`);
+    const c = (await res.json()) as { hub: { id: string }; account: { id: string } };
+    h.id = c.hub.id;
+    h.account = c.account.id;
+    return h;
+  }
+
+  async claimHub(h: FakeHub, code: string): Promise<Response> {
+    return this.call('/v1/hub/link/claim', { method: 'POST', headers: { Authorization: await h.auth('POST', '/v1/hub/link/claim') }, body: JSON.stringify({ code, publicKey: h.publicKey }) });
   }
 
   // signInDevice runs the PKCE sign-in for a new device.
@@ -205,6 +245,29 @@ export class FakeMachine {
       jti,
     });
     return `AgentBox-Machine ${jws}`;
+  }
+}
+
+// A hub, as it answers the service at its own address.
+export class FakeHub extends FakeMachine {
+  info: unknown = { version: '1.0.0', claimed: true, accounts: true };
+  answer?: () => Response;
+
+  static override async make(): Promise<FakeHub> {
+    const m = await FakeMachine.make();
+    return new FakeHub(m.key, m.publicKey);
+  }
+
+  async serve(req: Request, url: URL, serviceKey: string): Promise<Response> {
+    if (this.answer) return this.answer();
+    if (url.pathname === '/v1/hub') return Response.json(this.info);
+    if (url.pathname === '/connect/account/relay') return this.relay(req, serviceKey);
+    return new Response('nothing here', { status: 404 });
+  }
+
+  override async auth(method: string, path: string, jti = randomToken(12)): Promise<string> {
+    const claims = { iss: this.id, aud: 'https://connect.test', htm: method, htu: `https://connect.test${path}`, iat: Math.floor(Date.now() / 1000), jti };
+    return `AgentBox-Hub ${await signEd25519(this.key, TYP_HUB_AUTH, claims)}`;
   }
 }
 

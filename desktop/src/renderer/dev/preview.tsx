@@ -129,9 +129,15 @@
 //   ?chat=continued         an agent's chat that sat idle past its prompt cache
 //                           and was carried on from a summary: the marker
 //                           between its turns, which opens on the transfer
-//   ?wsl=create|nowsl|features|restart|firmware|nested|resume
+//   ?wsl=create|unfinished|removed|manual|stuck|nowsl|features|restart|
+//        firmware|nested|resume
 //                           Windows' first screen before setup, stopped at
-//                           each step: the distro to make, WSL to install
+//                           each step: the distro to make, or half made, whose
+//                           setup starts by itself (&machine=failed fails it,
+//                           &reloaded=1 with the window reloaded since),
+//                           removed while the app was open, put off
+//                           (install.ps1 -NoSetup), or unknown, which don't
+//                           start; WSL to install
 //                           (Set up WSL fixes it; &restart=1: Windows has to
 //                           restart to finish), the Virtual Machine Platform
 //                           off, a restart pending, virtualization off in the
@@ -158,6 +164,9 @@
 //                           that limits its Claude Code accounts, beside
 //                           Settings' GitHub accounts with a rename the dev
 //                           bridge answers
+//   ?repos=signed-out|expired|limited|reading|sso with ?addproject=clone or
+//                           ?firstrun=project: no GitHub account to find a
+//                           repository in, or what is wrong with the one there
 //   ?firstrun=tool|image|login|github|project|check
 //                           with ?app=home, a new installation's first run at
 //                           that step, its daemon up (fixtures.ts seedFirstRun);
@@ -505,7 +514,7 @@ import { AddProjectDialog } from '../components/AddProjectDialog';
 import type { EncryptedPool } from '../components/PoolEncryption';
 import { answerPlaces, seedPlaces } from './places';
 import { shareFixture } from './share';
-import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, composerChat, statusChat, seedSignedIn, asleepChat, waitsChat, buildFixtures, awayAgents, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedNoGitHub, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -612,6 +621,7 @@ const windowsBeforeSetup: HostSetupStatus = {
   resizing: false,
   vm: null,
   wsl: windowsWSL(wsl),
+  wslLaunch: { attempted: false, seen: wsl === 'removed' || wsl === 'starting', fixing: false },
 };
 
 // windowsWSL is `agentbox wsl status --json` for ?wsl=: each step the setup
@@ -631,11 +641,17 @@ function windowsWSL(which: string | null): WSLStatus {
     case 'nested':
       return { ...notSetUp, problem: 'No nested virtualization', setup: { ...pc, step: 'nested-off', firmware: undefined, vm: 'Hyper-V', firmwareSettings: false } };
     case 'resume':
-      return { ...notSetUp, setup: { ...pc, step: '', resume: true } };
+      return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing', resume: true } };
+    case 'unfinished':
+      return { ...notSetUp, user: 'leandro', exists: true, state: 'Stopped', version: 2, problem: "AgentBox's WSL distro is only half set up: run agentbox wsl init, which finishes it", setup: { ...pc, step: '', distro: 'unfinished' } };
+    case 'manual':
+      return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing', manual: true } };
+    case 'stuck':
+      return { ...notSetUp, problem: "wsl.exe didn't answer `wsl --list --verbose` in 30s: WSL seems stuck. In PowerShell: wsl --shutdown, then start AgentBox again", setup: { ...pc, step: '' } };
     case 'starting':
       return { wsl: '2.4.13.0', name: 'AgentBox', user: 'leandro', exists: true, state: 'Running', version: 2 };
   }
-  return { ...notSetUp, setup: { ...pc, step: '' } };
+  return { ...notSetUp, setup: { ...pc, step: '', distro: 'missing' } };
 }
 
 // windowsBeforeSetup makes the dev bridge a Windows machine on first launch:
@@ -664,8 +680,28 @@ function windowsBeforeSetupBridge(): void {
     const timer = setInterval(() => fn(state()), 1_000);
     return () => clearInterval(timer);
   };
-  const run = machineRunBridge(windowsInit);
+  const windowsFailure = "Couldn't set up AgentBox's WSL distro: downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz: connection reset by peer";
+  const run = machineRunBridge(windowsInit, windowsFailure);
+  let auto: Promise<unknown> | undefined;
+  // &reloaded=1: this window was reloaded while the setup it started failed.
+  const reloaded = params.get('reloaded') === '1';
+  if (reloaded) {
+    windowsBeforeSetup.wslLaunch!.attempted = true;
+    auto = Promise.reject(new Error(windowsFailure));
+    auto.catch(() => {});
+  }
   bridge.hostSetup = {
+    // The main process's: once per launch, here per page load.
+    startAuto: async () => {
+      const launch = windowsBeforeSetup.wslLaunch!;
+      if (launch.attempted) return false;
+      launch.attempted = true;
+      auto = run.run();
+      auto.catch(() => {});
+      return true;
+    },
+    lastRun: async () => (auto ? { state: reloaded ? 'failed' : 'running', since: Date.now(), output: reloaded ? windowsInit.join('') : '' } : null),
+    followRun: async () => void (await auto),
     status: async () => windowsBeforeSetup,
     ...run,
     // What `agentbox wsl fix` says around Windows' administrator prompt.
@@ -674,7 +710,9 @@ function windowsBeforeSetupBridge(): void {
     fixWSL: async () => {
       run.say('> agentbox wsl fix\n');
       run.say('Setting up WSL: Windows asks for an administrator once, then shows the progress in a window of its own\n');
+      windowsBeforeSetup.wslLaunch!.fixing = true;
       await new Promise((r) => setTimeout(r, 2_500));
+      windowsBeforeSetup.wslLaunch!.fixing = false;
       if (params.get('restart')) {
         run.say('WSL is installed, and Windows has to restart to finish: restart it, then open AgentBox again, which carries on by itself\n');
         windowsBeforeSetup.wsl = windowsWSL('restart');
@@ -711,14 +749,14 @@ const linuxInit = [
 
 // machineRunBridge is hostSetup's run and onOutput for ?machine=: what the
 // command prints, at once, then running on (never resolving) or failing.
-function machineRunBridge(output: string[]) {
+function machineRunBridge(output: string[], failure = "agentbox vm init failed: downloading the Debian cloud image: read tcp 10.0.2.15:51022->151.101.2.132:443: connection reset by peer") {
   const listeners = new Set<(text: string) => void>();
   return {
     run: () =>
       new Promise<{ restarted: boolean }>((_, reject) => {
         setTimeout(() => output.forEach((text) => listeners.forEach((fn) => fn(text))), 50);
         if (machineRun === 'failed')
-          setTimeout(() => reject(new Error("agentbox vm init failed: downloading the Debian cloud image: read tcp 10.0.2.15:51022->151.101.2.132:443: connection reset by peer")), 150);
+          setTimeout(() => reject(new Error(failure)), 150);
       }),
     onOutput: (fn: (text: string) => void) => {
       listeners.add(fn);
@@ -1444,6 +1482,8 @@ if (composer) {
   seedSignedIn(queryClient);
 }
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
+// After the first run, which signs in to GitHub.
+if (params.get('repos') === 'signed-out') seedNoGitHub(queryClient);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);
 if (params.get('enforce') === '1') { seedDefaults(queryClient); queryClient.setQueryData<T.Settings>(['settings'], (s) => s && { ...s, enforceAgentDefaults: true }); }
 if (params.get('nightly') === '1') seedNightly(queryClient);
@@ -2486,9 +2526,10 @@ if (phoneMode === 'frame') {
   else linuxBeforeSetupBridge(({ setup: null, nokvm: 'novirt', 'kvm-denied': 'denied', 'kvm-module': 'module' } as const)[linuxHost as 'setup' | 'nokvm' | 'kvm-denied' | 'kvm-module']);
   // After the bridge: some of what App imports reaches for it as it loads.
   const { App } = await import('../App');
-  if (machineRun) {
+  // Windows' starts by itself.
+  if (machineRun && !wsl) {
     const { startMachine } = await import('../lib/machineRun');
-    void startMachine(wsl ? undefined : { vm: true, cpus: 8, memoryCap: '24GiB' });
+    void startMachine({ vm: true, cpus: 8, memoryCap: '24GiB' });
   }
   const appClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
   connectEvents(appClient);

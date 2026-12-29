@@ -47,7 +47,7 @@ func waitToolUpdate(t *testing.T, d testDaemon) api.ToolAutoUpdate {
 // waitToolUpdateOf is waitToolUpdate for the tool pick reads from Settings.
 func waitToolUpdateOf(t *testing.T, d testDaemon, pick func(api.Settings) api.ToolAutoUpdate) api.ToolAutoUpdate {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		s, err := d.client.Settings(context.Background())
 		if err != nil {
@@ -295,6 +295,9 @@ func TestCodexOffKeepsClaudeVersions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), imageIncus(image.Version, image.Components{}))
+	// The daemon's first checks write these rows as they read them: over.
+	waitToolUpdate(t, d)
+	waitToolUpdateOf(t, d, codexOf)
 	rows := map[string]string{"claude": "99.1.0", "codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}
 	for name, v := range rows {
 		if err := d.srv.store.SetToolVersion(ctx, state.ToolVersion{Name: name, Version: v}); err != nil {
@@ -375,7 +378,7 @@ func TestKeepCodexUpToDateMovesLeads(t *testing.T) {
 	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{CodexAutoUpdate: &off}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		s, err := d.client.Settings(ctx)
 		if err != nil {

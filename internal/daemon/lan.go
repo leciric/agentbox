@@ -1604,6 +1604,7 @@ var lanRefused = []struct {
 	{"GitHub's repositories and usage", []string{
 		"GET /v1/github/usage",
 		"GET /v1/github/repos",
+		"GET /v1/github/repos/search",
 	}},
 	{"The projects' memory and the global one", []string{
 		"GET /v1/projects/{project}/memory/events",
@@ -1760,6 +1761,9 @@ var lanRefused = []struct {
 		"PATCH /v1/skills/{name}",
 		"DELETE /v1/skills/{name}",
 		"PUT /v1/projects/{project}/skills/{name}",
+	}},
+	{"What every project is asked for in one request: a phone asks for each on its own", []string{
+		"GET /v1/overview",
 	}},
 	{"The work list and the projects' activity", []string{
 		"GET /v1/graph",

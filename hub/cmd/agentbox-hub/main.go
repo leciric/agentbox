@@ -70,6 +70,7 @@ func newServerCmd() *cobra.Command {
 	var poolCost, poolRetention, metricsListen, internalListen string
 	var pools, poolsFile string
 	var everyoneAdmin bool
+	var connectServices string
 	var trustedProxies string
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
@@ -189,6 +190,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.TrustedProxies, err = hub.ParseTrustedProxies(cmp.Or(trustedProxies, os.Getenv("AGENTBOX_HUB_TRUSTED_PROXIES"))); err != nil {
 				return err
 			}
+			if s.AccountServices, err = hub.ParseAccountServices(cmp.Or(connectServices, os.Getenv("AGENTBOX_HUB_CONNECT_SERVICES"))); err != nil {
+				return err
+			}
 			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
 				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
 			}
@@ -214,6 +218,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			s.DrainDelay = drainDelay
 			// The heartbeat goes on while the replica drains: the others
 			// still pass it requests for the tunnels it hasn't handed over.
+			// Before it serves: until it has asked, it takes no token of an
+			// account's computer.
+			s.WatchAccounts(ctx)
 			clusterCtx, stopCluster := context.WithCancel(context.WithoutCancel(ctx))
 			defer stopCluster()
 			var isrv *http.Server
@@ -357,6 +364,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
 	cmd.Flags().StringVar(&trustedProxies, "trusted-proxies", "", "the addresses or ranges (10.0.0.0/8), separated by commas, of the proxies in front of the hub, such as an Ingress controller, whose X-Forwarded-For says who a request is from: the limits on failed sign-ins and phones' pairing codes count each client by it, not all of them as the proxy (default: $AGENTBOX_HUB_TRUSTED_PROXIES; none: every request is from the address it came from)")
+	cmd.Flags().StringVar(&connectServices, "connect-services", "", "the AgentBox Connect services whose accounts the hub's admins may put it on, separated by commas (default: $AGENTBOX_HUB_CONNECT_SERVICES, or https://connect.useagentbox.dev)")
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
 	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")

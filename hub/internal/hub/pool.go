@@ -109,6 +109,9 @@ func (s *Server) poolCredential(r *http.Request, kind string) (PoolToken, error)
 	} else if err != nil {
 		return PoolToken{}, err
 	}
+	if err := s.accountTokenReady(r.Context(), t); err != nil {
+		return PoolToken{}, err
+	}
 	if now := time.Now(); now.Sub(t.LastUsedAt) > touchPoolTokenEvery {
 		if err := s.Store.TouchPoolToken(r.Context(), t.ID, now); err != nil {
 			s.logRequestErr(r, "recording that a pool token was used: %v", err)
@@ -815,17 +818,24 @@ func (s *Server) deletePoolToken(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	t, ended, err := RevokePoolToken(r.Context(), s.Store, r.PathValue("id"))
+	t, ended, err := s.revokePoolToken(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
-	}
-	s.closeRunners(r.Context(), ended)
-	for _, id := range ended {
-		s.closeRemote(r.Context(), tunnelRunner, id)
 	}
 	s.logf("%s revoked the %s token %s (%s), ending %d placements", cmpOr(u.Email, u.Name), t.Kind, t.ID, t.Label, len(ended))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// revokePoolToken is RevokePoolToken on a hub that is serving: the tunnels of
+// the placements it ended are dropped, here and on the other replicas.
+func (s *Server) revokePoolToken(ctx context.Context, id string) (PoolToken, []string, error) {
+	t, ended, err := RevokePoolToken(ctx, s.Store, id)
+	s.closeRunners(ctx, ended)
+	for _, id := range ended {
+		s.closeRemote(ctx, tunnelRunner, id)
+	}
+	return t, ended, err
 }
 
 // QueueEntry is a placement as the hub's admin sees it.
