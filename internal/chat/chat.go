@@ -25,6 +25,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/hatch"
 	"agentbox/internal/incus"
+	"agentbox/internal/meter"
 	"agentbox/internal/redact"
 	"agentbox/internal/state"
 	"agentbox/internal/trace"
@@ -85,6 +86,10 @@ type Manager struct {
 	// it what the agent is doing now — finished, asking, waiting on work,
 	// stopped on an error (outcome.go there) — and tells the project's chat.
 	Finished func(a state.Agent, end TurnEnd)
+	// Activity, when set, is told what an agent's turn does as it does it,
+	// for measuring where its time goes (meter.go). Called with the
+	// conversation locked, so it must only queue.
+	Activity func(a state.Agent, e meter.Event)
 	// LeadIdle, when set, is called when a project's lead finishes a turn and
 	// has nothing else to run, so the daemon can offer to compact it before
 	// its prompt cache expires (cachecard.go in the daemon). Off the lock, in
@@ -899,6 +904,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 	t := &turn{id: it.ID, text: text, sent: sent, startedAt: started, progressAt: started, resumes: resumes}
 	t.run = c.heldRunOf(it)
 	c.turn = t
+	c.measure(meter.Event{Kind: meter.TurnBegin, ID: t.id})
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 	c.session.TurnStartedAt = &started
 	if c.m.TurnStarted != nil && !c.agent.IsLead() {
@@ -1575,6 +1581,7 @@ func (m *Manager) Clear(a state.Agent) error {
 	c.items, c.byID = nil, map[string]*api.ChatItem{}
 	c.dirty, c.unsaved, c.appends = map[string]bool{}, map[string]bool{}, nil
 	c.turn, c.tools, c.plan, c.open, c.openMessage = nil, map[string]*api.ChatItem{}, nil, nil, ""
+	c.measure(meter.Event{Kind: meter.TurnEnd})
 	c.streams = nil
 	c.queued, c.outbox, c.compaction = nil, nil, nil
 	c.clearLimit()
@@ -2002,13 +2009,15 @@ type turn struct {
 	// what; others what the daemon told of; left the calls that went on in
 	// the background, by call id. on is the adapter it runs on. resumedAt,
 	// for an adopted turn, is where the time an earlier daemon recorded ends.
-	model     []span
-	lulls     []lull
-	perms     []span
-	permFrom  time.Time
-	permFor   string
-	others    []*wait
-	left      map[string]bool
+	model    []span
+	lulls    []lull
+	perms    []span
+	permFrom time.Time
+	permFor  string
+	others   []*wait
+	left     map[string]bool
+	// carried is the calls an adopted turn had running already (carryCall).
+	carried   map[string]bool
 	on        *adapter
 	resumedAt time.Time
 	// progressAt is when the adapter last sent anything while this turn ran,
@@ -3263,6 +3272,7 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		c.touch(user)
 	}
 	c.turn, c.tools, c.plan = nil, map[string]*api.ChatItem{}, nil
+	c.measure(meter.Event{Kind: meter.TurnEnd, ID: t.id})
 	c.session.TurnStartedAt, c.session.StalledSince, c.session.QuietSince = nil, nil, nil
 	c.session.State = c.stateNow()
 	c.markSession()

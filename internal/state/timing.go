@@ -94,12 +94,15 @@ type TimingRow struct {
 
 // timingBuffer is the queue RecordTiming fills and FlushTiming empties.
 type timingBuffer struct {
-	mu       sync.Mutex
-	rows     []TimingRow
-	timer    *time.Timer
-	dropped  int
-	prunedAt time.Time
-	closed   bool
+	mu   sync.Mutex
+	rows []TimingRow
+	// The meter's rows (resources.go).
+	resources     []ResourceTime
+	resourceCalls []ResourceCall
+	timer         *time.Timer
+	dropped       int
+	prunedAt      time.Time
+	closed        bool
 	// write is held while a batch is written, so Close can wait for one.
 	write sync.Mutex
 }
@@ -118,7 +121,16 @@ func (s *Store) RecordTiming(rows ...TimingRow) {
 		rows = rows[:room]
 	}
 	b.rows = append(b.rows, rows...)
-	if b.timer == nil && len(b.rows) > 0 {
+	if len(b.rows) > 0 {
+		s.scheduleTiming()
+	}
+}
+
+// scheduleTiming has what is queued written within timingDelay. The caller
+// holds timing.mu.
+func (s *Store) scheduleTiming() {
+	b := &s.timing
+	if b.timer == nil {
 		b.timer = time.AfterFunc(timingDelay, func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -138,6 +150,8 @@ func (s *Store) FlushTiming(ctx context.Context) error {
 	b.mu.Lock()
 	rows, dropped := b.rows, b.dropped
 	b.rows, b.dropped = nil, 0
+	resources, calls := b.resources, b.resourceCalls
+	b.resources, b.resourceCalls = nil, nil
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
@@ -152,9 +166,17 @@ func (s *Store) FlushTiming(ctx context.Context) error {
 		s.gate.log("timing: %d rows lost: more than %d waited to be written", dropped, maxTimingQueue)
 	}
 	if err := s.addTimings(ctx, rows); err != nil {
+		s.requeueResources(resources, calls)
+		return err
+	}
+	if err := s.addResources(ctx, resources, calls); err != nil {
+		s.requeueResources(resources, calls)
 		return err
 	}
 	if prune {
+		if err := s.pruneResources(ctx, now.Add(-KeepTiming)); err != nil {
+			return err
+		}
 		return s.pruneTiming(ctx, now.Add(-KeepTiming))
 	}
 	return nil

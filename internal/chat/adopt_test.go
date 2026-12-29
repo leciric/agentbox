@@ -11,6 +11,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -119,6 +120,8 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 	away := make(chan struct{})
 	answered := make(chan string, 1)
 	f := newFakeTool(func(f *fakeTool, s, _ string) acp.PromptResponse {
+		f.update(s, `{"sessionUpdate":"tool_call","toolCallId":"t0","title":"watch CI","kind":"execute","status":"in_progress"}`)
+		f.update(s, `{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1","name":"Bash","taskType":"local_bash","toolCallId":"t0"}`)
 		f.update(s, `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"go test ./...","kind":"execute","status":"in_progress"}`)
 		<-away
 		f.update(s, `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}`)
@@ -143,7 +146,7 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 	}
 	waitThread(t, m1, testAgent, "the tool call", func(th api.ChatThread) bool {
 		for _, it := range th.Items {
-			if it.Tool != nil && it.Tool.Status == "in_progress" {
+			if it.Tool != nil && it.Tool.CallID == "t1" && it.Tool.Status == "in_progress" {
 				return true
 			}
 		}
@@ -174,6 +177,15 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 	if _, err := m2.Send(testAgent, "hello?"); err == nil {
 		t.Fatal("a message went while the chat was being reattached")
 	}
+	var metered struct {
+		sync.Mutex
+		events []meter.Event
+	}
+	m2.Activity = func(_ state.Agent, e meter.Event) {
+		metered.Lock()
+		defer metered.Unlock()
+		metered.events = append(metered.events, e)
+	}
 	proc, _ := pod.attach(offset(), 2000, true)
 	running, err := m2.Adopt(testAgent, proc)
 	if err != nil || !running {
@@ -202,6 +214,30 @@ func TestAPoolChatCarriesOnAcrossARestart(t *testing.T) {
 	th = waitThread(t, m2, testAgent, "the turn's end", turnsEnded(1))
 	if u := find(th, "user", 0); u.Result.State != "completed" {
 		t.Fatalf("the turn ended %+v", u.Result)
+	}
+	// The call left running is tool time from the adoption, before anything
+	// more is heard of it; the one in the background isn't.
+	metered.Lock()
+	events := slices.Clone(metered.events)
+	metered.Unlock()
+	if len(events) < 2 || events[0].Kind != meter.TurnBegin || events[1].Kind != meter.ToolBegin || events[1].ID != "t1" {
+		t.Fatalf("on adopting, the meter was told %+v", events)
+	}
+	begun := 0
+	for _, e := range events {
+		if e.ID == "t1" && e.Kind == meter.ToolBegin {
+			begun++
+		}
+		if e.ID == "t0" {
+			t.Errorf("the meter was told of the call in the background: %+v", e)
+		}
+		if e.ID == "t1" && e.Kind == meter.ToolEnd && !e.From.IsZero() {
+			t.Errorf("the call's row would start at %v, after the adoption", e.From)
+		}
+	}
+	// On adopting: its next update is its last, which would be too late.
+	if begun != 1 {
+		t.Errorf("the meter was told %d times that the running call began: %+v", begun, events)
 	}
 	// Each daemon times what it saw of it, and the time between is neither's
 	// "starting": 4,354 s of one such turn's 4,360 were.

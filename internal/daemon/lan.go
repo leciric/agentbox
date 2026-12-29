@@ -1550,6 +1550,7 @@ var lanRefused = []struct {
 	}},
 	{"The rest of usage and the machine's load: the phone's Usage screen reads tokens, limits and the VM's memory and CPU (lanReads); timing, recaps, disk, pressure and per-agent resources are the app's", []string{
 		"GET /v1/timing",
+		"GET /v1/resource-time", "GET /v1/projects/{project}/resource-time", "GET /v1/agents/{project}/{agent}/resource-time",
 		"GET /v1/recap",
 		"GET /v1/pressure",
 		"GET /v1/agents/{project}/{agent}/disk",

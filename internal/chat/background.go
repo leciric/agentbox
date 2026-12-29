@@ -14,6 +14,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -592,6 +593,7 @@ func (c *conversation) wake(ad *adapter) {
 	c.endLimit()
 	c.busyAgain()
 	c.turn = t
+	c.measure(meter.Event{Kind: meter.TurnBegin, ID: t.id})
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 	started := it.CreatedAt
 	c.session.TurnStartedAt = &started

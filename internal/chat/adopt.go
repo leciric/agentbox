@@ -8,6 +8,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -120,10 +121,12 @@ func (m *Manager) Adopt(a state.Agent, proc *Process) (bool, error) {
 		}
 		t.run = c.heldRunOf(open)
 		c.turn = t
+		c.measure(meter.Event{Kind: meter.TurnBegin, ID: t.id})
 		c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 		for _, it := range c.items {
 			if it.Turn == open.ID && it.Tool != nil && it.Parent == "" && it.Tool.CallID != "" {
 				c.tools[it.Tool.CallID] = it
+				c.carryCall(t, it.Tool)
 			}
 		}
 		started := open.CreatedAt

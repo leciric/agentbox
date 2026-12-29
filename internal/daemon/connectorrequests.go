@@ -99,6 +99,7 @@ func (s *Server) requestConnectorFor(ctx context.Context, a state.Agent, req api
 	if err := s.store.AddQuestion(ctx, q); err != nil {
 		return state.Question{}, err
 	}
+	defer s.chat.Waits(a, api.PartCredential)()
 	s.captureEvent(ctx, a.Project, a.Name, "connector_requested", map[string]any{
 		"connector": q.Connector, "url": q.ConnectorURL, "reason": q.Text,
 	}, "")
