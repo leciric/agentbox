@@ -1124,8 +1124,36 @@
   },
   {
     "id": "add-project-clone",
-    "description": "The Add a project dialog on Clone from a link, in a wide window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "description": "The Add a project dialog on Clone a repository, in a wide window: the recent repositories, its tabs, folder field with Browse, accounts and footer all inside the box — dark",
     "query": "addproject=clone&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-narrow",
+    "description": "Clone a repository in a 480px window: a long repository name is cut, not the dialog — dark",
+    "query": "addproject=clone&theme=dark",
+    "width": 480,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-signed-out",
+    "description": "Clone a repository with no GitHub account: signing in is offered beside the link field — dark",
+    "query": "addproject=clone&repos=signed-out&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-expired",
+    "description": "Clone a repository with a GitHub login that expired — light",
+    "query": "addproject=clone&repos=expired&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-sso",
+    "description": "Clone a repository when GitHub left organizations out for single sign-on — dark",
+    "query": "addproject=clone&repos=sso&theme=dark",
     "width": 1280,
     "height": 900
   },

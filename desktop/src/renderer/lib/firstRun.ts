@@ -214,14 +214,3 @@ export function showFirstRun(o: { connected: boolean; settings: T.Settings | und
   if (o.connected) return o.settings ? o.settings.firstRun : o.mark === 'started';
   return o.mark === 'started' || neverSetUp(o.host);
 }
-
-// filterRepos is the repositories whose name or description has every word
-// of query, in the order GitHub gave them (newest pushed first).
-export function filterRepos(repos: readonly T.GitHubRepo[], query: string): T.GitHubRepo[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [...repos];
-  return repos.filter((r) => {
-    const text = `${r.fullName} ${r.description ?? ''}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
-}

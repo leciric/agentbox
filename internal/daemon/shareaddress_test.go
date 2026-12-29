@@ -138,7 +138,7 @@ func (m movingPair) stillPaired(t *testing.T, want string) {
 	t.Helper()
 	ctx := context.Background()
 	var last api.ShareRemote
-	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); ; time.Sleep(20 * time.Millisecond) {
 		if last = m.remoteNow(t); last.URL == want && last.Error == "" && slices.Equal(remoteNames(t, m.peer), []string{m.remote.ID + "~shared"}) {
 			break
 		}

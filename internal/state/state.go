@@ -2917,8 +2917,19 @@ func (s *Store) Close() error {
 		var a, b, c int
 		_ = s.db.QueryRow(checkpointPragma+`(TRUNCATE)`).Scan(&a, &b, &c)
 	})
-	return s.db.Close()
+	err := s.db.Close()
+	// sql.DB's Close leaves a connection somebody is still using, or opening,
+	// to close on its own, and until it has it writes beside the database:
+	// its -shm file came back in a directory being removed. A query takes
+	// moments; one that doesn't end is left after closeWait.
+	for deadline := time.Now().Add(closeWait); s.db.Stats().OpenConnections > 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	return err
 }
+
+// closeWait is how long Close waits for the connections in use.
+const closeWait = 5 * time.Second
 
 // DB is the open database, for the packages that keep their own tables in it
 // rather than their own file: package memory, whose schema is migrated here

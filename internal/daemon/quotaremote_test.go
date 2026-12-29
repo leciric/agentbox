@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
-	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/state"
@@ -54,7 +53,7 @@ func TestMarkedTodosFromElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := &phoneClient{t: t, base: "http://127.0.0.1:" + strconv.Itoa(lan.Port), http: &http.Client{Timeout: 10 * time.Second}}
+	other := &phoneClient{t: t, base: "http://127.0.0.1:" + strconv.Itoa(lan.Port), http: &http.Client{Timeout: patience}}
 	share := func(method, path, body string) (int, string) {
 		t.Helper()
 		return other.do(method, "/share/api"+path, body, "Authorization", "Bearer "+token)

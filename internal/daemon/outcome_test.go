@@ -359,6 +359,7 @@ func TestAResumedTurnEndingOnAPlanIsAsking(t *testing.T) {
 	waitFor(t, "the first turn to end", func() bool {
 		return d.srv.outcomeOf(ctx, a.Project, a.Ref()).kind == api.AgentOutcomeIdle
 	})
+	noticeTo(t, d, lead) // the finish is dealt with: later, it would take the wait set below
 	// That turn is now one a restart cut short, and the daemon that knew
 	// the lead waited on it is gone.
 	if err := d.srv.store.SaveRunningTurn(ctx, state.RunningTurn{Project: a.Project, Agent: a.Name, Kind: state.TurnOfAgent,

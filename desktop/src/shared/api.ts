@@ -2360,6 +2360,23 @@ export interface GitHubRepo {
   private: boolean;
   pushedAt?: string;
   cloneUrl: string;
+  readOnly?: boolean;
+  archived?: boolean;
+}
+
+export interface GitHubRepoSearch {
+  account?: string;
+  login?: string;
+  repos: GitHubRepo[];
+  matches: number;
+  read: number;
+  reading?: boolean;
+  truncated?: boolean;
+  ssoOrgs?: string[];
+  ssoUnnamed?: number;
+  accessUrl?: string;
+  fineGrained?: boolean;
+  error?: GitHubError;
 }
 
 export interface CursorKeyRequest {
