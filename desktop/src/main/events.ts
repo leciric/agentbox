@@ -4,6 +4,7 @@
 import type http from 'node:http';
 import { isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { daemonAnswers, DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { noteDistroSeen } from './hostsetup';
 import { onWindows } from './relay';
 import { parseEvents } from './sse';
 import { waitUntil } from './waituntil';
@@ -117,6 +118,7 @@ export class EventStream {
       failures = 0;
       const resumed = this.last !== undefined && res.headers['agentbox-events-resumed'] === '1';
       if (!resumed) this.last = undefined;
+      if (isLocal(this.target)) noteDistroSeen();
       this.state = { state: 'connected' };
       this.onState(resumed ? { state: 'connected', resumed } : this.state);
       let buf = '';

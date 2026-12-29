@@ -3,7 +3,9 @@
 // programs do rather than in AgentBox's VM.
 //
 // It has two ends. Host is the computer's: the VM's supervisor runs it
-// (internal/hostvm/chv), or the daemon itself where it runs on the computer.
+// (internal/hostvm/chv), or the daemon itself where it runs on the computer
+// or, on Windows, in AgentBox's WSL distro, which starts Windows programs too
+// (windows.go).
 // Link is the daemon's. The host dials the daemon, never the other way round,
 // as it does to report its load or to serve phones: nothing in the VM is
 // given a port that reaches the computer.
@@ -20,7 +22,8 @@
 // files: the approvals are one, in the user's home, which the VM mounts, as
 // are the approved programs themselves and the user's shell profile. A
 // project's chat has a shell in the VM as the user, so it is trusted this
-// far; an agent's machine doesn't have the mount.
+// far; an agent's machine doesn't have the mount. On Windows the approvals are
+// in the distro, where that shell is the daemon's own user.
 package hostcmd
 
 import (
@@ -69,7 +72,8 @@ func (s Spec) Validate() error {
 		return errors.New("say what to run: a program, like npx or /usr/bin/npx")
 	case s.Command != strings.TrimSpace(s.Command):
 		return errors.New("the command starts or ends with a space")
-	case strings.Contains(s.Command, "/") && !strings.HasPrefix(s.Command, "/") && !strings.HasPrefix(s.Command, "~/"):
+	case strings.Contains(s.Command, "/") && !strings.HasPrefix(s.Command, "/") && !strings.HasPrefix(s.Command, "~/") &&
+		!driveCommand.MatchString(s.Command): // C:/x, which only a Host in WSL finds
 		return fmt.Errorf("give %s's full path, or only its name when it is on your PATH", s.Command)
 	case len(s.Args) > 200:
 		return errors.New("more than 200 arguments")

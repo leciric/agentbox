@@ -900,7 +900,7 @@ func TestLANOffEndsSharedEvents(t *testing.T) {
 	if _, err := owner.client.UpdateLAN(ctx, api.UpdateLANRequest{Enabled: &off}); err != nil {
 		t.Fatal(err)
 	}
-	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	for {
 		if _, _, err := conn.Read(rctx); err != nil {

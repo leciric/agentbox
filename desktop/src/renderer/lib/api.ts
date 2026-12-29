@@ -831,9 +831,10 @@ export const api = {
   // says which code to enter while it waits for you to enter it.
   startGitHubLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/github/login', { account } satisfies T.GitHubLoginRequest),
   githubLogin: (job: string) => call<T.GitHubLogin>('GET', `/v1/auth/github/login/${encodeURIComponent(job)}`),
-  // githubRepos lists what the default GitHub account can push to, newest
-  // first: the first run's first project is cloned from it.
-  githubRepos: () => call<T.GitHubRepo[]>('GET', '/v1/github/repos'),
+  // searchGitHubRepos finds a GitHub account's repositories by name, all it
+  // reaches ("" for the default account), or its recent ones for no query.
+  searchGitHubRepos: (account: string, query: string, refresh = false) =>
+    call<T.GitHubRepoSearch>('GET', `/v1/github/repos/search?${new URLSearchParams({ account, q: query, ...(refresh ? { refresh: '1' } : {}) })}`),
   removeGitHubAccount: (account: string) => call<void>('DELETE', `/v1/auth/github/${encodeURIComponent(account)}`),
   saveGitLabToken: (host: string, token: string) => call<{ user: string }>('POST', '/v1/auth/gitlab', { host, token } satisfies T.GitLabTokenRequest),
   removeGitLabToken: (host: string) => call<void>('DELETE', `/v1/auth/gitlab/${encodeURIComponent(host)}`),

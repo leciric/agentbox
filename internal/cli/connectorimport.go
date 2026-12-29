@@ -182,7 +182,7 @@ func sourcesText(sources []api.ConnectorSource) string {
 func candidateText(c api.ConnectorCandidate) string {
 	switch {
 	case c.Problem == api.ConnectorProblemStdio:
-		return "no: a command (stdio), which needs AgentBox on Linux for now"
+		return "no: a command (stdio), which needs AgentBox on Linux or Windows for now"
 	case c.Problem == api.ConnectorProblemCommand:
 		return "no: a command that can't be run or shown as it is"
 	case c.Problem == api.ConnectorProblemSSE:

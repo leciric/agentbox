@@ -40,7 +40,7 @@ func updatedConfig() string {
 // waitForImage polls Setup's base image check until ok says it's the one.
 func waitForImage(t *testing.T, d testDaemon, ok func(api.SetupCheck) bool) api.SetupCheck {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		check := setupCheck(t, d, "image")
 		if ok(check) {
@@ -216,7 +216,7 @@ func TestDaemonToolsUpdateCancelled(t *testing.T) {
 	}
 	// Setup shows the job before it has made its copy: cancel once it is
 	// working in the copy, so there is a copy for the cancel to delete.
-	for deadline := time.Now().Add(10 * time.Second); !ranLine(incusLog(t, root), "exec agentbox-base-next"); {
+	for deadline := time.Now().Add(patience); !ranLine(incusLog(t, root), "exec agentbox-base-next"); {
 		if time.Now().After(deadline) {
 			t.Fatalf("the update never ran in its copy:\n%s", strings.Join(incusLog(t, root), "\n"))
 		}

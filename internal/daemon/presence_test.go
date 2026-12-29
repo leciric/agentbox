@@ -300,7 +300,7 @@ func TestAgentResourcesSampledWhileWatched(t *testing.T) {
 	if reads != 2 {
 		t.Fatalf("read %d times, want 2", reads)
 	}
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(patience)
 	for seen := false; !seen; {
 		select {
 		case ev := <-events:

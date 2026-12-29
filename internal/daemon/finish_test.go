@@ -517,7 +517,7 @@ func TestQuestionsStillWakeTheLeadWithNoticesOff(t *testing.T) {
 		if answer.Answer != "Yes, 20 per page." {
 			t.Errorf("the agent got %+v", answer)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent was never told the answer")
 	}
 }

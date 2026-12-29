@@ -33,12 +33,30 @@ func pairSharedChat(t *testing.T) sharedPair {
 }
 
 // setOwnerReachable opens or closes the owner's phone page, which its share
-// gateway is on: closed, the peer can't reach it at all.
+// gateway is on: closed, the peer can't reach it at all; open again, it returns
+// once the peer has.
 func (sp sharedPair) setOwnerReachable(t *testing.T, on bool) {
 	t.Helper()
 	port := sp.port
-	if _, err := sp.owner.client.UpdateLAN(context.Background(), api.UpdateLANRequest{Enabled: &on, Port: &port}); err != nil {
+	st, err := sp.owner.client.UpdateLAN(context.Background(), api.UpdateLANRequest{Enabled: &on, Port: &port})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !on {
+		waitLetGo(t, port) // before it is opened again
+		return
+	}
+	if !st.Listening || st.Error != "" {
+		t.Fatalf("the owner's phone page didn't open again: %+v", st)
+	}
+	// The peer tries again after 1s, then 2s, up to 30s apart.
+	for deadline := time.Now().Add(patience); remoteAway(sp.peer, sp.remote.ID); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			c := sp.peer.srv.remoteConn(sp.remote.ID)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			t.Fatalf("the peer never reached the owner again: %q", c.err)
+		}
 	}
 }
 

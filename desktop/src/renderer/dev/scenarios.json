@@ -144,8 +144,36 @@
   },
   {
     "id": "windows-wsl-setup-dark",
-    "description": "Windows' first screen: AgentBox's WSL distro to set up, while every attempt at the daemon fails — dark, xl width",
-    "query": "wsl=create&theme=dark",
+    "description": "Windows' first screen: AgentBox's WSL distro being set up by itself, while every attempt at the daemon fails — dark, xl width",
+    "query": "wsl=create&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-first-run-light",
+    "description": "Windows' first run: the distro being set up by itself while the AI tool is chosen — light, xl width",
+    "query": "wsl=create&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-failed-dark",
+    "description": "Windows, the distro's setup started by itself and failed: the error, and Try again — dark, xl width",
+    "query": "wsl=create&machine=failed&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-reloaded-dark",
+    "description": "Windows, the window reloaded after the distro's setup failed: still the error and its log, and Try again — dark, xl width",
+    "query": "wsl=create&reloaded=1&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-manual-dark",
+    "description": "Windows, set up put off with install.ps1 -NoSetup: nothing starts until Set up the distro — dark, xl width",
+    "query": "wsl=manual&firstrun=done&theme=dark",
     "width": 1280,
     "height": 900
   },
@@ -1096,8 +1124,36 @@
   },
   {
     "id": "add-project-clone",
-    "description": "The Add a project dialog on Clone from a link, in a wide window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "description": "The Add a project dialog on Clone a repository, in a wide window: the recent repositories, its tabs, folder field with Browse, accounts and footer all inside the box — dark",
     "query": "addproject=clone&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-narrow",
+    "description": "Clone a repository in a 480px window: a long repository name is cut, not the dialog — dark",
+    "query": "addproject=clone&theme=dark",
+    "width": 480,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-signed-out",
+    "description": "Clone a repository with no GitHub account: signing in is offered beside the link field — dark",
+    "query": "addproject=clone&repos=signed-out&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-expired",
+    "description": "Clone a repository with a GitHub login that expired — light",
+    "query": "addproject=clone&repos=expired&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone-sso",
+    "description": "Clone a repository when GitHub left organizations out for single sign-on — dark",
+    "query": "addproject=clone&repos=sso&theme=dark",
     "width": 1280,
     "height": 900
   },

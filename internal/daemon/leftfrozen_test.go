@@ -70,7 +70,7 @@ func TestTheDaemonThawsWhatWasLeftFrozenForMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}})
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		_, kept, err := d.srv.store.SettingValue(ctx, state.SettingAgentFreezeFrozen)
 		if err != nil {

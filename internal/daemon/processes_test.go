@@ -134,7 +134,7 @@ func TestProcessesAPIListsAgentsTreesAndRefusesToKillTheTools(t *testing.T) {
 		if !strings.HasPrefix(text, a.Ref()+": The user killed `npx nest start --watch`") {
 			t.Errorf("told %q", text)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent wasn't told")
 	}
 }

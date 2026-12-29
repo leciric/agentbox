@@ -117,7 +117,7 @@ func TestDaemonOnIncus(t *testing.T) {
 	first, second := dial(), dial()
 	readUntil := func(name string, conn *websocket.Conn, want string) {
 		t.Helper()
-		readCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		readCtx, cancel := context.WithTimeout(ctx, patience)
 		defer cancel()
 		var seen strings.Builder
 		for !strings.Contains(seen.String(), want) {
@@ -167,7 +167,7 @@ func TestDaemonOnIncus(t *testing.T) {
 
 func waitForEvent(t *testing.T, events <-chan api.Event, what string, match func(api.Event) bool) {
 	t.Helper()
-	timeout := time.After(30 * time.Second)
+	timeout := time.After(patience)
 	for {
 		select {
 		case ev := <-events:

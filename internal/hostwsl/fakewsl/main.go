@@ -11,6 +11,7 @@
 //	FAKEWSL_DAEMON_EXIT the daemon the front end starts exits at once
 //	FAKEWSL_NO_MOUNT the distro can't see Windows' files (no automount)
 //	FAKEWSL_LANG     pt-BR: wsl.exe's messages in Portuguese
+//	                 (pt-BR-old: with no error code under them)
 //	FAKEWSL_STRICT_TAR an imported .tar without /etc/os-release is refused, as newer WSL does
 //	FAKEWSL_IMPORT_FAIL --import fails with an error that isn't about virtualization
 //	FAKEWSL_NOT_INSTALLED WSL isn't installed until --install has run: --version
@@ -18,6 +19,7 @@
 //	FAKEWSL_INSTALL  how --install ends: "restart" turns the Virtual Machine
 //	                 Platform on from the next boot only (FAKEWSL_NO_VMP stays
 //	                 the caller's to set), "fail" fails
+//	FAKEWSL_LIST_FAIL --list fails, saying this
 //	FAKEWSL_HANG     never answer a wsl.exe command line starting with this
 //	FAKEWSL_EXEC_TIMEOUT a command run in the distro fails as WSL's own
 //	                 timeout does under heavy CPU load (Wsl/Service/0x8007274c)
@@ -135,11 +137,17 @@ func run(args []string) int {
 		say("WSL version: 2.4.13.0\r\nKernel version: 6.6.87.2-1\r\n")
 		return 0
 	case "--list":
+		if said := os.Getenv("FAKEWSL_LIST_FAIL"); said != "" {
+			say("%s\r\n", said)
+			return 1
+		}
 		entries, _ := os.ReadDir(filepath.Join(root(), "distros"))
 		if len(entries) == 0 {
 			// As wsl.exe says it, to stdout, in the language of Windows
 			// (FAKEWSL_LANG=pt-BR), above its error code.
-			if os.Getenv("FAKEWSL_LANG") == "pt-BR" {
+			if os.Getenv("FAKEWSL_LANG") == "pt-BR-old" {
+				say("O Subsistema do Windows para Linux não tem distribuições instaladas.\r\n")
+			} else if os.Getenv("FAKEWSL_LANG") == "pt-BR" {
 				say("O Subsistema do Windows para Linux não tem distribuições instaladas.\r\nVocê pode resolver isso instalando uma distribuição com as instruções abaixo:\r\n\r\nUse 'wsl.exe --list --online' para listar as distribuições disponíveis\r\ne 'wsl.exe --install <Distro>' para instalar.\r\nCódigo de erro: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n")
 			} else {
 				say("Windows Subsystem for Linux has no installed distributions.\r\nYou can resolve this by installing a distribution with the instructions below:\r\n\r\nUse 'wsl.exe --list --online' to list available distributions\r\nand 'wsl.exe --install <Distro>' to install.\r\nError code: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n")
@@ -177,6 +185,12 @@ func run(args []string) int {
 		}
 		_ = os.MkdirAll(filepath.Join(root(), "distros"), 0o755)
 		_ = os.WriteFile(marker(args[1]), []byte("2"), 0o644)
+		return 0
+	case "--set-version":
+		if len(args) != 3 {
+			return fail("fakewsl: --set-version Name Version")
+		}
+		_ = os.WriteFile(marker(args[1]), []byte(args[2]), 0o644)
 		return 0
 	case "--terminate":
 		if len(args) < 2 {

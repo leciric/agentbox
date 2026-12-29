@@ -45,7 +45,7 @@ func githubTokenStub(t *testing.T, d testDaemon) {
 func pullsOf(t *testing.T, d testDaemon, project string) api.ProjectPullRequests {
 	t.Helper()
 	ctx := context.Background()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		out, err := d.client.ProjectPullRequests(ctx, project)
 		if err != nil {

@@ -76,6 +76,8 @@ const (
 )
 
 type connectState struct {
+	opening keyedMutex // openConnectPeer, by computer
+
 	mu      sync.Mutex
 	linking *connectLinking
 	tunnel  *lanTunnel

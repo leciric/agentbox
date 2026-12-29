@@ -145,14 +145,19 @@ func (sh *peeringState) online(peer string) bool {
 	return false
 }
 
-// end cancels those of a peer's open requests that ends picks.
+// end cancels those of a peer's open requests that ends picks, which count as
+// open no more, though they take a moment to return.
 func (sh *peeringState) end(peer string, ends func(shareOpen) bool) {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	for cancel, o := range sh.open[peer] {
 		if ends(o) {
 			(*cancel)()
+			delete(sh.open[peer], cancel)
 		}
+	}
+	if len(sh.open[peer]) == 0 {
+		delete(sh.open, peer)
 	}
 }
 
@@ -556,6 +561,14 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, sharePeerKey{}, p))
 	defer cancel()
+	// Subscribed before its stream counts as open, so nothing published once
+	// it does is missed.
+	var events <-chan api.Event
+	if route.global == "events" {
+		var unsubscribe func()
+		events, unsubscribe = s.events.subscribe()
+		defer unsubscribe()
+	}
 	record, untrack := s.peering.track(p.ID, shareOpen{project: route.project, events: route.global == "events"}, &cancel)
 	defer untrack()
 	if record {
@@ -564,11 +577,15 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 	}
 	if route.global == "events" {
-		// Settings → Other AgentBoxes shows it connected while its stream is open.
+		// What it reaches, read again: a change before its stream was tracked
+		// ended nothing, and it would go by the old one.
+		if now, err := s.store.SharePeer(ctx, p.ID); err == nil {
+			p = now
+		}
 		// Settings → Other AgentBoxes shows it connected while its stream is open
 		// (untrack again is harmless).
 		s.publishShare(ctx)
-		s.shareEvents(w, r.WithContext(ctx), p)
+		s.shareEvents(w, r.WithContext(ctx), p, events)
 		untrack()
 		s.publishShare(ctx)
 		return
@@ -690,11 +707,7 @@ func eventProject(data json.RawMessage) string {
 // Cloudflare's docs say): a lead's reply, a few hundred bytes a word, reached
 // a peer seconds late, in bursts, while a WebSocket through the same tunnel
 // takes milliseconds.
-func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.SharePeer) {
-	// Subscribed first, so nothing published once the peer sees the
-	// stream open is missed.
-	events, unsubscribe := s.events.subscribe()
-	defer unsubscribe()
+func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.SharePeer, events <-chan api.Event) {
 	ctx := r.Context()
 	var send func(api.Event) error
 	var beat func() error

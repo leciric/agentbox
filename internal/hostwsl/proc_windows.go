@@ -75,3 +75,9 @@ func windowsMemory() int64 {
 	}
 	return int64(st.TotalPhys)
 }
+
+// tryLock takes f's lock, unless another process has it. Closing f, or the
+// process ending, gives it up.
+func tryLock(f *os.File) bool {
+	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped)) == nil
+}

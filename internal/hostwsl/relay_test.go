@@ -138,9 +138,10 @@ func TestStatus(t *testing.T) {
 // TestNoDistros: WSL with no distros at all, in English and in another
 // language, is a distro to set up, not an error.
 func TestNoDistros(t *testing.T) {
-	for _, lang := range []string{"en-US", "pt-BR"} {
+	for _, lang := range []string{"en-US", "pt-BR", "pt-BR-old"} {
 		d := fakeDistro(t)
 		d.Env = append(d.Env, "FAKEWSL_LANG="+lang)
+		registered(t, lang == "pt-BR-old")
 		if st := d.Status(context.Background()); st.Problem != ErrNotCreated.Error() {
 			t.Errorf("%s: %+v", lang, st)
 		}
@@ -406,10 +407,12 @@ func TestRelay(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	file, _ := LinuxPath(filepath.Join(filepath.Dir(d.Dir), "install-id"), d.Name)
 	home, _ = LinuxPath(home, d.Name)
+	exe, _ := os.Executable()
+	exe, _ = LinuxPath(exe, d.Name)
 	if runtime.GOOS == "windows" && (!strings.HasPrefix(file, "/mnt/") || !strings.HasPrefix(home, "/mnt/")) {
 		t.Fatalf("LinuxPath gave %q and %q, not paths under /mnt", file, home)
 	}
-	if want := hostos.InstallIDFileEnv + "=" + file + "\n" + hostos.WindowsHomeEnv + "=" + home; string(env) != want {
+	if want := hostos.InstallIDFileEnv + "=" + file + "\n" + hostos.WindowsHomeEnv + "=" + home + "\n" + hostos.WindowsFrontEnv + "=" + exe; string(env) != want {
 		t.Errorf("the daemon was started with %q, want %q", env, want)
 	}
 

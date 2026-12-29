@@ -34,7 +34,7 @@ func TestPrForFindsAPoolAgentsPullRequestFromItsPushedBranch(t *testing.T) {
 	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: func(s *Server) {
 		s.poolRemote = func(github.Repo) string { return "file://" + bare }
 	}})
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	ctx := context.Background()
 	repo := d.fixtureRepo(t, "hello-stack")
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {

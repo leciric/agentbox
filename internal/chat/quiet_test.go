@@ -693,6 +693,7 @@ func TestQuietTurnNeverHides(t *testing.T) {
 	if _, err := m.Answer(quietTestLead, find(th, "permission", 0).ID, "reject"); err != nil {
 		t.Fatal(err)
 	}
+	f.waitSteer(t) // the message is in this turn: later, it would start another
 	close(release)
 	th = waitThread(t, m, quietTestLead, "the turn", turnsEnded(1))
 	seen := false

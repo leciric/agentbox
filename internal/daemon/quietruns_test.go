@@ -118,7 +118,7 @@ func TestEveryLeadRouteShowsItsRun(t *testing.T) {
 					mux.ServeHTTP(httptest.NewRecorder(), r)
 				}()
 				// Some wait for the user's answer: by then the run shows.
-				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 					if shown = !h.d.srv.chat.RunHeld(h.ref); shown {
 						break
 					}
