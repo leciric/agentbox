@@ -439,6 +439,8 @@ export function buildFixtures(): FixtureData {
     // Its turn ended on a CI watch it left running in the background: awaiting,
     // not idle, and kept out of Finished until the watch ends and it reports.
     agent({ ref: `${PROJECT}/agent-41`, title: 'Watch CI on the release branch', chat: 'ready', background: ['Watch CI run 42'], interface: 'chat' }),
+    // On the terminal interface, so its time isn't measured (dev/resourceTime.ts).
+    agent({ ref: `${PROJECT}/agent-42`, title: 'Rework the importer from its terminal', interface: 'cli' }),
     // ?review=pairs has agent-15 and agent-17 finished too, so the Work page's
     // To review lists three.
     ...(new URLSearchParams(location.search).get('review') === 'pairs'

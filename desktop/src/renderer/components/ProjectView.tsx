@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Brain, Wand2, Coins, FileText, FolderOpen, KeyRound, Moon, NotebookPen, Plug, Trash } from 'lucide-react';
+import { Brain, Wand2, Coins, FileText, FolderOpen, Hourglass, KeyRound, Moon, NotebookPen, Plug, Trash } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -17,6 +17,7 @@ import { leadAgentFrom, ProjectChatPanel, useCurrentSession } from './ProjectCha
 import { ProjectMemoryPanel } from './ProjectMemoryPanel';
 import { ProjectSettings, projectSettingSections, projectSettingsSectionIds } from './ProjectSettings';
 import { SettingsGroup } from './ui/settings';
+import { ResourceTime } from './ResourceTime';
 import { SecretsTab } from './SecretsTab';
 import { SettingsSections, type SettingsSection } from './SettingsSections';
 import { SkillsPanel } from './SkillsPanel';
@@ -107,6 +108,7 @@ const projectSettingsSections = (project: T.Project, t: Translate): SettingsSect
   { id: 'brief', title: t('project.view.section.brief'), icon: FileText, divided: true },
   { id: 'memory', title: t('project.view.section.memory'), icon: Brain },
   { id: 'tokens', title: t('project.view.section.tokens'), icon: Coins },
+  { id: 'time', title: t('project.view.section.time'), icon: Hourglass },
   { id: 'secrets', title: t('project.view.section.secrets'), icon: KeyRound },
   { id: 'connectors', title: t('project.view.section.connectors'), icon: Plug },
   { id: 'skills', title: t('project.view.section.skills'), icon: Wand2 },
@@ -291,6 +293,11 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
       {section === 'tokens' && (
         <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-7">
           <TokensPanel project={name} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
+        </div>
+      )}
+      {section === 'time' && (
+        <div className="mx-auto w-full max-w-3xl px-4 py-6 md:px-8 md:py-7">
+          <ResourceTime scope={{ kind: 'project', project: name }} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
         </div>
       )}
       {section === 'secrets' && <SecretsTab target={name} />}
