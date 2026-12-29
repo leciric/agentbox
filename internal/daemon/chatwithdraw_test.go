@@ -80,7 +80,7 @@ func TestChatMessageEditAndWithdraw(t *testing.T) {
 	close(release)
 
 	// The edited text is what the chat now holds.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		th, err := d.client.Chat(ctx, "hello-stack")
 		if err != nil {

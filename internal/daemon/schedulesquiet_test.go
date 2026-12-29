@@ -74,7 +74,7 @@ func (f *scheduleTool) Request(method string, params json.RawMessage, reply func
 // waitRun waits for a schedule's newest run to be over.
 func waitRun(t *testing.T, c *api.Client, id string) api.ScheduleRun {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		runs, err := c.ScheduleRuns(context.Background(), "web", id)
 		if err != nil {

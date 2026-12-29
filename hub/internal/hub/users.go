@@ -135,6 +135,10 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// First, so that a failure leaves the user there to be removed again.
+	if err := s.endAccountsOf(ctx, u.ID); err != nil {
+		return err
+	}
 	if err := s.Store.DeleteUser(ctx, u.ID); err != nil {
 		return err
 	}

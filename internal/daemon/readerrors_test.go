@@ -196,7 +196,7 @@ func TestReadErrorsAddNothingToReview(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	root, agents := pullsProject(t, d, "agent-01", "agent-02", "agent-03")
 	commitOn(t, agents["agent-01"], "reviewed.txt")
 	merged := commitOn(t, agents["agent-02"], "merged.txt")

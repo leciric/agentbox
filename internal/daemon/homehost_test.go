@@ -50,7 +50,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = h.Serve(hctx, conn) }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for d.srv.homeHost.Runner() == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper never attached")
@@ -94,7 +94,7 @@ func TestHomeChatRunsOnTheHost(t *testing.T) {
 
 	// The app closing puts it back in the VM, and says so.
 	cancel()
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(patience)
 	for d.srv.homeHost.Runner() != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper never went")

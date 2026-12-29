@@ -92,7 +92,9 @@ if [ ${#pkgs[@]} -gt 0 ]; then
   # finds, or a signature it changed, breaks its importers.
   step "go build ./..." '\.go:[0-9]+' go build ./...
   step "go vet ${pkgs[*]}" '\.go:[0-9]+' go vet "${pkgs[@]}"
-  step "go test ${pkgs[*]}" '^(--- FAIL|FAIL|panic:|\s+\S+\.go:[0-9]+:)' go test "${pkgs[@]}"
+  # More than go test's own 10 minutes: beside other agents' work,
+  # internal/daemon alone has taken 20.
+  step "go test ${pkgs[*]}" '^(--- FAIL|FAIL|panic:|\s+\S+\.go:[0-9]+:)' go test -timeout 40m "${pkgs[@]}"
 fi
 if $desktop; then
   if [ ! -d desktop/node_modules ]; then

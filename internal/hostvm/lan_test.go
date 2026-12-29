@@ -25,6 +25,8 @@ var lanStarts struct {
 }
 
 func TestMain(m *testing.M) {
+	// Forwarded when set, as in an agent's machine: the tests say so themselves.
+	_ = os.Unsetenv("DO_NOT_TRACK")
 	startLAN = func(v *VM) error {
 		if v.CHV == nil {
 			lanStarts.Lock()

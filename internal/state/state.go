@@ -2728,6 +2728,8 @@ type Store struct {
 	// freeSpace measures the disk's free space, which tests replace.
 	freeSpace  func(dir string) (int64, error)
 	reclaiming atomic.Bool // Reclaim is running
+	// accountPools is SetAccountPools's.
+	accountPools atomic.Pointer[[]string]
 }
 
 // Options is how OpenWith tells of a migration as it goes, and whether it
@@ -2891,8 +2893,19 @@ func (s *Store) Close() error {
 		var a, b, c int
 		_ = s.db.QueryRow(checkpointPragma+`(TRUNCATE)`).Scan(&a, &b, &c)
 	})
-	return s.db.Close()
+	err := s.db.Close()
+	// sql.DB's Close leaves a connection somebody is still using, or opening,
+	// to close on its own, and until it has it writes beside the database:
+	// its -shm file came back in a directory being removed. A query takes
+	// moments; one that doesn't end is left after closeWait.
+	for deadline := time.Now().Add(closeWait); s.db.Stats().OpenConnections > 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	return err
 }
+
+// closeWait is how long Close waits for the connections in use.
+const closeWait = 5 * time.Second
 
 // DB is the open database, for the packages that keep their own tables in it
 // rather than their own file: package memory, whose schema is migrated here
@@ -3655,7 +3668,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
 		p.useProfile(profiles[p.AccountProfile], overrides)
-		own.Allowed = splitPlaces(places)
+		own.Allowed, own.AccountPools = splitPlaces(places), s.accountPoolNames()
 		p.usePlaces(profiles[p.AccountProfile], own)
 		projects = append(projects, p)
 	}
@@ -4337,7 +4350,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		return p, err
 	}
 	p.useProfile(profile, overrides)
-	own.Allowed = splitPlaces(places)
+	own.Allowed, own.AccountPools = splitPlaces(places), s.accountPoolNames()
 	p.usePlaces(profile, own)
 	return p, nil
 }

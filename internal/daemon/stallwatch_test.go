@@ -194,7 +194,7 @@ func TestCheckStalls(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		p, ok := d.srv.chat.Progress("p/testing")
 		q, _ := d.srv.chat.Progress("p/thinking")
@@ -276,7 +276,7 @@ func TestCheckStalls(t *testing.T) {
 	clock = at(46 * time.Minute)
 	mu.Unlock()
 	tool.say("thinking", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Found it"}}`)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(patience)
 	for stalled("thinking") {
 		if time.Now().After(deadline) {
 			t.Fatal("the mark didn't come off")
@@ -368,7 +368,7 @@ func TestASilentTurnIsSaidAndCarriedOn(t *testing.T) {
 	}
 	wait := func(what string, ok func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		for deadline := time.Now().Add(patience); !ok(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("timed out waiting for %s", what)
 			}

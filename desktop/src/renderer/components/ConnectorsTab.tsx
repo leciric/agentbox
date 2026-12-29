@@ -649,6 +649,8 @@ function ConnectorRow({
     mutationFn: () => api.checkConnector(c.name),
     onSuccess: (now) => {
       if (now.status === A.ConnectorConnected) toast.success(t('project.connectors.command.works', { name: now.name, count: now.command?.tools ?? 0 }));
+      // Its row says the rest, but not why it takes this long.
+      else if (now.command?.state === A.CommandStarting) toast.warning(t('project.connectors.command.stillStarting', { name: now.name }), { description: now.error });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['connectors'] }),
   });

@@ -2311,6 +2311,13 @@ func (c *conversation) startAdapter() *adapter {
 	if c.adapter != nil {
 		return c.adapter
 	}
+	if c.m.closing.Load() {
+		// Close has stopped this chat's, or finds none to stop: a tool started
+		// now, for a notice that came late say, would outlive AgentBox.
+		ad := &adapter{started: make(chan struct{}), err: errStopped}
+		close(ad.started)
+		return ad
+	}
 	ad := &adapter{started: make(chan struct{}), tried: map[string]string{}, quiet: c.m.wantsQuiet(c.agent)}
 	c.adapter = ad
 	c.asleep = false

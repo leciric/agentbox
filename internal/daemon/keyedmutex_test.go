@@ -16,7 +16,7 @@ func TestKeyedMutexHoldsOnlyItsKey(t *testing.T) {
 	go func() { k.lock("p/b")(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("p/b waited for p/a's lock")
 	}
 	again := make(chan struct{})
@@ -29,7 +29,7 @@ func TestKeyedMutexHoldsOnlyItsKey(t *testing.T) {
 	unlockA()
 	select {
 	case <-again:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("p/a's second lock never got it")
 	}
 	k.mu.Lock()

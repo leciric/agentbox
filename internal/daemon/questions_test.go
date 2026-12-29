@@ -42,7 +42,7 @@ func TestAgentAsksTheChatWhichAnswersOrEscalates(t *testing.T) {
 		if answer.Answer != "Yes, 20 per page." || answer.AnsweredBy != "lead" {
 			t.Errorf("the agent got %+v", answer)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent was never told the answer")
 	}
 
@@ -77,7 +77,7 @@ func TestAgentAsksTheChatWhichAnswersOrEscalates(t *testing.T) {
 		if answer.Answer != "Stripe." || answer.AnsweredBy != "user" {
 			t.Errorf("the agent got %+v, want the user's answer", answer)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent was never told the user's answer")
 	}
 
@@ -154,7 +154,7 @@ func TestAgentModelIsSetPerProject(t *testing.T) {
 // waitForQuestion waits for an agent's question to reach the store.
 func waitForQuestion(t *testing.T, d testDaemon, project string) string {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		questions, err := d.srv.store.Questions(context.Background(), project, true)
 		if err == nil && len(questions) == 1 {
 			return questions[0].ID
@@ -306,7 +306,7 @@ func TestQuestionsNobodyWaitsOnAreClosed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), questionResolvedInChat) {
 			t.Errorf("the waiting agent got %v, want told it was resolved in chat", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the waiting agent was never woken")
 	}
 	if left, _ := d.client.Questions(ctx, "hello-stack", false); len(left) != 0 {

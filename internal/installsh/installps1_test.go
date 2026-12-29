@@ -27,8 +27,10 @@ type pc struct {
 	// how `wsl fix` would exit.
 	WSLStep string `json:"wslStep"`
 	WSLFix  int    `json:"wslFix"`
-	StartMenu      string  `json:"startMenu"`
-	Calls          string  `json:"calls"`
+	// `wsl auto-setup` fails.
+	AutoSetupFails bool   `json:"autoSetupFails"`
+	StartMenu      string `json:"startMenu"`
+	Calls          string `json:"calls"`
 }
 
 func goodPC() pc {
@@ -158,10 +160,10 @@ func TestPowerShellInstall(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
-		if calls != "AgentBox-0.16.0-x64-setup.exe /S\nopen AgentBox.lnk\n" {
+		if calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl auto-setup on\nopen AgentBox.lnk\n" {
 			t.Errorf("ran %q\n%s", calls, out)
 		}
-		for _, want := range []string{"Downloading AgentBox 0.16.0", "Checked against the release's SHA256SUMS", "is installed, and opening"} {
+		for _, want := range []string{"Downloading AgentBox 0.16.0", "Checked against the release's SHA256SUMS", "is installed, and opening", "sets up the WSL distro your agents run in by itself (about 2 GB)"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("no %q in:\n%s", want, out)
 			}
@@ -173,8 +175,11 @@ func TestPowerShellInstall(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
-		if calls != "AgentBox-Native-experimental-0.17.0-nightly.20261026.1-windows-x64-setup.exe /S\n" {
+		if calls != "AgentBox-Native-experimental-0.17.0-nightly.20261026.1-windows-x64-setup.exe /S\nagentbox.exe wsl auto-setup on\n" {
 			t.Errorf("ran %q\n%s", calls, out)
+		}
+		if strings.Contains(out, "by itself") || !strings.Contains(out, "press the button in its Setup") {
+			t.Errorf("the native app's setup needs its button:\n%s", out)
 		}
 		if !strings.Contains(out, "Open AgentBox Native (experimental) from the Start menu") {
 			t.Errorf("%s", out)
@@ -185,7 +190,7 @@ func TestPowerShellInstall(t *testing.T) {
 		m := goodPC()
 		m.WSL, m.WSLStep, m.WSLFix = false, "wsl-missing", 3
 		out, code, calls := runPS(t, sh, m, urls)
-		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl fix\nopen AgentBox.lnk\n" {
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl auto-setup on\nagentbox.exe wsl fix\nopen AgentBox.lnk\n" {
 			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
 		}
 		if !strings.Contains(out, "Windows has to restart to finish") || !strings.Contains(out, "carries on by itself") {
@@ -197,17 +202,53 @@ func TestPowerShellInstall(t *testing.T) {
 		m := goodPC()
 		m.Virtualization, m.WSLStep = false, "firmware-off"
 		out, code, calls := runPS(t, sh, m, urls)
-		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nopen AgentBox.lnk\n" {
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl auto-setup on\nopen AgentBox.lnk\n" {
 			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
 		}
 	})
 
-	t.Run("-NoSetup leaves WSL to the app", func(t *testing.T) {
+	t.Run("-NoSetup sets nothing up, and tells the app not to", func(t *testing.T) {
 		m := goodPC()
 		m.WSLStep = "features-off"
-		_, code, calls := runPS(t, sh, m, append(urls, "AGENTBOX_INSTALL_NO_SETUP=1"))
-		if code != 0 || strings.Contains(calls, "wsl fix") {
+		out, code, calls := runPS(t, sh, m, append(urls, "AGENTBOX_INSTALL_NO_SETUP=1"))
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl auto-setup off\nopen AgentBox.lnk\n" {
 			t.Fatalf("exit %d, ran %q", code, calls)
+		}
+		if !strings.Contains(out, "nothing is set up until you start it") || strings.Contains(out, "by itself") {
+			t.Errorf("%s", out)
+		}
+	})
+
+	t.Run("-NoSetup not saved: the app isn't opened", func(t *testing.T) {
+		m := goodPC()
+		m.AutoSetupFails = true
+		out, code, calls := runPS(t, sh, m, append(urls, "AGENTBOX_INSTALL_NO_SETUP=1"))
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl auto-setup off\n" {
+			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
+		}
+		if !strings.Contains(out, "couldn't be saved") || !strings.Contains(out, "agentbox.exe' wsl auto-setup off") {
+			t.Errorf("%s", out)
+		}
+	})
+
+	t.Run("auto-setup on not saved: no promise", func(t *testing.T) {
+		m := goodPC()
+		m.AutoSetupFails = true
+		out, code, calls := runPS(t, sh, m, urls)
+		if code != 0 || !strings.HasSuffix(calls, "open AgentBox.lnk\n") {
+			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
+		}
+		if strings.Contains(out, "by itself") || !strings.Contains(out, "press the button in its Setup") {
+			t.Errorf("%s", out)
+		}
+	})
+
+	t.Run("native, Windows has to restart: no promise either", func(t *testing.T) {
+		m := goodPC()
+		m.WSL, m.WSLStep, m.WSLFix = false, "wsl-missing", 3
+		out, code, _ := runPS(t, sh, m, urls, "-Native", "-Channel", "nightly")
+		if code != 0 || strings.Contains(out, "by itself") || !strings.Contains(out, "Windows has to restart to finish") {
+			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
 

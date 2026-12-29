@@ -132,7 +132,7 @@ esac`)
 func TestRemoveFinishedAgentsByAMergedPullRequest(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
-	gh := newSlowGitHub(t, d, "[]", 0)
+	gh := newSlowGitHub(t, d, "[]")
 	_, agents := pullsProject(t, d, "agent-01")
 	a := agents["agent-01"]
 	tip := commitOn(t, a, "work.txt")

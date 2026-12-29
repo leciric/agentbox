@@ -144,8 +144,36 @@
   },
   {
     "id": "windows-wsl-setup-dark",
-    "description": "Windows' first screen: AgentBox's WSL distro to set up, while every attempt at the daemon fails — dark, xl width",
-    "query": "wsl=create&theme=dark",
+    "description": "Windows' first screen: AgentBox's WSL distro being set up by itself, while every attempt at the daemon fails — dark, xl width",
+    "query": "wsl=create&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-first-run-light",
+    "description": "Windows' first run: the distro being set up by itself while the AI tool is chosen — light, xl width",
+    "query": "wsl=create&theme=light",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-failed-dark",
+    "description": "Windows, the distro's setup started by itself and failed: the error, and Try again — dark, xl width",
+    "query": "wsl=create&machine=failed&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-setup-reloaded-dark",
+    "description": "Windows, the window reloaded after the distro's setup failed: still the error and its log, and Try again — dark, xl width",
+    "query": "wsl=create&reloaded=1&firstrun=done&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-manual-dark",
+    "description": "Windows, set up put off with install.ps1 -NoSetup: nothing starts until Set up the distro — dark, xl width",
+    "query": "wsl=manual&firstrun=done&theme=dark",
     "width": 1280,
     "height": 900
   },
@@ -2319,8 +2347,30 @@
     ]
   },
   {
+    "id": "window-wide-v2-mode-chip-ask-dark",
+    "description": "At 1920×1080, the lead's composer: the permission mode's chip beside the setup chip, in the mode that asks, not the chat's default — dark",
+    "query": "app=project&composer=ask&theme=dark",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "id": "window-wide-v2-mode-chip-menu-dark",
+    "description": "At 1920×1080, the mode chip open on its choices, Bypass Permissions chosen — dark",
+    "query": "app=project&composer=idle&theme=dark",
+    "width": 1920,
+    "height": 1080,
+    "click": "[data-chat-mode]"
+  },
+  {
+    "id": "window-480-mode-chip-light",
+    "description": "At 480 wide, the mode chip folded to its icon — light",
+    "query": "app=project&composer=idle,plan&theme=light",
+    "width": 480,
+    "height": 800
+  },
+  {
     "id": "window-wide-v2-setup-chip-dark",
-    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window, effort and permissions as submenus — dark",
+    "description": "At 1920×1080, the composer's one setup chip open (\"Claude Code · Opus\"): AI tool, model, context window and effort as submenus, the permission mode in its own chip beside it — dark",
     "query": "app=project&theme=dark",
     "width": 1920,
     "height": 1080,
@@ -4215,7 +4265,7 @@
   },
   {
     "id": "composer-wide-states-light",
-    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: both shown on its one control — light",
+    "description": "At 1440×900, the composer with Plan on and a permission mode other than the default: Plan on the setup chip, the mode in its own — light",
     "query": "app=project&composer=plan,ask&theme=light",
     "width": 1440,
     "height": 900
@@ -4229,7 +4279,7 @@
   },
   {
     "id": "composer-wide-menu-dark",
-    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort, permissions and Plan — dark",
+    "description": "At 1440×900, the composer's setup menu: tool, model, context, effort and Plan, the permission mode in its chip beside it — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 1440,
     "height": 900,
@@ -4237,13 +4287,13 @@
   },
   {
     "id": "composer-narrow-menu-page-dark",
-    "description": "At 480×800, the setup menu's permissions, in the menu's place — dark",
+    "description": "At 480×800, the setup menu's models, in the menu's place — dark",
     "query": "app=project&composer=idle&theme=dark",
     "width": 480,
     "height": 800,
     "click": [
       "[data-chat-setup]",
-      "[data-chat-setup-row=\"mode\"]"
+      "[data-chat-setup-row=\"model\"]"
     ]
   },
   {

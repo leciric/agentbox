@@ -1426,7 +1426,7 @@ export function waitsChat(ref: string): T.ChatThread {
 }
 
 // leadOptions are what Claude Code's adapter offers a lead's chat, for the
-// composer's setup chip ("Claude Code · Opus") and the menus inside it.
+// composer's setup chip ("Claude Code · Opus"), its menus and the mode chip.
 export function leadOptions(): T.ChatOption[] {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', value: 'opus', choices: [{ value: 'opus', name: 'Opus' }, { value: 'sonnet', name: 'Sonnet' }, { value: 'haiku', name: 'Haiku' }] },
@@ -1439,10 +1439,10 @@ export function leadOptions(): T.ChatOption[] {
 }
 
 // composerChat is a thread whose composer is in the states ?composer= lists:
-// busy (a turn running, its context part used), plan, ask (a permission mode
-// other than the chat's default), told (a message sent to agent-98 ends it).
-// Without plan or ask, everything is as it is
-// by default.
+// busy (a turn running, its context part used), plan, ask (the mode that
+// asks, in place of Bypass Permissions, the chat's default), told (a message
+// sent to agent-98 ends it). Without plan or ask, everything is as it is by
+// default.
 export function composerChat(thread: T.ChatThread, states: string[]): T.ChatThread {
   const options = leadOptions().map((o) => (o.id === 'plan' ? { ...o, value: String(states.includes('plan')) } : o.id === 'mode' && states.includes('ask') ? { ...o, value: 'default' } : o));
   const at = new Date(Date.now() - 60_000).toISOString();

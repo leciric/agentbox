@@ -133,6 +133,8 @@ func TestHomeChatHearsALeadsAnswer(t *testing.T) {
 	}
 
 	// Once the session asked is closed, another of the project's answers.
+	// The turn the first question woke has to be over, or prod speaks last.
+	waitFor(t, "prod's turn to end", func() bool { return !d.srv.chat.Busy(prodLead) })
 	saidLast(t, d, mainLead, "Back to the docs.")
 	again, err := home.HomeTellLead(ctx, "api", "And the mobile build?")
 	if err != nil {

@@ -43,7 +43,7 @@ func TestConnectThroughAHub(t *testing.T) {
 		t.Fatalf("the hub wasn't added to the services: %v", st.Services)
 	}
 	id := hub.ApproveConnectLink(st.Link.UserCode)
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !st.Linked || st.Tunnel != "running" {
 		if time.Now().After(deadline) {
 			t.Fatalf("never linked with its tunnel up: %+v", st)
@@ -114,7 +114,7 @@ func TestConnectThroughAHub(t *testing.T) {
 	if _, err := d.client.UnlinkConnect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); ; time.Sleep(50 * time.Millisecond) {
 		if resp, err := http.Get(machineURL + "/connect/health"); err == nil && resp.StatusCode == http.StatusServiceUnavailable {
 			break
 		}

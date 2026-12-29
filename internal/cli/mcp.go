@@ -105,6 +105,9 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 	if found, err := c.ProjectPools(read); err == nil {
 		for _, pl := range found {
 			id := api.PlacePoolPrefix + pl.Name
+			if pl.Problem != "" {
+				continue
+			}
 			if p.Places.Allows(id) {
 				may = append(may, id)
 			} else {

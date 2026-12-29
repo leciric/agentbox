@@ -145,14 +145,17 @@ export function FirstRun({
   if (connection.state !== "connected") {
     const progress: FirstRunProgress = { tool, machine: machineStarted(machine), daemon: false, login: false, github: false, project: false };
     const at = firstRunStep(progress);
-    const step = viewing && (stepDone(viewing, progress) || viewing === at) ? viewing : at;
+    // On Windows the machine may start by itself before a tool is chosen: its
+    // step opens from its indicator then too.
+    const machineOpen = viewing === "machine" && progress.machine;
+    const step = viewing && (machineOpen || stepDone(viewing, progress) || viewing === at) ? viewing : at;
     return (
       <Frame
         progress={progress}
         current={step}
         onOpen={setViewing}
         onFinish={() => onFinish()}
-        background={tool && <BackgroundWork machine={machine} onMachineDetails={() => setViewing("machine")} />}
+        background={(tool || progress.machine) && <BackgroundWork machine={machine} onMachineDetails={() => setViewing("machine")} />}
       >
         {step === "tool" ? (
           <ToolStep
@@ -169,7 +172,7 @@ export function FirstRun({
             ) : setup?.kind === "linux" ? (
               <LinuxVMSetup linux={setup.linux} />
             ) : setup?.kind === "wsl" ? (
-              <WSLSetup wsl={setup.wsl} />
+              <WSLSetup wsl={setup.wsl} launch={host?.wslLaunch} running={host?.running} />
             ) : connection.starting ? (
               <StartingNotice starting={connection.starting} windows={windows} />
             ) : (

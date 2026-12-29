@@ -259,7 +259,7 @@ chooses for itself; --follow-profile follows it again. ` + placesHelp,
 					p, err = c.UpdateProject(cmd.Context(), p.Name, api.UpdateProjectRequest{Places: &api.UpdateProjectPlaces{OwnAllowed: &no, OwnDefault: &no}})
 				case flags.changed(cmd):
 					var req api.UpdateProfilePlaces
-					if req, err = flags.request(cmd, c, api.ProfilePlaces{AllComputers: p.Places.AllComputers, Allowed: p.Places.Allowed, Default: p.Places.Default}); err == nil {
+					if req, err = flags.request(cmd, c, api.ProfilePlaces{AllComputers: p.Places.AllComputers, Allowed: p.Places.Allowed, Default: p.Places.Default, AccountPools: p.Places.AccountPools}); err == nil {
 						p, err = c.UpdateProject(cmd.Context(), p.Name, api.UpdateProjectRequest{Places: &api.UpdateProjectPlaces{AllComputers: req.AllComputers, Allowed: req.Allowed, Default: req.Default}})
 					}
 				}
@@ -279,7 +279,7 @@ chooses for itself; --follow-profile follows it again. ` + placesHelp,
 
 // describeProjectPlaces is a project's places and which of them are its own.
 func describeProjectPlaces(p api.Project) string {
-	s := describeProfilePlaces(api.ProfilePlaces{AllComputers: p.Places.AllComputers, Allowed: p.Places.Allowed, Default: p.Places.Default})
+	s := describeProfilePlaces(api.ProfilePlaces{AllComputers: p.Places.AllComputers, Allowed: p.Places.Allowed, Default: p.Places.Default, AccountPools: p.Places.AccountPools})
 	switch {
 	case p.Places.OwnAllowed && p.Places.OwnDefault:
 		s += " (its own choice)"

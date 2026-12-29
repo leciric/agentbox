@@ -58,7 +58,14 @@ func newSyncComputers(t *testing.T) syncComputers {
 				dev := me
 				dev.JKT = proof.JKT
 				msg, _ := connect.TestRelay(otherKey.key, otherLink, "mint", &dev, time.Now())
-				resp, body := connectPost(t, otherOrigin, "/connect/relay", msg, nil)
+				// Not connectPost, which fails the test: a round in the
+				// background asks as the test ends too, when the other
+				// computer has stopped, and a relay answers that with a 502.
+				resp, body, err := connectSend(otherOrigin, "/connect/relay", msg, nil)
+				if err != nil {
+					w.WriteHeader(502)
+					return
+				}
 				var reply connect.Reply
 				if resp.StatusCode != 200 || connect.Verify(body, connect.TypReply, otherKey.machine, &reply) != nil {
 					w.WriteHeader(502)

@@ -1930,6 +1930,12 @@ func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRe
 	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
 }
 
+// SetPoolKey gives a pool its connect key, or with "" takes away the one it has.
+func (c *Client) SetPoolKey(ctx context.Context, name, key string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name)+"/key", PoolKeyRequest{Key: key}, &out)
+}
+
 // SetPoolProjects replaces the projects a pool serves.
 func (c *Client) SetPoolProjects(ctx context.Context, name string, projects []string) (Pool, error) {
 	var out Pool

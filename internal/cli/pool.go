@@ -126,7 +126,7 @@ goes any other way: the hub can't read or change it. Without it the hub can.`,
 			}
 			out := cmd.OutOrStdout()
 			if len(pools) == 0 {
-				_, _ = fmt.Fprintln(out, "No pools connected: agentbox pool connect <name> <hub URL> --token abx_k_…")
+				_, _ = fmt.Fprintln(out, "No pools connected: agentbox pool connect <name> <hub URL> --token abx_k_…, or put a hub of yours on your AgentBox Connect account with agentbox connect hub add <hub URL>")
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -142,13 +142,19 @@ goes any other way: the hub can't read or change it. Without it the hub can.`,
 				if p.InfoError != "" {
 					what = "(the hub didn't answer)"
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(p.HubPool, "(default)"), poolEncryption(p.Encryption), what, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
+				hub := p.Hub
+				if p.FromAccount {
+					hub += " (your account)"
+				}
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, hub, cmp.Or(p.HubPool, "(default)"), poolEncryption(p.Encryption), what, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
 			}
 			if err := tw.Flush(); err != nil {
 				return err
 			}
 			for _, p := range pools {
-				if p.Encryption != nil && p.Encryption.Reason != "" {
+				if p.Problem != "" {
+					_, _ = fmt.Fprintf(out, "%s: %s\n", p.Name, p.Problem)
+				} else if p.Encryption != nil && p.Encryption.Reason != "" {
 					_, _ = fmt.Fprintf(out, "%s: %s\n", p.Name, p.Encryption.Reason)
 				}
 			}
@@ -226,7 +232,7 @@ nothing new is placed there.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(connect, list, disconnect, projects, newPoolKeyCmd(), newPoolExecCmd(a), newPoolBenchCmd(a))
+	cmd.AddCommand(connect, list, disconnect, projects, newPoolKeyCmd(a), newPoolExecCmd(a), newPoolBenchCmd(a))
 	return cmd
 }
 

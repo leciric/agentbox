@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,27 +45,32 @@ func recordTo(t *testing.T) (dir string, flush func()) {
 
 func TestRequestsAreTracedAndSlowOnesAreStalls(t *testing.T) {
 	dir, flush := recordTo(t)
+	const slow = 300 * time.Millisecond // far more than a busy machine takes over the quick ones
 	release := make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /fast/{id}", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(80 * time.Millisecond)
+		time.Sleep(slow + 20*time.Millisecond)
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	mux.HandleFunc("GET /stream", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK) // answered at once, then open for a while
 		w.(http.Flusher).Flush()
-		time.Sleep(80 * time.Millisecond)
+		time.Sleep(slow + 20*time.Millisecond)
 	})
 	mux.HandleFunc("POST /v1/agents/{project}/{agent}/browser/pick", func(http.ResponseWriter, *http.Request) {
-		time.Sleep(80 * time.Millisecond) // waits for a person
+		time.Sleep(slow + 20*time.Millisecond) // waits for a person
 	})
 	mux.HandleFunc("GET /hung", func(w http.ResponseWriter, _ *http.Request) {
 		<-release
 	})
-	srv := httptest.NewServer(traceAPIAfter("", mux, true, 40*time.Millisecond, 100*time.Millisecond))
+	// The one that hangs has a server of its own: only it goes unanswered,
+	// however late the others answer.
+	srv := httptest.NewServer(traceAPIAfter("", mux, true, slow, time.Minute))
 	defer srv.Close()
-	get := func(method, path string) {
+	hanging := httptest.NewServer(traceAPIAfter("", mux, true, time.Millisecond, 10*time.Millisecond))
+	defer hanging.Close()
+	get := func(srv *httptest.Server, method, path string) {
 		req, _ := http.NewRequest(method, srv.URL+path, nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -73,15 +79,18 @@ func TestRequestsAreTracedAndSlowOnesAreStalls(t *testing.T) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
-	get("GET", "/fast/1")
-	get("GET", "/fast/2")
-	get("GET", "/nowhere")
-	get("GET", "/slow")
-	get("GET", "/stream")
-	get("POST", "/v1/agents/p/a/browser/pick")
+	get(srv, "GET", "/fast/1")
+	get(srv, "GET", "/fast/2")
+	get(srv, "GET", "/nowhere")
+	get(srv, "GET", "/slow")
+	get(srv, "GET", "/stream")
+	get(srv, "POST", "/v1/agents/p/a/browser/pick")
 	done := make(chan struct{})
-	go func() { get("GET", "/hung"); close(done) }()
-	time.Sleep(250 * time.Millisecond)
+	go func() { get(hanging, "GET", "/hung"); close(done) }()
+	waitFor(t, "the hanging request to be noted", func() bool {
+		stalls, _ := trace.Read(dir, trace.StallsFile, time.Time{})
+		return slices.ContainsFunc(stalls, func(s trace.Span) bool { return s.Attrs["stall"] == "unanswered" })
+	})
 	close(release)
 	<-done
 	flush()
@@ -255,10 +264,13 @@ func TestDiagnosticsAPI(t *testing.T) {
 	if len(spans.Slowest) == 0 || spans.Slowest[0].Name != "app long task" || spans.Slowest[0].Source != api.SpanSourceApp {
 		t.Errorf("slowest = %+v", spans.Slowest)
 	}
-	stalls, err := d.client.DiagnosticsStalls(ctx, 24*time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var stalls api.DiagnosticsStalls
+	waitFor(t, "the stall to be written, in a file of its own", func() bool {
+		if stalls, err = d.client.DiagnosticsStalls(ctx, 24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		return len(stalls.Stalls) > 0
+	})
 	if len(stalls.Stalls) != 1 || stalls.Stalls[0].Name != "app long task" {
 		t.Errorf("stalls = %+v", stalls.Stalls)
 	}

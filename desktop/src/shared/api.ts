@@ -188,6 +188,14 @@ export interface AddPRSteerUserRequest {
   login: string;
 }
 
+export interface OverviewItem {
+  project: string;
+  part: string;
+  status: number;
+  body?: unknown;
+  late?: boolean;
+}
+
 export interface ProjectActivity {
   project: string;
   lastActivity?: string;
@@ -2384,6 +2392,8 @@ export interface Place {
   profiles: PlaceProfile[];
   projects: PlaceProject[];
   canOpen: boolean;
+  accountHub?: string;
+  accountName?: string;
   pools: PlacePool[];
 }
 
@@ -2397,6 +2407,7 @@ export interface PlacePool {
   info?: PoolInfo;
   profiles: PlaceProfile[];
   projects: PlaceProject[];
+  fromAccount?: boolean;
 }
 
 export interface PlaceLoad {
@@ -2422,6 +2433,7 @@ export interface ProfilePlaces {
   allComputers: boolean;
   allowed: string[];
   default: string;
+  accountPools?: string[];
 }
 
 export interface ProjectPlaces {
@@ -2431,6 +2443,7 @@ export interface ProjectPlaces {
   ownAllowed: boolean;
   ownDefault: boolean;
   problem?: string;
+  accountPools?: string[];
 }
 
 export interface UpdateProfilePlaces {
@@ -3836,6 +3849,7 @@ export interface HubInfo {
   version: string;
   claimed: boolean;
   passwords?: boolean;
+  accounts?: boolean;
 }
 
 export interface HubLoginRequest {
@@ -3956,6 +3970,8 @@ export interface Pool {
   info?: PoolInfo;
   infoError?: string;
   encryption?: PoolEncryption;
+  fromAccount?: boolean;
+  problem?: string;
 }
 
 export interface PoolEncryption {
@@ -4330,6 +4346,40 @@ export interface ConnectOpen {
   url?: string;
   token?: string;
   approvalCode?: string;
+}
+
+export interface ConnectHubs {
+  hubs: ConnectHub[];
+  adding?: ConnectHubAdding;
+  unsupported?: string;
+  error?: string;
+}
+
+export interface ConnectHub {
+  id: string;
+  name: string;
+  url: string;
+  online: boolean;
+  error?: string;
+  pools: string[];
+  added: string;
+}
+
+export interface ConnectHubAdding {
+  url: string;
+  name: string;
+  approveUrl: string;
+  expires: string;
+  error?: string;
+}
+
+export interface AddConnectHubRequest {
+  url: string;
+  name?: string;
+}
+
+export interface PoolKeyRequest {
+  key: string;
 }
 
 export interface ProjectSync {
@@ -6477,6 +6527,11 @@ export const AgentModelAuto = "auto";
 export const DefaultFinishCheck = "scripts/check.sh";
 export const ConsolidationModelCheap = "cheap";
 export const ConsolidationModelChat = "";
+export const OverviewLead = "lead";
+export const OverviewSessions = "sessions";
+export const OverviewQuestions = "questions";
+export const OverviewIcon = "icon";
+export const OverviewFleet = "fleet";
 export const EventGroup = "group";
 export const EventChat = "chat";
 export const EventChatCache = "chat.cache";
