@@ -15,6 +15,7 @@ import {
   type Period,
   type ResourceWindow,
 } from '../lib/diagnostics';
+import { ResourceTime } from './ResourceTime';
 import { formatNumber, useT } from '../lib/i18n';
 import { cn, errorMessage, humanBytes, timeAgo } from '../lib/utils';
 import { useVMPower } from '../lib/vm';
@@ -167,6 +168,7 @@ export function DiagnosticsPanel({ version }: { version?: string }) {
       {!server && <PackageCacheSize />}
 
       <OpenFiles />
+      <ResourceTime scope={{ kind: 'vm' }} />
       <ResourceHistory />
     </div>
   );

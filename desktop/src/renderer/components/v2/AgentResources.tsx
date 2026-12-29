@@ -10,6 +10,7 @@ import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { usePresence } from '../../lib/presence';
+import { ResourceTime } from '../ResourceTime';
 import { AgentProcessList } from '../RunningProcesses';
 import { PodCard } from '../PodResources';
 import { runs } from '../../lib/resourceLine';
@@ -67,6 +68,7 @@ export function AgentResources({ agent }: { agent: T.Agent }) {
       />
       <p className="px-1 text-caption text-subtle">{points.length === 0 && !history.isError ? t('resources.waiting') : t('resources.note', { minutes })}</p>
       <AgentProcessList agentRef={agent.ref} />
+      <ResourceTime scope={{ kind: 'agent', ref: agent.ref }} />
     </div>
   );
 }

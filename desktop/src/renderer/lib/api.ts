@@ -256,6 +256,12 @@ export interface TokenQuery {
   since?: string;
 }
 
+export interface ResourceTimeQuery {
+  since: string;
+}
+
+const resourceTimeParams = (q: ResourceTimeQuery) => `?${new URLSearchParams({ since: q.since })}`;
+
 const tokenParams = (q: TokenQuery, extra: Record<string, string> = {}) => {
   const params = new URLSearchParams(extra);
   if (q.project) params.set('project', q.project);
@@ -349,6 +355,10 @@ export const api = {
   tokens: (q: TokenQuery) => call<T.TokenReport>('GET', `/v1/tokens${tokenParams(q)}`),
   // The user's week with AgentBox (components/RecapView): this one, or weeks before.
   recap: (weeks: number) => call<T.Recap>('GET', recapQuery(weeks)),
+  // Where agents' time went (components/ResourceTime.tsx).
+  agentResourceTime: (ref: string, q: ResourceTimeQuery) => call<T.AgentResourceReport>('GET', `/v1/agents/${ref.split('/').map(encodeURIComponent).join('/')}/resource-time${resourceTimeParams(q)}`),
+  projectResourceTime: (project: string, q: ResourceTimeQuery) => call<T.ProjectResourceReport>('GET', `/v1/projects/${encodeURIComponent(project)}/resource-time${resourceTimeParams(q)}`),
+  vmResourceTime: (q: ResourceTimeQuery) => call<T.VMResourceReport>('GET', `/v1/resource-time${resourceTimeParams(q)}`),
   claudeLimits: () => call<T.ClaudeLimit[]>('GET', '/v1/limits'),
   codexLimits: () => call<T.ClaudeLimit[]>('GET', '/v1/limits?tool=codex'),
   tokenTurns: (q: TokenQuery, limit = 100) => call<T.TokenTurn[]>('GET', `/v1/tokens/turns${tokenParams(q, { limit: String(limit) })}`),

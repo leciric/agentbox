@@ -4352,5 +4352,19 @@
     "query": "chat=waits&theme=dark",
     "width": 760,
     "height": 620
+  },
+  {
+    "id": "time-project-dark-ptbr-narrow",
+    "description": "The project's Time section, narrow, in Portuguese — dark",
+    "query": "app=project&panel=settings&section=time&time=1&theme=dark&lang=pt-BR",
+    "width": 480,
+    "height": 1400
+  },
+  {
+    "id": "time-agent-light",
+    "description": "agent-99's Resources panel with where its time went — light",
+    "query": "app=agent-99&panel=resources:agent-99&time=1&theme=light",
+    "width": 1280,
+    "height": 1400
   }
 ]

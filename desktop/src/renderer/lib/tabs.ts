@@ -8,7 +8,7 @@
 // project's settings were regrouped, and opens General, which holds it now.
 
 export type ProjectTab = 'chat' | 'pulls' | 'issues' | 'media' | 'past' | 'settings';
-export type ProjectSection = 'general' | 'agents' | 'pull-requests' | 'lead' | 'sharing' | 'advanced' | 'brief' | 'memory' | 'tokens' | 'secrets' | 'connectors' | 'skills';
+export type ProjectSection = 'general' | 'agents' | 'pull-requests' | 'lead' | 'sharing' | 'advanced' | 'brief' | 'memory' | 'tokens' | 'time' | 'secrets' | 'connectors' | 'skills';
 
 export type AgentTab = 'chat' | 'terminal' | 'browser' | 'android' | 'media' | 'settings' | 'snapshots';
 export type AgentSection = 'machine' | 'code' | 'ai' | 'secrets' | 'connectors';
@@ -21,7 +21,7 @@ export type ProjectPlaceName = ProjectTab | ProjectSection | 'overview' | 'repos
 // or the name of a tab from before them.
 export type AgentPlaceName = AgentTab | AgentSection | 'overview';
 
-export const projectSections: readonly ProjectSection[] = ['general', 'agents', 'pull-requests', 'lead', 'sharing', 'advanced', 'brief', 'memory', 'tokens', 'secrets', 'connectors', 'skills'];
+export const projectSections: readonly ProjectSection[] = ['general', 'agents', 'pull-requests', 'lead', 'sharing', 'advanced', 'brief', 'memory', 'tokens', 'time', 'secrets', 'connectors', 'skills'];
 export const agentSections: readonly AgentSection[] = ['machine', 'code', 'ai', 'secrets', 'connectors'];
 
 export const projectTabs: readonly string[] = ['chat', 'pulls', 'issues', 'media', 'past', 'settings'];

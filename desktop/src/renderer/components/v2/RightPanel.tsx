@@ -119,6 +119,7 @@ import { RichBeside } from '../chat/RichBlock';
 import { titleOf } from '../../lib/rich';
 import { IssuesPanel } from '../IssuesPanel';
 import { AgentResources } from './AgentResources';
+import { ResourceTime } from '../ResourceTime';
 import { useServer } from '../ServerOff';
 
 const viewIcon: Record<PanelView, LucideIcon> = {
@@ -714,7 +715,13 @@ function Body({ project, chat, whose, view, width, focus, onSelect }: { project:
       {body}
     </>
   );
-  if (whose.kind === 'agent' && needsMachine(view) && machineOf(whose.agent) === 'asleep') return <Stopped agent={whose.agent} view={view} />;
+  if (whose.kind === 'agent' && needsMachine(view) && machineOf(whose.agent) === 'asleep')
+    return (
+      <Stopped agent={whose.agent} view={view}>
+        {/* Its time is history: it shows with the machine off too. */}
+        {view === 'resources' && <ResourceTime scope={{ kind: 'agent', ref: whose.agent.ref }} />}
+      </Stopped>
+    );
   switch (view) {
     case 'desktop':
       return whose.kind === 'agent' ? <PanelDesktop chat={chat} agent={whose.agent} /> : null;
@@ -783,11 +790,11 @@ export function useWake(agent: T.Agent) {
 }
 
 // Stopped is a view that needs the machine of an agent whose machine is off.
-function Stopped({ agent, view }: { agent: T.Agent; view: PanelView }) {
+function Stopped({ agent, view, children }: { agent: T.Agent; view: PanelView; children?: ReactNode }) {
   const t = useT();
   const wake = useWake(agent);
   const paused = agent.state === 'paused';
-  return (
+  const prompt = (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center" data-panel-stopped={agent.ref}>
       <span className="flex size-12 items-center justify-center rounded-2xl border border-line-strong bg-surface">
         <Power className="size-5 text-muted" />
@@ -798,6 +805,13 @@ function Stopped({ agent, view }: { agent: T.Agent; view: PanelView }) {
         {wake.isPending ? <LoaderCircle className="animate-spin" /> : <Play />}
         {t(paused ? 'panel.stopped.resume' : 'panel.stopped.start')}
       </Button>
+    </div>
+  );
+  if (!children) return prompt;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div className="flex shrink-0 flex-col rounded-xl border border-line bg-surface-faint py-5">{prompt}</div>
+      {children}
     </div>
   );
 }
