@@ -65,7 +65,7 @@ func TestBootDoesNotWaitForMemory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("the boot waits: %+v", f.srv.memoryHold(waiter.Ref()))
 	}
 	if a := mustAgent(t, f, waiter); a.Hold != "" {
@@ -106,7 +106,7 @@ func TestBootsAreStaggered(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the next boot still waits once its turn came")
 	}
 	if a := mustAgent(t, f, waiter); a.Hold != "" {
@@ -141,7 +141,7 @@ func TestBootWaitsOnlyWhileTheHostIsBelowItsFloor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the boot still waits with the host over its floor")
 	}
 	f.srv.admit.mu.Lock()
@@ -186,7 +186,7 @@ esac`
 	if !f.srv.bootWaits() {
 		t.Fatal("with the host below its floor a boot should wait")
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	if _, err := f.client.AgentAction(reqCtx, waiter.Ref(), "start"); err != nil {
 		t.Fatalf("start: %v", err)

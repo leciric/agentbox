@@ -101,7 +101,7 @@ func TestWaitingForTheImageBuild(t *testing.T) {
 	var log syncBuffer
 	waited := make(chan error, 1)
 	go func() { waited <- d.srv.awaitImage(context.Background(), &log) }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for imageStatusOf(t, d).Waiting != 1 {
 		if time.Now().After(deadline) {
 			t.Fatal("nothing waited for the build")
@@ -197,7 +197,7 @@ func TestAgentWaitsForTheImageAndStartsWhenReady(t *testing.T) {
 		t.Errorf("its worktree isn't there while it waits: %v", err)
 	}
 	// The agent is listed as waiting a moment before its job counts as one.
-	for deadline := time.Now().Add(10 * time.Second); imageStatusOf(t, d).Waiting != 1 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(patience); imageStatusOf(t, d).Waiting != 1 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if st := imageStatusOf(t, d); st.Step != "Downloading the published image" || st.Progress != "40% of 1800 MB" || st.Waiting != 1 {
@@ -212,7 +212,7 @@ func TestAgentWaitsForTheImageAndStartsWhenReady(t *testing.T) {
 	// copied and booted, is the fake's to fail or not, and the runner's disk
 	// space to refuse, so the job's own word that it went on is what counts.
 	job, _ := d.srv.jobs.get(created.ID)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !strings.Contains(strings.Join(job.logLines(), "\n"), "The base image is ready") || d.srv.waitingOnImage(waiting.Ref) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the create didn't go on once the image was ready (waiting: %v):\n%s", d.srv.waitingOnImage(waiting.Ref), strings.Join(job.logLines(), "\n"))
@@ -303,7 +303,7 @@ func TestFirstImageIsFetchedOnce(t *testing.T) {
 
 func waitForAgent(t *testing.T, d testDaemon, match func(api.Agent) bool) api.Agent {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for time.Now().Before(deadline) {
 		agents, err := d.client.Agents(context.Background(), "")
 		if err != nil {
@@ -357,7 +357,7 @@ esac
 `)
 	// The daemon looks at the image as it starts: the missing answer is
 	// armed once it has.
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if log, _ := os.ReadFile(filepath.Join(root, "incus.log")); strings.Contains(string(log), "agentbox-base/snapshots") {
 			break
 		}

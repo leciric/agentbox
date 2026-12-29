@@ -121,7 +121,7 @@ func linkedDaemonOn(t *testing.T, incus string, config ...testConfig) (testDaemo
 	if st.Link == nil || st.Link.UserCode != "BCDF-GHJK" || st.Linked {
 		t.Fatalf("a sign-in in progress: %+v", st)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		st, err = d.client.Connect(ctx)
 		if err != nil {
@@ -147,7 +147,20 @@ func linkedDaemonOn(t *testing.T, incus string, config ...testConfig) (testDaemo
 
 func connectPost(t *testing.T, origin, path, body string, header map[string]string) (*http.Response, string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, origin+path, strings.NewReader(body))
+	resp, b, err := connectSend(origin, path, body, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, b
+}
+
+// connectSend is connectPost for a fake service's handler, which may still be
+// asked as the test ends and its daemons stop: it answers the error.
+func connectSend(origin, path, body string, header map[string]string) (*http.Response, string, error) {
+	req, err := http.NewRequest(http.MethodPost, origin+path, strings.NewReader(body))
+	if err != nil {
+		return nil, "", err
+	}
 	req.Host = connectHost
 	req.Header.Set("Cf-Connecting-IP", "203.0.113.9")
 	for k, v := range header {
@@ -155,11 +168,11 @@ func connectPost(t *testing.T, origin, path, body string, header map[string]stri
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	b, _ := io.ReadAll(resp.Body)
-	return resp, string(b)
+	b, err := io.ReadAll(resp.Body)
+	return resp, string(b), err
 }
 
 // mint asks the machine for a credential for dev, as the service does, and

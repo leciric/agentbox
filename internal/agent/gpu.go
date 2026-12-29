@@ -16,6 +16,7 @@ import (
 	"agentbox/internal/hostos"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
+	"agentbox/internal/testguard"
 )
 
 // "GPU for agents" (state.SettingAgentGPU) gives every agent the GPU of
@@ -75,7 +76,7 @@ var vgpuDevices = []string{vgpuDevice, vgpuLibDevice, vgpuDriversDevice, vgpuPro
 // libdxcore.so; wslDrivers the GPU vendor's user-mode driver, which
 // libdxcore loads from there.
 var (
-	dxgPath    = "/dev/dxg"
+	dxgPath    = testguard.Path("/dev/dxg")
 	wslLib     = "/usr/lib/wsl/lib"
 	wslDrivers = "/usr/lib/wsl/drivers"
 	// RenderNodeGlob finds the VM's render nodes; daemon tests point it at

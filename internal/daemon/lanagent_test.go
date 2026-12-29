@@ -168,7 +168,7 @@ esac
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "Pixel", Bearer: true})
-	phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 	code, out := phone.do("POST", "/lan/pair", string(body))
 	if code != http.StatusOK {
 		t.Fatalf("pairing = %d %s", code, out)

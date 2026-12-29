@@ -50,13 +50,32 @@ func freePort(t *testing.T) int {
 			continue
 		}
 		ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-		if err == nil {
-			_ = ln.Close()
-			return port
+		if err != nil {
+			continue
 		}
+		_ = ln.Close()
+		waitLetGo(t, port)
+		return port
 	}
 	t.Fatal("no free port between 20000 and 32000")
 	return 0
+}
+
+// waitLetGo waits until nothing listens on a port whose listener was closed. A
+// process a parallel test was starting just then holds a copy of the listener
+// until it runs its program: a server couldn't open the port, and a client
+// would reach the copy, reset once it goes.
+func waitLetGo(t *testing.T, port int) {
+	t.Helper()
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	waitFor(t, "port "+strconv.Itoa(port)+" to be let go", func() bool {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
 }
 
 // phoneClient is a phone's browser: it keeps the cookie pairing gives it.
@@ -68,7 +87,7 @@ type phoneClient struct {
 
 func newPhone(t *testing.T, base string, transport http.RoundTripper) *phoneClient {
 	jar, _ := cookiejar.New(nil)
-	return &phoneClient{t: t, base: base, http: &http.Client{Jar: jar, Transport: transport, Timeout: 10 * time.Second}}
+	return &phoneClient{t: t, base: base, http: &http.Client{Jar: jar, Transport: transport, Timeout: patience}}
 }
 
 func (p *phoneClient) do(method, path, body string, header ...string) (int, string) {
@@ -326,7 +345,7 @@ func TestPhoneOnTheLocalNetwork(t *testing.T) {
 	}
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Error("revoking the phone didn't end its event stream")
 	}
 	_ = stream.Body.Close()
@@ -857,7 +876,7 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "iPhone", Bearer: bearer})
-		phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+		phone := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 		code, out := phone.do("POST", "/lan/pair", string(body))
 		if code != http.StatusOK {
 			t.Fatalf("pairing = %d %s", code, out)
@@ -876,7 +895,7 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 		t.Fatal("a pairing that asked for its token didn't get it")
 	}
 	// A client with no cookie jar: only the header says who it is.
-	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	app := &phoneClient{t: t, base: base, http: &http.Client{Timeout: patience}}
 	auth := []string{"Authorization", "Bearer " + session.Token}
 	// It says too that a message may be sent again (ChatMessageRequest.ID).
 	if code, body := app.do("GET", "/lan/session", "", auth...); code != http.StatusOK || !strings.Contains(body, session.Phone.ID) || !strings.Contains(body, `"sendOnce":true`) {

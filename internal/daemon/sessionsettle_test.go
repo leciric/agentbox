@@ -159,7 +159,7 @@ func TestASessionSettlesOnceItsWorkIsIn(t *testing.T) {
 
 func sawSettled(t *testing.T, events <-chan api.Event, id string) bool {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(patience)
 	for {
 		select {
 		case e := <-events:

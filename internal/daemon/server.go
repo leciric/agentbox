@@ -360,13 +360,15 @@ type Server struct {
 	hookRuns sync.WaitGroup
 
 	// firstSweeps is done once the sweeps Run starts have each made their
-	// first pass, and dropOldLimits its one, the ones at startup: what a test waits for, so that pass
+	// first pass, dropOldLimits its one, and the turns to carry on were read:
+	// what a test waits for, so that what the daemon does at startup
 	// can't land in the middle of what it is checking.
 	firstSweeps sync.WaitGroup
 
 	// bgChecks tracks the background Claude account checks refreshClaudeTokens
 	// starts, so Run doesn't return - and a test doesn't tear its temp dir down
-	// - while one is still about to write its answer beside the token.
+	// - while one is still about to write its answer beside the token. Other
+	// work that ends with Run's context and uses the store is in it too.
 	bgChecks sync.WaitGroup
 	// skillSyncs tracks the skill installs syncSkills starts in the
 	// background, for the same reason: one may still be writing an agent's
@@ -1089,10 +1091,10 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}
 	s.applyLAN(ctx)
 	s.startShareRemotes(ctx)
-	go s.sweepHere(ctx)
-	go s.maskStoredSecrets(ctx)
+	s.bgChecks.Go(func() { s.sweepHere(ctx) })
+	s.bgChecks.Go(func() { s.maskStoredSecrets(ctx) })
 	s.bgChecks.Go(func() { s.learnGitHubIdentities(ctx) })
-	go s.shareMeter(ctx)
+	s.bgChecks.Go(func() { s.shareMeter(ctx) })
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)
 	defer s.closeMCPLocal()
@@ -1120,7 +1122,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	if !s.onServer() {
 		s.killReclaimWriters()
 	}
-	s.firstSweeps.Add(4)
+	s.firstSweeps.Add(5)
 	// Before anything lists past agents or makes one.
 	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
@@ -1213,7 +1215,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// The turns the last daemon left running carry on (restart.go), once the
 	// API that their chats' tools call back is up; those of the pool chats
 	// reattached to are running still.
-	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
+	loops.Go(func() {
+		s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats), sync.OnceFunc(s.firstSweeps.Done))
+	})
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
 	// Queued agents start as running ones make room (queue.go), and what an

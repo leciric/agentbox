@@ -68,7 +68,7 @@ func TestAnsweringAQuestionClosesWhatWaitedOnIt(t *testing.T) {
 	if _, err := d.srv.answerQuestion(ctx, q.ID, "Yes, twenty a page.", "user"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		got, err := d.srv.memory().Memory(ctx, "hello-stack", waiting.ID)
 		if err != nil {

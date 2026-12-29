@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
-	"time"
 
 	"agentbox/internal/api"
 )
@@ -51,7 +50,7 @@ func TestPhoneReadsAPullRequestsDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "Pixel", Bearer: true})
-	app := &phoneClient{t: t, base: "http://127.0.0.1:" + strconv.Itoa(port), http: &http.Client{Timeout: 10 * time.Second}}
+	app := &phoneClient{t: t, base: "http://127.0.0.1:" + strconv.Itoa(port), http: &http.Client{Timeout: patience}}
 	code, out := app.do("POST", "/lan/pair", string(body))
 	if code != http.StatusOK {
 		t.Fatalf("pairing = %d %s", code, out)

@@ -214,7 +214,7 @@ func TestWorkMeasuresPastChangesOncePerCommit(t *testing.T) {
 	if got := files(); got != 1 {
 		t.Errorf("past tipsTTL: files = %d; want what was read, while they are read again", got)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for files() != 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -146,7 +146,7 @@ func TestConnectComputersAgentsOpenHere(t *testing.T) {
 	if _, err := m.desk.client.SendChat(ctx, ref, "Use the existing date picker."); err != nil {
 		t.Fatalf("writing to it through desk: %v", err)
 	}
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(patience)
 	for got := ""; got != ref; {
 		select {
 		case got = <-seen:
@@ -380,7 +380,7 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 	defer again.Stop()
 	sawBoth := false
 	var last []api.LeadSession
-	for deadline := time.After(10 * time.Second); !sawBoth; {
+	for deadline := time.After(patience); !sawBoth; {
 		select {
 		case <-again.C:
 			changed()

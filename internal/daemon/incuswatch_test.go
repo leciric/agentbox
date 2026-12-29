@@ -281,8 +281,12 @@ func TestIncusWatchClearsOnceIncusAnswersAgain(t *testing.T) {
 	// is gone by the next one (-count>1).
 	incus.Forget()
 	t.Cleanup(incus.Forget)
-	// Probe wants the incus command installed: the test daemon's fake is it.
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Probe wants the incus command installed, and runs none of it.
+	installed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(installed, "incus"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", installed+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	d := startTestDaemon(t, root, watchedIncus, testConfig{setup: func(s *Server) {
 		s.cfg.Incus.Bin = "" // the REST API, not the fake command
