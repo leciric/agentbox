@@ -3700,6 +3700,10 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 }
 
 func (s *Store) RemoveProject(ctx context.Context, name string) error {
+	// Its agents' time still queued (resources.go) goes too: none is written
+	// from here on.
+	s.timing.write.Lock()
+	defer s.timing.write.Unlock()
 	// One transaction, so a project is never left half removed. The store's
 	// connection takes the write lock when it begins, which also keeps an
 	// agent from being added between the count and the delete.
@@ -3746,7 +3750,11 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	if err := renumber(ctx, tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.dropResources(name)
+	return nil
 }
 
 // projectOwned is every table with a project column that goes when the

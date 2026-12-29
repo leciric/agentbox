@@ -60,11 +60,14 @@ func TestWritingIsToldOnceASecond(t *testing.T) {
 		return agent.AgentStalls{Cgroup: 1, CPU: &agent.Stall{}, IO: &agent.Stall{}, Memory: &agent.Stall{}}, true
 	}
 	k := newClocked()
+	var boot time.Duration
+	rec.Boot = func() time.Duration { return boot }
 	writes := 0
 	k.c.m.Activity = func(_ state.Agent, e meter.Event) {
 		if e.Kind == meter.ToolWrite {
 			writes++
 		}
+		boot = e.At.Sub(k.start)
 		rec.Event(meter.Target{ID: "id"}, e)
 	}
 	at := func(ms int) time.Time { return k.start.Add(time.Duration(ms) * time.Millisecond) }

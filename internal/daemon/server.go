@@ -1427,6 +1427,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		PackageCacheDir:     s.packageCacheDir,
 		Admit:               s.admitBoot,
 		OnPause: func(a state.Agent, paused bool) {
+			s.measurePause(a, paused)
 			if s.chat != nil {
 				s.chat.Paused(a, paused)
 			}

@@ -19,6 +19,8 @@ type bench struct {
 	m      *Meter
 	stalls agent.AgentStalls
 	up     bool
+	boot   time.Duration
+	jumped time.Duration // how far the wall clock is off
 	rows   []state.ResourceTime
 	calls  []state.ResourceCall
 }
@@ -31,6 +33,7 @@ func newBench() *bench {
 		b.rows, b.calls = append(b.rows, rows...), append(b.calls, calls...)
 	})
 	b.m.VM = func() (VMReading, bool) { return VMReading{}, false }
+	b.m.Boot = func() time.Duration { return b.boot }
 	b.m.Read = func(string) (agent.AgentStalls, bool) {
 		// A copy: the meter keeps what it read.
 		out := b.stalls
@@ -48,13 +51,15 @@ func newBench() *bench {
 func sec(n int) time.Duration { return time.Duration(n) * time.Second }
 
 func (b *bench) at(n int, e Event) {
-	e.At = t0.Add(sec(n))
+	b.boot = sec(n)
+	e.At = t0.Add(b.boot + b.jumped)
 	b.m.Event(target, e)
 	b.m.work()
 }
 
 func (b *bench) tick(n int, running ...Target) {
-	b.m.Tick(t0.Add(sec(n)), running)
+	b.boot = sec(n)
+	b.m.Tick(t0.Add(b.boot+b.jumped), running)
 	b.m.work()
 }
 
@@ -308,8 +313,97 @@ func TestTheVMsTotals(t *testing.T) {
 	}
 }
 
-// A piece cut in the next hour is still taken from the row it was filed in.
-func TestAPieceAcrossTheHourIsMovedInItsOwnRow(t *testing.T) {
+// A clock that jumps ahead for a tick and back moves nothing but the hour the
+// time in between is filed in.
+func TestAClockJumpLosesNoTime(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	b.m.VM = func() (VMReading, bool) {
+		steal := b.boot / 10
+		return VMReading{Steal: &steal}, true
+	}
+	b.tick(0, target)
+	b.at(30, Event{Kind: TurnBegin, ID: "turn"}) // 30 idle
+	b.at(40, Event{Kind: ToolBegin, ID: "a"})    // 10 model
+	b.jumped = 3 * time.Hour
+	b.tick(60, target)
+	b.jumped = 0
+	b.stall(0, 10, 0)
+	b.tick(120, target)
+	b.at(130, Event{Kind: ToolEnd, ID: "a"})   // 80 compute, 10 wait
+	b.at(135, Event{Kind: TurnEnd})            // 5 model
+	b.tick(180, target)                        // 45 idle
+	b.jumped = -20 * time.Second               // a small correction
+	b.tick(185, target)                        // 5 idle
+	b.at(190, Event{Kind: TurnBegin, ID: "2"}) // 5 idle
+	b.at(200, Event{Kind: TurnEnd})            // 10 model
+	b.m.Flush()
+	hours := map[int]time.Duration{}
+	var steal, over time.Duration
+	var agents []state.ResourceTime
+	for _, r := range b.rows {
+		if r.AgentID == "" {
+			steal, over = steal+r.Steal, over+r.StealMeasured
+			continue
+		}
+		agents = append(agents, r)
+		hours[int(r.Hour.Sub(t0)/time.Hour)] += r.Model + r.Compute + r.ResourceWait + r.Idle
+	}
+	b.rows = agents
+	b.want(t, 25, 80, 10, 0, 85, 0)
+	if len(hours) != 2 || hours[0] != sec(140) || hours[3] != sec(60) {
+		t.Errorf("by hour: %v, want 60s, what follows the jump, in the fourth", hours)
+	}
+	if over != sec(185) || steal != sec(185)/10 {
+		t.Errorf("the VM's steal = %v over %v", steal, over)
+	}
+	if len(b.calls) != 1 || b.calls[0].Wall != sec(90) || !b.calls[0].At.Equal(t0.Add(sec(40))) {
+		t.Errorf("calls = %+v", b.calls)
+	}
+}
+
+func TestBootTimeGoesForward(t *testing.T) {
+	t.Parallel()
+	before := bootTime()
+	time.Sleep(20 * time.Millisecond)
+	if long := bootTime() - before; long < 20*time.Millisecond || long > time.Minute {
+		t.Errorf("20ms took %v", long)
+	}
+}
+
+func TestAPauseBetweenTurnsIsNotIdle(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	b.tick(0, target)
+	b.at(10, Event{Kind: PauseBegin}) // 10 idle
+	b.at(50, Event{Kind: PauseEnd})   // nothing
+	b.tick(60, target)                // 10 idle
+	b.at(65, Event{Kind: PauseBegin}) // 5 idle
+	b.at(80, Event{Kind: TurnBegin, ID: "turn"})
+	b.at(90, Event{Kind: TurnEnd})
+	b.want(t, 10, 0, 0, 0, 25, 0)
+}
+
+func TestForgetting(t *testing.T) {
+	t.Parallel()
+	b := newBench()
+	other := Target{ID: "id2", Project: "other", Name: "agent-1", Instance: "other_agent-1"}
+	b.tick(0, target, other)
+	b.at(10, Event{Kind: TurnBegin, ID: "turn"})
+	b.at(20, Event{Kind: TurnEnd})
+	b.m.Forget(target.ID)
+	b.m.work()
+	b.at(50, Event{Kind: TurnBegin, ID: "turn"}) // 30 unseen
+	b.at(55, Event{Kind: WaitBegin, ID: "q"})    // 5 model, never recorded:
+	b.m.ForgetProject(target.Project)
+	b.want(t, 10, 0, 0, 0, 10, 0)
+	b.tick(60, other)
+	b.want(t, 10, 0, 0, 0, 70, 0)
+}
+
+// An interval across the hour is filed in both, and a piece of it moved from
+// the model to the tool is moved in each.
+func TestAnIntervalAcrossTheHourIsSplit(t *testing.T) {
 	t.Parallel()
 	b := newBench()
 	b.at(3580, Event{Kind: TurnBegin, ID: "turn"})
@@ -319,7 +413,9 @@ func TestAPieceAcrossTheHourIsMovedInItsOwnRow(t *testing.T) {
 	for _, r := range b.rows {
 		want := [2]time.Duration{}
 		if r.Hour.Equal(t0) {
-			want = [2]time.Duration{sec(25), sec(15)}
+			want = [2]time.Duration{sec(20), 0}
+		} else if r.Hour.Equal(t0.Add(time.Hour)) {
+			want = [2]time.Duration{sec(5), sec(15)}
 		}
 		if got := [2]time.Duration{r.Model, r.Compute}; got != want {
 			t.Errorf("hour %v: model, compute = %v, want %v", r.Hour, got, want)

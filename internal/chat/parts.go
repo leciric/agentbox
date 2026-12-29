@@ -438,10 +438,8 @@ func (m *Manager) Paused(a state.Agent, paused bool) {
 	switch {
 	case paused && open == nil:
 		c.waitFor(api.PartPaused)
-		c.measure(meter.Event{Kind: meter.PauseBegin})
 	case !paused && open != nil:
 		open.to = time.Now()
-		c.measure(meter.Event{Kind: meter.PauseEnd})
 		c.progressed() // it has a fresh start: it wasn't silent, it was stopped
 	}
 }

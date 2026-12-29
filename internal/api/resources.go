@@ -23,10 +23,10 @@ type ResourceQuery struct {
 func (q ResourceQuery) query() string {
 	v := url.Values{}
 	if !q.Since.IsZero() {
-		v.Set("since", q.Since.UTC().Format(time.RFC3339))
+		v.Set("since", q.Since.UTC().Format(time.RFC3339Nano))
 	}
 	if !q.Until.IsZero() {
-		v.Set("until", q.Until.UTC().Format(time.RFC3339))
+		v.Set("until", q.Until.UTC().Format(time.RFC3339Nano))
 	}
 	if q.Top > 0 {
 		v.Set("top", strconv.Itoa(q.Top))
@@ -41,7 +41,9 @@ func (q ResourceQuery) query() string {
 // MeasuredMS; UnmeasuredMS is time that couldn't be told apart, in none of
 // them.
 type ResourceSplit struct {
-	// ModelMS is in a turn, no tool call running and no answer awaited.
+	// ModelMS is in a turn, no tool call running and no answer awaited. A
+	// command that runs on in the background isn't a call running: its time
+	// is in here, or in IdleMS between turns.
 	ModelMS int64 `json:"modelMs"`
 	// ComputeMS is a tool call running, less ResourceWaitMS.
 	ComputeMS int64 `json:"computeMs"`
@@ -52,7 +54,8 @@ type ResourceSplit struct {
 	// WaitingMS is in a turn, waiting for a permission, an answer or a
 	// credential.
 	WaitingMS int64 `json:"waitingMs"`
-	// IdleMS is the machine running with no turn.
+	// IdleMS is the machine running with no turn, even if a command left in
+	// the background is at work.
 	IdleMS       int64 `json:"idleMs"`
 	MeasuredMS   int64 `json:"measuredMs"`
 	UnmeasuredMS int64 `json:"unmeasuredMs"`
@@ -93,8 +96,9 @@ type ResourceCall struct {
 	MemoryMS int64     `json:"memoryMs"`
 }
 
-// AgentResourceTime is one agent's time. NotMeasured says why there is none
-// for an agent that can't be measured, "" for one that can.
+// AgentResourceTime is one agent's time. NotMeasured says why an agent isn't
+// measured, as it is now (on a pool, or in the terminal), "" for one that is.
+// One that went from its chat to the terminal still has the time from before.
 type AgentResourceTime struct {
 	Project string `json:"project"`
 	Agent   string `json:"agent"`

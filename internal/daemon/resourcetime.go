@@ -18,16 +18,47 @@ import (
 // Where agents' time goes: the daemon feeds the meter (internal/meter) what
 // the chats do and a sample a minute from the usage loop, and answers GET
 // …/resource-time. Only agents with a machine on this host are measured: a
-// pool agent's cgroup is its runner's.
+// pool agent's cgroup is its runner's. And only those in the chat, which tells
+// of their turns: a terminal agent's work would all look idle.
 
-const notMeasuredPool = "pool agents aren't measured"
+// Why an agent isn't measured. The app knows these words, to translate them.
+const (
+	notMeasuredPool     = "pool agents aren't measured"
+	notMeasuredTerminal = "terminal agents aren't measured"
+)
+
+// notMeasured is why a isn't measured, "" when it is.
+func notMeasured(a state.Agent) string {
+	switch {
+	case onPool(a):
+		return notMeasuredPool
+	case a.Interface == state.InterfaceCLI:
+		return notMeasuredTerminal
+	}
+	return ""
+}
 
 // measureAgent is the chat's Activity.
 func (s *Server) measureAgent(a state.Agent, e meter.Event) {
-	if onPool(a) || a.IsLead() {
+	if a.IsLead() {
+		return
+	}
+	// The end of a turn that ran as the agent went to the terminal still
+	// counts: without it, the turn would never be over.
+	if why := notMeasured(a); why != "" && (why != notMeasuredTerminal || e.Kind != meter.TurnEnd) {
 		return
 	}
 	s.meter.Event(meterTarget(a), e)
+}
+
+// measurePause tells the meter that a's machine was paused, or resumed, in a
+// turn or between two.
+func (s *Server) measurePause(a state.Agent, paused bool) {
+	kind := meter.PauseEnd
+	if paused {
+		kind = meter.PauseBegin
+	}
+	s.measureAgent(a, meter.Event{Kind: kind, At: time.Now()})
 }
 
 func meterTarget(a state.Agent) meter.Target {
@@ -49,7 +80,7 @@ func (s *Server) meterTick(ctx context.Context, now time.Time) {
 	}
 	var running []meter.Target
 	for _, a := range agents {
-		if a.IsLead() || onPool(a) {
+		if a.IsLead() || notMeasured(a) != "" {
 			continue
 		}
 		if up, frozen := agent.MachineRunning(a.Instance); up && !frozen {
@@ -107,9 +138,7 @@ func (s *Server) agentResourceTime(w http.ResponseWriter, r *http.Request) error
 	}
 	out := api.AgentResourceReport{Since: sinceOf(f), Until: f.Until, Commands: calls}
 	out.AgentResourceTime = agentResourceTimeOf(a.Project, a.Name, addResourceTimes(sums))
-	if onPool(a) {
-		out.NotMeasured = notMeasuredPool
-	}
+	out.NotMeasured = notMeasured(a)
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -198,9 +227,7 @@ func projectAgentTimes(project string, agents []state.Agent, sums []state.Resour
 			continue
 		}
 		t := agentResourceTimeOf(project, a.Name, byID[a.ID])
-		if onPool(a) {
-			t.NotMeasured = notMeasuredPool
-		}
+		t.NotMeasured = notMeasured(a)
 		out = append(out, t)
 		delete(byID, a.ID)
 	}
