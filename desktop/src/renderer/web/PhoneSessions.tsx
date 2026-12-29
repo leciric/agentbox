@@ -21,6 +21,7 @@ import { GroupDot, GroupSumMark } from '../components/chat/SessionTabs';
 import { offline } from '../lib/agentName';
 import { useT } from '../lib/i18n';
 import { isUnread, sessionColor, sessionStatus, snoozeChoices, useSeenAt, wakeTime } from '../lib/sessions';
+import { useChatsUnread } from '../lib/useChatsUnread';
 import { groupSum, tabRow } from '../../shared/tabGroups';
 import { cn, timeAgo } from '../lib/utils';
 import { BottomSheet, MoreButton, SheetButton, SheetRow, type SheetItem } from './PhoneSheet';
@@ -37,6 +38,7 @@ export function PhoneSessionRow(props: RowProps) {
   const { sessions, groups = [], current, snoozed = [], manage } = props;
   const t = useT();
   const seen = useSeenAt();
+  const marked = useChatsUnread();
   const row = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<'session' | 'snoozed' | { group: string } | null>(null);
   const shut = (o: boolean) => !o && setOpen(null);
@@ -53,7 +55,7 @@ export function PhoneSessionRow(props: RowProps) {
   const session = (s: T.LeadSession) => {
     const here = s.id === current;
     const color = sessionColor(sessions, s);
-    const unread = !here && isUnread(s, seen[s.ref]);
+    const unread = marked.has(s.ref) || (!here && isUnread(s, seen[s.ref]));
     return (
       <div key={s.id} className={cn(chip, here ? 'bg-surface-strong text-primary' : 'bg-surface-faint text-muted')} data-phone-session={s.id} data-phone-session-on={here || undefined}>
         <button type="button" aria-current={here || undefined} onClick={() => !here && props.onChoose(s.id)} className={cn(chipButton, here && manage && 'pr-0')}>
@@ -83,7 +85,7 @@ export function PhoneSessionRow(props: RowProps) {
             <GroupDot color={g.color} />
             {g.name && <span className="max-w-32 truncate">{g.name}</span>}
             <span className="text-caption tabular-nums text-subtle">{members.length}</span>
-            <GroupSumMark sum={groupSum(members, g.collapsed ? current : undefined, seen)} />
+            <GroupSumMark sum={groupSum(members, g.collapsed ? current : undefined, seen, marked)} />
             <ChevronDown className="size-3.5 text-subtle" />
           </span>
         </button>
@@ -144,6 +146,7 @@ export function PhoneSessionRow(props: RowProps) {
 // GroupSheet is a tab group's sessions, to go to one.
 function GroupSheet({ item, current, seen, manage, onChoose, onAddToGroup, onOpenChange }: RowProps & { item?: { group: T.LeadSessionGroup; sessions: T.LeadSession[] }; seen: Record<string, string>; onOpenChange: (open: boolean) => void }) {
   const t = useT();
+  const marked = useChatsUnread();
   const pick = (fn: () => void) => () => {
     onOpenChange(false);
     fn();
@@ -152,7 +155,7 @@ function GroupSheet({ item, current, seen, manage, onChoose, onAddToGroup, onOpe
     <BottomSheet open={!!item} onOpenChange={onOpenChange} title={item?.group.name || t('sessions.group.unnamed')}>
       <div className="grid gap-1.5">
         {item?.sessions.map((s) => {
-          const unread = s.id !== current && isUnread(s, seen[s.ref]);
+          const unread = marked.has(s.ref) || (s.id !== current && isUnread(s, seen[s.ref]));
           return (
             <SheetRow
               key={s.id}

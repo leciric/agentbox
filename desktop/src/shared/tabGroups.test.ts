@@ -68,6 +68,11 @@ test("a group's button sums what waits in it, but for the session on screen", ()
   assert.deepEqual(groupSum([unread], undefined, {}), { ...calm, unread: true });
   assert.deepEqual(groupSum([unread], undefined, { [unread.ref]: '2026-11-03T00:00:00Z' }), calm, 'seen here since');
   assert.deepEqual(groupSum([needs, working], 'n', {}), { ...calm, working: true }, 'the session on screen has its own mark');
+  const idle = session('i');
+  const marked = new Set([idle.ref]);
+  assert.deepEqual(groupSum([idle], undefined, {}, marked), { ...calm, unread: true }, 'marked unread from a message, though all of it was seen');
+  assert.deepEqual(groupSum([idle, working], undefined, {}, marked), { ...calm, working: true });
+  assert.deepEqual(groupSum([idle], 'i', {}, marked), calm);
 });
 
 // Three tabs and a group's button, 100 wide each, side by side.

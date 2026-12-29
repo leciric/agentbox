@@ -1,0 +1,45 @@
+[
+  {"name": "replies and notices count, tool calls and thinking don't", "position": 0, "first": "a1", "unread": 3, "items": [
+    {"id": "u1", "kind": "user", "text": "go"},
+    {"id": "th", "kind": "thought", "text": "hm"},
+    {"id": "t1", "kind": "tool"},
+    {"id": "a1", "kind": "assistant", "text": "Looking."},
+    {"id": "t2", "kind": "tool"},
+    {"id": "a2", "kind": "assistant", "text": "Done."},
+    {"id": "n1", "kind": "notice", "text": "agent-01 asks permission"},
+    {"id": "p1", "kind": "plan"}]},
+  {"name": "your own messages aren't new, somebody else's are", "position": -1, "first": "x1", "unread": 2, "items": [
+    {"id": "u1", "kind": "user", "text": "mine"},
+    {"id": "s1", "kind": "aside", "text": "mine too"},
+    {"id": "to", "kind": "notice", "to": "agent-01", "text": "mine, to an agent"},
+    {"id": "x1", "kind": "user", "text": "hi", "author": {"id": "p1", "name": "Ana"}},
+    {"id": "x2", "kind": "notice", "to": "agent-01", "text": "hers", "author": {"id": "p1", "name": "Ana"}}]},
+  {"name": "what the timeline leaves out or folds away doesn't count", "position": -1, "first": "f1", "unread": 1, "items": [
+    {"id": "h1", "kind": "notice", "hidden": true, "text": "for the lead"},
+    {"id": "w1", "kind": "user", "woken": true, "text": "task"},
+    {"id": "k1", "kind": "assistant", "work": true, "text": "quiet"},
+    {"id": "c1", "kind": "assistant", "parent": "sub", "text": "a subagent's"},
+    {"id": "e1", "kind": "assistant", "text": "  "},
+    {"id": "m1", "kind": "notice", "text": "carried on", "cacheExpired": {"ttlSeconds": 300, "contextUsed": 1}},
+    {"id": "f1", "kind": "notice", "hidden": true, "finished": ["p/agent-01"], "text": "finished"}]},
+  {"name": "a group's notices are one, at the last", "position": -1, "first": "a1", "unread": 2, "items": [
+    {"id": "g1", "kind": "notice", "hidden": true, "group": "g", "text": "made"},
+    {"id": "a1", "kind": "assistant", "text": "Made them."},
+    {"id": "g2", "kind": "notice", "hidden": true, "group": "g", "text": "finished"}]},
+  {"name": "a group that left the list has no card to read", "position": 0, "gone": ["g"], "first": "g3", "unread": 2, "items": [
+    {"id": "u1", "kind": "user", "text": "go"},
+    {"id": "g1", "kind": "notice", "hidden": true, "group": "g", "text": "made"},
+    {"id": "g3", "kind": "notice", "hidden": true, "group": "h", "text": "made"},
+    {"id": "a1", "kind": "assistant", "text": "Made them."},
+    {"id": "g2", "kind": "notice", "hidden": true, "group": "g", "text": "finished"}]},
+  {"name": "a reply still streaming is unread", "position": 0, "first": "a1", "unread": 1, "items": [
+    {"id": "u1", "kind": "user", "text": "go"},
+    {"id": "a1", "kind": "assistant", "text": "Look", "streaming": true}]},
+  {"name": "marked unread counts, your own message too", "position": 0, "marked": "u2", "first": "u2", "unread": 2, "items": [
+    {"id": "a0", "kind": "assistant", "text": "Hello."},
+    {"id": "u2", "kind": "user", "text": "mine"},
+    {"id": "a2", "kind": "assistant", "text": "Sure."}]},
+  {"name": "read to the end", "position": 1, "first": "", "unread": 0, "items": [
+    {"id": "u1", "kind": "user", "text": "go"},
+    {"id": "a1", "kind": "assistant", "text": "Done."}]}
+]

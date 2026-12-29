@@ -5,7 +5,7 @@ import * as T from '../../shared/api.ts';
 
 export const eventTypes: readonly string[] = [
   T.EventJob, T.EventJobLog, T.EventAgent, T.EventUsage, T.EventProject, T.EventMedia, T.EventPulls, T.EventTheme, T.EventUpdate, T.EventLAN,
-  T.EventChat, T.EventChatCache, T.EventLeadSessions, T.EventQuestion, T.EventAgentEvent, T.EventTodo, T.EventSchedule,
+  T.EventChat, T.EventChatCache, T.EventChatRead, T.EventSettings, T.EventLeadSessions, T.EventQuestion, T.EventAgentEvent, T.EventTodo, T.EventSchedule,
   // The bell and its list, and what waits for Resume all after a crash.
   T.EventNotification, T.EventNotificationsSeen, T.EventRestartHold,
 ];
