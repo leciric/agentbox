@@ -186,7 +186,8 @@ func (c Client) roundTrip(ctx context.Context, method, path string, body any) ([
 	}
 	key := Fingerprint(c.Token) + " " + c.base() + path
 	kept, haveKept := (*etagEntry)(nil), false
-	if method == http.MethodGet {
+	keep := method == http.MethodGet && !unkeptOf(ctx)
+	if keep {
 		if kept, haveKept = etagOf(key); haveKept {
 			req.Header.Set("If-None-Match", kept.etag)
 		}
@@ -253,7 +254,7 @@ func (c Client) roundTrip(ctx context.Context, method, path string, body any) ([
 			return nil, res.Header, limited
 		}
 	}
-	if method == http.MethodGet {
+	if keep {
 		keepETag(key, res.Header.Get("ETag"), data)
 	}
 	return data, res.Header, nil

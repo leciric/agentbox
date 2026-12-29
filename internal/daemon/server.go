@@ -368,7 +368,8 @@ type Server struct {
 	// bgChecks tracks the background Claude account checks refreshClaudeTokens
 	// starts, so Run doesn't return - and a test doesn't tear its temp dir down
 	// - while one is still about to write its answer beside the token. Other
-	// work that ends with Run's context and uses the store is in it too.
+	// work that ends with Run's context and uses the store is in it too, as are
+	// the readings of a GitHub account's repositories (repoLists).
 	bgChecks sync.WaitGroup
 	// skillSyncs tracks the skill installs syncSkills starts in the
 	// background, for the same reason: one may still be writing an agent's
@@ -573,6 +574,9 @@ type Server struct {
 	// cloning is every folder a clone is underway into, from cloneRequest
 	// to the end of cloneAndAdd (clone.go).
 	cloning sync.Map
+	// repoLists is every repository each GitHub account reaches, as last read
+	// (githubrepos.go).
+	repoLists repoLists
 	// remotePairing is a connection to a hub waiting for approval, and
 	// remotePairStop stops waiting (remote.go).
 	remotePairing  *api.RemotePairing
@@ -1549,6 +1553,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/limits", s.claudeLimits)
 	h("GET /v1/github/usage", s.githubUsage)
 	h("GET /v1/github/repos", s.githubRepos)
+	h("GET /v1/github/repos/search", s.searchGitHubRepos)
 
 	// The app's search palette: everything, in every project, in one call.
 	h("GET /v1/search", s.search)
