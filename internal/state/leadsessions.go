@@ -720,6 +720,7 @@ func (s *Store) DeleteLeadSession(ctx context.Context, project, id string) ([]st
 		`DELETE FROM agents WHERE project = ? AND name = ? AND role = 'lead'`,
 		`DELETE FROM chat_items WHERE project = ? AND agent = ?`,
 		`DELETE FROM running_turns WHERE project = ? AND agent = ?`,
+		`DELETE FROM chat_reads WHERE project = ? AND agent = ?`,
 		`DELETE FROM chats WHERE project = ? AND agent = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, project, name); err != nil {

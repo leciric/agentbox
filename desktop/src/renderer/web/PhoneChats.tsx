@@ -11,6 +11,7 @@ import { rank, type StatusTone } from '../lib/agentStatus';
 import { api } from '../lib/api';
 import { chatKey, fetchThread, peekThread } from '../lib/chat';
 import { agentChatStatus, lastReply, leadChatStatus, type ChatStatus } from '../lib/chatActivity';
+import { useChatsUnread } from '../lib/useChatsUnread';
 import { useT } from '../lib/i18n';
 import { cn } from '../lib/utils';
 import { projectOf, type Route } from './route';
@@ -103,7 +104,8 @@ export function useChats(phone: T.LANPhone): Chats {
   });
   const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
   useSyncExternalStore(seen.subscribe, seen.version);
-  const unread = (ref: string | undefined, status: ChatStatus) => !!ref && !status.live && seen.unread(ref, lastReply(threadOf(ref)));
+  const marked = useChatsUnread();
+  const unread = (ref: string | undefined, status: ChatStatus) => !!ref && (marked.has(ref) || (!status.live && seen.unread(ref, lastReply(threadOf(ref)))));
   const merge = (phone.scopes ?? []).includes('merge');
   const homeStatus = leadChatStatus(homeChat.data?.chat, threadOf(homeRef));
   const home: ChatEntry = {

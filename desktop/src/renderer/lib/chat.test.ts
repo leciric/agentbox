@@ -639,6 +639,12 @@ test('a search hit older than anything loaded opens a window on it, not the whol
   // A hit the daemon no longer has opens nothing.
   assert.equal(await openWindow(queryClient, ref, 'gone'), false);
   assert.equal(queryClient.getQueryData(chatWindowKey(ref)), null);
+  // Nor one you left for somewhere else while it was read.
+  let wanted = true;
+  const opening = openWindow(queryClient, ref, 'a10', () => wanted);
+  wanted = false;
+  assert.equal(await opening, false);
+  assert.equal(queryClient.getQueryData(chatWindowKey(ref)), null);
 });
 
 test('a window next to the latest page is joined to the chat at once', async (t) => {

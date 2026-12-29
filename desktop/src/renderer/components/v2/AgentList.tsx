@@ -38,6 +38,7 @@ import { OnComputerBadge } from '../OnComputerBadge';
 import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useAgentSession } from '../chat/sessionColor';
 import { isUnread, pickSession, sessionColor, useChosenSession, useSeenAt } from '../../lib/sessions';
+import { useChatsUnread } from '../../lib/useChatsUnread';
 import { SessionStatusMark } from '../chat/SessionStatusMark';
 import { cn, humanBytes, timeAgo } from '../../lib/utils';
 import { AgentContextMenu } from '../AgentContextMenu';
@@ -175,6 +176,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
   const sessionList = sessions.data ?? [];
   const shown = pickSession(sessionList, useChosenSession(project));
   const seenSessions = useSeenAt();
+  const marked = useChatsUnread();
   const blocks = sessionList.length >= 2 && shown ? [shown, ...sessionList.filter((x) => x.id !== shown.id)] : [];
   const only = (own: (a: T.Agent) => boolean) => groups.map((g) => ({ group: g.group, rows: g.rows.filter((r) => own(r.agent)) })).filter((g) => g.rows.length > 0);
 
@@ -228,7 +230,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
             <div className="flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption font-medium text-secondary">
               <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: 'var(--session)' }} />
               <span className="min-w-0 truncate">{sn.topic}</span>
-              <SessionStatusMark session={sn} unread={sn.id !== shown?.id && isUnread(sn, seenSessions[sn.ref])} />
+              <SessionStatusMark session={sn} unread={marked.has(sn.ref) || (sn.id !== shown?.id && isUnread(sn, seenSessions[sn.ref]))} />
               <span className="tabular-nums font-normal text-faint">{rows.reduce((n, g) => n + g.rows.length, 0)}</span>
             </div>
             {renderGroups(rows)}
@@ -346,6 +348,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: chatKey(agent.ref), queryFn: () => peekThread(queryClient, agent.ref), staleTime: 30_000 });
   const session = thread.data?.session;
+  const markedUnread = useChatsUnread().has(agent.ref);
   const title = agent.title || displayName(agent);
   const number = /^agent-(\d+)$/.exec(displayName(agent))?.[1];
   const now = doingNow(agent, st, thread.data?.items?.at(-1), question, report);
@@ -396,6 +399,8 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
         {screen === 'desktop' ? <SlotPreview preview={<LiveDesktop agent={agent} />}>{monitor}</SlotPreview> : monitor}
         <span className="flex min-w-0 flex-1 flex-col self-stretch">
           <span className="flex min-w-0 items-center gap-1.5 leading-[18px]">
+            {/* An agent's chat has no unread dot but the one you gave it. */}
+            {markedUnread && <span role="img" aria-label={t('sessions.unread')} className="size-1.5 shrink-0 rounded-full bg-brand-400" data-list-unread />}
             <span className={cn('min-w-0 flex-1 truncate text-ui font-medium', active ? 'text-title' : st === 'done' ? 'text-subtle' : 'text-primary', !agent.title && 'font-mono text-caption')}>{title}</span>
             <FrozenBadge agent={agent} />
             <PlaceBadge agent={agent} />

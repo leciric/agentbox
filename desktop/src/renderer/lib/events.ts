@@ -13,6 +13,7 @@ import { sessionsSettled } from './sessions.ts';
 import { applySeen } from './notifications.ts';
 import { onChatItem as onPageCall } from './pages.ts';
 import { applyChatEvent, resetChatEvents } from './chat.ts';
+import { applyChatRead, chatReadKey, chatsUnreadKey, chatWentBack } from './chatRead.ts';
 import { changesFiles, refreshFiles } from './files.ts';
 import { applyHere, loadHere } from './here.ts';
 import { applyOutbox } from './outbox.ts';
@@ -153,6 +154,10 @@ export function connectEvents(queryClient: QueryClient): void {
       case T.EventChat: {
         const chat = event.data as T.ChatEvent;
         applyChatEvent(queryClient, chat);
+        if (chat.cleared || chat.after) chatWentBack(queryClient, chat.agent);
+        // A group's new notice takes the place of its last, which may be one of
+        // the unread ones the daemon counted.
+        else if (chat.item?.group) void queryClient.invalidateQueries({ queryKey: chatReadKey(chat.agent) });
         // A session's state, or a new message in it, is what its tab and the
         // sidebar show.
         if (sessionOfRef(chat.agent) && (chat.session || (chat.item && (chat.item.kind === 'user' || chat.item.kind === 'assistant')))) {
@@ -171,6 +176,10 @@ export function connectEvents(queryClient: QueryClient): void {
         if (chat.item) onPageCall(queryClient, chat.agent, chat.item, api.pages);
         break;
       }
+      case T.EventChatRead:
+        // How far a chat is read moved, in another window or on the phone.
+        applyChatRead(queryClient, event.data as T.ChatRead);
+        break;
       case T.EventChatCache: {
         // A project chat's cache card went up or down (see CacheCard): one
         // session's, or the Home chat's.
@@ -267,6 +276,9 @@ export function connectEvents(queryClient: QueryClient): void {
         // The daemon changed what Settings holds: the Claude model menu after
         // an update, or because another window added or hid a model.
         void queryClient.invalidateQueries({ queryKey: ['settings'] });
+        // Turning Settings.chatReadMarker on or off forgets every position.
+        void queryClient.invalidateQueries({ queryKey: ['chatRead'] });
+        void queryClient.invalidateQueries({ queryKey: chatsUnreadKey });
         break;
       case T.EventTheme:
         // The desktop this machine runs changed its theme, or the setting

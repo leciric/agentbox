@@ -82,6 +82,7 @@ import { Avatars } from '../People';
 import { openRunning, useRunningRequest } from '../../lib/running';
 import { useRunningCount } from '../RunningProcesses';
 import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt, wakeTime } from '../../lib/sessions';
+import { useChatsUnread } from '../../lib/useChatsUnread';
 import { useServer } from '../ServerOff';
 import { PlaceSwitcher, useShowPlaces } from '../Places';
 
@@ -1157,6 +1158,7 @@ function ProjectLead({
   // and dot say that any of them is working or has said something unseen.
   const sessions = useQuery({ queryKey: ['leadSessions', project.name], queryFn: () => api.leadSessions(project.name) }).data ?? [];
   const seen = useSeenAt();
+  const marked = useChatsUnread();
   const sessionWorking = sessions.some(isWorking);
   const now = useNow(60_000);
   const [iconOpen, setIconOpen] = useState(false);
@@ -1177,7 +1179,7 @@ function ProjectLead({
   const anyCount = counts.working + counts.needs + counts.error > 0;
   const name = projectLabel(project);
   const active = (view.kind === 'project' && view.project === project.name) || (view.kind === 'agent' && view.ref.startsWith(`${project.name}/`));
-  const sessionUnread = !active && sessions.some((s) => isUnread(s, seen[s.ref]));
+  const sessionUnread = sessions.some((s) => marked.has(s.ref) || (!active && isUnread(s, seen[s.ref])));
   // A permission request waiting in one of its sessions needs you too.
   const needs = attention.level === 'needs' || sessions.some((s) => sessionStatus(s) === 'needsYou');
   const dot = attention.level === 'finished' || sessionUnread;

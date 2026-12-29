@@ -499,6 +499,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.ChatReadMarker != nil {
+		if err := s.setChatReadMarker(r.Context(), *req.ChatReadMarker); err != nil {
+			return err
+		}
+	}
 	if req.QuietLead != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingQuietLead, *req.QuietLead); err != nil {
 			return err
@@ -849,6 +854,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	chatReadMarker, err := s.store.Flag(r.Context(), state.SettingChatReadMarker)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	adversarial, err := s.adversarialSettings(r.Context())
 	if err != nil {
 		return api.Settings{}, err
@@ -1027,6 +1036,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		BlockFullSuite:         blockFullSuite,
 		CockpitMode:            cockpitMode,
 		QuietLead:              quietLead,
+		ChatReadMarker:         chatReadMarker,
 		AdversarialReview:      adversarial.on,
 		AdversarialReviewRoute: adversarial.route,
 		AdversarialReviewModel: adversarial.model,

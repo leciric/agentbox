@@ -977,6 +977,11 @@ type Settings struct {
 	// Home chat and the agents' own chats never are. Experimental, off unless
 	// turned on.
 	QuietLead bool `json:"quietLead"`
+	// ChatReadMarker says whether AgentBox keeps how far the user has read
+	// each chat (ChatRead): one with unread messages opens at a "New
+	// messages" line above the first of them. Experimental, off unless
+	// turned on.
+	ChatReadMarker bool `json:"chatReadMarker"`
 	// AdversarialReview says whether an agent's finish with commits on its
 	// branch gets an adversarial review (AdversarialReview). Experimental,
 	// off unless turned on.
@@ -1280,6 +1285,9 @@ type UpdateSettingsRequest struct {
 	CockpitMode *bool `json:"cockpitMode,omitempty"`
 	// QuietLead turns quiet leads on or off.
 	QuietLead *bool `json:"quietLead,omitempty"`
+	// ChatReadMarker turns keeping how far each chat is read on or off.
+	// Either way every position is forgotten.
+	ChatReadMarker *bool `json:"chatReadMarker,omitempty"`
 	// AdversarialReview turns the adversarial review on or off.
 	AdversarialReview *bool `json:"adversarialReview,omitempty"`
 	// AdversarialReviewRoute sets where a failing verdict goes
