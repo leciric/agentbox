@@ -1280,7 +1280,9 @@ var lanReads = []*regexp.Regexp{
 	lanDiffRoute,
 	// A chat: its items, a search of them, the pictures and files sent in
 	// it, its background tasks' output, its cache card and its runners.
-	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|items/[^/]+|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
+	regexp.MustCompile(`^` + lanChat + `(/(search|cache|read|runners|items/[^/]+|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
+	// The chats marked unread, whose dots its lists light.
+	regexp.MustCompile(`^/v1/chat-reads$`),
 	// An agent's turns (each chat turn's marker) and its media, which the
 	// card of its finished work shows; a project's media and the counts on
 	// its filters, which the phone app's Media screen browses (starring and
@@ -1422,6 +1424,8 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/speech/(transcribe|synthesize)$`), "", false},
 	// A session shown on the phone is read there, which is reading.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), "", false},
+	// So is how far a chat was read there, and marking one unread.
+	{state.PhoneScopeRead, regexp.MustCompile(`^(PUT ` + lanChat + `/read|POST ` + lanChat + `/unread)$`), "", false},
 	// So is the list of questions, once opened there.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/notifications/seen$`), "", false},
 	// So is work back from a Send back, once its review is opened there.

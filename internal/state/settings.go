@@ -289,6 +289,10 @@ const (
 	// tool, message_user, and the rest of their turns is folded away
 	// (internal/chat/quiet.go). Experimental, off by default.
 	SettingQuietLead = "quiet_lead"
+	// SettingChatReadMarker says whether AgentBox keeps how far the user has
+	// read each chat (chatreads.go), and chats open where they stopped.
+	// Experimental, off by default.
+	SettingChatReadMarker = "chat_read_marker"
 	// SettingAdversarialReview says whether an agent's finish with commits
 	// gets an adversarial review (api.AdversarialReview,
 	// daemon/adversarial.go). Experimental: off until somebody turns it on

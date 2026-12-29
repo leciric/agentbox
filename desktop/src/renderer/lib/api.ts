@@ -577,6 +577,12 @@ export const api = {
     call<T.ChatItem>('POST', `${chatBase(leadRef)}/agent-permissions/${encodeURIComponent(item)}/dismiss`),
   setChatOption: (ref: string, option: string, value: string) =>
     call<T.ChatSession>('PUT', `${chatBase(ref)}/options/${encodeURIComponent(option)}`, { value } satisfies T.ChatOptionRequest),
+  // How far you have read a chat, saying you read on, and marking it unread
+  // from an item (lib/chatRead.ts).
+  chatRead: (ref: string) => call<T.ChatRead>('GET', `${chatBase(ref)}/read`),
+  readChat: (ref: string, req: T.ReadChatRequest) => call<T.ChatRead>('PUT', `${chatBase(ref)}/read`, req),
+  unreadChat: (ref: string, item: string) => call<T.ChatRead>('POST', `${chatBase(ref)}/unread`, { item } satisfies T.UnreadChatRequest),
+  chatsUnread: () => call<T.ChatsUnread>('GET', '/v1/chat-reads'),
   clearChat: (ref: string) => call<void>('DELETE', chatBase(ref)),
   // A lead's AI tool and account, chosen in its composer: what it can switch
   // to, and the choice, which applies from its next message. project is the

@@ -1103,6 +1103,57 @@ const EventChatCache = "chat.cache"
 
 const EventChat = "chat"
 
+// ChatRead is how far the user has read a chat (GET …/chat/read), the same in
+// every window and on the phone (Settings.ChatReadMarker). What is unread is
+// what a person reads after it: replies, questions and notices, not tool
+// calls or thinking.
+type ChatRead struct {
+	Agent string `json:"agent"` // the chat's ref
+	// On is false while the setting is off; the rest is then empty.
+	On bool `json:"on"`
+	// Known is false for a chat with no position yet, which counts as read
+	// to its end.
+	Known bool `json:"known"`
+	// Item is the last item read, "" when nothing is, and Position where it
+	// is in the conversation, -1 for nothing.
+	Item     string `json:"item"`
+	Position int64  `json:"position"`
+	// Epoch goes up each time the position goes back. Between two of a chat's
+	// ChatReads the later has the higher epoch, or in one epoch the higher
+	// position.
+	Epoch int64 `json:"epoch"`
+	// Marked is the item "Mark as unread from here" named, until it is read:
+	// the chat's unread dot is lit.
+	Marked string `json:"marked,omitempty"`
+	// First is the first unread item, "" when there is none, and Unread how
+	// many there are, up to End, the conversation's last item then.
+	First  string `json:"first,omitempty"`
+	Unread int    `json:"unread"`
+	End    string `json:"end,omitempty"`
+}
+
+// ReadChatRequest says the user has read a chat up to Item (PUT …/chat/read),
+// "" for one with nothing to read yet. It never moves the position back, and
+// moves nothing when Epoch isn't the chat's (ChatRead.Epoch).
+type ReadChatRequest struct {
+	Item  string `json:"item"`
+	Epoch int64  `json:"epoch"`
+}
+
+// UnreadChatRequest marks a chat unread from Item on (POST …/chat/unread).
+type UnreadChatRequest struct {
+	Item string `json:"item"`
+}
+
+// ChatsUnread are the chats marked unread and not read since, by ref (GET
+// /v1/chat-reads).
+type ChatsUnread struct {
+	Marked []string `json:"marked"`
+}
+
+// EventChatRead carries a ChatRead whenever how far a chat is read moves.
+const EventChatRead = "chat.read"
+
 // ChatEvent is one change to an agent's conversation. An agent's events are
 // numbered one after another, so a client that misses one fetches the thread again.
 type ChatEvent struct {
