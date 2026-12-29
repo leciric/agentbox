@@ -46,6 +46,13 @@ export function fitsOneLine(available: number, widths: number[], gap: number): b
   return needed <= available + 1;
 }
 
+// naturalWidth is a chip's width with its title whole: collapsed, a chip is
+// capped and its title cut. Read the same way in either layout, so the answer
+// to whether the chips fit doesn't depend on which one is showing.
+export function naturalWidth(chip: number, title: number, wholeTitle: number): number {
+  return chip - title + wholeTitle;
+}
+
 // hiddenEdges says which sides of a line scrolled sideways have more past them.
 export function hiddenEdges(scrollLeft: number, clientWidth: number, scrollWidth: number) {
   return { start: scrollLeft > 1, end: scrollWidth - clientWidth - scrollLeft > 1 };

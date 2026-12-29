@@ -1300,10 +1300,13 @@ export function asleepChat(ref: string): T.ChatThread {
 // rest of what it left in the background, item by item
 // (ChatSession.backgroundTasks): a monitor, a subagent, a build that failed.
 const awaitingSince = Date.now();
-// &tasks=many adds commands and tasks to the four, for a row too long for a line.
+// &tasks=many adds commands and tasks to the four, for a row too long for a line;
+// &tasks=one leaves a single short one, which fits.
 export function awaitingTasks(): T.ChatBackgroundTask[] {
   const at = (ago: number) => new Date(awaitingSince - ago).toISOString();
-  const many = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tasks') === 'many';
+  const asked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tasks') : null;
+  if (asked === 'one') return [{ id: 'x0', kind: 'command', title: 'Lint', status: 'running', startedAt: at(50_000) }];
+  const many = asked === 'many';
   const titles = [
     'Dev server on :5173',
     'Type-check the desktop app',

@@ -7,11 +7,12 @@ import { Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleSlash, Eye, H
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
-import { fitsOneLine, hiddenEdges, setBackgroundCollapsed, useBackgroundCollapsed } from '../../lib/backgroundRow';
+import { fitsOneLine, hiddenEdges, setBackgroundCollapsed, useBackgroundCollapsed, naturalWidth } from '../../lib/backgroundRow';
 import { withEarlier, withTail, type OutputBuffer } from '../../lib/backgroundOutput';
 import { formatDuration } from '../../lib/chat';
 import { formatDateTime, useT, type MessageKey } from '../../lib/i18n';
 import { cn } from '../../lib/utils';
+import { keepWheelVertical } from '../../lib/wheel';
 import { Button } from '../ui/button';
 import { Shine } from '../Shine';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -74,7 +75,7 @@ export function BackgroundRow({
 
 // BackgroundChips is the heading and the chips: wrapped, or on one line that
 // scrolls sideways under a heading that stays put. The heading toggles the two
-// once the chips don't fit on one line. Both are the same elements, so a
+// only while the chips don't fit on one line. Both are the same elements, so a
 // task's news leaves the line where it was scrolled to.
 function BackgroundChips({
   label,
@@ -91,7 +92,11 @@ function BackgroundChips({
   const collapsed = useBackgroundCollapsed();
   const [overflows, setOverflows] = useState(false);
   const [edges, setEdges] = useState({ start: false, end: false });
-  const toggles = collapsed || overflows;
+  // Saved as collapsed, a list that fits still shows as it is, with no toggle.
+  const folded = collapsed && overflows;
+  // The toggle stays while it has the focus, which would be lost with it.
+  const [focused, setFocused] = useState(false);
+  const toggles = overflows || focused;
   const row = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -100,19 +105,20 @@ function BackgroundChips({
   const measureEdges = () => {
     const el = line.current;
     if (!el) return;
-    const next = collapsed ? hiddenEdges(el.scrollLeft, el.clientWidth, el.scrollWidth) : { start: false, end: false };
+    const next = folded ? hiddenEdges(el.scrollLeft, el.clientWidth, el.scrollWidth) : { start: false, end: false };
     setEdges((held) => (held.start === next.start && held.end === next.end ? held : next));
   };
   const measure = () => {
     measureEdges();
     const box = row.current;
-    // Collapsed, the toggle is there anyway, and the chips aren't their own width.
-    // Held as overflowing, so expanding keeps the same button, and its focus.
-    if (collapsed) return setOverflows(true);
     if (!box || !text.current || !line.current || box.clientWidth === 0) return;
     // The label alone, without the toggle's chevron and count, so that offering
     // the toggle doesn't change the answer.
-    const widths = [text.current, ...line.current.children].map((el) => el.getBoundingClientRect().width);
+    const chips = [...line.current.children].map((chip) => {
+      const title = chip.querySelector('.truncate')!;
+      return naturalWidth(chip.getBoundingClientRect().width, title.getBoundingClientRect().width, title.scrollWidth);
+    });
+    const widths = [text.current.getBoundingClientRect().width, ...chips];
     setOverflows(!fitsOneLine(box.clientWidth, widths, parseFloat(getComputedStyle(box).columnGap) || 0));
   };
   useLayoutEffect(measure);
@@ -124,20 +130,25 @@ function BackgroundChips({
     return () => observer.disconnect();
   }, []);
 
+  // A mostly vertical trackpad gesture scrolls the chat, not the line.
+  useLayoutEffect(() => (folded && line.current ? keepWheelVertical(line.current) : undefined), [folded]);
+
   const heading = <span ref={text}>{label}</span>;
   return (
-    <div ref={row} className={cn('flex min-w-0 flex-1 gap-1.5', collapsed ? 'flex-col items-start @lg:flex-row' : 'flex-wrap items-center')}>
+    <div ref={row} className={cn('flex min-w-0 flex-1 gap-1.5', folded ? 'flex-col items-start @lg:flex-row' : 'flex-wrap items-center')}>
       {toggles ? (
         <button
           className={cn(
             'flex shrink-0 items-center gap-1 rounded-md py-0.5 text-left transition-colors hover:text-primary',
-            collapsed && 'border border-transparent',
+            folded && 'border border-transparent',
           )}
           aria-expanded={!collapsed}
           aria-controls={chipsId}
           title={t(collapsed ? 'chat.background.expand' : 'chat.background.collapse')}
           data-chat-background-toggle
           onClick={() => setBackgroundCollapsed(!collapsed)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
         >
           {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
           {heading}
@@ -146,15 +157,15 @@ function BackgroundChips({
       ) : (
         <span className="shrink-0 py-0.5">{heading}</span>
       )}
-      <div className={collapsed ? 'relative w-full min-w-0 @lg:w-auto @lg:flex-1' : 'contents'}>
+      <div className={folded ? 'relative w-full min-w-0 @lg:w-auto @lg:flex-1' : 'contents'}>
         <div
           ref={line}
           id={chipsId}
           // Relative, so the chips' screen-reader text scrolls with them instead
           // of widening the chat. The padding keeps a focused chip's ring whole.
-          className={collapsed ? 'relative -m-1 flex scroll-px-8 gap-1.5 overflow-x-auto overscroll-x-contain p-1' : 'contents'}
+          className={folded ? 'relative -m-1 flex scroll-px-8 gap-1.5 overflow-x-auto overscroll-x-contain p-1' : 'contents'}
           onScroll={measureEdges}
-          data-chat-background-line={collapsed || undefined}
+          data-chat-background-line={folded || undefined}
         >
           {tasks.map((task) => {
             const Icon = kindIcon[task.kind as keyof typeof kindIcon] ?? Workflow;
@@ -165,10 +176,10 @@ function BackgroundChips({
                 key={task.id}
                 className={cn(
                   'flex min-w-0 items-center gap-1.5 rounded-md border border-line-faint bg-surface-faint px-2 py-0.5 text-ui text-secondary transition-colors hover:border-line hover:bg-surface-raised hover:text-primary',
-                  collapsed ? 'max-w-56 shrink-0' : 'max-w-full',
+                  folded ? 'max-w-56 shrink-0' : 'max-w-full',
                 )}
                 // Collapsed, the title may be cut short: the tooltip has it whole.
-                title={collapsed ? `${task.title} — ${hint}` : hint}
+                title={folded ? `${task.title} — ${hint}` : hint}
                 data-chat-background-task={task.id}
                 data-status={task.status}
                 onClick={() => (toCard ? onRevealItem(task.item!) : onOpen(task.id))}

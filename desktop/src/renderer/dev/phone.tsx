@@ -7,6 +7,7 @@
 //
 //   ?phone=list             Home, every project (the default)
 //   ?phone=agent20&tasks=many  agent-20's chat, fifteen tasks in the background
+//                           (&tasks=one: a single short one)
 //   ?phone=chat             agent-12's chat, its turn running live; its ⋯
 //                           pauses, stops, retires it and sets its goal
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
@@ -54,7 +55,7 @@ import { TooltipProvider } from '../components/ui/tooltip';
 import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
 import { seen } from '../web/seen';
-import { awaitingTasks, buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
+import { awaitingChat, awaitingTasks, buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
 import { phoneSettings, phoneWork } from './phoneWork';
 import { seedReview } from './review';
 import { phoneScreens } from './phoneScreens';
@@ -269,7 +270,11 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     { id: 'p9', turn: 'u9', kind: 'permission', permission: { callId: 'c9', title: 'rm -rf build', options: [{ id: 'allow', name: 'Allow', kind: 'allow_once' }, { id: 'reject', name: 'Reject', kind: 'reject_once' }] }, createdAt: at(20_000), updatedAt: at(20_000) },
   ] as T.ChatItem[], session({ state: 'waiting', turnStartedAt: at(80_000) }));
   put(`${PROJECT}/agent-31`, settled('u31', 'Fix the login redirect.', 'I found two ways to fix it. **Should the redirect keep the query string?** Keeping it is safer for deep links.', 142_000, 400_000, [{ kind: 'read', title: 'Read auth.go', paths: ['/w/internal/auth.go'] }]));
-  put(`${PROJECT}/agent-20`, settled('u20', 'Watch CI on #301.', 'CI is running; I’m watching it in the background.', 21_000, 200_000), session({ background: ['gh run watch 1832'], backgroundTasks: params.get('tasks') === 'many' ? awaitingTasks() : undefined }));
+  // With many tasks, one is a subagent: its card is in the chat for its chip to go to.
+  const many = params.get('tasks') === 'many';
+  const ci = settled('u20', 'Watch CI on #301.', 'CI is running; I’m watching it in the background.', 21_000, 200_000);
+  if (many) ci.splice(1, 0, ...awaitingChat().items.filter((i) => i.id === 'w1s' || i.parent === 'w1s').map((i) => ({ ...i, turn: 'u20' })));
+  put(`${PROJECT}/agent-20`, ci, session({ background: ['gh run watch 1832'], backgroundTasks: params.has('tasks') ? awaitingTasks() : undefined }));
   put(`${PROJECT}/agent-04`, settled('u4', 'Translate the settings page into Portuguese.', 'Done: 84 strings in `pt-BR.ts`, and the PR is #305.', 318_000, 90_000, [{ kind: 'edit', title: 'pt-BR.ts', paths: ['/w/desktop/src/shared/i18n/pt-BR.ts'] }]));
   put(`${OTHER}/agent-07`, [
     ...settled('u7', 'Find out why the upload test is flaky.', 'Looking at the retries now.', 95_000, 700_000),
