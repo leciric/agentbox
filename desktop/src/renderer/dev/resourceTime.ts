@@ -1,4 +1,4 @@
-// ?time=1|empty|pool|terminal: the daemon's resource-time reports for the Time view
+// ?time=1|quiet|empty|pool|terminal (quiet: measured, but no command waited): the daemon's resource-time reports for the Time view
 // (components/ResourceTime.tsx): an agent's Resources panel
 // (&app=agent-99&panel=resources:agent-99), the project's Settings → Time
 // (&app=project&section=time) and Settings → Diagnostics
@@ -45,7 +45,8 @@ export function resourceTimeRequest(state: string) {
     if (method !== 'GET' || !url.pathname.endsWith('/resource-time')) return undefined;
     const json = (body: unknown) => ({ status: 200, body: JSON.stringify(body), contentType: 'application/json' });
     const until = new Date().toISOString();
-    const empty = state !== '1';
+    const empty = state !== '1' && state !== 'quiet';
+    const noCommands = empty || state === 'quiet';
     const notMeasured = state === 'pool' ? POOL : state === 'terminal' ? TERMINAL : undefined;
     const mine: T.AgentResourceTime = {
       project: PROJECT,
@@ -54,7 +55,7 @@ export function resourceTimeRequest(state: string) {
       split: empty ? nothing : split(96, 141, 38, 55, 210, 12),
       stalls: empty ? {} : { cpu: stall(61, 14, 540), disk: stall(72, 31, 540), memory: stall(9, 2, 540) },
     };
-    if (url.pathname.startsWith('/v1/agents/')) return json({ ...mine, until, commands: empty ? [] : commands.filter((c) => c.agent === mine.agent) } satisfies T.AgentResourceReport);
+    if (url.pathname.startsWith('/v1/agents/')) return json({ ...mine, until, commands: noCommands ? [] : commands.filter((c) => c.agent === mine.agent) } satisfies T.AgentResourceReport);
     if (url.pathname.startsWith('/v1/projects/')) {
       const agents: T.AgentResourceTime[] = empty
         ? notMeasured
@@ -68,7 +69,7 @@ export function resourceTimeRequest(state: string) {
             { project: PROJECT, agent: 'agent-12', notMeasured: POOL, split: nothing, stalls: {} },
             { project: PROJECT, agent: 'agent-42', notMeasured: TERMINAL, split: nothing, stalls: {} },
           ];
-      return json({ project: PROJECT, until, split: empty ? nothing : split(160, 221, 49, 75, 510, 12), stalls: empty ? {} : mine.stalls, agents, commands: empty ? [] : commands } satisfies T.ProjectResourceReport);
+      return json({ project: PROJECT, until, split: empty ? nothing : split(160, 221, 49, 75, 510, 12), stalls: empty ? {} : mine.stalls, agents, commands: noCommands ? [] : commands } satisfies T.ProjectResourceReport);
     }
     return json({
       until,
@@ -76,7 +77,7 @@ export function resourceTimeRequest(state: string) {
       stealMs: empty ? undefined : 7 * min,
       stealMeasuredMs: empty ? undefined : 1440 * min,
       agents: empty ? nothing : split(410, 520, 96, 180, 900, 30),
-      commands: empty ? [] : commands,
+      commands: noCommands ? [] : commands,
     } satisfies T.VMResourceReport);
   };
 }
