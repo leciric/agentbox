@@ -170,7 +170,7 @@ func TestShareNoticesReachWhoAskedOnTheOwner(t *testing.T) {
 		if got.err != nil || got.q.Answer != "SQLite." {
 			t.Errorf("agent-01 got %+v, %v; want Ana's answer", got.q, got.err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("agent-01 never got Ana's answer")
 	}
 	waitFor(t, "the lead to hear Ana answered", func() bool {
@@ -312,7 +312,7 @@ func TestShareNoticesReachWhoAskedOnTheirComputer(t *testing.T) {
 		if q.Answer != "Google's." {
 			t.Errorf("agent-01 got %+v; want Bob's answer", q)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("agent-01 never got Bob's answer")
 	}
 	waitFor(t, "Alice's lead to hear Bob answered", func() bool {

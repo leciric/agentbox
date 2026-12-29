@@ -128,7 +128,7 @@ func TestDiskCheckGivesUpOnAHungIncus(t *testing.T) {
 	go func() { d.srv.checkDisk(context.Background()); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the check still waits on a hung Incus")
 	}
 }

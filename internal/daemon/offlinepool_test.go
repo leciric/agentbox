@@ -199,7 +199,7 @@ func TestOfflinePoolHoldsNothingUp(t *testing.T) {
 		}
 		// Generous, for a busy machine: a wait for the hub is its caller's,
 		// for good.
-		if took := time.Since(start); took > 2*time.Second {
+		if took := time.Since(start); took > patience {
 			t.Errorf("%s took %s with the hub away", c.name, took)
 		}
 	}

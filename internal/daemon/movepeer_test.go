@@ -126,7 +126,7 @@ func moveJob(t *testing.T, d testDaemon, ref, to string, others ...testDaemon) (
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	fctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	fctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 	if err := d.client.FollowJobLog(fctx, j.ID, &log); err != nil {
 		t.Fatalf("following the move: %v\n%s", err, log.String())

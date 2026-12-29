@@ -94,7 +94,7 @@ func (s *askingSession) Request(method string, params json.RawMessage, reply fun
 // waitChat reads ref's chat until cond holds.
 func waitChat(t *testing.T, client *api.Client, ref, what string, cond func(api.ChatThread) bool) api.ChatThread {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		th, err := client.Chat(context.Background(), ref)
 		if err != nil {

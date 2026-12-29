@@ -21,7 +21,6 @@ type AgentCounters struct {
 	Swap      int64
 	DiskRead  uint64 // bytes, physical disks only (cgroupIO)
 	DiskWrite uint64
-	Stalls    AgentStalls
 }
 
 // Stall is the cumulative time a cgroup stalled on one resource: Some is when
@@ -78,7 +77,6 @@ func readAgentCounters(root, sys, instance string, now time.Time) (AgentCounters
 	if io, ok := cgroupIO(dir, sys); ok {
 		c.DiskRead, c.DiskWrite = io.read, io.write
 	}
-	c.Stalls, _ = readAgentStalls(dir)
 	return c, true
 }
 

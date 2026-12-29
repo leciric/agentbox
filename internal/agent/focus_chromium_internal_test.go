@@ -34,8 +34,8 @@ func TestFindElementInChromium(t *testing.T) {
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	var port string
 	for port == "" && ctx.Err() == nil {
-		if data, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort")); err == nil {
-			port = strings.SplitN(string(data), "\n", 2)[0]
+		if data, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort")); err == nil && strings.Contains(string(data), "\n") {
+			port, _, _ = strings.Cut(string(data), "\n") // whole: it is written as it is read
 		} else {
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -63,6 +63,12 @@ func TestFindElementInChromium(t *testing.T) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	s := &devtoolsSession{conn: conn}
+	// Closed rather than killed, which leaves its other processes writing in
+	// dir as it is removed.
+	defer func() {
+		_ = s.call(ctx, "Browser.close", nil, nil)
+		_ = cmd.Wait()
+	}()
 
 	box, err := findElement(ctx, s, "#top", true)
 	for err != nil && strings.Contains(err.Error(), "matches nothing") && ctx.Err() == nil {

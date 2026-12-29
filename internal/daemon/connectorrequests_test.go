@@ -116,7 +116,7 @@ func TestConnectorRequestEndToEnd(t *testing.T) {
 	var got told
 	select {
 	case got = <-answer:
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the agent was never told it has the connector")
 	}
 	if got.err != nil || got.q.Status != state.QuestionAnswered || got.q.AnsweredBy != "user" ||

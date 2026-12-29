@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"math/bits"
+	"slices"
 	"time"
 
 	"agentbox/internal/trace"
@@ -37,6 +39,55 @@ type ResourceCall struct {
 	At                      time.Time
 	Wall, Waited            time.Duration
 	CPU, IO, Memory         time.Duration // full stall of each, while it ran
+}
+
+// Add adds o's durations to r's.
+func (r *ResourceTime) Add(o ResourceTime) {
+	from := o.durations()
+	for i, d := range r.durations() {
+		*d += *from[i]
+	}
+}
+
+// ByHour is r, what an interval of long from from went on, as one row for each
+// hour the interval touches, each with its share.
+func (r ResourceTime) ByHour(from time.Time, long time.Duration) []ResourceTime {
+	var out []ResourceTime
+	for {
+		part := r
+		part.Hour = from.Truncate(time.Hour)
+		here := part.Hour.Add(time.Hour).Sub(from)
+		if here >= long {
+			return append(out, part)
+		}
+		rest := r.durations()
+		for i, d := range part.durations() {
+			*d = share(*d, here, long)
+			*rest[i] -= *d
+		}
+		out = append(out, part)
+		from, long = from.Add(here), long-here
+	}
+}
+
+// share is d*part/whole, whose product may not fit an int64.
+func share(d, part, whole time.Duration) time.Duration {
+	if d < 0 {
+		return -share(-d, part, whole)
+	}
+	hi, lo := bits.Mul64(uint64(d), uint64(part))
+	q, _ := bits.Div64(hi, lo, uint64(whole))
+	return time.Duration(q)
+}
+
+// dropResources forgets the queued rows of a project that was removed. The
+// caller holds timing.write, so none are on their way.
+func (s *Store) dropResources(project string) {
+	b := &s.timing
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.resources = slices.DeleteFunc(b.resources, func(r ResourceTime) bool { return r.Project == project })
+	b.resourceCalls = slices.DeleteFunc(b.resourceCalls, func(c ResourceCall) bool { return c.Project == project })
 }
 
 // RecordResources queues rows to be written within timingDelay: the times add
@@ -88,6 +139,10 @@ func (r *ResourceTime) durations() []*time.Duration {
 		&r.Memory.Some, &r.Memory.Full, &r.Memory.Measured, &r.Steal, &r.StealMeasured}
 }
 
+// projectThere keeps a late row from coming back with a removed project's
+// name. The VM's rows have no project.
+const projectThere = ` WHERE ? = '' OR EXISTS (SELECT 1 FROM projects WHERE name = ?)`
+
 func (s *Store) addResources(ctx context.Context, times []ResourceTime, calls []ResourceCall) error {
 	if len(times)+len(calls) == 0 {
 		return nil
@@ -102,8 +157,9 @@ func (s *Store) addResources(ctx context.Context, times []ResourceTime, calls []
 		for _, d := range r.durations() {
 			args = append(args, d.Microseconds())
 		}
+		args = append(args, r.Project, r.Project)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_time (agent_id, hour, project, agent, `+resourceColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`+projectThere+`
 			ON CONFLICT (agent_id, hour) DO UPDATE SET
 			model_us = model_us + excluded.model_us, compute_us = compute_us + excluded.compute_us,
 			resource_wait_us = resource_wait_us + excluded.resource_wait_us, waiting_us = waiting_us + excluded.waiting_us,
@@ -120,8 +176,8 @@ func (s *Store) addResources(ctx context.Context, times []ResourceTime, calls []
 	for _, c := range calls {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_calls
 			(project, agent, agent_id, turn, tool, command, started_at, ms, waited_us, cpu_us, io_us, memory_us)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.Project, c.Agent, c.AgentID, c.Turn, c.Tool, c.Command,
-			c.At.UnixMilli(), c.Wall.Milliseconds(), c.Waited.Microseconds(), c.CPU.Microseconds(), c.IO.Microseconds(), c.Memory.Microseconds()); err != nil {
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`+projectThere, c.Project, c.Agent, c.AgentID, c.Turn, c.Tool, c.Command,
+			c.At.UnixMilli(), c.Wall.Milliseconds(), c.Waited.Microseconds(), c.CPU.Microseconds(), c.IO.Microseconds(), c.Memory.Microseconds(), c.Project, c.Project); err != nil {
 			return err
 		}
 	}
@@ -146,6 +202,15 @@ type ResourceFilter struct {
 	VM               bool
 }
 
+// end is where the last hour the range touches does.
+func (f ResourceFilter) end() time.Time {
+	end := f.Until.Truncate(time.Hour)
+	if end.Before(f.Until) {
+		end = end.Add(time.Hour)
+	}
+	return end
+}
+
 // ResourceSums is each agent's time in the hours the range touches, added
 // up, by project and name.
 func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceTime, error) {
@@ -163,7 +228,7 @@ func (s *Store) ResourceSums(ctx context.Context, f ResourceFilter) ([]ResourceT
 		where, args = where+` AND hour >= ?`, append(args, f.Since.Truncate(time.Hour).Unix())
 	}
 	if !f.Until.IsZero() {
-		where, args = where+` AND hour < ?`, append(args, f.Until.Unix())
+		where, args = where+` AND hour < ?`, append(args, f.end().Unix())
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, agent_id, SUM(model_us), SUM(compute_us), SUM(resource_wait_us),
 		SUM(waiting_us), SUM(idle_us), SUM(unmeasured_us), SUM(cpu_some_us), SUM(cpu_full_us), SUM(cpu_measured_us),
@@ -208,11 +273,7 @@ func (s *Store) ResourceCalls(ctx context.Context, f ResourceFilter, top int) ([
 		where, args = where+` AND started_at >= ?`, append(args, f.Since.Truncate(time.Hour).UnixMilli())
 	}
 	if !f.Until.IsZero() {
-		end := f.Until.Truncate(time.Hour)
-		if end.Before(f.Until) {
-			end = end.Add(time.Hour)
-		}
-		where, args = where+` AND started_at < ?`, append(args, end.UnixMilli())
+		where, args = where+` AND started_at < ?`, append(args, f.end().UnixMilli())
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, agent_id, turn, tool, command, started_at, ms, waited_us, cpu_us, io_us, memory_us
 		FROM resource_calls WHERE `+where+` ORDER BY waited_us DESC LIMIT ?`, append(args, top)...)

@@ -50,28 +50,28 @@ func readVM(proc string) (VMReading, bool) {
 }
 
 type vmCursor struct {
-	at   time.Time
+	at   moment
 	read VMReading
 }
 
-// sampleVM is the VM's row for the minute since the last tick. Its rows have
-// no agent. A total that went backwards (the VM rebooted) is left out.
-func (m *Meter) sampleVM(now time.Time) (state.ResourceTime, bool) {
+// sampleVM is the VM's rows for the minute since the last tick, one unless the
+// hour changed in it. They have no agent. A total that went backwards (the VM rebooted) is left out.
+func (m *Meter) sampleVM(now moment) []state.ResourceTime {
 	read, ok := m.VM()
 	if !ok {
 		m.vm = nil
-		return state.ResourceTime{}, false
+		return nil
 	}
 	prev := m.vm
 	m.vm = &vmCursor{now, read}
 	if prev == nil {
-		return state.ResourceTime{}, false
+		return nil
 	}
-	long := now.Sub(prev.at)
+	long := now.since(prev.at)
 	if long <= 0 || long > maxGap {
-		return state.ResourceTime{}, false
+		return nil
 	}
-	r := state.ResourceTime{Hour: prev.at.Truncate(time.Hour)}
+	var r state.ResourceTime
 	add := func(to *state.ResourceStall, before, after *agent.Stall) {
 		if forward(before, after) {
 			addStall(to, before, after, long)
@@ -83,5 +83,5 @@ func (m *Meter) sampleVM(now time.Time) (state.ResourceTime, bool) {
 	if p, s := prev.read.Steal, read.Steal; p != nil && s != nil && *s >= *p {
 		r.Steal, r.StealMeasured = *s-*p, long
 	}
-	return r, true
+	return r.ByHour(prev.at.wall, long)
 }

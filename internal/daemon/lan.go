@@ -1605,6 +1605,7 @@ var lanRefused = []struct {
 	{"GitHub's repositories and usage", []string{
 		"GET /v1/github/usage",
 		"GET /v1/github/repos",
+		"GET /v1/github/repos/search",
 	}},
 	{"The projects' memory and the global one", []string{
 		"GET /v1/projects/{project}/memory/events",

@@ -113,7 +113,7 @@ func TestTrimLoopWaitsForKicksToSettleAndForHeavyRuns(t *testing.T) {
 	clock.fire <- time.Time{} // the second: the run has ended
 	select {
 	case <-f.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("no trim once the heavy run ended")
 	}
 	if n := f.count(); n != 1 {

@@ -1,30 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderGit2, FolderOpen, FolderPlus, GitPullRequest, Link, LoaderCircle } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import { api, ApiError } from '../lib/api';
 import { formatList, t as translate, useT } from '../lib/i18n';
 import { joinPath, nameOf, parentOf } from '../lib/paths';
+import { linkOf, looksLikeLink, pickedFrom, repoName, searchedAccount, startsLink, typed, type RepoChoice } from '../lib/repoPicker';
+import { useChoiceFollowsAccount } from '../lib/useRepoChoice';
 import { errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input } from './ui/input';
+import { GitHubAccountSelect } from './GitHubAccountSelect';
 import { JobProgress } from './JobProgress';
+import { RepoPicker } from './RepoPicker';
 import { Select, SelectOption } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { ToolAccountState } from './ProjectAccounts';
-import { AIIcon, aiLabel } from './state';
+import { aiLabel } from './state';
 import { accountsOf } from './ToolAccounts';
 import { useServer } from './ServerOff';
 import { openSettingsSection } from './SettingsPage';
 
 // A project is a repository that's already there, one AgentBox starts (a
 // new folder, git init on main and an initial commit, so agents have
-// something to branch from: AddProjectRequest.create), or one it clones from
-// a link (CloneProjectRequest), in a job whose log the dialog shows.
+// something to branch from: AddProjectRequest.create), or one it clones, found
+// among a GitHub account's (RepoPicker) or from any link (CloneProjectRequest),
+// in a job whose log the dialog shows.
 export type AddProjectMode = 'existing' | 'new' | 'clone';
 type Mode = AddProjectMode;
 
@@ -46,7 +50,8 @@ export function AddProjectDialog({
   const target = useQuery({ queryKey: ['target'], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
   // On a hub's environment, the repository is on that machine: this one's folder picker can't reach it.
   const remote = target.data?.kind === 'hub' ? target.data.environmentName : undefined;
-  const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth, enabled: open });
+  // Asked again while it is open, as the default account may change elsewhere.
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth, enabled: open, refetchInterval: 5_000 });
   const claudeAccounts = auth.data?.claudeAccounts ?? [];
   const githubAccounts = auth.data?.githubAccounts ?? [];
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
@@ -68,11 +73,13 @@ export function AddProjectDialog({
   // folder (Settings.cloneFolder, ~/src) and becomes it when another is used.
   const cloning = mode === 'clone';
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled: open });
-  const [url, setURL] = useState('');
+  const [choice, setChoice] = useState<RepoChoice>({ url: '' });
+  const { url, picked } = choice;
+  const link = linkOf(url);
   const [cloneParent, setCloneParent] = useState('');
   const [cloneJob, setCloneJob] = useState<string>();
   // Only a link has a folder to show; anything else is the daemon's to refuse.
-  const clonePath = !server && looksLikeLink(url.trim()) ? joinPath(cloneParent.trim(), repoName(url.trim())) : '';
+  const clonePath = !server && looksLikeLink(link) ? joinPath(cloneParent.trim(), repoName(link)) : '';
   // "" is this machine's default account, which is what a project gets until
   // it picks one; the accounts only show up when there is a choice to make.
   const [githubAccount, setGitHubAccount] = useState('');
@@ -81,13 +88,21 @@ export function AddProjectDialog({
   const [agentTool, setAgentTool] = useState('');
   // Whether its agents push and open their own pull requests: on, and the
   // daemon keeps it off for a repository with no remote (Project.agentPRs).
-  const [agentPRs, setAgentPRs] = useState(true);
+  // Off for one the account can't push to, until the user says otherwise.
+  const [chosenAgentPRs, setAgentPRs] = useState<boolean>();
+  const agentPRs = chosenAgentPRs ?? !(cloning && picked?.readOnly);
   const codexAccounts = accountsOf(auth.data, 'codex');
   const cursorAccounts = accountsOf(auth.data, 'cursor');
   const geminiAccounts = accountsOf(auth.data, 'gemini');
   const copilotAccounts = accountsOf(auth.data, 'copilot');
   const openCodeAll = accountsOf(auth.data, 'opencode');
   const providers = [...new Set(openCodeAll.map((a) => a.provider ?? ''))].filter(Boolean);
+  // The account the repositories are searched with: the project's, so what is
+  // found is what it can clone.
+  const searched = searchedAccount(githubAccounts, githubAccount);
+  // With an account, a name in the field is a search, not a link to submit;
+  // without one, anything there is the daemon's to refuse.
+  const cloneable = githubAccounts.length > 0 ? startsLink(link) : link;
   const signedOut = [
     claudeAccounts.length === 0 && aiLabel('claude'),
     codexAccounts.length === 0 && aiLabel('codex'),
@@ -137,7 +152,7 @@ export function AddProjectDialog({
     onSuccess: added,
   });
   const clone = useMutation({
-    mutationFn: () => api.cloneProject({ url: url.trim(), path: clonePath, name: name.trim() || undefined, ...accounts }),
+    mutationFn: () => api.cloneProject({ url: link, path: clonePath, name: name.trim() || undefined, ...accounts }),
     onSuccess: (job) => setCloneJob(job.id),
   });
   const cloneDone = async (job: T.Job) => {
@@ -157,7 +172,8 @@ export function AddProjectDialog({
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    setURL('');
+    setChoice(typed(''));
+    setAgentPRs(undefined);
     setCloneParent('');
     setCloneJob(undefined);
     clone.reset();
@@ -206,6 +222,7 @@ export function AddProjectDialog({
   // A link that isn't one is said under the link, where the eye is.
   const badLink = cloning && clone.error instanceof ApiError && clone.error.code === T.ErrorBadRepoURL;
   const submitting = add.isPending || clone.isPending || (cloneRunning && !cloneFailed);
+  useChoiceFollowsAccount(setChoice, searched, submitting);
 
   const browse = async (set: (dir: string) => void) => {
     const dir = await window.agentbox.pickDirectory();
@@ -221,7 +238,13 @@ export function AddProjectDialog({
           window less a margin by DialogContent's width). The one column is
           minmax(0,1fr) so nothing wider can stretch it: an auto column grows
           to its widest child, and overflow-x-hidden then cuts every row. */}
-      <DialogContent className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden">
+      <DialogContent
+        className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden"
+        // Escape in the repository field closes its list first.
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.getAttribute('aria-expanded') === 'true') event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{server ? t('project.add.serverTitle') : t('project.add.title')}</DialogTitle>
           <DialogDescription>
@@ -273,16 +296,38 @@ export function AddProjectDialog({
         >
           {cloning ? (
             <fieldset className="grid min-w-0 gap-4" disabled={cloneRunning && !cloneFailed}>
-              <Field label={t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
-                <Input
+              {/* Before the field: it is whose repositories the field finds. */}
+              {githubAccounts.length > 0 && (
+                <Field label={t('project.add.githubAccountLabel')} htmlFor="project-github-account">
+                  <GitHubAccountSelect
+                    id="project-github-account"
+                    accounts={githubAccounts}
+                    value={githubAccount}
+                    onChange={setGitHubAccount}
+                    disabled={cloneRunning && !cloneFailed}
+                  />
+                </Field>
+              )}
+              <Field label={githubAccounts.length > 0 ? t('project.repos.label') : t('project.add.urlLabel')} htmlFor="project-url" hint={t('project.add.urlHint')}>
+                <RepoPicker
                   id="project-url"
-                  autoFocus
-                  className="font-mono text-ui"
-                  placeholder="https://github.com/owner/repo"
-                  spellCheck={false}
                   value={url}
-                  onChange={(event) => setURL(event.target.value)}
+                  onChange={(text) => setChoice(typed(text))}
+                  onPick={(repo) => setChoice(pickedFrom(searched, repo))}
+                  signedIn={auth.data && githubAccounts.length > 0}
+                  account={searched}
+                  projects={projects.data ?? []}
+                  onSignIn={() => {
+                    onOpenChange(false);
+                    openSettingsSection('accounts');
+                  }}
+                  disabled={cloneRunning && !cloneFailed}
                 />
+                {picked?.readOnly && (
+                  <Notice tone="info">
+                    <span data-add-project-read-only>{t('project.add.readOnlyRepo', { repo: picked.fullName, archived: String(!!picked.archived), agentPRs: String(agentPRs) })}</span>
+                  </Notice>
+                )}
                 {badLink && <Notice>{errorMessage(clone.error)}</Notice>}
               </Field>
               {!server && <Field
@@ -307,7 +352,7 @@ export function AddProjectDialog({
                 </div>
               </Field>}
               <Field label={t('project.add.nameLabel')} htmlFor="project-clone-name" hint={t('project.add.cloneNameHint')}>
-                <Input id="project-clone-name" placeholder={repoName(url.trim()) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
+                <Input id="project-clone-name" placeholder={(startsLink(link) && repoName(link)) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
               </Field>
             </fieldset>
           ) : creating ? (
@@ -403,13 +448,15 @@ export function AddProjectDialog({
                   ),
                 })}
               </p>
-              {githubAccounts.length > 0 && (
-                <AccountRow tool="github" label="GitHub" accounts={githubAccounts} value={githubAccount} onChange={setGitHubAccount} named={githubLabel}>
-                  <ToolAccountState
-                    accounts={githubAccounts.map((a) => ({ tool: 'github', name: a.name, default: a.default, savedAt: a.savedAt, email: a.login }))}
-                    chosen={githubAccount}
-                  />
-                </AccountRow>
+              {/* A clone chooses it above, before searching. */}
+              {!cloning && githubAccounts.length > 0 && (
+                <div className="grid min-w-0 grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-3" data-account-row="github">
+                  <label htmlFor="project-github-account" className="flex min-w-0 items-start gap-1.5 pt-1.5 text-ui leading-snug text-secondary">
+                    <GitPullRequest className="mt-0.5 size-3.5 shrink-0 text-subtle" />
+                    <span className="min-w-0 break-words">GitHub</span>
+                  </label>
+                  <GitHubAccountSelect id="project-github-account" accounts={githubAccounts} value={githubAccount} onChange={setGitHubAccount} />
+                </div>
               )}
               {/* The tools with no login at all are one line, not a row each
                   saying so. */}
@@ -464,7 +511,7 @@ export function AddProjectDialog({
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" variant="primary" disabled={!(cloning ? url.trim() : creating ? newPath : path.trim()) || submitting}>
+            <Button type="submit" variant="primary" disabled={!(cloning ? cloneable : creating ? newPath : path.trim()) || submitting}>
               {submitting && <LoaderCircle className="animate-spin" />}
               {submitLabel({ mode, notEmpty, notARepo, folderExists, onWindowsDrive, pending: submitting, retry: cloneFailed })}
             </Button>
@@ -529,82 +576,6 @@ function submitLabel({
   return translate('project.add.submit');
 }
 
-// repoName is the repository's name in a link, the folder git clone makes
-// for it: https://github.com/acme/my-app.git and git@host:acme/my-app are both
-// my-app. The daemon's repoName does the same.
-export function repoName(url: string): string {
-  const trimmed = url.replace(/\/+$/, '');
-  return trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf(':')) + 1).replace(/\.git$/, '');
-}
-
-// looksLikeLink is whether text could be a repository's link, as the
-// daemon's cloneable has it: scheme://… or user@host:path.
-function looksLikeLink(url: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\/\S+\/\S/i.test(url) || /^[^\s/:\\]{2,}:[^\s]+\/?[^\s]*$/.test(url);
-}
-
 // windowsDrive is where WSL mounts Windows's drives, as the daemon's
 // checkProjectDisk has it.
 const windowsDrive = /^\/mnt\/[a-zA-Z](\/|$)/;
-
-// AccountRow is one tool's account in the new project's form: a choice when
-// there are accounts, and how the one it comes to stands.
-function AccountRow({
-  tool,
-  label,
-  accounts,
-  value,
-  onChange,
-  named,
-  children,
-}: {
-  tool: string;
-  label: string;
-  accounts: { name: string; default: boolean }[];
-  value: string;
-  onChange: (value: string) => void;
-  named?: (account: never) => string;
-  children: ReactNode;
-}) {
-  const t = useT();
-  const id = `project-${label.replace(/\W+/g, '-').toLowerCase()}-account`;
-  return (
-    <div className="grid min-w-0 grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-3 gap-y-0.5" data-account-row={tool}>
-      <label htmlFor={id} className="flex min-w-0 items-start gap-1.5 pt-1.5 text-ui leading-snug text-secondary">
-        {tool === 'github' ? <GitPullRequest className="mt-0.5 size-3.5 shrink-0 text-subtle" /> : <AIIcon ai={tool} className="mt-0.5 size-3.5 shrink-0 text-subtle" />}
-        <span className="min-w-0 break-words">{label}</span>
-      </label>
-      <div className="grid min-w-0 gap-0.5">
-        {accounts.length > 0 ? (
-          <Select id={id} aria-label={t('project.add.accountAria', { tool: label })} value={value} onChange={onChange}>
-            <SelectOption value="">{defaultOption(accounts)}</SelectOption>
-            {accounts.map((account) => (
-              <SelectOption key={account.name} value={account.name}>
-                {named ? named(account as never) : account.name}
-              </SelectOption>
-            ))}
-          </Select>
-        ) : null}
-        {children}
-      </div>
-    </div>
-  );
-}
-
-// defaultOption words the account choice that follows the machine's default.
-function defaultOption(accounts: { name: string; default: boolean }[]): string {
-  const name = defaultOf(accounts);
-  return name ? translate('project.newAgent.defaultOption', { value: name }) : translate('common.default');
-}
-
-// defaultOf is the account a project gets when it picks none.
-function defaultOf(accounts: { name: string; default: boolean }[]): string | undefined {
-  return accounts.find((a) => a.default)?.name;
-}
-
-// githubLabel names a GitHub account and who it is on GitHub, the way the
-// Settings page lists them: the login is what tells two accounts apart. It is
-// missing only for an account stored before AgentBox remembered logins.
-function githubLabel(account: T.GitHubAccount): string {
-  return account.login ? `${account.name} (${account.login})` : account.name;
-}

@@ -387,6 +387,10 @@ func TestCommandConnectorsInWSL(t *testing.T) {
 	if _, err := d.client.ApproveHostConnector(ctx, c.Command.ID, api.ApproveHostConnectorRequest{Fingerprint: shown.Fingerprint, Path: shown.Path}); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the approval", func() bool {
+		c, err := d.client.Connector(ctx, "", "studio")
+		return err == nil && c.Status == api.ConnectorConnected
+	})
 	if c, err := d.client.CheckConnector(ctx, "studio"); err != nil || c.Status != api.ConnectorConnected {
 		t.Errorf("a program of the distro's, approved: %s, %v", mustJSON(c), err)
 	}

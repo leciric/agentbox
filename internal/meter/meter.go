@@ -9,6 +9,10 @@
 // tool calls and subagents count once, and a daemon that restarts begins with
 // a new cursor, so nothing is ever counted twice.
 //
+// How long anything took is told by a clock that only goes forward and counts
+// sleep (bootTime). The wall clock, which may be set back or jump, only says
+// which hours the time is filed in.
+//
 // The split, of the time measured:
 //
 //   - waiting: in a turn, and an answer is awaited: a permission, a question,
@@ -23,15 +27,24 @@
 //   - model: the rest of the turn;
 //   - idle: the machine running, no turn.
 //
+// A command that went on in the background has ended as far as the tool call
+// goes, and so has a subagent's call when the turn that began it does. What
+// they take from then on isn't seen: it is model time while a turn runs, idle
+// between turns, and their waits are only in the stall totals. They have no
+// row of their own among the calls that waited.
+//
 // What can't be measured is unmeasured and in none of them: tool time without
 // all three stall totals (missing PSI file, cgroup recreated), a machine
-// paused, and a gap of more than maxGap (suspended or starved).
+// paused in a turn, and a gap of more than maxGap (suspended or starved). A
+// machine stopped, or paused between turns, isn't running: that is nobody's
+// time.
 //
 // A call that never says it runs is only known to have when it returns, so
 // the time since it was last written is model time until then, and is moved.
 package meter
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -69,7 +82,8 @@ const (
 	PauseEnd
 )
 
-// Event is something that happened to an agent at At.
+// Event is something that happened to an agent at At, which is as it is
+// queued: At says the hour, not how long anything took.
 type Event struct {
 	Kind Kind
 	At   time.Time
@@ -94,6 +108,8 @@ type Meter struct {
 	Read func(instance string) (agent.AgentStalls, bool)
 	// VM reads the VM's own totals (ReadVM); ok false when there are none.
 	VM func() (VMReading, bool)
+	// Boot is how long this machine has been up, sleep included (bootTime).
+	Boot func() time.Duration
 	// Record takes finished rows. It must not block.
 	Record func([]state.ResourceTime, []state.ResourceCall)
 
@@ -110,13 +126,24 @@ type Meter struct {
 
 // New is a Meter reading this machine, recording with record.
 func New(record func([]state.ResourceTime, []state.ResourceCall)) *Meter {
-	return &Meter{Read: agent.ReadAgentStalls, VM: ReadVM, Record: record, wake: make(chan struct{}, 1), agents: map[string]*tracked{}}
+	return &Meter{Read: agent.ReadAgentStalls, VM: ReadVM, Boot: bootTime, Record: record, wake: make(chan struct{}, 1), agents: map[string]*tracked{}}
 }
+
+// moment is a point in time: wall says which hour it is in, and boot (Boot)
+// how far it is from another.
+type moment struct {
+	wall time.Time
+	boot time.Duration
+}
+
+func (t moment) add(d time.Duration) moment { return moment{t.wall.Add(d), t.boot + d} }
+
+func (t moment) since(from moment) time.Duration { return t.boot - from.boot }
 
 type tracked struct {
 	target Target
-	// The cursor: when it is, and what was read then.
-	at   time.Time
+	// The cursor: when it is (nil before the first), and what was read then.
+	at   *moment
 	read agent.AgentStalls
 	ok   bool
 
@@ -134,26 +161,40 @@ type tracked struct {
 
 // piece is an interval filed as model while a call was being written.
 type piece struct {
-	from         time.Time
+	from         moment
 	long, waited time.Duration
 	known        bool // the stalls over it were read
 }
 
 // call is a tool call, as it was when it began or was last written.
 type call struct {
-	from time.Time
+	from moment
+	said time.Time // from, on the chat's clock (Event.At)
 	read agent.AgentStalls
 	ok   bool
 }
 
+// began is when a call that e ends started running: at its from, or as much
+// later as e says. The model's last write isn't always sent (writeEvery in
+// internal/chat).
+func (c *call) began(e Event, now moment) moment {
+	if later := e.From.Sub(c.said); !e.From.IsZero() && later > 0 {
+		return c.from.add(min(later, now.since(c.from)))
+	}
+	return c.from
+}
+
 type wait struct {
-	since    time.Time
+	since    moment
 	question bool
 }
 
-func (m *Meter) post(f func()) {
+// post queues f, given when it was. The clock is read under the lock, so the
+// queue is in its order.
+func (m *Meter) post(f func(boot time.Duration)) {
 	m.mu.Lock()
-	m.queue = append(m.queue, f)
+	boot := m.Boot()
+	m.queue = append(m.queue, func() { f(boot) })
 	m.mu.Unlock()
 	select {
 	case m.wake <- struct{}{}:
@@ -163,13 +204,42 @@ func (m *Meter) post(f func()) {
 
 // Event queues e, which happened to t.
 func (m *Meter) Event(t Target, e Event) {
-	m.post(func() { m.handle(t, e) })
+	m.post(func(boot time.Duration) { m.handle(t, e, boot) })
 }
 
 // Tick queues the minute's sample: running are the agents whose machines
 // run and aren't frozen.
 func (m *Meter) Tick(now time.Time, running []Target) {
-	m.post(func() { m.tick(now, running) })
+	m.post(func(boot time.Duration) { m.tick(moment{now.Round(0), boot}, running) })
+}
+
+// Forget stops measuring an agent, keeping what was measured of it.
+func (m *Meter) Forget(id string) {
+	m.post(func(time.Duration) {
+		if a := m.agents[id]; a != nil {
+			m.drop(a)
+		}
+	})
+}
+
+// drop is Forget, done.
+func (m *Meter) drop(a *tracked) {
+	m.record(a.take(nil))
+	delete(m.agents, a.target.ID)
+}
+
+// ForgetProject drops all there is of a project that was removed: nothing of
+// it is recorded once this returns.
+func (m *Meter) ForgetProject(project string) {
+	m.working.Lock()
+	defer m.working.Unlock()
+	m.drain()
+	for id, a := range m.agents {
+		if a.target.Project == project {
+			delete(m.agents, id)
+		}
+	}
+	m.calls = slices.DeleteFunc(m.calls, func(c state.ResourceCall) bool { return c.Project == project })
 }
 
 // Run does the queued work until done is closed, then what is left.
@@ -246,10 +316,10 @@ func (m *Meter) tracked(t Target) *tracked {
 	return a
 }
 
-func (m *Meter) handle(t Target, e Event) {
+func (m *Meter) handle(t Target, e Event, boot time.Duration) {
 	a := m.tracked(t)
 	read, ok := m.Read(t.Instance)
-	at := e.At.Round(0) // the wall clock: the monotonic one stops in a sleep
+	at := moment{e.At.Round(0), boot}
 	a.advance(at, read, ok)
 	switch e.Kind {
 	case TurnBegin:
@@ -264,7 +334,7 @@ func (m *Meter) handle(t Target, e Event) {
 			return
 		}
 		a.wentOn(at)
-		a.writing[e.ID] = &call{from: at, read: read, ok: ok}
+		a.writing[e.ID] = &call{from: at, said: e.At, read: read, ok: ok}
 	case ToolBegin:
 		if a.turn == "" {
 			return
@@ -272,7 +342,7 @@ func (m *Meter) handle(t Target, e Event) {
 		a.wentOn(at)
 		delete(a.writing, e.ID)
 		if a.tools[e.ID] == nil {
-			a.tools[e.ID] = &call{from: at, read: read, ok: ok}
+			a.tools[e.ID] = &call{from: at, said: e.At, read: read, ok: ok}
 		}
 	case ToolEnd:
 		c := a.tools[e.ID]
@@ -282,11 +352,7 @@ func (m *Meter) handle(t Target, e Event) {
 			}
 			// It never said it ran: it did since it was last written.
 			// The end says when that was: not every write is sent.
-			if wrote := e.From.Round(0); wrote.After(c.from) {
-				a.ranSince(wrote)
-			} else {
-				a.ranSince(c.from)
-			}
+			a.ranSince(c.began(e, at))
 		}
 		delete(a.tools, e.ID)
 		delete(a.writing, e.ID)
@@ -298,7 +364,12 @@ func (m *Meter) handle(t Target, e Event) {
 	case WaitEnd:
 		delete(a.waits, e.ID)
 	case PauseBegin:
-		a.paused = a.turn != ""
+		if a.turn == "" {
+			// As if stopped (tick), until something happens to it again.
+			m.drop(a)
+			return
+		}
+		a.paused = true
 	case PauseEnd:
 		a.paused = false
 	}
@@ -317,20 +388,19 @@ func (a *tracked) forget() {
 
 // wentOn drops the questions left open: a call made since one was asked says
 // the agent carried on with its work beside it.
-func (a *tracked) wentOn(at time.Time) {
+func (a *tracked) wentOn(at moment) {
 	for id, w := range a.waits {
-		if w.question && at.Sub(w.since) > time.Second {
+		if w.question && at.since(w.since) > time.Second {
 			delete(a.waits, id)
 		}
 	}
 }
 
 // ranSince moves the model time filed since from to tool time.
-func (a *tracked) ranSince(from time.Time) {
+func (a *tracked) ranSince(from moment) {
 	kept := a.held[:0]
 	for _, p := range a.held {
-		filed := p.from // its hour is the row the whole piece was filed in
-		if before := from.Sub(p.from); before > 0 {
+		if before := from.since(p.from); before > 0 {
 			if before >= p.long {
 				kept = append(kept, p)
 				continue
@@ -338,26 +408,26 @@ func (a *tracked) ranSince(from time.Time) {
 			// from falls inside p: only the rest of it was the call's.
 			head := p
 			head.long = before
+			p.from = p.from.add(before)
 			p.long -= before
 			p.waited = min(p.waited, p.long)
 			head.waited -= p.waited
 			head.waited = max(head.waited, 0)
 			kept = append(kept, head)
 		}
-		r := a.bucket(filed)
-		r.Model -= p.long
+		moved := state.ResourceTime{Model: -p.long}
 		if p.known {
-			r.ResourceWait += p.waited
-			r.Compute += p.long - p.waited
+			moved.ResourceWait, moved.Compute = p.waited, p.long-p.waited
 		} else {
-			r.Unmeasured += p.long
+			moved.Unmeasured = p.long
 		}
+		a.file(p.from, p.long, moved)
 	}
 	a.held = kept
 }
 
 // endCall keeps a row of a call that waited long enough for resources.
-func (m *Meter) endCall(a *tracked, c *call, e Event, at time.Time, read agent.AgentStalls, ok bool) {
+func (m *Meter) endCall(a *tracked, c *call, e Event, at moment, read agent.AgentStalls, ok bool) {
 	if !c.ok || !ok || !continues(c.read, read) {
 		return
 	}
@@ -365,18 +435,15 @@ func (m *Meter) endCall(a *tracked, c *call, e Event, at time.Time, read agent.A
 	if !known {
 		return
 	}
-	from := c.from
-	if ran := e.From.Round(0); ran.After(from) {
-		from = ran
-	}
-	long := at.Sub(from)
+	from := c.began(e, at)
+	long := at.since(from)
 	waited := min(max(cpu, io, mem), long)
 	if waited < MinCallWait {
 		return
 	}
 	m.calls = append(m.calls, state.ResourceCall{
 		Project: a.target.Project, Agent: a.target.Name, AgentID: a.target.ID, Turn: a.turn,
-		Tool: e.Tool, Command: shortCommand(e.Command), At: from, Wall: long,
+		Tool: e.Tool, Command: shortCommand(e.Command), At: from.wall, Wall: long,
 		Waited: waited, CPU: cpu, IO: io, Memory: mem,
 	})
 }
@@ -406,23 +473,25 @@ func fullDeltas(before, after agent.AgentStalls) (cpu, io, mem time.Duration, kn
 }
 
 // advance moves the cursor to now, filing the time since it.
-func (a *tracked) advance(now time.Time, read agent.AgentStalls, ok bool) {
+func (a *tracked) advance(now moment, read agent.AgentStalls, ok bool) {
 	prev, prevOK, from := a.read, a.ok, a.at
-	if !from.IsZero() && !now.After(from) {
-		return // the same instant, or the clock was set back
-	}
-	a.at, a.read, a.ok = now, read, ok
-	if from.IsZero() {
+	if from != nil && now.since(*from) <= 0 {
+		a.at.wall = now.wall // the same instant, but the clock may have been set
 		return
 	}
-	long := now.Sub(from)
+	a.at, a.read, a.ok = &now, read, ok
+	if from == nil {
+		return
+	}
+	long := now.since(*from)
 	same := prevOK && ok && continues(prev, read)
 	reset := prevOK && ok && !same
 	// Between turns, time is only the agent's while its machine runs.
 	if a.turn == "" && !same && !reset {
 		return
 	}
-	r := a.bucket(from)
+	var r state.ResourceTime
+	defer func() { a.file(*from, long, r) }()
 	if long > maxGap {
 		r.Unmeasured += long
 		return
@@ -451,7 +520,7 @@ func (a *tracked) advance(now time.Time, read agent.AgentStalls, ok bool) {
 	default:
 		r.Model += long
 		if len(a.writing) > 0 {
-			p := piece{from: from, long: long}
+			p := piece{from: *from, long: long}
 			if cpu, io, mem, known := fullDeltas(prev, read); same && known {
 				p.waited, p.known = min(max(cpu, io, mem), long), true
 			}
@@ -469,19 +538,19 @@ func addStall(to *state.ResourceStall, before, after *agent.Stall, long time.Dur
 	to.Measured += long
 }
 
-// bucket is the pending row of the hour an interval began in.
-func (a *tracked) bucket(from time.Time) *state.ResourceTime {
-	hour := from.Truncate(time.Hour)
-	r := a.pending[hour.Unix()]
-	if r == nil {
-		r = &state.ResourceTime{Project: a.target.Project, Agent: a.target.Name, AgentID: a.target.ID, Hour: hour}
-		a.pending[hour.Unix()] = r
+// file adds what an interval went on to the pending rows of its hours.
+func (a *tracked) file(from moment, long time.Duration, what state.ResourceTime) {
+	for _, part := range what.ByHour(from.wall, long) {
+		r := a.pending[part.Hour.Unix()]
+		if r == nil {
+			r = &state.ResourceTime{Project: a.target.Project, Agent: a.target.Name, AgentID: a.target.ID, Hour: part.Hour}
+			a.pending[part.Hour.Unix()] = r
+		}
+		r.Add(part)
 	}
-	return r
 }
 
-func (m *Meter) tick(now time.Time, running []Target) {
-	now = now.Round(0)
+func (m *Meter) tick(now moment, running []Target) {
 	var rows []state.ResourceTime
 	on := make(map[string]bool, len(running))
 	for _, t := range running {
@@ -504,8 +573,5 @@ func (m *Meter) tick(now time.Time, running []Target) {
 		}
 		rows = a.take(rows)
 	}
-	if r, ok := m.sampleVM(now); ok {
-		rows = append(rows, r)
-	}
-	m.record(rows)
+	m.record(append(rows, m.sampleVM(now)...))
 }

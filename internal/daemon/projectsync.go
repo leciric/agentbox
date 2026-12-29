@@ -788,8 +788,10 @@ func (s *Server) syncWith(ctx context.Context, self string, p connect.Peer, sync
 		// Its session predates sync, or it ended it: forget it, and the
 		// next round opens another.
 		peers := s.connectPeers(ctx)
-		delete(peers, p.ID)
-		_ = s.saveConnectPeers(ctx, peers)
+		if peers[p.ID].Token == conn.token { // not one opened since
+			delete(peers, p.ID)
+			_ = s.saveConnectPeers(ctx, peers)
+		}
 	}
 	if err != nil {
 		s.syncNoteAll(ctx, p, err)

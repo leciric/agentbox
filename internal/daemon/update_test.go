@@ -523,7 +523,7 @@ func TestUpdateCheckRunsAgainEachInterval(t *testing.T) {
 				status, err := d.client.Update(ctx)
 				return err == nil && status.Available != nil && status.Available.Version == tc.next
 			})
-			timeout := time.After(5 * time.Second)
+			timeout := time.After(patience)
 			for {
 				select {
 				case ev := <-events:

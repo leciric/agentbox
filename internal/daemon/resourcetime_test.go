@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 	"agentbox/internal/state"
 )
 
@@ -22,6 +24,7 @@ func TestResourceTimeReports(t *testing.T) {
 		{Project: "p", Name: "agent-2", Placement: "pool:gke"},
 	} {
 		a.ID, a.Instance, a.Status, a.CreatedAt = "id-"+a.Name, "p_"+a.Name, state.AgentReady, time.Now()
+		a.AI, a.Interface = "claude", state.InterfaceChat
 		a.Branch, a.Worktree = "agentbox/"+a.Name, "/workspace/"+a.Name
 		if err := store.AddAgent(ctx, a); err != nil {
 			t.Fatal(err)
@@ -97,5 +100,70 @@ func TestResourceTimeReports(t *testing.T) {
 	}
 	if _, err := d.client.AgentResourceReport(ctx, "p", "nobody", q); err == nil {
 		t.Error("a report of an agent there isn't")
+	}
+
+	// In the terminal it isn't measured, and what was before stays; back in
+	// the chat it is again.
+	for _, to := range []struct{ iface, why string }{{state.InterfaceCLI, "terminal agents aren't measured"}, {state.InterfaceChat, ""}} {
+		if _, err := d.client.UpdateAgent(ctx, "p/agent-1", api.UpdateAgentRequest{Interface: &to.iface}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := d.client.AgentResourceReport(ctx, "p", "agent-1", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.NotMeasured != to.why || a.Split != split {
+			t.Errorf("%s: not measured %q, split %+v", to.iface, a.NotMeasured, a.Split)
+		}
+		p, err := d.client.ProjectResourceReport(ctx, "p", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range p.Agents {
+			want := to.why
+			if at.Agent == "agent-2" {
+				want = notMeasuredPool
+			} else if at.Removed {
+				want = ""
+			}
+			if at.NotMeasured != want {
+				t.Errorf("%s: the project says %s (removed %v) isn't measured for %q, want %q", to.iface, at.Agent, at.Removed, at.NotMeasured, want)
+			}
+		}
+	}
+}
+
+// An agent that goes to the terminal in mid-turn has that turn's time and no
+// more, until it is back in the chat.
+func TestAnAgentSwitchedToTheTerminalIsNotMeasuredThere(t *testing.T) {
+	t.Parallel()
+	var got state.ResourceTime
+	var boot time.Duration
+	s := &Server{meter: meter.New(func(rows []state.ResourceTime, _ []state.ResourceCall) {
+		for _, r := range rows {
+			got.Add(r)
+		}
+	})}
+	s.meter.Boot = func() time.Duration { return boot }
+	s.meter.VM = func() (meter.VMReading, bool) { return meter.VMReading{}, false }
+	s.meter.Read = func(string) (agent.AgentStalls, bool) {
+		return agent.AgentStalls{Cgroup: 1, CPU: &agent.Stall{}, IO: &agent.Stall{}, Memory: &agent.Stall{}}, true
+	}
+	a := state.Agent{ID: "id", Project: "p", Name: "agent-1", Instance: "p_agent-1", Role: state.RoleWorker}
+	tell := func(at int, iface string, kind meter.Kind) {
+		boot = time.Duration(at) * time.Second
+		a.Interface = iface
+		s.measureAgent(a, meter.Event{Kind: kind, At: time.Now(), ID: "x"})
+	}
+	tell(0, state.InterfaceChat, meter.TurnBegin)
+	tell(10, state.InterfaceCLI, meter.TurnEnd) // 10 model
+	s.meter.Forget(a.ID)
+	tell(20, state.InterfaceCLI, meter.TurnBegin)
+	tell(30, state.InterfaceCLI, meter.PauseEnd)
+	tell(100, state.InterfaceChat, meter.TurnBegin)
+	tell(105, state.InterfaceChat, meter.TurnEnd) // 5 model
+	s.meter.Flush()
+	if got.Model != 15*time.Second || got.Idle != 0 || got.Unmeasured != 0 {
+		t.Errorf("model %v, idle %v, unmeasured %v; want 15s of model alone", got.Model, got.Idle, got.Unmeasured)
 	}
 }

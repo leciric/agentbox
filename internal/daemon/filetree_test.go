@@ -74,7 +74,7 @@ func TestFileTreeRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var change api.FilesChange
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(patience)
 	for !slices.Contains(change.Dirs, "") || !slices.Contains(change.Files, "README.md") {
 		select {
 		case ev := <-events:

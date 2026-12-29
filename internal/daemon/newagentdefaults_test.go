@@ -90,7 +90,7 @@ func createdWith(t *testing.T, d testDaemon, starts chan launched, job api.Job, 
 		if got != want {
 			t.Errorf("its chat started on %+v, want %+v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("its chat never started")
 	}
 }
@@ -146,7 +146,7 @@ func TestLeadDefaultsReachTheLead(t *testing.T) {
 		if want := (launched{"lead:opus[1m]", 1_000_000}); got != want {
 			t.Errorf("the lead started on %+v, want %+v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the lead's chat never started")
 	}
 }
