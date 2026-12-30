@@ -114,6 +114,21 @@ connect, whatever the service says.
 - **QR code phones are not affected**: a phone paired with a QR code stays paired when you sign a
   computer out of Connect.
 
+## Deleting your account
+
+Open **https://connect.useagentbox.dev/delete-account**, or start from an app: **Delete account** in the
+desktop app's **Settings → Places**, or under your computers in the phone app. You sign in again, to
+show it's you, and confirm. It happens at once and can't be undone.
+
+- **What is deleted**: your account and its data on the service, the sign-in of every phone and
+  computer on it, each computer's address, and the hubs on the account. Agents running on a hub's pool
+  through the account end, and work they hadn't pushed is lost.
+- **What stays**: AgentBox on your computers, with its projects, agents, chats and files; phones paired
+  with a QR code; the hubs themselves; and your GitHub or Google account.
+
+Each computer signs itself out. One that is off does as soon as AgentBox runs there again. An account on
+a team's own hub is the hub's: whoever runs the hub deletes it.
+
 ## Without an account
 
 AgentBox Connect is optional, and every other way to reach your computers keeps working without it:

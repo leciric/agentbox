@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agentbox/hubapi"
+	"agentbox/hubapi/connectproto"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
 	"agentbox/internal/lan"
@@ -303,6 +304,11 @@ func (s *Server) startConnectTunnel(ctx context.Context, c connectInfo, key stri
 				last = st.State
 				if st.State == tunnel.StateRunning {
 					s.logf("connect: this computer is at https://%s", c.hostname)
+				}
+				if st.State == tunnel.StateFailed {
+					// Its tunnel may be gone, unlinked or with the account:
+					// ask now, rather than start it again until the next beat.
+					go s.connectHeartbeat(ctx)
 				}
 			}
 			s.publishConnect()
@@ -657,6 +663,30 @@ func (s *Server) unlinkConnect(w http.ResponseWriter, r *http.Request) error {
 	return s.getConnect(w, r)
 }
 
+// connectDeletion is where the account this machine is linked to is deleted: a
+// page of the service, for the browser, since it takes signing in anew. Once
+// it is, the service unlinks this machine as any other (connectRelay).
+func (s *Server) connectDeletion(w http.ResponseWriter, r *http.Request) error {
+	c, linked, _ := s.connectInfo(r.Context())
+	if !linked {
+		return errors.New("this computer isn't signed in to AgentBox Connect")
+	}
+	if c.transport == hubapi.ConnectTransportHub {
+		return writeJSON(w, http.StatusOK, api.ConnectDeletion{Unsupported: api.ConnectDeletionHub})
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	page, err := s.connectClient(c).DeletionPage(ctx, c.link.Account)
+	if err != nil {
+		return err
+	}
+	out := api.ConnectDeletion{URL: page}
+	if page == "" {
+		out.Unsupported = api.ConnectDeletionOld
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) updateConnect(w http.ResponseWriter, r *http.Request) error {
 	var req api.UpdateConnectRequest
 	if err := readJSON(r, &req); err != nil {
@@ -821,9 +851,14 @@ func (s *Server) connectRelay(w http.ResponseWriter, r *http.Request, addr strin
 	case "unlink":
 		// After answering: the answer goes out over the tunnel this stops.
 		after = func() {
+			msg := "This computer was unlinked from your AgentBox Connect account. Sign in again to link it."
+			if req.Reason == connectproto.ReasonAccountDeleted {
+				msg = "Your AgentBox Connect account was deleted, and this computer was signed out of it. Your projects and agents are still here."
+			}
 			s.logf("connect: this computer was unlinked from %s's account", c.email)
 			s.clearConnect(s.runCtx)
-			s.setConnectErr("This computer was unlinked from your AgentBox Connect account. Sign in again to link it.")
+			s.setConnectErr(msg)
+			s.publishConnect()
 		}
 	default:
 		refuse(http.StatusBadRequest, fmt.Sprintf("%q isn't something this computer does", req.Op))

@@ -110,6 +110,11 @@ button:hover,.btn:hover,#theme:hover { background:var(--highlight) }
 }
 .primary:hover { color:#191915; box-shadow:4px 4px var(--offset); background:light-dark(#ff6936,#ff9866) }
 .danger { color:var(--link) }
+.points { padding-left:1.2em; color:var(--secondary); font:17px/1.55 system-ui,sans-serif; margin:0 }
+.points li + li { margin-top:8px }
+.check { display:flex; gap:12px; align-items:flex-start; margin-top:20px; cursor:pointer }
+.check input { flex:none; width:22px; min-height:22px; margin:2px 0 0; accent-color:#ff6936 }
+.card a:not(.btn) { color:var(--link) }
 .stack { display:grid; gap:18px; margin-top:34px }
 .stack .btn { font-size:18px; padding:14px 22px }
 .row { flex-wrap:wrap; gap:16px }
@@ -149,7 +154,7 @@ export function page(title: string, body: string, status = 200, headers: Record<
             <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
           </svg>
 </button></nav></header>
-<main><section><small>AgentBox Connect</small>${body}<footer><a href="/">Your account</a></footer></section></main></body></html>`;
+<main><section><small>AgentBox Connect</small>${body}<footer class="row"><a href="/">Your account</a><a href="/delete-account">Delete your account</a></footer></section></main></body></html>`;
   return new Response(html, {
     status,
     headers: {
@@ -167,16 +172,20 @@ export function errorPage(message: string, status = 400): Response {
   return page('Something went wrong', `<h1>That didn't work</h1><p>${esc(message)}</p>`, status);
 }
 
-export function signInPage(next: string, providers: { id: string; label: string }[], error = ''): Response {
+function providerButtons(next: string, providers: { id: string; label: string }[]): string {
   const buttons = providers
     .map((p) => `<a class="btn${p.id === 'github' ? ' primary' : ''}" href="/auth/${p.id}?next=${encodeURIComponent(next)}">Continue with ${esc(p.label)}</a>`)
     .join('');
+  return `<div class="stack">${buttons || '<p>No way to sign in is set up on this service yet.</p>'}</div>`;
+}
+
+export function signInPage(next: string, providers: { id: string; label: string }[], error = ''): Response {
   return page(
     'Sign in',
     `<h1>Sign in to AgentBox Connect</h1>
 <p class="muted">Reach the computers running AgentBox from your phone and your other computers.</p>
 ${error ? `<p class="warn">${esc(error)}</p>` : ''}
-<div class="stack">${buttons || '<p>No way to sign in is set up on this service yet.</p>'}</div>
+${providerButtons(next, providers)}
 ${providers.length > 1 ? '<p class="hint muted">Signing in with GitHub or Google under the same email address is the same account.</p>' : ''}`,
   );
 }
@@ -191,4 +200,75 @@ export function form(action: string, fields: Record<string, string>, button: str
 export function when(t: number): string {
   if (!t) return 'never';
   return new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+}
+
+// Deleting an account. This page is public, and at an address the app stores
+// have: signed out, it says what deleting does and offers to sign in for it.
+export interface DeletePage {
+  step: 'signin' | 'other' | 'again' | 'confirm';
+  next: string;
+  providers: { id: string; label: string }[];
+  email?: string;
+  // For the confirmation.
+  fields?: Record<string, string>;
+  computers?: string[];
+  hubs?: string[];
+}
+
+const deletionExplained = `<h2>What is deleted</h2><div class="card"><ul class="points">
+<li>Your account: your name, email address and picture, and its link to your GitHub or Google sign-in.</li>
+<li>Every phone, browser and computer signed in to it. Phones and other computers that came through Connect lose their sessions.</li>
+<li>Each linked computer's address on useagentbox.dev, with its Cloudflare Tunnel.</li>
+<li>The hubs on the account. <strong>Agents running on a hub's pool through this account end, and work they haven't pushed is lost.</strong></li>
+</ul></div>
+<h2>What stays</h2><div class="card"><ul class="points">
+<li>AgentBox on your computers, with your projects, agents, chats and files there. The computers are only signed out of Connect.</li>
+<li>Phones paired with a QR code.</li>
+<li>Your hubs themselves, and your GitHub or Google account. AgentBox Connect keeps no key to those; to also take it off their list of apps, use <a href="https://github.com/settings/applications">GitHub's</a> or <a href="https://myaccount.google.com/connections">Google's</a> settings.</li>
+</ul></div>
+<p class="hint muted">It happens at once and can't be undone. Cloudflare, which runs this service, keeps request logs and database backups for a limited time, and they expire by themselves.</p>`;
+
+export function deletePage(v: DeletePage, status = 200): Response {
+  const intro = '<h1>Delete your AgentBox Connect account</h1>';
+  if (v.step === 'confirm') {
+    const list = (label: string, names: string[] = []) => (names.length ? `<li>${label}: ${names.map((n) => `<strong>${esc(n)}</strong>`).join(', ')}</li>` : '');
+    const affected = list('Computers signed out', v.computers) + list('Hubs taken off', v.hubs);
+    const inputs = Object.entries(v.fields ?? {})
+      .map(([k, x]) => `<input type="hidden" name="${esc(k)}" value="${esc(x)}">`)
+      .join('');
+    return page(
+      'Delete your account',
+      `${intro}<p>Signed in as <strong>${esc(v.email ?? '')}</strong>.</p>
+${deletionExplained}
+<h2>Delete it</h2><div class="card">${affected && `<ul class="points">${affected}</ul>`}
+<form method="post" action="/delete-account">${inputs}<label class="check"><input type="checkbox" name="confirm" value="yes" required><span>I understand that my account and its data are deleted now, for good.</span></label>
+<div class="row"><button class="primary">Delete my account</button></div></form></div>`,
+      status,
+    );
+  }
+  const ask = {
+    signin: "Sign in to the account you want to delete. If you can't sign in to it any more, write to <a href=\"mailto:leandro@linting.dev\">leandro@linting.dev</a>.",
+    other: `You're signed in as <strong>${esc(v.email ?? '')}</strong>, which isn't the account the app is signed in to. Sign in to that one.`,
+    again: `You're signed in as <strong>${esc(v.email ?? '')}</strong>. To make sure it's you, sign in again.`,
+  }[v.step];
+  return page('Delete your account', `${intro}<p>${ask}</p>${providerButtons(v.next, v.providers)}${deletionExplained}`, status);
+}
+
+// deletedPage says the account is gone, and leads back to the app that asked.
+export function deletedPage(back = '', headers: Record<string, string> = {}): Response {
+  return page(
+    'Account deleted',
+    `<h1>Your account is deleted</h1><p>AgentBox Connect no longer has your account or its data. Your computers sign themselves out: one that is off does as soon as AgentBox runs there again.</p>
+<p>Your projects, agents and files are still on them.</p>${back && `<div class="stack"><a class="btn primary" href="${esc(back)}">Back to the app</a></div>`}`,
+    200,
+    headers,
+  );
+}
+
+export function noAccountPage(email: string): Response {
+  return page(
+    'No account',
+    `<h1>There's nothing to delete</h1><p>AgentBox Connect has no account for <strong>${esc(email)}</strong>. If you used another address or sign-in, <a href="/delete-account">try that one</a>.</p>`,
+    200,
+  );
 }

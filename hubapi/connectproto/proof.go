@@ -162,7 +162,12 @@ type RelayRequest struct {
 	Iat    int64   `json:"iat"`
 	Exp    int64   `json:"exp"`
 	Device *Device `json:"device,omitempty"`
+	// Reason is why, for an unlink: ReasonAccountDeleted, or none.
+	Reason string `json:"reason,omitempty"`
 }
+
+// ReasonAccountDeleted is an unlink because the whole account was deleted.
+const ReasonAccountDeleted = "account_deleted"
 
 // Link is what a machine knows of its link, to check relay requests by.
 type Link struct {

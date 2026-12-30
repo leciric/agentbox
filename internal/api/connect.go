@@ -89,6 +89,22 @@ type ConnectLinkRequest struct {
 	Name string `json:"name,omitempty"`
 }
 
+// ConnectDeletion is GET /v1/connect/deletion: the page of the service, for
+// the browser, where the account this machine is linked to is deleted.
+type ConnectDeletion struct {
+	URL string `json:"url,omitempty"`
+	// Unsupported is why there is none: ConnectDeletionHub or
+	// ConnectDeletionOld.
+	Unsupported string `json:"unsupported,omitempty"`
+}
+
+const (
+	// ConnectDeletionHub: the account is a hub's, whose admin manages it.
+	ConnectDeletionHub = "hub"
+	// ConnectDeletionOld: the service can't delete accounts yet.
+	ConnectDeletionOld = "old"
+)
+
 // UpdateConnectRequest is PATCH /v1/connect.
 type UpdateConnectRequest struct {
 	RequireApproval *bool `json:"requireApproval,omitempty"`
@@ -140,6 +156,12 @@ func (c *Client) CancelConnectLink(ctx context.Context) error {
 func (c *Client) UnlinkConnect(ctx context.Context) (ConnectStatus, error) {
 	var out ConnectStatus
 	return out, c.do(ctx, http.MethodDelete, "/v1/connect", nil, &out)
+}
+
+// ConnectDeletion is where the linked account is deleted.
+func (c *Client) ConnectDeletion(ctx context.Context) (ConnectDeletion, error) {
+	var out ConnectDeletion
+	return out, c.do(ctx, http.MethodGet, "/v1/connect/deletion", nil, &out)
 }
 
 // UpdateConnect changes Connect's settings.

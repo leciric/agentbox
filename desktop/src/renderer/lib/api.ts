@@ -280,6 +280,7 @@ export const api = {
   settings: () => call<T.Settings>('GET', '/v1/settings'),
   // Chatting from a phone on the local network.
   connect: () => call<T.ConnectStatus>('GET', '/v1/connect'),
+  connectDeletion: () => call<T.ConnectDeletion>('GET', '/v1/connect/deletion'),
   linkConnect: (req: T.ConnectLinkRequest) => call<T.ConnectStatus>('POST', '/v1/connect/link', req),
   cancelConnectLink: () => call<void>('DELETE', '/v1/connect/link'),
   unlinkConnect: () => call<T.ConnectStatus>('DELETE', '/v1/connect'),

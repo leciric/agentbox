@@ -27,7 +27,8 @@ export function callbackURL(env: Env, p: Provider): string {
   return `${env.PUBLIC_URL}/auth/${p}/callback`;
 }
 
-export function authorizeURL(env: Env, p: Provider, state: string, codeChallenge: string): string {
+// pick has GitHub ask which account, as Google always does.
+export function authorizeURL(env: Env, p: Provider, state: string, codeChallenge: string, pick = false): string {
   if (p === 'github') {
     const u = new URL('https://github.com/login/oauth/authorize');
     u.searchParams.set('client_id', env.GITHUB_CLIENT_ID);
@@ -38,6 +39,7 @@ export function authorizeURL(env: Env, p: Provider, state: string, codeChallenge
     u.searchParams.set('allow_signup', 'true');
     u.searchParams.set('code_challenge', codeChallenge);
     u.searchParams.set('code_challenge_method', 'S256');
+    if (pick) u.searchParams.set('prompt', 'select_account');
     return u.toString();
   }
   const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');

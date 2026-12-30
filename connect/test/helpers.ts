@@ -23,6 +23,7 @@ export class World {
   asked: string[] = []; // every address fetched but Cloudflare's API
   waits: Promise<unknown>[] = [];
   serviceKey = '';
+  cfDown = false; // Cloudflare's API fails
   private tunnels = 0;
 
   fetch: typeof fetch = async (input, init) => {
@@ -62,6 +63,7 @@ export class World {
   private async cloudflare(req: Request, url: URL): Promise<Response> {
     const body = req.body ? await req.json().catch(() => null) : null;
     this.cf.push({ method: req.method, path: url.pathname, body });
+    if (this.cfDown) return Response.json({ success: false, errors: [{ code: 10000, message: 'down' }], result: null }, { status: 500 });
     const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
     if (req.method === 'POST' && url.pathname.endsWith('/cfd_tunnel')) {
       // Like Cloudflare: tunnel_secret must be standard base64 of at least 32 bytes.
