@@ -402,7 +402,7 @@ func TestPlacesAfterARestartOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := placeOf(t, places, "machine:connect:mA"); p.Name != "Desk" || p.State == api.PlaceGone || len(places.Errors) != 0 {
+	if p, _ := placeOf(t, places, "machine:connect:mA"); p.Name != "Desk" || p.State != api.PlaceOffline || p.CanOpen || len(places.Errors) != 0 {
 		t.Errorf("Desk = %+v, errors %q", p, places.Errors)
 	}
 }

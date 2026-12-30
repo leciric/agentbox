@@ -233,6 +233,8 @@ pub struct ReviewView {
     /// The project's pull requests, for the methods its repository allows
     /// and whether its account may merge.
     pulls: Option<ProjectPullRequests>,
+    /// Counts load_pulls: an older one's answer doesn't replace a newer's.
+    pulls_asked: u64,
     /// The method Merge uses, picked from its ▾.
     method: Option<String>,
     /// Settings' "Resolved — merge when CI is green" is on.
@@ -318,6 +320,7 @@ impl ReviewView {
             diff: None,
             notes_list: None,
             pulls: None,
+            pulls_asked: 0,
             method: None,
             green: false,
             report_open: false,
@@ -574,11 +577,13 @@ impl ReviewView {
     /// load_pulls reads the project's pull requests, for Merge.
     fn load_pulls(&mut self, project: String, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        self.pulls_asked += 1;
+        let asked = self.pulls_asked;
         cx.spawn(async move |this, cx| {
             let path = format!("/v1/projects/{project}/pulls");
             if let Ok(p) = client.get::<ProjectPullRequests>(&path).await {
                 this.update(cx, |this, cx| {
-                    if this.item.item.project == project {
+                    if this.pulls_asked == asked && this.item.item.project == project {
                         this.pulls = Some(p);
                         cx.notify();
                     }

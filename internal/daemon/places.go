@@ -48,6 +48,9 @@ type placeComputer struct {
 	api.Place
 	connect *connect.Peer // nil for a hub's
 	hubID   string
+	// stale: as Connect last listed it, so when it was last seen says nothing
+	// of now.
+	stale bool
 }
 
 // placeComputers are the user's other computers, each as a place without its
@@ -67,7 +70,7 @@ func (s *Server) placeComputers(ctx context.Context) (out []placeComputer, errs 
 		errs = append(errs, err)
 	}
 	for _, p := range peers.Value {
-		c := placeComputer{connect: &p, Place: api.Place{
+		c := placeComputer{connect: &p, stale: peers.Stale, Place: api.Place{
 			ID: api.PlaceMachinePrefix + connectOriginPrefix + p.ID, Kind: api.PlaceKindComputer, Name: cmp.Or(p.Name, p.Hostname, p.ID),
 			From: api.MachineFromConnect, Hostname: p.Hostname, Version: p.Version, State: api.PlaceOffline,
 		}}
@@ -695,7 +698,7 @@ func (s *Server) placeState(ctx context.Context, c *placeComputer) {
 			switch code := s.connectApproval(c.connect.ID); {
 			case code != "":
 				c.State, c.ApprovalCode = api.PlaceApproval, code
-			case time.Since(c.LastSeenAt) < 2*s.connect.every:
+			case !c.stale && time.Since(c.LastSeenAt) < 2*s.connect.every:
 				c.State = api.PlaceOnline
 			}
 			return
