@@ -134,10 +134,13 @@ Eles rodam no seu computador e guardam ali seus projetos, chats, configurações
 - **Estatísticas de uso anônimas**, ativadas por padrão: o mesmo ID e os mesmos campos, com contagens
   dos recursos usados e eventos técnicos, como quanto um turno demorou, quantos tokens usou, quantos
   projetos e agentes existem, o estado da máquina virtual do AgentBox e erros sem nomes, caminhos
-  e endereços. Nunca contêm seus prompts, código ou nomes de projetos.
+  e endereços. Cada evento leva também o fuso horário do seu computador, em horas inteiras em relação
+  ao UTC, e o nosso servidor registra o país e o estado ou região de onde veio, obtidos a partir da
+  conexão. Nunca contêm seus prompts, código ou nomes de projetos.
 - **Relatórios de erros**, ativados por padrão: quando o AgentBox falha ou encontra um erro
   inesperado, o erro, onde ocorreu e detalhes técnicos, com o mesmo ID e os mesmos campos. Se o
-  daemon parou sem explicação, isso inclui o final do log dele. Tokens, e-mails e pastas pessoais
+  daemon parou sem explicação, isso inclui o final do log dele e as mensagens do sistema sobre falta
+  de memória. Tokens, e-mails e pastas pessoais
   são retirados antes, automaticamente; outros textos de um erro ou de uma linha de log ainda podem permanecer.
 - **Relatórios de problemas**, só quando você envia um: sua mensagem e os logs que escolher incluir,
   que você vê por inteiro antes.

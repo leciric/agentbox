@@ -1841,7 +1841,7 @@ export const enUS = {
   'settings.pagesStack.never': 'Never',
   'settings.usageStats.checkOff': 'Check for updates is off',
   'settings.errorReports.description': 'When the app or its daemon hits an error it didn\'t expect, or crashes, sends AgentBox\'s developers a report of it.',
-  'settings.errorReports.details': 'The error or crash, where it happened, and the app\'s version and OS, with tokens, emails and home folders taken out. If the daemon stopped without explanation, also the end of its log. One made while the daemon can\'t be reached waits until it can.',
+  'settings.errorReports.details': 'The error or crash, where it happened, and the app\'s version and OS, with tokens, emails and home folders taken out. If the daemon stopped without explanation, also the end of its log and the system\'s out-of-memory messages. One made while the daemon can\'t be reached waits until it can.',
   'settings.entry.built-with-badge.label': 'Add "Built with AgentBox" to pull requests',
   'settings.entry.built-with-badge.keywords': 'built with agentbox badge footer pull request description attribution credit shields',
   'settings.builtWithBadge.description': 'Agents end their pull requests\' descriptions with a small "Built with AgentBox" line and badge that link to AgentBox\'s repository.',

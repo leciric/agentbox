@@ -125,10 +125,13 @@ These run on your computer and keep your projects, chats, settings and credentia
 - **Anonymous usage stats**, on by default: that same ID and those fields, with counts of the
   features used and technical events, such as how long a turn took, how many tokens it used, how
   many projects and agents there are, the state of AgentBox's virtual machine, and errors with names,
-  paths and addresses taken out. They never hold your prompts, code or project names.
+  paths and addresses taken out. Each event also carries your computer's time zone, as whole hours
+  from UTC, and our server records the country and the state or region it came from, worked out from
+  the connection. They never hold your prompts, code or project names.
 - **Error reports**, on by default: when AgentBox crashes or hits an unexpected error, the error,
   where it happened and technical details, with the same ID and fields. If the daemon stopped
-  without explanation, that includes the end of its log. Tokens, email addresses and home folders are taken out first,
+  without explanation, that includes the end of its log and the system's out-of-memory messages.
+  Tokens, email addresses and home folders are taken out first,
   automatically; other text in an error or a log line could still remain.
 - **Problem reports**, only when you send one: your message and the logs you choose to include,
   which you see in full first.
