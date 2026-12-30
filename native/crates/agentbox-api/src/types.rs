@@ -2080,6 +2080,129 @@ pub struct TimingReport {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ResourceSplit {
+    #[serde(rename = "modelMs")]
+    pub model_ms: i64,
+    #[serde(rename = "computeMs")]
+    pub compute_ms: i64,
+    #[serde(rename = "resourceWaitMs")]
+    pub resource_wait_ms: i64,
+    #[serde(rename = "waitingMs")]
+    pub waiting_ms: i64,
+    #[serde(rename = "idleMs")]
+    pub idle_ms: i64,
+    #[serde(rename = "measuredMs")]
+    pub measured_ms: i64,
+    #[serde(rename = "unmeasuredMs")]
+    pub unmeasured_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResourceStall {
+    #[serde(rename = "someMs")]
+    pub some_ms: i64,
+    #[serde(rename = "fullMs")]
+    pub full_ms: i64,
+    #[serde(rename = "measuredMs")]
+    pub measured_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResourceStalls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<ResourceStall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk: Option<ResourceStall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<ResourceStall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResourceCall {
+    pub project: String,
+    pub agent: String,
+    pub tool: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub command: String,
+    pub at: String,
+    pub ms: i64,
+    #[serde(rename = "waitMs")]
+    pub wait_ms: i64,
+    #[serde(rename = "cpuMs")]
+    pub cpu_ms: i64,
+    #[serde(rename = "diskMs")]
+    pub disk_ms: i64,
+    #[serde(rename = "memoryMs")]
+    pub memory_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentResourceTime {
+    pub project: String,
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: bool,
+    #[serde(rename = "notMeasured", skip_serializing_if = "is_empty")]
+    pub not_measured: String,
+    pub split: ResourceSplit,
+    pub stalls: ResourceStalls,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentResourceReport {
+    pub project: String,
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub removed: bool,
+    #[serde(rename = "notMeasured", skip_serializing_if = "is_empty")]
+    pub not_measured: String,
+    pub split: ResourceSplit,
+    pub stalls: ResourceStalls,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    pub until: String,
+    #[serde(deserialize_with = "nullable")]
+    pub commands: Vec<ResourceCall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectResourceReport {
+    pub project: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    pub until: String,
+    pub split: ResourceSplit,
+    pub stalls: ResourceStalls,
+    #[serde(deserialize_with = "nullable")]
+    pub agents: Vec<AgentResourceTime>,
+    #[serde(deserialize_with = "nullable")]
+    pub commands: Vec<ResourceCall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VMResourceReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    pub until: String,
+    pub stalls: ResourceStalls,
+    #[serde(rename = "stealMs", skip_serializing_if = "Option::is_none")]
+    pub steal_ms: Option<i64>,
+    #[serde(rename = "stealMeasuredMs", skip_serializing_if = "is_empty")]
+    pub steal_measured_ms: i64,
+    pub agents: ResourceSplit,
+    #[serde(deserialize_with = "nullable")]
+    pub commands: Vec<ResourceCall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Job {
     pub id: String,
     pub kind: String,
@@ -7982,6 +8105,8 @@ pub struct ChatTool {
     pub diffs: Vec<ChatDiff>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<ChatPage>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

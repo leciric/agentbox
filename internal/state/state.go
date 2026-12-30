@@ -2714,6 +2714,30 @@ var migrations = []string{
 		updated_at INTEGER NOT NULL,
 		PRIMARY KEY (project, agent)
 	)`,
+	// Where agents' time goes (resources.go): a row per agent and hour, the
+	// VM's own with no agent, and one per tool call that waited for
+	// resources.
+	`CREATE TABLE resource_time (
+		agent_id TEXT NOT NULL,
+		hour     INTEGER NOT NULL,
+		project  TEXT NOT NULL,
+		agent    TEXT NOT NULL,
+		model_us INTEGER NOT NULL, compute_us INTEGER NOT NULL, resource_wait_us INTEGER NOT NULL,
+		waiting_us INTEGER NOT NULL, idle_us INTEGER NOT NULL, unmeasured_us INTEGER NOT NULL,
+		cpu_some_us INTEGER NOT NULL, cpu_full_us INTEGER NOT NULL, cpu_measured_us INTEGER NOT NULL,
+		io_some_us INTEGER NOT NULL, io_full_us INTEGER NOT NULL, io_measured_us INTEGER NOT NULL,
+		memory_some_us INTEGER NOT NULL, memory_full_us INTEGER NOT NULL, memory_measured_us INTEGER NOT NULL,
+		steal_us INTEGER NOT NULL, steal_measured_us INTEGER NOT NULL,
+		PRIMARY KEY (agent_id, hour)
+	) WITHOUT ROWID;
+	CREATE INDEX resource_time_by_hour ON resource_time (hour);
+	CREATE TABLE resource_calls (
+		project TEXT NOT NULL, agent TEXT NOT NULL, agent_id TEXT NOT NULL,
+		turn TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL,
+		started_at INTEGER NOT NULL, ms INTEGER NOT NULL, waited_us INTEGER NOT NULL,
+		cpu_us INTEGER NOT NULL, io_us INTEGER NOT NULL, memory_us INTEGER NOT NULL
+	);
+	CREATE INDEX resource_calls_by_time ON resource_calls (started_at)`,
 	// The last successful read of what is read elsewhere, for when it can't
 	// be reached (lastreads.go). data is gzipped JSON and size its length;
 	// it is last, so a sum of the sizes reads none of it.
@@ -3704,6 +3728,10 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 }
 
 func (s *Store) RemoveProject(ctx context.Context, name string) error {
+	// Its agents' time still queued (resources.go) goes too: none is written
+	// from here on.
+	s.timing.write.Lock()
+	defer s.timing.write.Unlock()
 	// One transaction, so a project is never left half removed. The store's
 	// connection takes the write lock when it begins, which also keeps an
 	// agent from being added between the count and the delete.
@@ -3753,7 +3781,11 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 	if err := renumber(ctx, tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.dropResources(name)
+	return nil
 }
 
 // projectOwned is every table with a project column that goes when the
@@ -3777,6 +3809,9 @@ var projectOwned = []string{
 	"agent_groups",
 	"pr_watches",
 	"pr_merge_when_green",
+	// Where its agents' time went (resources.go).
+	"resource_time",
+	"resource_calls",
 	"pr_steering",
 	"pr_steer_users",
 	"pr_steers",

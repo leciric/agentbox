@@ -20,6 +20,7 @@ func (s *Server) runUsage(ctx context.Context) {
 		return // a test drives what it needs itself
 	}
 	tick := func() {
+		s.meterTick(ctx, time.Now())
 		s.sampleUsage(ctx)
 		if on, _, _ := s.store.LeadRecheck(ctx); on {
 			s.recheckLeads(ctx, time.Now())

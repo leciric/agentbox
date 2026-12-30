@@ -6,6 +6,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/meter"
 )
 
 // A subagent is shown as what it is (D86): a card in the conversation, with
@@ -103,7 +104,7 @@ func (c *conversation) endSubagent(ad *adapter, u acp.SessionUpdate) {
 			c.toolEnded(id)
 		}
 	}
-	c.stopTools(sa.tools)
+	c.stopSubagentTools(sa)
 	sa.card.Subagent.State = u.State
 	c.touch(sa.card)
 	if u.State == subagentRunning {
@@ -216,12 +217,24 @@ func (c *conversation) stopTools(tools map[string]*api.ChatItem) {
 	}
 }
 
+// stopSubagentTools marks sa's unfinished calls as stopped. Nothing more will
+// time them, so the meter is told they ended.
+func (c *conversation) stopSubagentTools(sa *subagent) {
+	for callID, k := range sa.clocks {
+		if it := sa.tools[callID]; it != nil {
+			c.measureTool(meter.ToolEnd, it.Tool, k.from(), time.Time{})
+		}
+		delete(sa.clocks, callID)
+	}
+	c.stopTools(sa.tools)
+}
+
 // stopSubagents ends every subagent an adapter still had running: its process
 // is going, and nothing more will be heard from them.
 func (c *conversation) stopSubagents(ad *adapter) {
 	for _, sa := range ad.subagents {
 		sa.closeOpen(c)
-		c.stopTools(sa.tools)
+		c.stopSubagentTools(sa)
 		if sa.card.Subagent.State == subagentRunning {
 			sa.card.Subagent.State = subagentStopped
 			c.touch(sa.card)

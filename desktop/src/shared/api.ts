@@ -1162,6 +1162,82 @@ export interface TimingReport {
   longWaits: TimedWait[];
 }
 
+export interface ResourceSplit {
+  modelMs: number;
+  computeMs: number;
+  resourceWaitMs: number;
+  waitingMs: number;
+  idleMs: number;
+  measuredMs: number;
+  unmeasuredMs: number;
+}
+
+export interface ResourceStall {
+  someMs: number;
+  fullMs: number;
+  measuredMs: number;
+}
+
+export interface ResourceStalls {
+  cpu?: ResourceStall;
+  disk?: ResourceStall;
+  memory?: ResourceStall;
+}
+
+export interface ResourceCall {
+  project: string;
+  agent: string;
+  tool: string;
+  command?: string;
+  at: string;
+  ms: number;
+  waitMs: number;
+  cpuMs: number;
+  diskMs: number;
+  memoryMs: number;
+}
+
+export interface AgentResourceTime {
+  project: string;
+  agent: string;
+  removed?: boolean;
+  notMeasured?: string;
+  split: ResourceSplit;
+  stalls: ResourceStalls;
+}
+
+export interface AgentResourceReport {
+  project: string;
+  agent: string;
+  removed?: boolean;
+  notMeasured?: string;
+  split: ResourceSplit;
+  stalls: ResourceStalls;
+  since?: string;
+  until: string;
+  commands: ResourceCall[];
+}
+
+export interface ProjectResourceReport {
+  project: string;
+  since?: string;
+  until: string;
+  split: ResourceSplit;
+  stalls: ResourceStalls;
+  agents: AgentResourceTime[];
+  commands: ResourceCall[];
+}
+
+export interface VMResourceReport {
+  since?: string;
+  until: string;
+  stalls: ResourceStalls;
+  stealMs?: number;
+  stealMeasuredMs?: number;
+  agents: ResourceSplit;
+  commands: ResourceCall[];
+}
+
 export interface Job {
   id: string;
   kind: string;
@@ -4780,6 +4856,7 @@ export interface ChatTool {
   output?: string;
   diffs?: ChatDiff[];
   page?: ChatPage;
+  background?: boolean;
 }
 
 export interface ChatBackgroundTask {

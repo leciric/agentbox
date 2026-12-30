@@ -928,6 +928,7 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.forgetProjectReads(name)
+	s.meter.ForgetProject(name)
 	if err := s.deliverTo(r.Context(), peers); err != nil {
 		s.logf("taking the secrets %s shared from the agents that had them: %v", name, err)
 	}
@@ -1444,6 +1445,7 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request) error {
 		}
 		if updated.Interface == state.InterfaceCLI {
 			s.chat.Stop(a.Ref(), "you switched to the command line")
+			s.meter.Forget(a.ID) // not measured there (resourcetime.go)
 		}
 	}
 	info, err := s.describe(r.Context(), a)

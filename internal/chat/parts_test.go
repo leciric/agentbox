@@ -25,7 +25,9 @@ func newClocked() *clocked {
 	t := &turn{id: "t1", startedAt: start, promptAt: start}
 	t.asked(start)
 	return &clocked{c: &conversation{m: &Manager{}, agent: testAgent, turn: t, tools: map[string]*api.ChatItem{},
-		byID: map[string]*api.ChatItem{}, pending: map[string]func(any, error){}}, start: start}
+		byID: map[string]*api.ChatItem{}, pending: map[string]func(any, error){},
+		// What it touches is marked, and never flushed: there is no store.
+		dirty: map[string]bool{}, unsaved: map[string]bool{}, timer: time.NewTimer(time.Hour)}, start: start}
 }
 
 func (k *clocked) at(m float64) time.Time {

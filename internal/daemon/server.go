@@ -43,6 +43,7 @@ import (
 	"agentbox/internal/imagecache"
 	"agentbox/internal/incus"
 	"agentbox/internal/memory"
+	"agentbox/internal/meter"
 	"agentbox/internal/nodemods"
 	"agentbox/internal/omarchy"
 	"agentbox/internal/paths"
@@ -212,6 +213,8 @@ type Server struct {
 	forgeLinks   forgeLinks    // the pull requests and issues links were pointed at (forgelink.go)
 	prWatch      *prWatcher    // the agents' pull requests being watched (prwatch.go)
 	presence     *viewLeases   // what the clients are looking at (presence.go)
+	meter        *meter.Meter  // where agents' time goes (resourcetime.go)
+	meterTicked  time.Time     // the usage loop's last sample for it
 	agentSamples *agentSampler // watched agents' live resources (agentresources.go)
 	issuePickup  *issuePicker  // wakes the loop that picks labelled issues up (issues.go)
 
@@ -819,6 +822,7 @@ func New(cfg Config) (*Server, error) {
 		prWatch:          newPRWatcher(),
 		presence:         newViewLeases(),
 		agentSamples:     newAgentSampler(),
+		meter:            meter.New(store.RecordResources),
 		processes:        newProcessSampler(),
 		issuePickup:      newIssuePicker(),
 		files:            newFilesCache(),
@@ -909,6 +913,7 @@ func New(cfg Config) (*Server, error) {
 			s.captureLeadTurn(ev)
 		},
 		Finished:          s.agentFinished,
+		Activity:          s.measureAgent,
 		LeadIdle:          s.leadCacheIdle,
 		CacheTTL:          s.chatCacheTTL,
 		KeepIdle:          s.chatKeepIdle,
@@ -1052,6 +1057,8 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.jobs = newJobs(ctx, s.store, s.events)
 	s.learnSecrets(ctx) // before any chat resumes: what it publishes is masked
 	defer func() { _ = s.store.Close() }()
+	// After the chat closes, whose turns' ends the meter's own loop is gone for.
+	defer s.meter.Flush()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
 	// The socket is always there, for this machine's own clients: the CLI,
@@ -1131,6 +1138,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
+	loops.Go(func() { s.meter.Run(ctx.Done()) })
 	loops.Go(func() { s.watchAccountHubs(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
 	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
@@ -1419,6 +1427,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		PackageCacheDir:     s.packageCacheDir,
 		Admit:               s.admitBoot,
 		OnPause: func(a state.Agent, paused bool) {
+			s.measurePause(a, paused)
 			if s.chat != nil {
 				s.chat.Paused(a, paused)
 			}
@@ -1547,6 +1556,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/tokens", s.tokenReport)
 	h("GET /v1/tokens/turns", s.tokenTurns)
 	h("GET /v1/timing", s.timingReport)
+	// Where agents' time goes, and their waits for CPU, disk and memory.
+	h("GET /v1/resource-time", s.vmResourceTime)
+	h("GET /v1/projects/{project}/resource-time", s.projectResourceTime)
+	h("GET /v1/agents/{project}/{agent}/resource-time", s.agentResourceTime)
 	// The user's week with AgentBox, for its page and share cards.
 	h("GET /v1/recap", s.recap)
 	// What Anthropic last said about each Claude account's usage limits (D85).
