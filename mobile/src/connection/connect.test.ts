@@ -10,7 +10,7 @@ const { jwkThumbprint, verifyDPoP } = (await import(servicePath)) as {
   jwkThumbprint: (jwk: Record<string, string>) => Promise<string>;
   verifyDPoP: (proof: string | null, method: string, url: string, now: number, token?: string) => Promise<{ jkt: string; jti: string }>;
 };
-import { authorizeURL, base64url, Client, discoverService, dpopProof, fromBase64url, newDeviceKey, normalizeService, originOf, parseRedirect, pkceChallenge, redeem, sortMachines, thumbprint, waiting, type Machine } from './connect.ts';
+import { authorizeURL, base64url, Client, deletionPage, deletionURL, discoverService, dpopProof, fromBase64url, newDeviceKey, normalizeService, originOf, parseRedirect, pkceChallenge, redeem, saysDeleted, sortMachines, thumbprint, waiting, type Machine } from './connect.ts';
 
 const key = newDeviceKey(new Uint8Array(randomBytes(48)));
 
@@ -106,6 +106,21 @@ test('a computer holding this phone back says how long, and the refresh waits th
   assert.equal(waiting({ state: 'error' }, now), false);
   assert.equal(waiting({ state: 'approval' }, now), true);
   assert.equal(waiting(undefined, now), false);
+});
+
+test('where the account is deleted, and how the phone knows it was', async () => {
+  const says = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+  const svc = 'https://connect.example';
+  assert.equal(await deletionPage(svc, says({ account_deletion_endpoint: `${svc}/delete-account` })), `${svc}/delete-account`);
+  // An older service has none, and a page of another site isn't opened.
+  assert.equal(await deletionPage(svc, says({ issuer: svc })), undefined);
+  assert.equal(await deletionPage(svc, says({ account_deletion_endpoint: 'https://connect.example.evil/x' })), undefined);
+  await assert.rejects(deletionPage(svc, says({}, 500)));
+  const u = new URL(deletionURL(`${svc}/delete-account`, { account: 'acct_1', redirect: 'agentbox://connect', state: 's1' }));
+  assert.deepEqual(Object.fromEntries(u.searchParams), { account: 'acct_1', redirect: 'agentbox://connect', state: 's1' });
+  assert.equal(saysDeleted('agentbox://connect?deleted=1&state=s1', 's1'), true);
+  assert.equal(saysDeleted('agentbox://connect?deleted=1&state=other', 's1'), false);
+  assert.equal(saysDeleted('agentbox://connect', 's1'), false);
 });
 
 test('a hub: its service is found from its address, and its computers are under it', async () => {

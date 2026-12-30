@@ -43,10 +43,11 @@ import {
   verifyDPoP,
   verifyEd25519,
 } from './crypto';
-import { createTunnel, deleteTunnel, tunnelToken } from './cloudflare';
+import { createTunnel, tunnelToken } from './cloudflare';
+import { DELETE_FRESH, deleteAccountRows, queueTeardown, retryTeardowns, teardown } from './deletion';
 import type { Env } from './env';
 import { HUB_APPROVE, HUB_INFO, HUB_REDEEM, HUB_RELAY, HubOffline, HubURLError, hubFetch, hubURL, type HubAnswer } from './hubs';
-import { errorPage, esc, form, page, signInPage, when } from './pages';
+import { deletePage, deletedPage, errorPage, esc, form, noAccountPage, page, signInPage, when, type DeletePage } from './pages';
 import { PROVIDERS, authorizeURL, exchange, providerEnabled, type Provider, type ProviderUser } from './providers';
 
 type Fetch = typeof fetch;
@@ -61,6 +62,9 @@ const LINK_TTL = 15 * 60;
 const CODE_TTL = 5 * 60;
 const MAX_BODY = 16 * 1024;
 const MAX_HUBS = 20;
+// The page that deletes an account. Its address is the one given to the app
+// stores, and the apps open it: it can't change.
+const DELETE_PATH = '/delete-account';
 
 export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -68,6 +72,7 @@ export default {
   },
   async scheduled(_c: ScheduledController, env: Env): Promise<void> {
     await cleanup(env.DB, now());
+    await retryTeardowns(env, fetch, now());
   },
 } satisfies ExportedHandler<Env>;
 
@@ -147,6 +152,8 @@ async function route(req: Request, url: URL, env: Env, ctx: Ctx, fetcher: Fetch)
   if (p === '/link' && m === 'POST') return linkDecide(req, env, fetcher);
   if (p === '/oauth/authorize' && m === 'GET') return authorizePage(req, env, url);
   if (p === '/oauth/authorize' && m === 'POST') return authorizeDecide(req, env);
+  if (p === DELETE_PATH && m === 'GET') return deleteAccountPage(req, env, url);
+  if (p === DELETE_PATH && m === 'POST') return deleteAccount(req, env, ctx, fetcher);
   if (p === '/oauth/done' && m === 'GET') return codePage(url);
   if ((match = p.match(/^\/machines\/([a-z0-9]+)\/unlink$/)) && m === 'POST') return webUnlink(req, env, ctx, fetcher, match[1]);
   if ((match = p.match(/^\/devices\/([A-Za-z0-9_]+)\/revoke$/)) && m === 'POST') return webRevoke(req, env, ctx, fetcher, match[1]);
@@ -212,15 +219,12 @@ export function emailAllowed(env: Env, email: string): boolean {
 // (so GitHub and Google under one address share an account), else a new one.
 export async function accountFor(db: D1Database, u: ProviderUser): Promise<Account> {
   const t = now();
-  const known = await db
-    .prepare('SELECT a.id, a.email, a.name, a.avatar_url FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.provider = ? AND i.subject = ?')
-    .bind(u.provider, u.subject)
-    .first<Account>();
+  const known = await accountByIdentity(db, u);
   if (known) {
     await db.prepare('UPDATE identities SET login = ? WHERE provider = ? AND subject = ?').bind(u.login, u.provider, u.subject).run();
     return known;
   }
-  let acct = await db.prepare('SELECT id, email, name, avatar_url FROM accounts WHERE email = ?').bind(u.email).first<Account>();
+  let acct = await accountByEmail(db, u.email);
   if (!acct) {
     acct = { id: `acct_${randomId(16)}`, email: u.email, name: u.name, avatar_url: u.avatarUrl };
     await db
@@ -234,6 +238,14 @@ export async function accountFor(db: D1Database, u: ProviderUser): Promise<Accou
     .run();
   return acct;
 }
+
+const accountByIdentity = (db: D1Database, u: ProviderUser) =>
+  db
+    .prepare('SELECT a.id, a.email, a.name, a.avatar_url FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.provider = ? AND i.subject = ?')
+    .bind(u.provider, u.subject)
+    .first<Account>();
+
+const accountByEmail = (db: D1Database, email: string) => db.prepare('SELECT id, email, name, avatar_url FROM accounts WHERE email = ?').bind(email).first<Account>();
 
 // ---------------------------------------------------------------- web sign-in
 
@@ -255,14 +267,15 @@ function safeNext(next: string | null): string {
   return next;
 }
 
-async function webAccount(req: Request, env: Env): Promise<Account | null> {
+// webAccount is who the browser is signed in as, and since when.
+async function webAccount(req: Request, env: Env): Promise<(Account & { signed_in_at: number }) | null> {
   const tok = cookie(req, SESSION_COOKIE);
   if (!tok) return null;
   return env.DB.prepare(
-    'SELECT a.id, a.email, a.name, a.avatar_url FROM web_sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires_at > ?',
+    'SELECT a.id, a.email, a.name, a.avatar_url, s.created_at AS signed_in_at FROM web_sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires_at > ?',
   )
     .bind(await sha256(tok), now())
-    .first<Account>();
+    .first<Account & { signed_in_at: number }>();
 }
 
 // sameSite refuses a form posted from anywhere but this site's own pages:
@@ -279,6 +292,9 @@ function toLogin(next: string): Response {
   return new Response(null, { status: 303, headers: { Location: `/login?next=${encodeURIComponent(next)}` } });
 }
 
+// isDeletion says a sign-in is for deleting the account.
+const isDeletion = (next: string) => next.split('?')[0] === DELETE_PATH;
+
 async function startSignIn(env: Env, provider: Provider, url: URL): Promise<Response> {
   if (!providerEnabled(env, provider)) throw new HTTPError(404, 'not_found', `Signing in with ${provider} isn't set up here.`);
   const state = randomToken(24);
@@ -287,7 +303,7 @@ async function startSignIn(env: Env, provider: Provider, url: URL): Promise<Resp
   const value = [state, verifier, btoa(next).replace(/=+$/, '')].join('.');
   return new Response(null, {
     status: 303,
-    headers: { Location: authorizeURL(env, provider, state, await pkceS256(verifier)), 'Set-Cookie': setCookie(OAUTH_COOKIE, value, 600) },
+    headers: { Location: authorizeURL(env, provider, state, await pkceS256(verifier), isDeletion(next)), 'Set-Cookie': setCookie(OAUTH_COOKIE, value, 600) },
   });
 }
 
@@ -310,7 +326,9 @@ async function finishSignIn(req: Request, env: Env, fetcher: Fetch, provider: Pr
   if (!emailAllowed(env, user.email)) {
     return signInPage(next, enabledProviders(env), `${user.email} can't use this AgentBox Connect.`);
   }
-  const acct = await accountFor(env.DB, user);
+  // Signing in to delete an account never makes one.
+  const acct = isDeletion(next) ? ((await accountByIdentity(env.DB, user)) ?? (await accountByEmail(env.DB, user.email))) : await accountFor(env.DB, user);
+  if (!acct) return noAccountPage(user.email);
   const tok = randomToken(32);
   const t = now();
   await env.DB.prepare('INSERT INTO web_sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
@@ -389,7 +407,8 @@ ${form(`/devices/${d.id}/revoke`, {}, 'Sign out', 'danger')}</li>`,
     `<div class="row"><div class="grow"><h1>${esc(acct.name || acct.email)}</h1><p class="muted">${esc(acct.email)}</p></div>${form('/logout', {}, 'Sign out')}</div>
 <h2>Computers</h2><div class="card"><ul class="list">${mlist}</ul></div>
 <h2>Hubs</h2><div class="card"><ul class="list">${hlist}</ul></div>
-<h2>Phones and other devices</h2><div class="card"><ul class="list">${dlist}</ul></div>`,
+<h2>Phones and other devices</h2><div class="card"><ul class="list">${dlist}</ul></div>
+<h2>Delete account</h2><div class="card"><p>Delete this account and everything AgentBox Connect keeps of it.</p><div class="row"><a class="btn danger" href="${DELETE_PATH}">Delete account…</a></div></div>`,
   );
 }
 
@@ -449,9 +468,9 @@ async function linkDecide(req: Request, env: Env, fetcher: Fetch): Promise<Respo
   }
   const { machine, tunnelToken: tok } = await linkMachine(env, fetcher, acct, lr);
   const done = await env.DB.prepare(
-    "UPDATE link_requests SET status = 'approved', account_id = ?, machine_id = ?, tunnel_token = ? WHERE id = ? AND status = 'pending'",
+    "UPDATE link_requests SET status = 'approved', account_id = ?, machine_id = ?, tunnel_token = ? WHERE id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM machines WHERE id = ?)",
   )
-    .bind(acct.id, machine.id, tok, lr.id)
+    .bind(acct.id, machine.id, tok, lr.id, machine.id)
     .run();
   if (!done.meta.changes) throw new HTTPError(409, 'used', 'That code was used already.');
   return page(
@@ -504,10 +523,97 @@ async function linkMachine(env: Env, fetcher: Fetch, acct: Account, lr: LinkRow)
       .bind(id, acct.id, lr.name, lr.public_key, hostname, t.tunnelId, t.dnsRecordId, lr.version, machine.created_at)
       .run();
   } catch (err) {
-    await deleteTunnel(env, fetcher, t).catch(() => {});
+    const made = { tunnel_id: t.tunnelId, dns_record_id: t.dnsRecordId };
+    await queueTeardown(env.DB, made).run();
+    await teardown(env, fetcher, made);
     throw err;
   }
   return { machine, tunnelToken: t.token };
+}
+
+// ---------------------------------------------------------------- deleting the account
+
+// The apps open the page naming the account they are on, and where to come
+// back to; people and the stores open it bare.
+interface DeleteParams {
+  account: string;
+  redirect: string;
+  state: string;
+}
+
+function deleteParams(get: (k: string) => unknown): DeleteParams {
+  const str = (k: string) => {
+    const v = get(k);
+    return typeof v === 'string' ? v : '';
+  };
+  const redirect = str('redirect');
+  return {
+    account: /^acct_[A-Za-z0-9]{1,64}$/.test(str('account')) ? str('account') : '',
+    // Only the phone app: a desktop learns of it from the service.
+    redirect: /^agentbox:\/\/[A-Za-z0-9._~\/-]*$/.test(redirect) ? redirect : '',
+    state: str('state').slice(0, 512),
+  };
+}
+
+const accountExists = async (env: Env, id: string) => !!(await env.DB.prepare('SELECT 1 FROM accounts WHERE id = ?').bind(id).first());
+
+function deletedURL(p: DeleteParams): string {
+  return p.redirect && `${p.redirect}?${new URLSearchParams({ deleted: '1', state: p.state })}`;
+}
+
+async function deleteAccountPage(req: Request, env: Env, url: URL): Promise<Response> {
+  const p = deleteParams((k) => url.searchParams.get(k));
+  // Deleted already, by a try whose answer was lost.
+  if (p.account && !(await accountExists(env, p.account))) return deletedPage(deletedURL(p));
+  return deletionStep(env, p, await webAccount(req, env));
+}
+
+// deletionStep is the page at what is left to do before deleting: signing in,
+// with the right account, again if it was a while ago, then confirming.
+async function deletionStep(env: Env, p: DeleteParams, acct: Awaited<ReturnType<typeof webAccount>>, status = 200): Promise<Response> {
+  const q = new URLSearchParams(Object.entries(p).filter(([, v]) => v));
+  const view: DeletePage = { step: 'signin', next: DELETE_PATH + (q.size ? `?${q}` : ''), providers: enabledProviders(env) };
+  if (!acct) return deletePage(view, status);
+  view.email = acct.email;
+  if (p.account && p.account !== acct.id) return deletePage({ ...view, step: 'other' }, status);
+  if (now() - acct.signed_in_at > DELETE_FRESH) return deletePage({ ...view, step: 'again' }, status);
+  const names = async (table: 'machines' | 'hubs') =>
+    (await env.DB.prepare(`SELECT name FROM ${table} WHERE account_id = ? ORDER BY created_at`).bind(acct.id).all<{ name: string }>()).results.map((x) => x.name);
+  return deletePage({ ...view, step: 'confirm', fields: { ...p, account: acct.id }, computers: await names('machines'), hubs: await names('hubs') }, status);
+}
+
+// deleteAccount deletes the account the browser is signed in to, at once. It
+// takes a sign-in of the last few minutes, so neither a session left open nor
+// a device's token is enough. Asked again after it worked, it says so.
+async function deleteAccount(req: Request, env: Env, ctx: Ctx, fetcher: Fetch): Promise<Response> {
+  sameSite(req, env);
+  const f = await req.formData();
+  const p = deleteParams((k) => f.get(k));
+  if (!p.account) throw new HTTPError(400, 'invalid_request', 'That request names no account.');
+  const done = () => {
+    const headers = { 'Set-Cookie': setCookie(SESSION_COOKIE, '', 0) };
+    const back = deletedURL(p);
+    return back ? new Response(null, { status: 303, headers: { ...headers, Location: back } }) : deletedPage('', headers);
+  };
+  const acct = await webAccount(req, env);
+  if (!acct) return (await accountExists(env, p.account)) ? deletionStep(env, p, null, 401) : done();
+  if (p.account !== acct.id || now() - acct.signed_in_at > DELETE_FRESH) return deletionStep(env, p, acct, 403);
+  if (f.get('confirm') !== 'yes') throw new HTTPError(400, 'invalid_request', 'Confirm that you want to delete the account.');
+
+  const machines = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ?').bind(acct.id).all<MachineRow>()).results;
+  const hubs = await hubsOf(env, acct.id);
+  await deleteAccountRows(env.DB, acct.id);
+  // Each computer signs itself out, over its tunnel, before the tunnel goes,
+  // and each hub ends its pool tokens. One that is off, or that this doesn't
+  // get to, is answered "unlinked" when it next asks.
+  const why = { reason: 'account_deleted' };
+  ctx.waitUntil(
+    Promise.allSettled([
+      ...machines.map((x) => relay(env, fetcher, x, 'unlink', why).catch(() => {}).then(() => teardown(env, fetcher, x))),
+      ...hubs.map((h) => relayHub(env, fetcher, h, 'unlink', why)),
+    ]),
+  );
+  return done();
 }
 
 // ---------------------------------------------------------------- device sign-in (OAuth 2.0 + PKCE)
@@ -670,6 +776,8 @@ function discovery(env: Env): Response {
     dpop_signing_alg_values_supported: ['ES256'],
     code_challenge_methods_supported: ['S256'],
     machines_endpoint: `${env.PUBLIC_URL}/v1/machines`,
+    // How the apps know accounts can be deleted here.
+    account_deletion_endpoint: env.PUBLIC_URL + DELETE_PATH,
   });
 }
 
@@ -817,7 +925,7 @@ async function unlinkMachine(env: Env, ctx: Ctx, fetcher: Fetch, x: MachineRow, 
   if (tellMachine) {
     await relay(env, fetcher, x, 'unlink', {}).catch(() => {});
   }
-  await env.DB.prepare('DELETE FROM machines WHERE id = ?').bind(x.id).run();
+  await env.DB.batch([queueTeardown(env.DB, x), env.DB.prepare('DELETE FROM machines WHERE id = ?').bind(x.id)]);
   // The account's other computers end the sessions they gave this one.
   if (x.client_jkt) {
     const others = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ?').bind(x.account_id).all<MachineRow>()).results;
@@ -827,11 +935,7 @@ async function unlinkMachine(env: Env, ctx: Ctx, fetcher: Fetch, x: MachineRow, 
   // (hubComputers).
   const hubs = await hubsOf(env, x.account_id);
   ctx.waitUntil(Promise.allSettled(hubs.map((h) => relayHub(env, fetcher, h, 'revoke', { device: { id: machineClientId(x.id), jkt: x.client_jkt } }))));
-  ctx.waitUntil(
-    deleteTunnel(env, fetcher, { tunnelId: x.tunnel_id, dnsRecordId: x.dns_record_id }).catch((err) =>
-      console.error(`connect: removing machine ${x.id}'s tunnel:`, err instanceof Error ? err.message : err),
-    ),
-  );
+  ctx.waitUntil(teardown(env, fetcher, x));
 }
 
 async function revokeDevice(env: Env, ctx: Ctx, fetcher: Fetch, accountId: string, id: string): Promise<void> {

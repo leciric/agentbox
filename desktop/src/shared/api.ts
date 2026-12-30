@@ -4401,6 +4401,11 @@ export interface ConnectLinkRequest {
   name?: string;
 }
 
+export interface ConnectDeletion {
+  url?: string;
+  unsupported?: string;
+}
+
 export interface UpdateConnectRequest {
   requireApproval?: boolean;
   services?: string[];

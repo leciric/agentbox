@@ -143,6 +143,24 @@ export function authorizeURL(service: string, a: Authorize): string {
   return `${service}/oauth/authorize?${q.toString()}`;
 }
 
+// deletionPage is the service's page where its accounts are deleted, as the
+// service itself says; undefined from one that has none (an older one, a hub).
+export async function deletionPage(service: string, fetchFn: typeof fetch = fetch): Promise<string | undefined> {
+  const res = await fetchFn(`${service}/.well-known/agentbox-connect`);
+  if (!res.ok) throw await errorOf(res);
+  const page = ((await res.json()) as { account_deletion_endpoint?: unknown }).account_deletion_endpoint;
+  return typeof page === 'string' && page.startsWith(`${service}/`) ? page : undefined;
+}
+
+// deletionURL is that page for the account this phone is on, coming back here.
+export const deletionURL = (page: string, o: { account: string; redirect: string; state: string }) => `${page}?${new URLSearchParams(o).toString()}`;
+
+// saysDeleted reads where the page sent the browser back to.
+export function saysDeleted(raw: string, state: string): boolean {
+  const q = new URLSearchParams(raw.split('?')[1]?.split('#')[0] ?? '');
+  return q.get('deleted') === '1' && q.get('state') === state;
+}
+
 export type Redirect = { code: string } | { error: string };
 
 // parseRedirect reads where the service sent the browser back to: the code,

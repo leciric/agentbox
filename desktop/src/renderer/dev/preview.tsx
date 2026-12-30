@@ -2251,6 +2251,7 @@ function settingsBridge(): void {
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pr-steering$/.test(path)) return answer({ on: false, prefix: '@agentbox', watching: false, users: [], own: [] } satisfies T.PRSteering);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
+    if (method === 'GET' && path === '/v1/connect/deletion') return answer({ url: 'https://connect.useagentbox.dev/delete-account?account=acct_1' } satisfies T.ConnectDeletion);
     // A project's other machines (GET /v1/projects/{project}/machines), for
     // the "Runs on" picker: a Connect computer with the project, one without
     // it, and one that is off.
