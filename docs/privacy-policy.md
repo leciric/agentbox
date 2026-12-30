@@ -217,9 +217,13 @@ Europe, to your local authority.
 
 - **Yourself, at any time**, at <https://connect.useagentbox.dev>: unlink computers, sign devices
   out and remove hubs. This deletes their records.
-- **The account itself**: write to **leandro@linting.dev** from its email address.
-  **[GAP 9: neither the service nor the app has a way to delete an account yet. Say how it is
-  deleted, how long that takes and what, if anything, is kept]**
+- **The account itself**: at <https://connect.useagentbox.dev/delete-account>, or with **Delete
+  account** in the phone app or in the desktop app's Settings → Places. You sign in again and
+  confirm, and it's deleted at once: your name, email address and picture, your GitHub or Google
+  sign-in, the devices and computers signed in to it, their addresses, and the hubs on it. We keep
+  no copy on purpose. What remains in our provider's database backups and request logs expires by
+  itself, in the times given above. If you can't sign in any more, write to **leandro@linting.dev**
+  from the account's email address.
 - **On your phone**: sign out or unpair, then uninstall the app.
 - **On your computer**: uninstalling AgentBox and deleting its data removes what it kept there.
 

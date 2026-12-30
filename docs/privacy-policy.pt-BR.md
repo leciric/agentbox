@@ -230,9 +230,13 @@ Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD,
 
 - **Você mesmo, a qualquer momento**, em <https://connect.useagentbox.dev>: desvincule computadores,
   desconecte dispositivos e remova hubs. Isso apaga os registros deles.
-- **A conta em si**: escreva para **leandro@linting.dev** a partir do e-mail dela. **[GAP 9: nem o
-  serviço nem o aplicativo têm ainda uma forma de excluir a conta. Dizer como ela é excluída, em
-  quanto tempo e o que, se algo, é mantido]**
+- **A conta em si**: em <https://connect.useagentbox.dev/delete-account>, ou em **Excluir conta** no
+  aplicativo do celular ou em Configurações → Locais no do computador. Você entra de novo e
+  confirma, e ela é excluída na hora: seu nome, e-mail e foto, seu login do GitHub ou do Google, os
+  dispositivos e computadores conectados a ela, os endereços deles e os hubs dela. Não guardamos
+  nenhuma cópia de propósito. O que resta nos backups do banco de dados e nos registros de acesso do
+  nosso provedor expira sozinho, nos prazos indicados acima. Se você não consegue mais entrar,
+  escreva para **leandro@linting.dev** a partir do e-mail da conta.
 - **No celular**: saia da conta ou despareie e depois desinstale o aplicativo.
 - **No computador**: desinstalar o AgentBox e apagar os dados dele remove o que ele guardava ali.
 

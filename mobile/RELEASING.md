@@ -146,10 +146,11 @@ Play's floor. Raise `MIN` in `scripts/check-target-sdk.mjs` when Play does).
 
   **It is a draft until its gaps are filled.** Don't submit while this prints anything:
   `grep -nE 'GAP|DRAFT|RASCUNHO' docs/privacy-policy*.md` (from the repository's root).
-- **Account deletion: missing, and both stores ask for it.** The app can create an AgentBox Connect account, so
-  Apple wants deletion started from inside the app (guideline 5.1.1(v)), and Google that and a web
-  link. `connect/` can't delete an account yet. Don't submit, nor answer Google's deletion questions
-  with yes, until it can.
+- **Account deletion URL**, for Play Console: <https://connect.useagentbox.dev/delete-account>. Apple wants
+  deletion started inside the app (guideline 5.1.1(v)): **Delete account**, under the computers, opens the
+  same page. **It works only once Connect is deployed**, which no workflow does: from `connect/`,
+  `npm ci && npm run migrate`, then `npx wrangler deploy`. Before submitting, or answering Google's
+  deletion questions with yes, check that the page opens signed out.
 - **App Privacy (Apple).** Data is collected; none is used for tracking; every purpose is *App
   Functionality*. `ios.privacyManifests` in `app.json` says the same: change both together.
 
