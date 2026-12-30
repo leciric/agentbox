@@ -32,7 +32,6 @@ export function report({ platforms, app, eas, pkg, env, privacy, sdk, signing, h
   const gaps = privacy.match(/GAP \d+|DRAFT|RASCUNHO/g)?.length;
   const submit = [
     gaps ? `The privacy policy is a draft, with ${gaps} marks left to fill in: grep -nE 'GAP|DRAFT|RASCUNHO' docs/privacy-policy*.md` : undefined,
-    'An AgentBox Connect account can\'t be deleted, from the app or the web, and both stores ask for it (RELEASING.md, Store forms). Take this line out of scripts/check-store.mjs when it can.',
   ].filter(Boolean);
   const ask = [
     android ? `EAS has the Firebase file as GOOGLE_SERVICES_JSON (a build stops without it): eas env:list --environment production.${firebase ? '' : ` This computer has no copy at ${kept}, which the sideloaded APK needs for push.`}` : undefined,

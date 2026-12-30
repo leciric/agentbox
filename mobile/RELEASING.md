@@ -193,28 +193,39 @@ Nothing marked secret is ever committed.
 
 ### App Store
 
-15. [ ] **Apple Developer Program.** <https://developer.apple.com/account>: the organization's enrolment, approved and paid
+15. [x] **Apple Developer Program.** <https://developer.apple.com/account>: the organization's enrolment, team `58SS63K942`
     (US$99 a year).
-16. [ ] **The app.** <https://appstoreconnect.apple.com> → Apps → New App: iOS, name `AgentBox`, a SKU of your choice, bundle ID
-    `dev.useagentbox.mobile` (register it first at developer.apple.com → Identifiers, with *Push Notifications* on).
-    Then App Information → **Apple ID**, a number, goes in `eas.json`, `submit.production.ios.ascAppId`. Commit it; it isn't secret.
-17. [ ] **App Store Connect API key** (secret), for `eas submit`. Users and Access → Integrations → App Store Connect API → a
-    key with the *App Manager* role. The `.p8`, its key ID and issuer ID go to EAS: `eas credentials -p ios` → production →
-    App Store Connect: Manage your API Key.
-18. [ ] **Build.** `npm run check:store -- --platform ios`, then `eas build -p ios --profile production`. Sign in to Apple when it asks:
-    EAS makes the distribution certificate, the provisioning profile and the **APNs key** that push needs. If it
-    doesn't offer the last, `eas credentials -p ios` → production → Push Notifications.
-19. [ ] **Submit.** `eas submit -p ios --profile production --latest` puts it in TestFlight. Try it there, fill in the store forms,
+16. [x] **The app.** <https://appstoreconnect.apple.com> → Apps: `AgentBox: AI Coding Agents`, SKU `agentbox-mobile`, bundle ID
+    `dev.useagentbox.mobile`. Its Apple ID, `6854181411`, and the team are in `eas.json`, under `submit.production.ios`; neither is secret.
+17. [ ] **App Store Connect API key** (secret), which EAS signs in to Apple with. App Store Connect → Users and Access →
+    Integrations → App Store Connect API → a team key with the *Admin* role, which making certificates needs. Keep the `.p8`
+    outside the repository (it downloads once), and set these in the shell that runs `eas`:
+
+    ```bash
+    export EXPO_ASC_API_KEY_PATH=<the .p8> EXPO_ASC_KEY_ID=<its key ID> EXPO_ASC_ISSUER_ID=<the issuer ID>
+    export EXPO_APPLE_TEAM_ID=58SS63K942 EXPO_APPLE_TEAM_TYPE=COMPANY_OR_ORGANIZATION
+    ```
+
+    Don't sign in with an Apple ID: eas-cli 28.5.0 crashes there ("first argument must be of type string… Received
+    undefined"). For `eas submit`, give EAS the same key: `eas credentials -p ios` → production → App Store Connect: Manage
+    your API Key.
+18. [ ] **APNs key** (secret), which push needs. EAS can't make it with an API key, so make it by hand:
+    <https://developer.apple.com/account/resources/authkeys/list> → + → *Apple Push Notifications service*, for sandbox and
+    production. Then `eas credentials -p ios` → production → Push Notifications → add a new push key; say no to signing in to
+    Apple and to generating one, and give the `.p8`, its key ID and the team.
+19. [ ] **Build.** `npm run check:store -- --platform ios`, then `eas build -p ios --profile production`. With step 17's variables EAS
+    makes the distribution certificate and the provisioning profile.
+20. [ ] **Submit.** `eas submit -p ios --profile production --latest` puts it in TestFlight. Try it there, fill in the store forms,
     and send it for review from App Store Connect.
 
 ### Before sending either for review
 
-20. [ ] **Push, on a real phone**: pair it, then the app's Settings → Send a test notification. If Expo, Apple or Google refuses
+21. [ ] **Push, on a real phone**: pair it, then the app's Settings → Send a test notification. If Expo, Apple or Google refuses
     it, the phone shows why, such as `InvalidCredentials` when step 6 or 18 is missing. Then lock the phone, have
     an agent finish, and tap the notification.
-21. [ ] **An update over the air**: `npm run updates -- publish --channel production -m "First"`, and `--platform ios`; then the app's
+22. [ ] **An update over the air**: `npm run updates -- publish --channel production -m "First"`, and `--platform ios`; then the app's
     Settings → Check for updates.
-22. [ ] **`npm run check:store`** shows nothing under "before submitting for review".
+23. [ ] **`npm run check:store`** shows nothing under "before submitting for review".
 
 A production build stops with what it lacks: the project ID on your computer; on EAS's builder the Firebase file for
 Android and `ascAppId` for iOS. An EAS `preview` build goes on without the Firebase file, and gets no push.
@@ -277,9 +288,9 @@ Play's floor. Raise `MIN` in `scripts/check-target-sdk.mjs` when Play does).
   `grep -nE 'GAP|DRAFT|RASCUNHO' docs/privacy-policy*.md` (from the repository's root).
 - **Account deletion URL**, for Play Console: <https://connect.useagentbox.dev/delete-account>. Apple wants
   deletion started inside the app (guideline 5.1.1(v)): **Delete account**, under the computers, opens the
-  same page. **It works only once Connect is deployed**, which no workflow does: from `connect/`,
-  `npm ci && npm run migrate`, then `npx wrangler deploy`. Before submitting, or answering Google's
-  deletion questions with yes, check that the page opens signed out.
+  same page, which deletes the AgentBox Connect account and its data. It is live. No workflow deploys Connect:
+  after changing it, from `connect/`, `npm ci && npm run migrate`, then `npx wrangler deploy`, and check that
+  the page still opens signed out.
 - **App Privacy (Apple).** Data is collected; none is used for tracking; every purpose is *App
   Functionality*. `ios.privacyManifests` in `app.json` says the same: change both together.
 

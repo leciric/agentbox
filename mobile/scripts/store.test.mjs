@@ -75,6 +75,7 @@ test('a store build stops while a value of its own store is missing', () => {
   // On the publisher's computer the secret file can't be seen.
   assert.deepEqual(buildProblems(expo, {}, {}), []);
   assert.match(buildProblems({ ...app, extra: {} }, {}, done).join(), /projectId/);
+  assert.doesNotThrow(() => config({ ...profile('production'), ...on('ios') }));
   assert.throws(() => config({ ...profile('production'), ...on('android') }), /This store build is missing:[\s\S]*GOOGLE_SERVICES_JSON[\s\S]*check:store/);
   // Publishing an update, or the sideloaded APK, needs none of them.
   assert.doesNotThrow(() => config({}));
@@ -98,6 +99,9 @@ test('check:store lists what is missing, for the stores asked about', () => {
   assert.match(first.ask[0], /no copy at/);
   assert.match(report({ ...all, env: { GOOGLE_SERVICES_JSON: other } }).build.join(), /not dev\.useagentbox\.mobile/);
   assert.match(first.submit[0], /1 marks/);
+  assert.deepEqual(report({ ...all, privacy: 'In force.' }).submit, []);
+  // What is committed is enough for the App Store.
+  assert.deepEqual(report({ ...all, platforms: ['ios'], eas }).build, []);
   assert.deepEqual(report({ ...all, eas: done, env: { GOOGLE_SERVICES_JSON: firebase } }).build, []);
   assert.deepEqual(report({ ...all, platforms: ['android'], env: { GOOGLE_SERVICES_JSON: firebase } }).build, []);
   assert.deepEqual(report({ ...all, platforms: ['ios'], eas: done }).build, []);
