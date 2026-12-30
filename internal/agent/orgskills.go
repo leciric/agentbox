@@ -116,12 +116,14 @@ func (m *Manager) ListOrgSkills(ctx context.Context, account string) ([]skills.O
 	list, err := FetchOrgSkills(ctx, token)
 	e.mu.Lock()
 	first := e.at.IsZero()
-	changed := e.store(list, err)
+	// An agent that didn't wait for the first fetch (OrgSkills) has none of
+	// them; this one ending first, that fetch finds nothing changed.
+	changed := e.store(list, err) && (!first || e.late)
 	e.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if changed && !first {
+	if changed {
 		go func() { _ = m.RewriteSkills(context.WithoutCancel(ctx), "") }()
 	}
 	return list, nil

@@ -430,3 +430,10 @@ func (s *Server) forgetForgeReads() {
 	s.last.forget(state.LastReadProjects)
 	s.pulls.reset()
 }
+
+// forgetProjectReads drops what was read for a project that was removed, and
+// what is still being read for it. The table's copies went with its row.
+func (s *Server) forgetProjectReads(project string) {
+	s.pulls.forget(project) // first: a read that starts now keeps nothing for it
+	s.last.forget(state.LastReadProject(project))
+}

@@ -335,7 +335,11 @@ pub(crate) fn merge_block(pr: &PullRequest, list: Option<&ProjectPullRequests>) 
     if pr.state != "open" {
         return None;
     }
-    Some(if pr.draft {
+    // As last read, before GitHub stopped answering: nothing of it is known to
+    // be so.
+    Some(if list.is_some_and(|l| l.stale) {
+        t("review.mergeBlocked.stale")
+    } else if pr.draft {
         t("review.mergeBlocked.draft")
     } else if list.is_some_and(|l| l.can_merge_known && !l.can_merge) {
         t("review.mergeBlocked.noPermission")
@@ -752,6 +756,12 @@ pub(super) fn notice(text: impl Into<SharedString>, color: Hsla) -> Div {
         .child(div().flex_1().min_w_0().child(text.into()))
 }
 
+/// merge_waits says why a merge asked for outside the list isn't: GitHub hasn't
+/// answered since the list was last read.
+fn merge_waits(cx: &mut App) {
+    toasts::Toast::new(toasts::Kind::Info, t("review.mergeBlocked.stale")).show(cx);
+}
+
 /// merge_blocked is why Merge is greyed out, beside it (MergeBlocked).
 fn merge_blocked(reason: String) -> Stateful<Div> {
     let tip: SharedString = reason.clone().into();
@@ -934,6 +944,9 @@ impl AppView {
         let (Some(pr), Some(list)) = (self.pulls.pr(number).cloned(), self.pulls.list()) else {
             return;
         };
+        if list.stale {
+            return merge_waits(cx);
+        }
         let methods = merge::offered(&list.merge_methods);
         self.pulls.confirm = Some(merge::Confirm {
             project: self.pulls.project.clone(),
@@ -964,6 +977,9 @@ impl AppView {
                 let Some(pr) = list.pull_requests.iter().find(|p| p.number == number) else {
                     return;
                 };
+                if list.stale {
+                    return merge_waits(cx);
+                }
                 let methods = merge::offered(&list.merge_methods);
                 this.pulls.confirm = Some(merge::Confirm {
                     method: merge::default_method(&methods, &project),
@@ -3040,7 +3056,9 @@ pub(super) fn on_search(this: &mut AppView, ev: &InputEvent, cx: &mut Context<Ap
 
 #[cfg(test)]
 mod tests {
-    use super::{Label, LabelEdit, PullRequest, merge_block, stack_order, with_edits};
+    use super::{
+        Label, LabelEdit, ProjectPullRequests, PullRequest, merge_block, stack_order, with_edits,
+    };
 
     fn pr(number: i64, head: &str, base: &str) -> PullRequest {
         PullRequest {
@@ -3107,5 +3125,15 @@ mod tests {
         assert!(merge_block(&p, None).is_some());
         p.state = "merged".into();
         assert_eq!(merge_block(&p, None), None);
+    }
+
+    /// A list as last read, GitHub not answering since, offers no merge.
+    #[test]
+    fn nothing_merges_on_an_old_list() {
+        let p = pr(1, "a", "main");
+        let mut list = ProjectPullRequests::default();
+        assert_eq!(merge_block(&p, Some(&list)), None);
+        list.stale = true;
+        assert!(merge_block(&p, Some(&list)).is_some());
     }
 }

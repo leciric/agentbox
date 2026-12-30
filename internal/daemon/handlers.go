@@ -416,6 +416,8 @@ func (s *Server) registerProject(ctx context.Context, p state.Project) (state.Pr
 	if err != nil {
 		if rerr := s.store.RemoveProject(context.WithoutCancel(ctx), p.Name); rerr != nil {
 			s.logf("taking back %s, which couldn't be placed on the pool: %v", p.Name, rerr)
+		} else {
+			s.forgetProjectReads(p.Name)
 		}
 		return p, err
 	}
@@ -925,7 +927,7 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	if err := s.store.RemoveProject(r.Context(), name); err != nil {
 		return err
 	}
-	s.last.forget(state.LastReadProject(name)) // and what was still being read for it
+	s.forgetProjectReads(name)
 	if err := s.deliverTo(r.Context(), peers); err != nil {
 		s.logf("taking the secrets %s shared from the agents that had them: %v", name, err)
 	}

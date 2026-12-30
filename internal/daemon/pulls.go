@@ -381,6 +381,21 @@ func (c *pullsCache) readFor(key, project string) {
 	}
 }
 
+// forget drops a removed project: what is read later for another project on
+// the same repository isn't kept, or announced, for it any more.
+func (c *pullsCache) forget(project string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, projects := range c.projects {
+		left := slices.DeleteFunc(slices.Clone(projects), func(p string) bool { return p == project })
+		if len(left) == 0 {
+			delete(c.projects, key)
+		} else {
+			c.projects[key] = left
+		}
+	}
+}
+
 // known is every pull request the cache holds, by the project it was read for.
 func (c *pullsCache) known() map[string][]api.PullRequest {
 	c.mu.Lock()

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -367,6 +368,60 @@ func TestGitHubReadsAfterARestartOffline(t *testing.T) {
 		if _, _, err := d.srv.store.LastRead(ctx, k); !errors.Is(err, state.ErrNotFound) {
 			t.Errorf("%s is still kept after the sign-out: %v", k.Kind, err)
 		}
+	}
+}
+
+// A removed project's pull requests go from disk, and stay gone when another
+// project on the same repository reads them again, or was as it was removed.
+func TestARemovedProjectsPullsStayGone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), `echo '[]'`)
+	names := []string{"hello-stack", "hello-again"}
+	for _, name := range names {
+		repo := d.fixtureRepo(t, "hello-stack")
+		if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo, Name: name}); err != nil {
+			t.Fatal(err)
+		}
+		githubRepoStub(t, d, repo)
+	}
+	newOfflineGitHub(t, d)
+	const key = "acme/hello-stack"
+	kept := func(project string) bool {
+		t.Helper()
+		_, _, err := d.srv.store.LastRead(ctx, state.LastReadKey{Kind: "pulls", Owner: state.LastReadProject(project), Key: key})
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	for _, name := range names {
+		pullsOf(t, d, name)
+	}
+	d.srv.pulls.invalidate(key)
+	pullsOf(t, d, "hello-again")
+	if !kept("hello-stack") || !kept("hello-again") {
+		t.Fatal("a read isn't kept for both projects of the repository")
+	}
+
+	entry, _ := d.srv.pulls.state(key)
+	reading := d.srv.keepPulls(key) // a read under way as it is removed
+	if err := d.client.RemoveProject(ctx, "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	reading(entry)
+	if kept("hello-stack") {
+		t.Error("the read under way put the removed project's pull requests back")
+	}
+	d.srv.keepPulls(key)(entry) // the next one, for the project left
+	if kept("hello-stack") {
+		t.Error("the other project's read put the removed project's pull requests back")
+	}
+	if !kept("hello-again") {
+		t.Error("the project left lost its own")
+	}
+	if got := d.srv.pulls.projectsOf(key); !slices.Equal(got, []string{"hello-again"}) {
+		t.Errorf("the repository's projects = %v", got)
 	}
 }
 
