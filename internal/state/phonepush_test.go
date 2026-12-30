@@ -64,3 +64,43 @@ func TestPhonePush(t *testing.T) {
 		t.Fatalf("PhonePushes after unpairing = %+v, %v", all, err)
 	}
 }
+
+// One phone paired twice, by QR code and through Connect, is pushed to once:
+// its token goes with the pairing that registered last.
+func TestPhonePushTokenIsOnePhones(t *testing.T) {
+	ctx := context.Background()
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	a, _, err := st.AddPhone(ctx, "Pixel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := st.AddPhone(ctx, "Pixel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if err := st.SetPhonePush(ctx, state.PhonePush{PhoneID: id, Token: "ExponentPushToken[a]", Kinds: []string{"finished"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := st.PhonePushOf(ctx, a.ID); err != nil || got.Token != "" || len(got.Kinds) != 1 {
+		t.Errorf("the first pairing = %+v, %v; want its choices, without the token", got, err)
+	}
+	if got, err := st.PhonePushByToken(ctx, "ExponentPushToken[a]"); err != nil || got.PhoneID != b.ID {
+		t.Errorf("PhonePushByToken = %+v, %v; want the second", got, err)
+	}
+	if _, err := st.PhonePushByToken(ctx, ""); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("PhonePushByToken with no token = %v, want ErrNotFound", err)
+	}
+	// Unpairing takes the registration with it.
+	if err := st.RemovePhone(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PhonePushOf(ctx, b.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("after unpairing = %v, want ErrNotFound", err)
+	}
+}

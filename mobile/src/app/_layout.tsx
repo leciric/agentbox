@@ -28,11 +28,11 @@ import { bootState, recordCrash, startBoot } from '../connection/boot.ts';
 import { clientFor, openCache } from '../connection/client.ts';
 import { connect } from '../connection/events.ts';
 import { loadConnect } from '../connection/connectSession.ts';
-import { loadSession, refreshPhone, unpair, useSession } from '../connection/session.ts';
+import { loadSession, refreshPhone, settleUnpairs, unpair, useSession } from '../connection/session.ts';
 import { chatPath } from '../features/home/HomeScreen.tsx';
 import { decodeLastChat, reopens, shownChat } from '../features/threads/lastChat.ts';
 import { prefetch } from '../features/threads/prefetch.ts';
-import { openedByNotification, usePushRegistration } from '../features/notifications/push.ts';
+import { openedByNotification, useNotificationTaps, usePushRegistration } from '../features/notifications/push.ts';
 import { UpdateGate } from '../features/updates/UpdateGate.tsx';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
 import { ConnectionWatch } from '../ui/ConnectionNotice.tsx';
@@ -49,7 +49,10 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') document.body.styl
 // lists its computers rather than asking to sign in.
 // The splash screen stays until they are read, rather than an empty screen.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
-void startBoot().then(loadConnect).then(loadSession);
+void startBoot().then(loadConnect).then(loadSession).then(settleUnpairs);
+AppState.addEventListener('change', (next) => {
+  if (next === 'active') void settleUnpairs();
+});
 
 // Paired: the events, the computer's language, the phone's scopes.
 function Paired({ queryClient }: { queryClient: QueryClient }) {
@@ -67,6 +70,13 @@ function Paired({ queryClient }: { queryClient: QueryClient }) {
   return <ConnectionWatch />;
 }
 
+// Taps opens what a tapped notification is about: beside the screens, and
+// with no computer open too.
+function Taps() {
+  useNotificationTaps();
+  return null;
+}
+
 // useLastChat keeps which chat is on screen, and opens it again when Android
 // ended the app behind it (lastChat.ts).
 function useLastChat() {
@@ -77,7 +87,7 @@ function useLastChat() {
     if (started.current) return;
     started.current = true;
     const again = reopens(decodeLastChat(openCache()?.small('chat')), path, Date.now());
-    // The hook above, which runs first, may have opened a notification's.
+    // Taps, which runs first, may have opened a notification's.
     if (again && !openedByNotification()) router.push(chatPath(again));
   }, [path, router]);
   useEffect(() => {
@@ -144,6 +154,7 @@ export default function RootLayout() {
               </Stack.Protected>
               <Stack.Screen name="connect" />
             </Stack>
+            <Taps />
             {session && <Paired key={session.key} queryClient={queryClient} />}
           </KeyboardAvoidingView>
         </ErrorBoundary>

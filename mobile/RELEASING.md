@@ -13,7 +13,7 @@ and `.gitignore` blocks the usual files.
 - **The signing key** for updates, at `~/.config/agentbox-mobile/updates-signing.key`, or wherever
   `$AGENTBOX_MOBILE_UPDATES_KEY` says. Its certificate, `updates.crt`, is in the APK, and the app
   refuses anything not signed with it. **Back it up.** If it is lost, no installed app can ever be
-  updated over the air again, nor told that it must be: make a new key and certificate, build a new
+  updated over the air again, nor told that it must be: [replace it](#replacing-the-signing-key), build a new
   APK, and get everybody to install it by hand. If it leaks, whoever has it and the bucket can run code on
   every phone: do the same, at once.
 - **`$CLOUDFLARE_API_TOKEN`**: an API token of the AgentBox account with *Workers R2 Storage: Edit*.
@@ -65,7 +65,7 @@ A phone on which an update crashes at start goes back by itself to the version b
 2. Build and publish it:
 
    ```bash
-   scripts/build-apk.sh
+   scripts/build-apk.sh     # with push, if google-services.json is in ~/.config/agentbox-mobile/
    npm run updates -- apk android/app/build/outputs/apk/release/app-release.apk --channel production
    ```
 
@@ -79,9 +79,20 @@ A phone on which an update crashes at start goes back by itself to the version b
 
    Older ones then show "Update required", with a button that downloads the APK in the browser and what to
    do when Android won't install it from there. The script refuses to require an APK that isn't published.
-   For iOS it is `--min-build <n> --store-url <its App Store page>`.
+   Builds from the stores have their own requirements, below.
 
 `policy clear` requires nothing again, and phones held back get in at their next check.
+
+### The app's ID changed: `dev.agentbox.mobile` is another app
+
+Since December 2026 the app is `dev.useagentbox.mobile`, on Android and iOS. To Android the old one is a
+different app: a new APK **doesn't update it, it installs beside it**, and has to be paired again. Tell whoever
+has an old one to install the new APK, pair it, and uninstall the old: while both are there, both answer
+`agentbox://` links, such as the one signing in to Connect comes back by.
+
+Nothing offers the new APK to an old install: it takes no update over the air (another runtime version), and
+the APK that a policy requires is now written in a field old apps don't read (`sideload`, with the app's ID;
+theirs was `android`). Don't bring `android` back.
 
 ## Trying it first
 
@@ -100,20 +111,131 @@ npm run updates -- publish --channel preview -m "Trying it"
 
 # Store builds
 
-## One-time setup
+EAS builds them (`eas.json`), and they differ from the APK above in three ways:
 
-1. `npm i -g eas-cli`, `eas login`, then from `mobile/`: `eas init`. It writes the real project ID over
-   `REPLACE_WITH_EAS_PROJECT_ID` in `app.json` (`extra.eas.projectId`); commit that.
-2. Put the App Store Connect app's numeric ID in `eas.json` (`submit.*.ios.ascAppId`, `REPLACE_WITH_…`).
-3. Credentials, stored by EAS (`eas credentials`, or let the first build prompt):
-   - **iOS**: distribution certificate and provisioning profile (EAS makes them), an **App Store Connect API
-     key** for `eas submit`, and the **APNs key** (`.p8`) under iOS → Push Notifications. Never commit the `.p8`.
-   - **Android**: the upload keystore (EAS makes it) and a **Google Play service account JSON** for submit
-     (Play Console → API access).
-   - **Firebase** (for FCM push, which the app now uses through Expo push tokens): store `google-services.json` as an EAS file
-     environment variable (`eas env:create --name GOOGLE_SERVICES_JSON --type file --visibility secret`), upload
-     the FCM V1 service-account key under Android → Push Notifications, and reference the variable from
-     `android.googleServicesFile` (needs an `app.config.js`) so Android builds can receive push. Expo's push service delivers the notifications (the daemon posts to it); no key of ours is needed for iOS beyond the APNs key above.
+- **They update through their store.** A build knows which it is from `AGENTBOX_MOBILE_DISTRIBUTION`
+  (`store` in every EAS profile, `sideload` in `build-apk.sh`), written in its Android manifest
+  (`plugins/distribution.js`). A Google Play build never offers the APK, which Play forbids: "Update required"
+  opens its Play page, and on iOS the App Store's.
+- **They share the JavaScript updates.** `npm run updates -- publish --channel production` reaches the APK and the
+  Play build alike, as their native code and runtime version are the same. iPhones are published to with
+  `--platform ios`. Both stores allow updates to interpreted code that don't change what the app is for:
+  a new feature that would need review goes through the store.
+- **They have a version code of their own**, and so their own requirement:
+
+  ```bash
+  npm run updates -- policy set --channel production --min-play-version-code 12
+  npm run updates -- policy set --channel production --min-build 12 --store-url https://apps.apple.com/app/id<its number>
+  ```
+
+  Set it only once that build is released to everybody in the store: nothing can check that.
+
+**Updates come from our server, not EAS Update.** EAS writes its own channel into a build only when the app's
+update URL is Expo's (`u.expo.dev`), so `channel` in `eas.json` is a label: what the app takes is
+`AGENTBOX_MOBILE_CHANNEL`, which each profile sets to the same name. `development` and `preview` builds are on `preview`.
+EAS computes the runtime version on your computer and on its builder, and stops the build if they differ;
+it is the one `publish` computes, from the same commit. `google-services.json` and `eas.json` don't count in it.
+
+## Checklist, from no accounts to both stores
+
+`npm run check:store` lists what is still missing, and `npm run check:store -- --platform android` (or `ios`) what
+is for one store: they can go in either order. Each step says **where**, **what**, and **where it goes**.
+Nothing marked secret is ever committed.
+
+### Before the first store build
+
+1. [ ] **The key that signs updates.** `npm run check:store` says whether this computer has the one of
+   `updates.crt`. If it does, back it up. **If it is lost, replace it now**, since a store build trusts one
+   certificate for good (see [Replacing the signing key](#replacing-the-signing-key)).
+2. [x] **Expo project.** <https://expo.dev>, organization `linting-dev`, project `agentbox`. Its ID,
+   `2fd35530-4f46-441d-9cd2-7ec5bae82abc`, and `owner` are in `app.json`; neither is secret.
+3. [ ] **EAS on your computer**: `npm i -g eas-cli`, then `eas login` with an account of `linting-dev`. From `mobile/`,
+   `eas project:info` should name the project.
+
+### Push on Android (Firebase)
+
+4. [ ] **Android app in Firebase.** <https://console.firebase.google.com>, project `agentbox-d981f` → Project settings →
+   General → Your apps → Add app → Android. Package name: `dev.useagentbox.mobile`. Download
+   **`google-services.json`** and keep it at `~/.config/agentbox-mobile/google-services.json`, where `build-apk.sh`
+   and `check:store` look.
+5. [ ] **The same file at EAS**, which builds without your computer:
+
+   ```bash
+   eas env:set --name GOOGLE_SERVICES_JSON --type file --visibility secret \
+     --environment production --environment preview --value ~/.config/agentbox-mobile/google-services.json
+   ```
+6. [ ] **FCM V1 key** (secret), which Expo sends push with. Firebase → Project settings → Service accounts → Generate new
+   private key. It goes to EAS: `eas credentials -p android` → production → Google Service Account → Push Notifications
+   (FCM V1) → upload the JSON. Delete the download.
+
+### Google Play
+
+7. [ ] **Play Console account.** <https://play.google.com/console/signup>, as an organization, with its D-U-N-S number;
+   US$25, once.
+8. [ ] **The app.** Play Console → Create app: name `AgentBox`, app, free. The ID is taken from the first upload.
+9. [ ] **First build.** `npm run check:store -- --platform android`, then `eas build -p android --profile production`. Let EAS
+   make the upload keystore when it asks, and keep a copy (`eas credentials -p android` → download). Install it from
+   internal testing in step 10: the preview profile's APK is for trying a build without Play.
+10. [ ] **First upload, by hand**, which Google requires. Download the `.aab` from the build's page at expo.dev, and in Play
+    Console → Testing → Internal testing → Create release, upload it. Accept Play App Signing. Add yourself as a tester.
+11. [ ] **Service account for later uploads** (secret). <https://console.cloud.google.com> → IAM → Service accounts → create
+    one, with a JSON key, and turn on the *Google Play Android Developer API*. Play Console → Users and permissions →
+    invite its email, with the permission to release the app. The JSON goes to EAS: `eas credentials -p android` →
+    production → Google Service Account → Play Store Submissions.
+12. [ ] **Store forms**, below: the listing, privacy policy, Data safety, content rating. They must be done before review.
+13. [ ] **Submit.** `eas submit -p android --profile internal --latest` for testers;
+    `eas submit -p android --profile production --latest` lands as a draft in Production: review it and send it from Play Console.
+
+### App Store
+
+14. [ ] **Apple Developer Program.** <https://developer.apple.com/account>: the organization's enrolment, approved and paid
+    (US$99 a year).
+15. [ ] **The app.** <https://appstoreconnect.apple.com> → Apps → New App: iOS, name `AgentBox`, a SKU of your choice, bundle ID
+    `dev.useagentbox.mobile` (register it first at developer.apple.com → Identifiers, with *Push Notifications* on).
+    Then App Information → **Apple ID**, a number, goes in `eas.json`, `submit.production.ios.ascAppId`. Commit it; it isn't secret.
+16. [ ] **App Store Connect API key** (secret), for `eas submit`. Users and Access → Integrations → App Store Connect API → a
+    key with the *App Manager* role. The `.p8`, its key ID and issuer ID go to EAS: `eas credentials -p ios` → production →
+    App Store Connect: Manage your API Key.
+17. [ ] **Build.** `npm run check:store -- --platform ios`, then `eas build -p ios --profile production`. Sign in to Apple when it asks:
+    EAS makes the distribution certificate, the provisioning profile and the **APNs key** that push needs. If it
+    doesn't offer the last, `eas credentials -p ios` → production → Push Notifications.
+18. [ ] **Submit.** `eas submit -p ios --profile production --latest` puts it in TestFlight. Try it there, fill in the store forms,
+    and send it for review from App Store Connect.
+
+### Before sending either for review
+
+19. [ ] **Push, on a real phone**: pair it, then the app's Settings → Send a test notification. If Expo, Apple or Google refuses
+    it, the phone shows why, such as `InvalidCredentials` when step 6 or 17 is missing. Then lock the phone, have
+    an agent finish, and tap the notification.
+20. [ ] **An update over the air**: `npm run updates -- publish --channel production -m "First"`, and `--platform ios`; then the app's
+    Settings → Check for updates.
+21. [ ] **`npm run check:store`** shows nothing under "before submitting for review".
+
+A production build stops with what it lacks: the project ID on your computer; on EAS's builder the Firebase file for
+Android and `ascAppId` for iOS. An EAS `preview` build goes on without the Firebase file, and gets no push.
+
+## Replacing the signing key
+
+Do this if the key of `updates.crt` is lost or leaked. Before the first store build it costs only the APKs already given
+out, which must be installed again by hand. After it, every store build out there stops taking
+updates over the air until its user updates from the store.
+
+```bash
+mkdir -p ~/.config/agentbox-mobile && cd ~/.config/agentbox-mobile
+ls updates-signing.key          # must not exist: move an old one away, don't write over it
+(umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -subj "/CN=AgentBox mobile updates" \
+  -keyout updates-signing.key -out updates.crt \
+  -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning)
+```
+
+1. **Back up `updates-signing.key`** somewhere that isn't this computer, such as a password manager. It is secret; the
+   certificate isn't.
+2. Copy `~/.config/agentbox-mobile/updates.crt` over `mobile/updates.crt` and commit it.
+3. `npm run check:store` no longer mentions the key, and `npm run updates -- status --channel production` answers. If it says
+   something there "was not signed with this key", it was published with the old one: delete
+   `channels/production.json` and `channels/preview.json` from the R2 bucket `agentbox-mobile-updates` (Cloudflare →
+   R2), which no app with the new certificate could use anyway. On 30 December 2026 the server had no APK and no policy.
+4. The runtime version moves, so build a new APK and new store builds.
 
 ## Versions
 
@@ -122,18 +244,20 @@ code (Android) are kept by EAS (`appVersionSource: remote`) and bumped by `autoI
 `production`. Bump `version` by hand for a new store release. `android.versionCode` in `app.json` is the sideloaded
 APK's, and EAS ignores it.
 
-## Build and submit
+An APK and the Play build have the same ID and different signatures, so neither installs over the other: moving
+from one to the other means uninstalling, and pairing again.
+
+## After the first time
 
 ```bash
-npm run check:sdk                                  # Android target SDK is at Google Play's minimum or above
-npx expo config                                    # inspect the resolved config
+npm run check:store
 eas build -p all --profile production
-eas submit -p ios --profile production --latest    # TestFlight; release from App Store Connect
-eas submit -p android --profile production --latest  # lands as a draft on the production track
+eas submit -p ios --profile production --latest
+eas submit -p android --profile production --latest
 ```
 
 `development` is a dev-client build (simulator on iOS, APK on Android); `preview` is an internal APK / ad-hoc
-build for testers. Google requires the very first Android upload to be made by hand in Play Console.
+build for testers.
 
 Android targets SDK 36 (pinned in `app.json` through `expo-build-properties`; `check:sdk` fails below 35,
 Play's floor. Raise `MIN` in `scripts/check-target-sdk.mjs` when Play does).

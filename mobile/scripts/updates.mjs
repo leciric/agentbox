@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { minimumUpdateFor } from '../src/features/updates/policy.ts';
+import { playPage } from '../src/features/updates/rules.ts';
 import { inspectApk } from './updates/apk.mjs';
-import { asPhone, headTime, loadKey, open, refuse, Refused, root, server, sha256, sizeOf } from './updates/channel.mjs';
+import { app, asPhone, headTime, loadKey, open, refuse, Refused, root, server, sha256, sizeOf } from './updates/channel.mjs';
 
 const usage = `Usage: node scripts/updates.mjs <command> --channel production|preview [options]
 
@@ -25,7 +26,8 @@ const usage = `Usage: node scripts/updates.mjs <command> --channel production|pr
   rollback                   phones on this runtime version go back to what came in their APK
   apk <file>                 publish an APK, at /agentbox.apk
   policy set                 what phones must have:
-      --min-version-code <n>   an APK at least this new (Android)
+      --min-version-code <n>   an APK at least this new (Android, sideloaded)
+      --min-play-version-code <n>   a build at least this new (Android, from Google Play)
       --min-build <n> --store-url <url>   a build at least this new (iOS)
       --min-update             the update published now, or a newer one
   policy clear               require nothing
@@ -80,7 +82,7 @@ export async function main(argv, { env = process.env, say = console.log, from = 
     options: {
       channel: { type: 'string' }, platform: { type: 'string', default: 'android' }, runtime: { type: 'string' },
       message: { type: 'string', short: 'm' }, force: { type: 'boolean' }, 'allow-dirty': { type: 'boolean' },
-      'min-version-code': { type: 'string' }, 'min-build': { type: 'string' }, 'store-url': { type: 'string' }, 'min-update': { type: 'boolean' },
+      'min-version-code': { type: 'string' }, 'min-play-version-code': { type: 'string' }, 'min-build': { type: 'string' }, 'store-url': { type: 'string' }, 'min-update': { type: 'boolean' },
       'notice-en': { type: 'string' }, 'notice-pt': { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
@@ -90,7 +92,8 @@ export async function main(argv, { env = process.env, say = console.log, from = 
   if (o.platform !== 'android' && o.platform !== 'ios') refuse('--platform is android or ios.');
   const { platform, channel: name } = o;
   // What app.config.js reads: this channel's app, not whatever the shell had.
-  const appEnv = { ...env, AGENTBOX_MOBILE_CHANNEL: name };
+  // The distribution isn't part of an update: it is for both.
+  const appEnv = { ...env, AGENTBOX_MOBILE_CHANNEL: name, AGENTBOX_MOBILE_DISTRIBUTION: 'sideload' };
   const at = server(env);
   const key = loadKey(env);
   const channel = await open(name, key, at);
@@ -143,7 +146,7 @@ export async function main(argv, { env = process.env, say = console.log, from = 
       };
       // What the last requirement said isn't this one's, unless an APK or a
       // build is still required with it.
-      const said = o['notice-en'] !== undefined || o['notice-pt'] !== undefined || channel.policy?.android || channel.policy?.ios ? message : undefined;
+      const said = o['notice-en'] !== undefined || o['notice-pt'] !== undefined || channel.policy?.sideload || channel.policy?.play || channel.policy?.ios ? message : undefined;
       const plan = [
         `publish ${platform} update ${manifest.id}: ${o.message}`,
         `from commit ${git.commit.slice(0, 9)}${git.dirty ? ' with uncommitted changes' : ''}, runtime version ${runtime}`,
@@ -203,15 +206,15 @@ export async function main(argv, { env = process.env, say = console.log, from = 
       if (last && apk.signer !== last.signer) refuse(`This APK is signed with another keystore than ${last.versionCode}: it wouldn't install over it.`);
       const bytes = readFileSync(argument);
       const hash = sha256(bytes);
-      const record = { channel: name, versionCode: apk.versionCode, versionName: apk.versionName, runtime: apk.runtime, signer: apk.signer, sha256: hash, size: bytes.length, publishedAt: channel.time() };
+      const record = { channel: name, package: apk.package, versionCode: apk.versionCode, versionName: apk.versionName, runtime: apk.runtime, signer: apk.signer, sha256: hash, size: bytes.length, publishedAt: channel.time() };
       const url = `${at.origin}/apk/${hash}.apk`;
       const plan = [`upload ${apk.versionName} (${apk.versionCode}), ${kb(bytes.length)}, runtime version ${apk.runtime}, and serve it at ${at.origin}/agentbox.apk`];
       if (last && last.runtime !== apk.runtime) plan.push(`its native code is new: phones keep getting ${last.versionCode}'s updates only from checkouts with runtime version ${last.runtime}`);
-      if (channel.policy?.android) plan.push(`phones below ${channel.policy.android.minVersionCode}, which must install a new APK, are sent to this one`);
+      if (channel.policy?.sideload) plan.push(`phones below ${channel.policy.sideload.minVersionCode}, which must install a new APK, are sent to this one`);
       return finish(plan, async () => {
         await channel.put({ key: `apk/${hash}.apk`, bytes, type: 'application/vnd.android.package-archive' });
         channel.setApk(record);
-        if (channel.policy?.android) channel.setPolicy({ android: { ...channel.policy.android, apk: apkOf(record, url) } }, record.publishedAt);
+        if (channel.policy?.sideload) channel.setPolicy({ sideload: { ...channel.policy.sideload, apk: apkOf(record, url) } }, record.publishedAt);
         await channel.commit();
         say(`Published ${url}`);
       });
@@ -231,9 +234,9 @@ async function policy(what, { o, channel, at, message, finish, thisRuntime, say 
   const { platform } = o;
   if (what === 'clear') {
     const p = channel.policy;
-    if (!p?.android && !p?.ios && !p?.message && !Object.values(p?.minimumUpdates ?? {}).some((m) => Object.keys(m).length)) return say('Nothing is required already.');
+    if (!p?.sideload && !p?.play && !p?.ios && !p?.message && !Object.values(p?.minimumUpdates ?? {}).some((m) => Object.keys(m).length)) return say('Nothing is required already.');
     return finish(['require nothing: phones held back get in at their next check'], async () => {
-      channel.setPolicy({ android: undefined, ios: undefined, minimumUpdates: undefined, message: undefined }, channel.time());
+      channel.setPolicy({ sideload: undefined, play: undefined, ios: undefined, minimumUpdates: undefined, message: undefined }, channel.time());
       await channel.commit();
       say('Cleared.');
     });
@@ -248,8 +251,16 @@ async function policy(what, { o, channel, at, message, finish, thisRuntime, say 
     if (!record || record.versionCode < min) refuse(`The newest APK published on ${channel.name} is ${record ? record.versionCode : 'none'}: phones would be asked for ${min}, which they can't get. Publish it first.`);
     const url = `${at.origin}/apk/${record.sha256}.apk`;
     if ((await sizeOf(url)) !== record.size) refuse(`${url} isn't being served whole: phones couldn't download it.`);
-    change.android = { minVersionCode: min, apk: apkOf(record, url) };
+    change.sideload = { packageName: record.package, minVersionCode: min, apk: apkOf(record, url) };
     plan.push(`REQUIRE an APK: Android phones below version code ${min} show "Update required" and a link to ${record.versionName} (${record.versionCode})`);
+  }
+  if (o['min-play-version-code'] !== undefined) {
+    const min = whole('min-play-version-code');
+    const page = playPage(app.android.package);
+    const res = await fetch(page).catch((err) => refuse(`${page} doesn't answer: ${err.message}`));
+    if (!res.ok) refuse(`${page} answers HTTP ${res.status}: the app isn't public in Google Play, so phones would be sent nowhere.`);
+    change.play = { minVersionCode: min };
+    plan.push(`REQUIRE a Google Play build: phones below version code ${min} show "Update required" and a link to ${page}. Play doesn't say which one it serves: be sure ${min} is released to everybody`);
   }
   if (o['min-build'] !== undefined) {
     const storeUrl = o['store-url'] ?? channel.policy?.ios?.storeUrl ?? refuse("--min-build needs --store-url, the app's page in the App Store.");
@@ -267,7 +278,7 @@ async function policy(what, { o, channel, at, message, finish, thisRuntime, say 
     plan.push(`REQUIRE update ${head.id}: ${platform} phones on runtime version ${runtime} show "Updating…" and restart into it`);
   }
   for (const [lang, text] of Object.entries(message ?? {})) plan.push(`say, in ${lang}: ${text}`);
-  if (!plan.length) refuse('Set what? --min-version-code, --min-build, --min-update, --notice-en, --notice-pt.');
+  if (!plan.length) refuse('Set what? --min-version-code, --min-play-version-code, --min-build, --min-update, --notice-en, --notice-pt.');
   return finish(plan, async () => {
     channel.setPolicy(change, channel.time());
     await channel.commit();
@@ -280,8 +291,9 @@ async function policy(what, { o, channel, at, message, finish, thisRuntime, say 
 export function checkApk(apk, { channel, publicKeyCert, url }) {
   const wrong = (what) => refuse(`This APK ${what}: build it with scripts/build-apk.sh for the ${channel} channel.`);
   const plain = (pem) => pem.replace(/\s/g, '');
-  if (apk.package !== 'dev.agentbox.mobile') wrong(`is ${apk.package || 'not one that can be read'}`);
+  if (apk.package !== app.android.package) wrong(`is ${apk.package || 'not one that can be read'}`);
   if (!apk.updates || !apk.runtime) wrong('takes no updates over the air');
+  if (apk.distribution !== 'sideload') wrong('is a store build, which must not be given out here,');
   if (apk.channel !== channel) wrong(`takes its updates from the ${apk.channel || 'no'} channel`);
   if (apk.url !== url) wrong(`takes its updates from ${apk.url || 'nowhere'}`);
   if (plain(apk.certificate) !== plain(publicKeyCert)) wrong('trusts another signing key');
@@ -298,7 +310,8 @@ function status(channel, at, say) {
     const what = head.kind === 'rollback' ? 'rolled back to the APK' : `${m.id}: ${m.extra.agentbox.message} (${m.extra.agentbox.commit.slice(0, 9)})`;
     say(`  ${platform} ${runtime}: ${what}, ${headTime(head)}${minimumUpdateFor(p, platform, runtime) ? ', REQUIRED' : ''}`);
   }
-  if (p?.android) say(`  REQUIRED: APK ${p.android.minVersionCode} or newer, from ${p.android.apk.url}`);
+  if (p?.sideload) say(`  REQUIRED: APK ${p.sideload.minVersionCode} or newer, from ${p.sideload.apk.url}`);
+  if (p?.play) say(`  REQUIRED: Google Play build ${p.play.minVersionCode} or newer`);
   if (p?.ios) say(`  REQUIRED: iOS build ${p.ios.minBuildNumber} or newer, from ${p.ios.storeUrl}`);
   for (const [lang, text] of Object.entries(p?.message ?? {})) say(`  Says, in ${lang}: ${text}`);
 }

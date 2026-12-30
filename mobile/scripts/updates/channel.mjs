@@ -10,7 +10,7 @@ import { parsePolicy, readPolicy } from '../../src/features/updates/policy.ts';
 import { alg, keyid, verified } from '../../src/features/updates/signature.ts';
 
 export const root = path.resolve(import.meta.dirname, '../..');
-const app = JSON.parse(readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
+export const app = JSON.parse(readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
 
 export class Refused extends Error {}
 export const refuse = (why) => {

@@ -2,13 +2,14 @@
   "expo": {
     "name": "AgentBox",
     "slug": "agentbox",
+    "owner": "linting-dev",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "dev.agentbox.mobile",
+      "bundleIdentifier": "dev.useagentbox.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
         "NSAppTransportSecurity": {
@@ -107,7 +108,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.agentbox.mobile",
+      "package": "dev.useagentbox.mobile",
       "versionCode": 5,
       "permissions": [
         "android.permission.CAMERA",
@@ -148,7 +149,15 @@
         }
       ],
       "expo-localization",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#8b5cf6",
+          "defaultChannel": "default"
+        }
+      ],
+      "./plugins/distribution.js",
       [
         "expo-build-properties",
         {
@@ -198,7 +207,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "REPLACE_WITH_EAS_PROJECT_ID"
+        "projectId": "2fd35530-4f46-441d-9cd2-7ec5bae82abc"
       }
     }
   }

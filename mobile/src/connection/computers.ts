@@ -15,7 +15,7 @@ import { ComputerStore, ConnectionRegistry, type HelloDeps, type KeyValue, type 
 import { base64url } from './connect.ts';
 import { migrate, type OldMachineSession, type OldSession } from './migrate.ts';
 
-const kv: KeyValue = {
+export const kv: KeyValue = {
   get: async (k) => (Platform.OS === 'web' ? globalThis.localStorage?.getItem(k) ?? null : SecureStore.getItemAsync(k)),
   set: async (k, v) => (Platform.OS === 'web' ? globalThis.localStorage?.setItem(k, v) : SecureStore.setItemAsync(k, v)),
   remove: async (k) => (Platform.OS === 'web' ? globalThis.localStorage?.removeItem(k) : SecureStore.deleteItemAsync(k)),

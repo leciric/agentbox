@@ -35,7 +35,11 @@ type PhonePush struct {
 	Phone Phone
 }
 
-// SetPhonePush registers or replaces a phone's push notifications.
+// SetPhonePush registers or replaces a phone's push notifications. A token is
+// one install of the app, so another phone's row that has it is the same
+// phone, paired twice (by QR code and through Connect, or again after it
+// unpaired while this computer was off): that one loses it, or the phone would
+// get everything twice.
 func (s *Store) SetPhonePush(ctx context.Context, p PhonePush) error {
 	labels := ""
 	if len(p.Labels) > 0 {
@@ -45,13 +49,40 @@ func (s *Store) SetPhonePush(ctx context.Context, p PhonePush) error {
 		}
 		labels = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO phone_push (phone_id, token, kinds, quiet_from, quiet_to, time_zone, platform, labels, updated_at)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if p.Token != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE phone_push SET token = '' WHERE token = ? AND phone_id <> ?`, p.Token, p.PhoneID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO phone_push (phone_id, token, kinds, quiet_from, quiet_to, time_zone, platform, labels, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (phone_id) DO UPDATE SET token = excluded.token, kinds = excluded.kinds, quiet_from = excluded.quiet_from,
 			quiet_to = excluded.quiet_to, time_zone = excluded.time_zone, platform = excluded.platform, labels = excluded.labels,
 			updated_at = excluded.updated_at`,
 		p.PhoneID, p.Token, strings.Join(p.Kinds, ","), p.QuietFrom, p.QuietTo, p.TimeZone, p.Platform, labels, time.Now().Unix())
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PhonePushByToken is the push notifications of the phone token is
+// registered for, or ErrNotFound.
+func (s *Store) PhonePushByToken(ctx context.Context, token string) (PhonePush, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT phone_id FROM phone_push WHERE token = ? AND token <> ''`, token).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PhonePush{}, ErrNotFound
+	}
+	if err != nil {
+		return PhonePush{}, err
+	}
+	return s.PhonePushOf(ctx, id)
 }
 
 // PhonePushOf is a phone's push notifications, or ErrNotFound when it has

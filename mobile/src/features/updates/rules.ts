@@ -2,13 +2,27 @@
 // storage, so that Node's test runner can load it. updates.ts carries it out.
 import { minimumUpdateFor, rollbackFor, type MinimumUpdate, type Platform, type Policy } from './policy.ts';
 
+export type Distribution = 'store' | 'sideload';
+
+// distributionOf reads what the build says of itself. Only one that says it
+// was sideloaded is offered an APK: Google Play removes an app that offers one.
+export const distributionOf = (said: string | null | undefined): Distribution => (said === 'sideload' ? 'sideload' : 'store');
+
+// playPage is an app's page in Google Play, which opens in the Play app.
+export const playPage = (packageName: string) => `https://play.google.com/store/apps/details?id=${encodeURIComponent(packageName)}`;
+
 // The app on the phone: its APK or iOS build, and the update it runs.
 export interface Running {
   platform: Platform;
+  // From a store, which alone may install a new build, or the sideloaded APK
+  // (plugins/distribution.js).
+  distribution: Distribution;
   channel: string;
   runtime: string;
   // versionCode, or the iOS build number.
   build: number;
+  // The application ID, which names it in Google Play.
+  packageName: string;
   updateId: string;
   createdAt: string;
   embedded: boolean;
@@ -24,10 +38,16 @@ export const due = (now: number, last: number | undefined, held: boolean): boole
 // binaryRequired is what a phone whose APK or iOS build is too old must
 // install, and undefined when it needn't.
 export function binaryRequired(policy: Policy | undefined, running: Running): { url: string; version?: string; size?: number } | undefined {
+  if (running.platform === 'android' && running.distribution === 'store') {
+    const p = policy?.play;
+    if (!p || !(running.build > 0) || running.build >= p.minVersionCode) return undefined;
+    return { url: playPage(running.packageName) };
+  }
   if (running.platform === 'android') {
-    const a = policy?.android;
-    // A build number that can't be read is no reason to lock a phone out.
-    if (!a || !(running.build > 0) || running.build >= a.minVersionCode) return undefined;
+    const a = policy?.sideload;
+    // A build number that can't be read is no reason to lock a phone out, and
+    // another app's APK would install beside this one, not over it.
+    if (!a || a.packageName !== running.packageName || !(running.build > 0) || running.build >= a.minVersionCode) return undefined;
     return { url: a.apk.url, version: a.apk.versionName, size: a.apk.size };
   }
   const i = policy?.ios;

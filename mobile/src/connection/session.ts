@@ -15,8 +15,9 @@ import Constants from 'expo-constants';
 import type * as T from '../shared/api.ts';
 import { t } from '../shared/i18n.ts';
 import { dropSession, type MachineSession } from './connectSession.ts';
-import { usableRoutes, type Route } from '../shared/computers.ts';
-import { activeKey, loadComputers, noComputer, phoneOf, registry, setActive, store, subscribeActive, whenUnauthorized } from './computers.ts';
+import { preflight, usableRoutes, type Route } from '../shared/computers.ts';
+import { activeKey, helloDeps, kv, loadComputers, noComputer, phoneOf, registry, setActive, store, subscribeActive, whenUnauthorized } from './computers.ts';
+import { OwedUnpairs } from './owed.ts';
 import { isTailnet, parsePairingLink } from './pairing.ts';
 
 export interface Session {
@@ -279,12 +280,33 @@ export function sendsOnce(): boolean {
   return !!key && store.get(key)?.extra?.sendOnce === true;
 }
 
-// unpair revokes this phone in AgentBox, then forgets it.
+// tellUnpaired is POST /lan/unpair, which forgets the phone's token there,
+// and its push notifications with it. It answers the status.
+async function tellUnpaired(origin: string, token: string): Promise<number> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 10_000);
+  try {
+    return (await fetch(`${origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: abort.signal })).status;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const owed = new OwedUnpairs({ kv, preflight: (c, r) => preflight(helloDeps, c, r), unpair: tellUnpaired });
+
+// settleUnpairs tells the computers this phone left while they couldn't be
+// reached.
+export const settleUnpairs = (): Promise<void> => owed.settle().catch(() => {});
+
+// unpair revokes this phone in AgentBox, then forgets it. The computer may be
+// off, or have paired this phone twice (by QR code and through Connect):
+// whatever it wasn't told is told later (owed.ts).
 export async function unpair(): Promise<void> {
-  const s = current;
-  // Only over a route that proved itself: the token goes nowhere else.
-  if (s?.route) await fetch(`${s.origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
+  const key = activeKey();
+  const c = key ? store.get(key) : undefined;
+  if (c) await owed.add(c).catch(() => {});
   await forget();
+  void settleUnpairs();
 }
 
 // refreshPhone reads the phone's scopes again, which the computer may have

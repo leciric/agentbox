@@ -54,8 +54,8 @@ func TestPushAnswers(t *testing.T) {
 	if m.CategoryID != pushCategoryQuestion || m.Data["phone"] != "ph1" || m.Data["question"] != "q1" || m.Data["ref"] != "web/agent-3" {
 		t.Errorf("to a phone that answers = %+v", m)
 	}
-	if m := n.messageTo(phone(state.PhoneScopeRead, state.PhoneScopeChat)); m.CategoryID != "" || m.Data["question"] != "" || m.Data["phone"] != "" {
-		t.Errorf("to a phone that may only chat = %+v, want today's notification", m)
+	if m := n.messageTo(phone(state.PhoneScopeRead, state.PhoneScopeChat)); m.CategoryID != "" || m.Data["question"] != "" || m.Data["phone"] != "ph1" {
+		t.Errorf("to a phone that may only chat = %+v, want no buttons, and which computer it is from", m)
 	}
 	n.answer = permissionAnswer(p)
 	if m := n.messageTo(phone(state.PhoneScopeRead, state.PhoneScopeChat)); m.CategoryID != pushCategoryPermission || m.Data["allow"] != "once" {

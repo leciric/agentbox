@@ -8,13 +8,13 @@ import { ActivityIndicator, BackHandler, Keyboard, Linking, Modal, Platform, Pre
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '../../lib/i18n.tsx';
 import { Logo } from '../../ui/Logo.tsx';
-import { Download, RotateCw, X } from '../../ui/lucide.tsx';
+import { Download, ExternalLink, RotateCw, X } from '../../ui/lucide.tsx';
 import { Button } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { useOutbox } from '../threads/outbox.ts';
 import { sendingNow } from '../threads/outboxRules.ts';
 import { useHold, useTyping } from './hold.ts';
-import { check, restart, startUpdates, useUpdates, type Required } from './updates.ts';
+import { check, restart, running, startUpdates, useUpdates, type Required } from './updates.ts';
 
 // The check starts with the screens; or without them, if they never come: a
 // version that hangs on start is then replaced at the next one.
@@ -106,13 +106,13 @@ function Full({ required }: { required: Required }) {
       </View>
     );
   }
-  const android = Platform.OS === 'android';
+  const sideloaded = running.distribution === 'sideload';
   return (
     <ScrollView style={styles.full} contentContainerStyle={[styles.center, pad]} testID="update-required">
       <Logo size={56} />
       <Text style={styles.title}>{t('mobile.updates.required')}</Text>
       <Text style={styles.body}>{message ?? t('mobile.updates.requiredBody')}</Text>
-      {android && (
+      {sideloaded && (
         <View style={styles.steps}>
           <Text style={styles.step}>{t('mobile.updates.step.download')}</Text>
           <Text style={styles.step}>{t('mobile.updates.step.allow')}</Text>
@@ -120,8 +120,8 @@ function Full({ required }: { required: Required }) {
         </View>
       )}
       <Button
-        label={t(!android ? 'mobile.updates.openStore' : required.version ? 'mobile.updates.downloadVersion' : 'mobile.updates.download', { version: required.version ?? '', size: Math.max(1, Math.round((required.size ?? 0) / 1e6)) })}
-        icon={Download}
+        label={t(!sideloaded ? (Platform.OS === 'ios' ? 'mobile.updates.openStore' : 'mobile.updates.openPlay') : required.version ? 'mobile.updates.downloadVersion' : 'mobile.updates.download', { version: required.version ?? '', size: Math.max(1, Math.round((required.size ?? 0) / 1e6)) })}
+        icon={sideloaded ? Download : ExternalLink}
         style={styles.wide}
         onPress={() => void Linking.openURL(required.url).catch(() => {})}
       />

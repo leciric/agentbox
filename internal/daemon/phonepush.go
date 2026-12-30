@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	_ "time/tzdata" // a phone's quiet hours are in its own time zone, which the machine may have no file for
@@ -44,7 +46,21 @@ type phonePushState struct {
 	// permission request the chat reports again as it changes.
 	mu   sync.Mutex
 	sent map[string]time.Time
+	// receiptAfter is how long after a push its receipt is asked for, and
+	// testEvery how often a test's is, for at most testFor; zero is the
+	// defaults below.
+	receiptAfter, testEvery, testFor time.Duration
 }
+
+// Expo takes a push at once and hands it to Apple or Google after: only its
+// receipt says that they refused it (the app was removed, or the project has
+// no APNs or FCM key). Expo advises 15 minutes; a test, which somebody waits
+// for, asks sooner.
+const (
+	pushReceiptAfter     = 15 * time.Minute
+	pushTestReceiptEvery = time.Second
+	pushTestReceiptFor   = 8 * time.Second
+)
 
 // pushNote is one thing to push, to every phone that wants its kind.
 type pushNote struct {
@@ -142,26 +158,82 @@ func (s *Server) sendPushes(ctx context.Context, n pushNote) int {
 	return s.deliverPushes(ctx, msgs)
 }
 
-// deliverPushes posts msgs to Expo and returns how many it took.
+// deliverPushes posts msgs to Expo and returns how many it took. What became
+// of those is read later, in the background.
 func (s *Server) deliverPushes(ctx context.Context, msgs []push.Message) int {
+	sent, taken, _ := s.postPushes(ctx, msgs)
+	if sent > 0 {
+		go func() {
+			ctx := s.runCtx
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(cmp.Or(s.phonePush.receiptAfter, pushReceiptAfter)):
+			}
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			_, _ = s.readReceipts(ctx, taken)
+		}()
+	}
+	return sent
+}
+
+// postPushes posts msgs to Expo. It returns how many it took, their tokens by
+// ticket, and why it refused the last it didn't.
+func (s *Server) postPushes(ctx context.Context, msgs []push.Message) (int, map[string]string, error) {
 	tickets, err := s.phonePush.client.Send(ctx, msgs)
 	if err != nil {
 		s.logf("push: %v", err)
 	}
-	sent := 0
+	sent, taken := 0, map[string]string{}
 	for i, t := range tickets {
-		switch {
-		case t.Status == "ok":
+		if t.Status == "ok" {
 			sent++
-		case t.Gone():
-			if err := s.store.DropPushToken(ctx, msgs[i].To); err != nil {
-				s.logf("push: forgetting a phone's token: %v", err)
-			}
-		default:
-			s.logf("push: Expo refused a notification: %s %s", t.Details.Error, t.Message)
+			taken[t.ID] = msgs[i].To
+			continue
 		}
+		err = s.pushRefused(ctx, msgs[i].To, t)
 	}
-	return sent
+	return sent, taken, err
+}
+
+// readReceipts reads what became of the pushes taken, a token by ticket, and
+// drops them from it. It returns how many arrived at Apple's or Google's, and
+// why the last that didn't was refused. One with no receipt yet stays.
+func (s *Server) readReceipts(ctx context.Context, taken map[string]string) (int, error) {
+	receipts, err := s.phonePush.client.Receipts(ctx, slices.Sorted(maps.Keys(taken)))
+	if err != nil {
+		s.logf("push: %v", err)
+		return 0, err
+	}
+	delivered := 0
+	for id, r := range receipts {
+		token, ok := taken[id]
+		if !ok {
+			continue
+		}
+		delete(taken, id)
+		if r.Status == "ok" {
+			delivered++
+			continue
+		}
+		err = s.pushRefused(ctx, token, r)
+	}
+	return delivered, err
+}
+
+// pushRefused is a push that Expo, Apple or Google refused: a token that
+// reaches nobody is forgotten. It returns why, in words.
+func (s *Server) pushRefused(ctx context.Context, token string, t push.Ticket) error {
+	if t.Gone() {
+		if err := s.store.DropPushToken(ctx, token); err != nil {
+			s.logf("push: forgetting a phone's token: %v", err)
+		}
+		return errors.New("this phone's push token no longer works: open the app again to get a new one")
+	}
+	err := fmt.Errorf("refused by Expo's push service: %s", strings.TrimSpace(t.Details.Error+" "+t.Message))
+	s.logf("push: %v", err)
+	return err
 }
 
 // quietAt says now is in the phone's quiet hours, read in its time zone.
@@ -276,6 +348,12 @@ func (s *Server) lanPush(w http.ResponseWriter, r *http.Request, addr string) {
 					row.Labels = cur.Labels
 				}
 			}
+			// The same phone under another pairing: what it chose there
+			// goes with its token. Only registering sends a token, so what
+			// comes with it is what the app read, not a new choice.
+			if had, herr := s.store.PhonePushByToken(ctx, req.Token); herr == nil && had.PhoneID != p.ID {
+				row.Kinds, row.QuietFrom, row.QuietTo = had.Kinds, had.QuietFrom, had.QuietTo
+			}
 		}
 		if err != nil {
 			writeLANError(w, http.StatusBadRequest, err.Error())
@@ -356,10 +434,35 @@ func (s *Server) lanPushTest(w http.ResponseWriter, r *http.Request, p state.Pho
 		writeLANError(w, http.StatusInternalServerError, err.Error())
 		return
 	default:
-		out.Sent = s.deliverPushes(r.Context(), []push.Message{n.message(row.Token)}) == 1
-		if !out.Sent {
-			out.Error = "Expo's push service didn't take it: see the daemon's log"
+		row.Phone = p
+		if err := s.testPush(r.Context(), n.messageTo(row)); err != nil {
+			out.Error = err.Error()
+		} else {
+			out.Sent = true
 		}
 	}
 	_ = writeJSON(w, http.StatusOK, out)
+}
+
+// testPush sends m and waits a little for its receipt, so that a project with
+// no push credentials says so rather than "sent". No receipt by then is taken
+// for sent: Expo has it.
+func (s *Server) testPush(ctx context.Context, m push.Message) error {
+	sent, taken, err := s.postPushes(ctx, []push.Message{m})
+	if sent == 0 {
+		return cmp.Or(err, errors.New("Expo's push service didn't take it"))
+	}
+	every := cmp.Or(s.phonePush.testEvery, pushTestReceiptEvery)
+	for end := time.Now().Add(cmp.Or(s.phonePush.testFor, pushTestReceiptFor)); time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+		n, err := s.readReceipts(ctx, taken)
+		if n > 0 || len(taken) == 0 {
+			return err
+		}
+	}
+	return nil
 }
