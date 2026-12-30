@@ -87,7 +87,7 @@ isn't enough.
 - **Computers and hubs** are sent `unlink`, with the reason `account_deleted`. One that is off is
   answered `unlinked` (404) when it next asks.
 - **The apps** open the page with `account`, the account they are on, so that another one isn't deleted
-  by mistake. The phone app adds `redirect` (`agentbox://…` only) and `state`, and the browser comes back
+  by mistake. The phone app adds `redirect` (`agentbox://…` or a loopback address, as when signing in) and `state`, and the browser comes back
   to it with `deleted=1&state=…`. They find the page in `account_deletion_endpoint` of
   `/.well-known/agentbox-connect`; a service without it can't delete accounts.
 - **GitHub's and Google's grants aren't revoked**: that takes an access token, and the service drops

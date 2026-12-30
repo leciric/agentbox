@@ -166,11 +166,13 @@ describe('the page', () => {
     expect(text).toContain('What is deleted');
     expect(text).toContain('What stays');
     expect(text).toContain('href="/auth/google?next=%2Fdelete-account"');
-    const d = (await (await w.call('/.well-known/agentbox-connect')).json()) as Record<string, string>;
+    const known = await w.call('/.well-known/agentbox-connect');
+    expect(known.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    const d = (await known.json()) as Record<string, string>;
     expect(d.account_deletion_endpoint).toBe('https://connect.test/delete-account');
   });
 
-  it('names what goes, and goes back only to the phone app', async () => {
+  it('names what goes, and goes back only to an app', async () => {
     const cookie = await w.signIn('github', ana);
     const m = await w.link(cookie, '<ana>-desk');
     const open = async (q: string) => (await w.call(`${PATH}?${q}`, { headers: { Cookie: cookie } })).text();
@@ -178,6 +180,7 @@ describe('the page', () => {
     expect(text).toContain('&lt;ana&gt;-desk');
     expect(text).toContain('name="redirect" value="agentbox://connect"');
     expect(await open('redirect=https://evil.test/')).not.toContain('evil.test');
+    expect(await open('redirect=http://localhost:8081/connect')).toContain('value="http://localhost:8081/connect"');
     await w.signIn('github', bo);
     const { id } = (await env.DB.prepare("SELECT id FROM accounts WHERE email = 'bo@example.com'").first<{ id: string }>())!;
     expect(await open(`account=${id}`)).toContain("which isn't the account the app is signed in to");

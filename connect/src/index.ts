@@ -109,7 +109,7 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 
 export async function handle(req: Request, env: Env, ctx: Ctx, fetcher: Fetch): Promise<Response> {
   const url = new URL(req.url);
-  const api = url.pathname.startsWith('/v1/') || url.pathname === '/oauth/token';
+  const api = url.pathname.startsWith('/v1/') || url.pathname === '/oauth/token' || url.pathname === '/.well-known/agentbox-connect';
   try {
     if (api && req.method === 'OPTIONS') return cors(new Response(null, { status: 204 }));
     const res = await route(req, url, env, ctx, fetcher);
@@ -541,7 +541,7 @@ interface DeleteParams {
   state: string;
 }
 
-function deleteParams(get: (k: string) => unknown): DeleteParams {
+function deleteParams(env: Env, get: (k: string) => unknown): DeleteParams {
   const str = (k: string) => {
     const v = get(k);
     return typeof v === 'string' ? v : '';
@@ -549,8 +549,8 @@ function deleteParams(get: (k: string) => unknown): DeleteParams {
   const redirect = str('redirect');
   return {
     account: /^acct_[A-Za-z0-9]{1,64}$/.test(str('account')) ? str('account') : '',
-    // Only the phone app: a desktop learns of it from the service.
-    redirect: /^agentbox:\/\/[A-Za-z0-9._~\/-]*$/.test(redirect) ? redirect : '',
+    // An app, as a sign-in goes back to: never another site.
+    redirect: redirect !== `${env.PUBLIC_URL}/oauth/done` && redirectAllowed(env, redirect) ? redirect : '',
     state: str('state').slice(0, 512),
   };
 }
@@ -562,7 +562,7 @@ function deletedURL(p: DeleteParams): string {
 }
 
 async function deleteAccountPage(req: Request, env: Env, url: URL): Promise<Response> {
-  const p = deleteParams((k) => url.searchParams.get(k));
+  const p = deleteParams(env, (k) => url.searchParams.get(k));
   // Deleted already, by a try whose answer was lost.
   if (p.account && !(await accountExists(env, p.account))) return deletedPage(deletedURL(p));
   return deletionStep(env, p, await webAccount(req, env));
@@ -588,7 +588,7 @@ async function deletionStep(env: Env, p: DeleteParams, acct: Awaited<ReturnType<
 async function deleteAccount(req: Request, env: Env, ctx: Ctx, fetcher: Fetch): Promise<Response> {
   sameSite(req, env);
   const f = await req.formData();
-  const p = deleteParams((k) => f.get(k));
+  const p = deleteParams(env, (k) => f.get(k));
   if (!p.account) throw new HTTPError(400, 'invalid_request', 'That request names no account.');
   const done = () => {
     const headers = { 'Set-Cookie': setCookie(SESSION_COOKIE, '', 0) };
