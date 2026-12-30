@@ -59,6 +59,8 @@ test('the app takes its updates from our server, on the channel its EAS profile 
 test('the Firebase file is used when there is one, and a build without it goes on', () => {
   assert.equal(config({}).android.googleServicesFile, undefined);
   assert.equal(config({ GOOGLE_SERVICES_JSON: '' }).android.googleServicesFile, undefined);
+  // What eas-cli may set it to where the file isn't.
+  assert.equal(config({ GOOGLE_SERVICES_JSON: '{"client":[]}' }).android.googleServicesFile, undefined);
   assert.equal(config({ GOOGLE_SERVICES_JSON: firebase }).android.googleServicesFile, firebase);
   assert.doesNotThrow(() => config({ ...profile('preview'), EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'android' }));
 });
@@ -92,7 +94,9 @@ test('each value is recognised, and each wrong one said', () => {
 test('check:store lists what is missing, for the stores asked about', () => {
   const all = { platforms: ['android', 'ios'], app, eas: {}, pkg: { version: app.version }, env: {}, privacy: '[GAP 1: a date]', sdk: undefined, signing: undefined, home: dir };
   const first = report(all);
-  assert.equal(first.build.length, 2);
+  assert.equal(first.build.length, 1);
+  assert.match(first.ask[0], /no copy at/);
+  assert.match(report({ ...all, env: { GOOGLE_SERVICES_JSON: other } }).build.join(), /not dev\.useagentbox\.mobile/);
   assert.match(first.submit[0], /1 marks/);
   assert.deepEqual(report({ ...all, eas: done, env: { GOOGLE_SERVICES_JSON: firebase } }).build, []);
   assert.deepEqual(report({ ...all, platforms: ['android'], env: { GOOGLE_SERVICES_JSON: firebase } }).build, []);
@@ -115,7 +119,7 @@ test('EAS computes the runtime version publishing does, and preview has its own'
   // As scripts/updates.mjs publishes, on a computer without the file.
   const [publish, easHere, easThere, preview] = await Promise.all([
     runtime({ AGENTBOX_MOBILE_CHANNEL: 'production', AGENTBOX_MOBILE_DISTRIBUTION: 'sideload', NODE_ENV: 'production' }),
-    runtime(profile('production')),
+    runtime({ ...profile('production'), GOOGLE_SERVICES_JSON: '{"client":[]}' }),
     runtime({ ...profile('production'), EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'android', GOOGLE_SERVICES_JSON: firebase }),
     runtime(profile('preview')),
   ]);

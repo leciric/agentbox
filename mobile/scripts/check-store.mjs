@@ -24,7 +24,7 @@ export function report({ platforms, app, eas, pkg, env, privacy, sdk, signing, h
     projectIdProblem(app.extra?.eas?.projectId),
     app.owner ? undefined : 'owner in app.json is missing: the Expo organization the project is in.',
     ios ? ascAppIdProblem(eas) : undefined,
-    android ? firebaseProblem(firebase, app.android.package) : undefined,
+    android && firebase ? firebaseProblem(firebase, app.android.package) : undefined,
     android ? sdk : undefined,
     app.version === pkg.version ? undefined : `version is ${app.version} in app.json and ${pkg.version} in package.json: they must match.`,
     signing,
@@ -35,7 +35,7 @@ export function report({ platforms, app, eas, pkg, env, privacy, sdk, signing, h
     'An AgentBox Connect account can\'t be deleted, from the app or the web, and both stores ask for it (RELEASING.md, Store forms). Take this line out of scripts/check-store.mjs when it can.',
   ].filter(Boolean);
   const ask = [
-    android ? 'EAS has the Firebase file as GOOGLE_SERVICES_JSON, for production and preview: eas env:list --environment production' : undefined,
+    android ? `EAS has the Firebase file as GOOGLE_SERVICES_JSON (a build stops without it): eas env:list --environment production.${firebase ? '' : ` This computer has no copy at ${kept}, which the sideloaded APK needs for push.`}` : undefined,
     android ? 'EAS has the FCM V1 key, which push is sent with, and Google Play\'s service account key: eas credentials -p android' : undefined,
     ios ? 'EAS has the APNs key, the distribution certificate and the App Store Connect API key: eas credentials -p ios' : undefined,
   ].filter(Boolean);
@@ -47,7 +47,7 @@ export function report({ platforms, app, eas, pkg, env, privacy, sdk, signing, h
 // be updated over the air.
 export function signingProblem(env, certificate, home = homedir()) {
   const file = env.AGENTBOX_MOBILE_UPDATES_KEY || path.join(home, '.config/agentbox-mobile/updates-signing.key');
-  const fix = 'Find it, or replace it with updates.crt before the first store build (RELEASING.md, step 1).';
+  const fix = 'Find it, or replace it with updates.crt before the first store build (RELEASING.md, Replacing the signing key).';
   let key;
   try {
     key = createPrivateKey(readFileSync(file));

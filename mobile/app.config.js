@@ -19,7 +19,7 @@
 // A store build on the production channel stops here while an account's value
 // is missing (store.js).
 const { X509Certificate } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 const { distribution } = require('./plugins/distribution.js');
 const { buildProblems } = require('./store.js');
@@ -39,7 +39,9 @@ module.exports = ({ config }) => {
     const problems = buildProblems(config, env);
     if (problems.length) throw new Error(`This store build is missing:\n${problems.map((p) => `  - ${p}`).join('\n')}\n\`npm run check:store\` lists everything; RELEASING.md says where each comes from.`);
   }
-  const firebase = env.GOOGLE_SERVICES_JSON;
+  // eas-cli may set it, on the publisher's computer, to something other than a
+  // file's path: only the builder has the file.
+  const firebase = env.GOOGLE_SERVICES_JSON && existsSync(env.GOOGLE_SERVICES_JSON) ? env.GOOGLE_SERVICES_JSON : undefined;
   return {
     ...config,
     android: { ...config.android, ...(firebase ? { googleServicesFile: firebase } : {}) },

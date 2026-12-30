@@ -18,6 +18,7 @@
 // in the native modules it hashes: .kotlin folders (expo's own list leaves out
 // build, .gradle and .cxx), and React Native's Gradle plugin takes the package
 // attribute out of their AndroidManifest.xml. build-apk.sh checks it.
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 
 const firebase = process.env.GOOGLE_SERVICES_JSON;
@@ -25,7 +26,7 @@ const firebase = process.env.GOOGLE_SERVICES_JSON;
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
   // The Firebase file by the very path expo hashes it by, relative and maybe outside the app.
-  ignorePaths: ['**/.kotlin/**/*', 'eas.json', '.easignore', ...(firebase ? [path.relative(__dirname, path.resolve(__dirname, firebase))] : [])],
+  ignorePaths: ['**/.kotlin/**/*', 'eas.json', '.easignore', ...(firebase && existsSync(path.resolve(__dirname, firebase)) ? [path.relative(__dirname, path.resolve(__dirname, firebase))] : [])],
   sourceSkips: ['ExpoConfigVersions', 'PackageJsonScriptsAll', 'GitIgnore'],
   fileHookTransform: (source, chunk) =>
     chunk && source.type === 'file' && source.filePath.endsWith('AndroidManifest.xml') ? chunk.toString().replace(/(<manifest[^>]*?)\s+package="[^"]*"/, '$1').replace(/<manifest\s+/, '<manifest ') : chunk,

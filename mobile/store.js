@@ -34,7 +34,7 @@ function firebaseProblem(file, packageName) {
 
 // buildProblems is what stops the store build being configured now. EAS
 // evaluates the app's config twice: on the publisher's computer, which can't
-// see a secret file kept at EAS nor which platform it is for, and on the
+// see the file kept at EAS nor which platform it is for, and on the
 // builder (EAS_BUILD), which knows both. iOS alone needs ascAppId, and
 // Android alone the Firebase file, so one store can go before the other.
 function buildProblems(config, env, eas) {
