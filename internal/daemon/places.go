@@ -48,17 +48,29 @@ type placeComputer struct {
 	api.Place
 	connect *connect.Peer // nil for a hub's
 	hubID   string
+	// stale: as Connect last listed it, so when it was last seen says nothing
+	// of now.
+	stale bool
 }
 
 // placeComputers are the user's other computers, each as a place without its
 // load, and what couldn't be listed.
 func (s *Server) placeComputers(ctx context.Context) (out []placeComputer, errs []error) {
-	peers, linked, err := s.connectComputerList(ctx, false)
+	// As last read when Connect can't be reached: they are still the places
+	// profiles name, not gone ones.
+	var peers lastRead[[]connect.Peer]
+	since := s.last.since()
+	c, linked, err := s.connectInfo(ctx)
+	if linked && err == nil {
+		if peers, err = s.lastConnectMachines(ctx, c, since); err != nil {
+			err = fmt.Errorf("asking AgentBox Connect for this account's other computers: %w", err)
+		}
+	}
 	if linked && err != nil {
 		errs = append(errs, err)
 	}
-	for _, p := range peers {
-		c := placeComputer{connect: &p, Place: api.Place{
+	for _, p := range peers.Value {
+		c := placeComputer{connect: &p, stale: peers.Stale, Place: api.Place{
 			ID: api.PlaceMachinePrefix + connectOriginPrefix + p.ID, Kind: api.PlaceKindComputer, Name: cmp.Or(p.Name, p.Hostname, p.ID),
 			From: api.MachineFromConnect, Hostname: p.Hostname, Version: p.Version, State: api.PlaceOffline,
 		}}
@@ -686,7 +698,7 @@ func (s *Server) placeState(ctx context.Context, c *placeComputer) {
 			switch code := s.connectApproval(c.connect.ID); {
 			case code != "":
 				c.State, c.ApprovalCode = api.PlaceApproval, code
-			case time.Since(c.LastSeenAt) < 2*s.connect.every:
+			case !c.stale && time.Since(c.LastSeenAt) < 2*s.connect.every:
 				c.State = api.PlaceOnline
 			}
 			return

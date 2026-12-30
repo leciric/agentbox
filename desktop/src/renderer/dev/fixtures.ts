@@ -1149,6 +1149,7 @@ export function pullRequests(): T.ProjectPullRequests {
   // ?pulls=limited: the account's hourly limit ran out after this was read,
   // twelve minutes ago.
   const limited = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pulls') === 'limited';
+  const offline = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pulls') === 'offline';
   const error: T.GitHubError = {
     kind: 'rateLimited',
     account: 'default',
@@ -1163,7 +1164,9 @@ export function pullRequests(): T.ProjectPullRequests {
     github: 'leciric/agentbox',
     githubAccount: 'default',
     githubLogin: 'someone',
-    fetchedAt: new Date(Date.now() - (limited ? 12 * 60_000 : 0)).toISOString(),
+    // ?pulls=offline: as last read, GitHub out of reach since.
+    fetchedAt: new Date(Date.now() - (offline ? 14 * 60 : limited ? 12 : 0) * 60_000).toISOString(),
+    ...(offline && { stale: true }),
     canMerge: true,
     canMergeKnown: true,
     mergeMethods: ['merge', 'squash', 'rebase'],
@@ -3114,7 +3117,7 @@ function devDelay(name: string, otherwise: number): number {
 }
 async function pullsRequest(method: string, path: string) {
   const query = new URLSearchParams(location.search);
-  if (query.get('pulls') !== '1' && query.get('pulls') !== 'limited' && query.get('app') !== 'pulls') return undefined;
+  if (query.get('pulls') !== '1' && query.get('pulls') !== 'limited' && query.get('pulls') !== 'offline' && query.get('app') !== 'pulls') return undefined;
   const json = (body: unknown) => ({ status: 200, body: JSON.stringify(body), contentType: 'application/json' });
   const list = pullRequests();
   list.pullRequests = list.pullRequests.map((p) => (devMerged.has(p.number) ? { ...p, state: 'merged' } : p));

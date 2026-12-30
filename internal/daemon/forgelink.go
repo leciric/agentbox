@@ -217,9 +217,12 @@ func (s *Server) listedForgeLink(p state.Project, remote forge.Remote, ref forge
 		}
 	}
 	if remote.Kind == forge.GitHub || !ref.isPull {
-		if is, ok := s.issues.peek(key, ref.number, recent); ok {
-			link.Kind, link.Title, link.State, link.URL, link.Author = api.ForgeLinkIssue, is.Title, "open", is.URL, is.Author
-			return true
+		issues, _ := peekLast[[]github.Issue](s.last, lastIssues, state.LastReadProject(p.Name), key, recent)
+		for _, is := range issues {
+			if is.Number == ref.number {
+				link.Kind, link.Title, link.State, link.URL, link.Author = api.ForgeLinkIssue, is.Title, "open", is.URL, is.Author
+				return true
+			}
 		}
 	}
 	return false

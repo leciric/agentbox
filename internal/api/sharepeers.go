@@ -226,6 +226,10 @@ type ProjectRemote struct {
 	// and the rest); "" from an owner from before access levels, which
 	// allowed everything.
 	Access string `json:"access,omitempty"`
+	// FetchedAt is when the owner last listed it, and Stale that the owner
+	// can't be reached now, or hasn't been since this daemon started.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // SharePairRequest is what a peer's daemon sends the owner's

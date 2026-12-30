@@ -143,3 +143,81 @@ func TestFirstOrgSkillsFetchIsNotWaitedOut(t *testing.T) {
 		t.Errorf("fetched %d times, want once for all three", n)
 	}
 }
+
+// The app's list of an organization's skills can end before the first fetch a
+// chat started without waiting for: that chat gets them from the list's.
+// Not parallel: it replaces FetchOrgSkills.
+func TestListingOrgSkillsInstallsThemWhereTheFirstFetchWasNotWaitedFor(t *testing.T) {
+	ctx := context.Background()
+	creds := credentials.Store{Dir: t.TempDir()}
+	if err := creds.SaveClaudeToken("raced", "tok-raced-org-skills"); err != nil {
+		t.Fatal(err)
+	}
+	answer := make(chan struct{})
+	var asked atomic.Int32
+	prev := FetchOrgSkills
+	FetchOrgSkills = func(context.Context, string) ([]skills.OrgSkill, error) {
+		if asked.Add(1) == 1 {
+			<-answer // the chat's, still under way when the list's answers
+		}
+		return []skills.OrgSkill{orgSkill("raced")}, nil
+	}
+	t.Cleanup(func() { FetchOrgSkills = prev })
+	st := openInternalStore(t)
+	if err := st.AddProject(ctx, state.Project{Name: "p", Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	lead := state.Agent{Project: "p", Name: state.LeadName, Role: state.RoleLead, AI: "claude", ClaudeAccount: "raced", Status: state.AgentReady}
+	if err := st.AddAgent(ctx, lead); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Creds: creds, Store: st, Paths: paths.Paths{Data: t.TempDir()}}
+	impatient, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := m.OrgSkills(impatient, "raced"); got != nil {
+		t.Fatalf("before the answer: %v", got)
+	}
+	for i := 0; asked.Load() == 0 && i < 1000; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	installed := filepath.Join(m.Paths.LeadHome("p"), ".claude/skills/raced", skills.File)
+	if _, err := os.Stat(installed); err == nil {
+		t.Fatal("installed before anything was fetched")
+	}
+	if list, err := m.ListOrgSkills(ctx, "raced"); err != nil || len(list) != 1 {
+		t.Fatalf("the list = %v, %v", list, err)
+	}
+	var err error
+	for range 1000 {
+		if _, err = os.Stat(installed); err == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil {
+		t.Errorf("the chat that didn't wait never got the skill: %v", err)
+	}
+	close(answer)
+}
+
+// Two fetches at once, the chat's and the list's: the one begun last is what
+// stays, whichever ends first.
+func TestAnOlderOrgSkillsFetchDoesNotReplaceANewerOne(t *testing.T) {
+	t.Parallel()
+	before, after := []skills.OrgSkill{orgSkill("before")}, []skills.OrgSkill{orgSkill("after")}
+	for _, newerFirst := range []bool{true, false} {
+		e := &orgSkillEntry{}
+		older, newer := e.begin(), e.begin()
+		if newerFirst {
+			e.take(newer, after, nil)
+			if e.take(older, before, nil) || e.take(older, nil, errors.New("offline")) || !e.ok {
+				t.Error("the older fetch counted")
+			}
+		} else if !e.take(older, before, nil) || !e.take(newer, after, nil) {
+			t.Error("a newer answer didn't count as a change")
+		}
+		if len(e.skills) != 1 || e.skills[0].Name != "after" {
+			t.Errorf("newer first %v: kept %+v", newerFirst, e.skills)
+		}
+	}
+}

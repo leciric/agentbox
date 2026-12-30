@@ -108,6 +108,7 @@ pub fn projects(fake: &Fake) -> Vec<Project> {
             id: "r1".into(),
             owner: OWNER.into(),
             access: String::new(),
+            ..Default::default()
         }),
         ..Default::default()
     }]

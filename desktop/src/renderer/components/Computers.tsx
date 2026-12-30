@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { Cloud, Laptop, Monitor, Server } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import type * as T from '../../shared/api';
 import type { EnvironmentTarget, HubAccount } from '../../preload';
 import { api } from '../lib/api';
 import { listComputers, showComputers, type Computer } from '../lib/computers';
@@ -43,7 +44,7 @@ const thisMachineKey = 'agentbox.connect.thisMachine';
 // and this computer's name come from this computer's daemon, so only while
 // this window manages it; on a Connect computer, the account's computers come
 // from that one's daemon (the same account).
-export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; reached: Record<string, boolean | undefined>; thisMachineId?: string; loading: boolean } {
+export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; reached: Record<string, boolean | undefined>; thisMachineId?: string; loading: boolean; connectList?: T.ConnectMachines } {
   const web = useWeb();
   const target = useTarget();
   const local = !web && target?.kind === 'local';
@@ -69,12 +70,14 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; rea
     thisName: share.data?.name,
     connect: local || onConnect ? connect.data : undefined,
     connectMachines: machines.data?.machines,
+    connectStale: machines.data?.stale,
     thisMachineId: thisMachine,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
   });
   // reached: whether each hub answered the last time it was asked.
   const reached = Object.fromEntries((hubs.data ?? []).map((hub, i) => [hub.url, environments[i]?.isError ? false : environments[i]?.data ? true : undefined]));
-  return { computers, hubs: hubs.data ?? [], reached, thisMachineId: thisMachine, loading: !target || hubs.isPending };
+  // connectList says how old the Connect account's part of the list is.
+  return { computers, hubs: hubs.data ?? [], reached, thisMachineId: thisMachine, loading: !target || hubs.isPending, connectList: connect.data?.linked ? machines.data : undefined };
 }
 
 // useShowComputers: whether there is another computer than this one to show

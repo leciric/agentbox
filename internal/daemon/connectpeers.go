@@ -69,8 +69,24 @@ func (s *Server) connectClientKey(ctx context.Context) (*ecdsa.PrivateKey, error
 
 var errConnectNotLinked = errors.New("this computer isn't signed in to AgentBox Connect: sign in under Settings → Connect")
 
+// connectMachinesTTL is how long the account's list of computers stands.
+const connectMachinesTTL = 10 * time.Second
+
+// lastConnectMachines is the account's other computers for showing: the last
+// list at once, dated, with the service asked again behind it (lastreads.go):
+// with no network they are still the user's computers.
+func (s *Server) lastConnectMachines(ctx context.Context, c connectInfo, since int) (lastRead[[]connect.Peer], error) {
+	return readLast(ctx, s.last, lastAsk[[]connect.Peer]{
+		kind: lastMachines, owner: state.LastReadConnect, key: c.link.Machine, since: since,
+		ttl:     func([]connect.Peer) time.Duration { return connectMachinesTTL },
+		read:    s.connectClient(c).Peers,
+		changed: func() { s.publishConnect() },
+	})
+}
+
 func (s *Server) listConnectMachines(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	since := s.last.since()
 	c, linked, err := s.connectInfo(ctx)
 	if !linked {
 		return writeJSON(w, http.StatusOK, api.ConnectMachines{Machines: []api.ConnectMachine{}})
@@ -78,12 +94,13 @@ func (s *Server) listConnectMachines(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	peers, err := s.connectClient(c).Peers(ctx)
+	got, err := s.lastConnectMachines(ctx, c, since)
 	if err != nil {
 		return err
 	}
+	peers := got.Value
 	have := s.connectPeers(ctx)
-	out := api.ConnectMachines{Machines: make([]api.ConnectMachine, 0, len(peers))}
+	out := api.ConnectMachines{Machines: make([]api.ConnectMachine, 0, len(peers)), FetchedAt: &got.At, Stale: got.Stale}
 	s.connect.mu.Lock()
 	for _, p := range peers {
 		m := api.ConnectMachine{ID: p.ID, Name: p.Name, Hostname: p.Hostname, URL: p.URL, Version: p.Version}
@@ -208,10 +225,11 @@ func (s *Server) checkConnectPeer(ctx context.Context, p connectPeer) error {
 	return nil
 }
 
-// forgetConnectPeers drops every session with the others, as signing out
-// does: unlinking tells them to end those sessions (connect/).
+// forgetConnectPeers drops every session with the others and their list, as
+// signing out does: unlinking tells them to end those sessions (connect/).
 func (s *Server) forgetConnectPeers(ctx context.Context) {
 	_ = s.secrets().SetSetting(ctx, state.SettingConnectPeers, "")
+	s.last.forget(state.LastReadConnect)
 	s.connect.mu.Lock()
 	clear(s.connect.peerWaits)
 	s.connect.mu.Unlock()

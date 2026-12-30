@@ -70,3 +70,10 @@ test('computers show only once there is another computer than this one', () => {
   assert.equal(showComputers(two), true);
   assert.equal(showComputers(listComputers({ web: false, target: { kind: 'local' }, hubs: [{ url: 'https://h', environments: [{ id: 'e1', name: 'box', online: true, hostname: 'box' }] }] })), true);
 });
+
+test('a list Connect last answered a while ago keeps its computers, and not whether they are on', () => {
+  const src = { web: false, target: { kind: 'local' as const }, connect: { linked: true, machineId: 'm1' }, connectMachines: [machine('m3', 'zed', true)], hubs: [] };
+  const online = (connectStale: boolean) => listComputers({ ...src, connectStale }).find((c) => c.connectId === 'm3')!.online;
+  assert.equal(online(false), true);
+  assert.equal(online(true), undefined);
+});

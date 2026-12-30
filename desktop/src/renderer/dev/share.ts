@@ -53,7 +53,7 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
   let projects: T.Project[] | null = null;
   const withProjects = (base: T.Project) => {
     const local = NAMES.map((name, i) => ({ ...base, name, displayName: name, position: i, remote: undefined }));
-    const remote = remoteProjects.map(([id, owner, name], i) => ({ ...base, name: `${id}~${name}`, displayName: name, position: 100 + i, remote: { id, owner, access: 'full' } }));
+    const remote = remoteProjects.map(([id, owner, name], i) => ({ ...base, name: `${id}~${name}`, displayName: name, position: 100 + i, remote: { id, owner, access: 'full', ...(id === 'remote_eve' && { fetchedAt: ago(60 * 14), stale: true }) } }));
     return [...local, ...remote];
   };
   const swap = setInterval(() => {

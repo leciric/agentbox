@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/skills"
 	"agentbox/internal/state"
@@ -19,14 +20,14 @@ func TestOrgSkillsMergeAcrossAccounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fetch := func(_ context.Context, account string) []skills.OrgSkill {
+	fetch := func(_ context.Context, account string) []api.OrgSkill {
 		if account != "work" && account != "work2" {
 			return nil
 		}
-		return []skills.OrgSkill{
+		return toAPIOrgSkills([]skills.OrgSkill{
 			{Name: "zeta", Description: "z", Files: []state.SkillFile{{Path: "SKILL.md", Content: []byte("---\nname: zeta\n---\n")}, {Path: "a.txt", Content: []byte("12")}}},
 			{Name: "alpha", Description: "a"},
-		}
+		})
 	}
 	// "" is the default account, work, the first saved: named once.
 	got := orgSkillsOf(context.Background(), creds, []string{"", "work", "work2", "personal", "missing-but-valid"}, fetch)

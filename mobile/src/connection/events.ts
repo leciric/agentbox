@@ -16,6 +16,7 @@ import * as Network from 'expo-network';
 import { AppState } from 'react-native';
 import EventSource from 'react-native-sse';
 import * as T from '../shared/api.ts';
+import { sourceKey } from '../features/changes/diff.ts';
 import { applyHere, hereKey } from '../features/people/here.ts';
 import { applyChatEvents, reread, resetChatEvents, type ChatEvent } from '../features/threads/thread.ts';
 import { confirmOpenChats, readOpenChats } from '../features/threads/useThread.ts';
@@ -139,11 +140,19 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
     case T.EventQuestion:
       void queryClient.invalidateQueries({ queryKey: scoped('questions', data) });
       break;
-    case T.EventPulls:
+    case T.EventPulls: {
+      const { project, number } = (data ?? {}) as Partial<T.PullsChange>;
+      if (project && number) {
+        // Only this one, or its files: what was last read showed meanwhile.
+        void queryClient.invalidateQueries({ queryKey: ['pull', project, number] });
+        void queryClient.invalidateQueries({ queryKey: ['changes', sourceKey({ project, pr: number })] });
+        break;
+      }
       void queryClient.invalidateQueries({ queryKey: scoped('pulls', data) });
       void queryClient.invalidateQueries({ queryKey: scoped('sessionOutput', data) });
       void queryClient.invalidateQueries({ queryKey: ['review'] });
       break;
+    }
     case T.EventReview:
       // A merge when green set, taken back or given up is on the project's
       // pull requests too.

@@ -424,6 +424,7 @@ func (s *Server) forgetPeerProject(ctx context.Context, p state.Project) {
 		s.logf("peers: taking back the project %s: %v", p.Name, err)
 		return
 	}
+	s.forgetProjectReads(p.Name)
 	s.meter.ForgetProject(p.Name)
 	_ = os.RemoveAll(p.Root)
 	s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name, Removed: true})

@@ -2738,6 +2738,18 @@ var migrations = []string{
 		cpu_us INTEGER NOT NULL, io_us INTEGER NOT NULL, memory_us INTEGER NOT NULL
 	);
 	CREATE INDEX resource_calls_by_time ON resource_calls (started_at)`,
+	// The last successful read of what is read elsewhere, for when it can't
+	// be reached (lastreads.go). data is gzipped JSON and size its length;
+	// it is last, so a sum of the sizes reads none of it.
+	`CREATE TABLE last_reads (
+		kind  TEXT NOT NULL,
+		owner TEXT NOT NULL,
+		key   TEXT NOT NULL,
+		at    INTEGER NOT NULL,
+		size  INTEGER NOT NULL,
+		data  BLOB NOT NULL,
+		PRIMARY KEY (kind, owner, key)
+	)`,
 }
 
 // failedCreates drops the rows a failed create_agent left among the remote
@@ -3747,6 +3759,9 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE peer = ?`, name); err != nil {
 			return fmt.Errorf("removing project %q's %s: %w", name, table, err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM last_reads WHERE owner = ?`, LastReadProject(name)); err != nil {
+		return fmt.Errorf("removing project %q's last reads: %w", name, err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE name = ?`, name)
 	if err != nil {

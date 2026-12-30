@@ -13,6 +13,7 @@ test('what keeps a pull request from merging', () => {
   assert.equal(mergeBlock(pr({ checks: 'failing' }), pulls()), 'failing');
   assert.equal(mergeBlock(pr(), pulls({ canMergeKnown: true, canMerge: false })), 'noPermission');
   assert.equal(mergeBlock(pr(), pulls({ canMergeKnown: false, canMerge: false })), undefined);
+  assert.equal(mergeBlock(pr(), pulls({ stale: true })), 'stale');
 });
 
 test('the method last used, when the repository still allows it', () => {

@@ -63,7 +63,7 @@ func waitForPulls(ctx context.Context, c *api.Client, project string) (api.Fleet
 	deadline := time.Now().Add(8 * time.Second)
 	for attempt := 0; ; attempt++ {
 		fleet, err := c.Fleet(ctx, project)
-		if err != nil || !fleet.PullsRefreshing || fleet.PullsFetchedAt != nil || time.Now().After(deadline) {
+		if err != nil || !fleet.PullsRefreshing || fleet.PullsFetchedAt != nil && !fleet.PullsStale || time.Now().After(deadline) {
 			return fleet, err
 		}
 		wait := min(100*time.Millisecond*time.Duration(attempt+1), 500*time.Millisecond)

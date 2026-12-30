@@ -88,6 +88,7 @@ func (s *Server) reconcileProject(ctx context.Context, p state.Project) {
 	if len(workers) == 0 {
 		return
 	}
+	since := s.readSince(p)
 	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return // no GitHub to ask
@@ -97,16 +98,20 @@ func (s *Server) reconcileProject(ctx context.Context, p state.Project) {
 	s.pulls.readFor(key, p.Name)
 	before, _ := s.pulls.state(key)
 	fetch, cancel := context.WithTimeout(github.InBackground(ctx, "reconcile"), pullsFetchTimeout)
+	keep := s.keepPulls(key, since)
 	entry := s.fetchPulls(fetch, client, repo, heads, before)
 	cancel()
 	if entry.listErr.failed() {
+		keep(entry) // refused, what was read before goes
 		s.logf("reconciling pull requests in %s: %s", p.Name, entry.listErr.message)
 		return
 	}
 	// What was read is the cache's too, so the lists read next agree with it.
 	s.pulls.invalidate(key)
 	if gen, ok := s.pulls.claim(key, heads); ok {
-		s.pulls.finish(key, gen, entry)
+		if e, stored, _ := s.pulls.finish(key, gen, entry); stored {
+			keep(e)
+		}
 	}
 	prs := entry.byAgent(heads)
 	for _, a := range workers {

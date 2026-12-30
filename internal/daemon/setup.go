@@ -312,6 +312,7 @@ func (s *Server) saveClaudeToken(w http.ResponseWriter, r *http.Request) error {
 	if err := s.manager(nil).Creds.SaveClaudeToken(req.Account, req.Token); err != nil {
 		return err
 	}
+	s.last.forget(state.LastReadClaudes) // what another sign-in under this name could see
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -434,6 +435,7 @@ func (s *Server) runClaudeLogin(ctx context.Context, log io.Writer, login *claud
 	if err := s.manager(nil).Creds.SaveClaudeToken(login.account, token); err != nil {
 		return nil, err
 	}
+	s.last.forget(state.LastReadClaudes)
 	return map[string]string{"account": login.account}, nil
 }
 
@@ -495,6 +497,7 @@ func (s *Server) removeClaudeAccount(w http.ResponseWriter, r *http.Request) err
 	if err := s.manager(nil).Creds.RemoveClaudeAccount(r.PathValue("account")); err != nil {
 		return err
 	}
+	s.last.forget(state.LastReadClaude(r.PathValue("account")))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -550,6 +553,7 @@ func (s *Server) renameClaudeAccount(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	s.logf("Renamed the Claude Code account %q to %q", old, name)
+	s.last.forget(state.LastReadClaude(old))
 	s.chat.RenameClaudeAccount(old, name)
 	// Every project's chat brief may list the account by name, whether or not
 	// the project picked it, so each lead gets its brief written again.

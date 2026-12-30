@@ -322,7 +322,13 @@ pub async fn route(
                     })
                     .collect()
             });
-            json(StatusCode::OK, &ConnectMachines { machines: list })
+            json(
+                StatusCode::OK,
+                &ConnectMachines {
+                    machines: list,
+                    ..Default::default()
+                },
+            )
         }
         (Method::POST, ["v1", "connect", "machines", id, "open"]) => {
             let found = with(|s| {

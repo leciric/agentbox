@@ -131,14 +131,18 @@ export function step(index: number, count: number, by: number): number {
 
 // MergeBlock is why a pull request can't be merged from the review: it
 // isn't open any more, it's a draft, its checks fail, it conflicts with its
-// base, or the project's account may not merge in this repository.
-export type MergeBlock = 'merged' | 'closed' | 'draft' | 'failing' | 'conflict' | 'noPermission';
+// base, the project's account may not merge in this repository, or GitHub
+// hasn't answered for a while, so nothing of this is known to be so.
+export type MergeBlock = 'merged' | 'closed' | 'draft' | 'failing' | 'conflict' | 'noPermission' | 'stale';
+
+type MergeFacts = Pick<T.ProjectPullRequests, 'canMergeKnown' | 'canMerge' | 'stale'>;
 
 // mergeBlock is what stops pr being merged, or null when it can be: the
 // confirmation still warns about checks that haven't finished.
-export function mergeBlock(pr: T.PullRequest, pulls?: Pick<T.ProjectPullRequests, 'canMergeKnown' | 'canMerge'>): MergeBlock | null {
+export function mergeBlock(pr: T.PullRequest, pulls?: MergeFacts): MergeBlock | null {
   if (pr.state === 'merged') return 'merged';
   if (pr.state !== 'open') return 'closed';
+  if (pulls?.stale) return 'stale';
   if (pr.draft) return 'draft';
   if (pulls?.canMergeKnown && !pulls.canMerge) return 'noPermission';
   if (pr.conflict) return 'conflict';
@@ -151,11 +155,12 @@ const blockLabels: Record<Exclude<MergeBlock, 'merged' | 'closed'>, MessageKey> 
   failing: 'review.mergeBlocked.failing',
   conflict: 'review.mergeBlocked.conflict',
   noPermission: 'review.mergeBlocked.noPermission',
+  stale: 'review.mergeBlocked.stale',
 };
 
 // mergeBlockReason is why an open pull request can't be merged, in a
 // sentence shown beside its Merge, or undefined when it can.
-export function mergeBlockReason(pr: T.PullRequest, pulls?: Pick<T.ProjectPullRequests, 'canMergeKnown' | 'canMerge'>): string | undefined {
+export function mergeBlockReason(pr: T.PullRequest, pulls?: MergeFacts): string | undefined {
   const blocked = mergeBlock(pr, pulls);
   return blocked && blocked !== 'merged' && blocked !== 'closed' ? t(blockLabels[blocked], { base: pr.baseBranch ?? '' }) : undefined;
 }

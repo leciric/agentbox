@@ -267,6 +267,62 @@ func TestLeadPullsPutOpenOnesFirst(t *testing.T) {
 	}
 }
 
+// What was read of a pull request a while ago says when wherever the lead
+// reads it, the one-line form too; a merge stands.
+func TestLeadPullsReadLongAgoSayWhen(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	long := now.Add(-14 * time.Hour)
+	prs := []api.PullRequest{{Number: 5, State: "merged", HeadBranch: "a"}, {Number: 9, State: "open", Checks: "passing", HeadBranch: "b"}}
+	for _, tt := range []struct {
+		name, branch, want string
+		p                  leadPulls
+	}{
+		{"just read", "b", "pull request #9 open, checks passing", leadPulls{prs: prs, at: now}},
+		{"read by an earlier daemon", "b", "pull request #9 open, checks passing (as of 14h00m ago)", leadPulls{prs: prs, at: long, old: true}},
+		{"merged", "a", "pull request #5 merged", leadPulls{prs: prs, at: long, old: true}},
+		{"the watch's last look, before a restart", "b", "pull request #9 open, checks failing (as of 14h00m ago)",
+			leadPulls{prs: prs, at: now, watches: []state.PRWatch{{Number: 9, Agent: "agent-01", Checks: "failing", UpdatedAt: long}}}},
+	} {
+		lines, _, _ := tt.p.of(state.Agent{Name: "agent-01", Branch: tt.branch}, now)
+		if len(lines) != 1 || lines[0].short != tt.want {
+			t.Errorf("%s = %+v, want %q", tt.name, lines, tt.want)
+		}
+	}
+}
+
+// Another computer's pull requests are as old as its own read of GitHub, not
+// as our read of its list.
+func TestLeadRemotePullsAreAsOldAsTheirRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	const id = "k3j2h1g0f9"
+	now := time.Now()
+	read := now.Add(-14 * time.Hour)
+	name := "agent-01" + mountSep + id
+	if err := d.srv.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: "p", MachineID: connectOriginPrefix + id, MachineName: "Laptop", Agent: "agent-01", Status: state.RemoteDone, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(api.Fleet{PullsFetchedAt: &read, PullsStale: true, Agents: []api.FleetAgent{{Agent: api.Agent{Name: name}, PR: &api.PullRequest{Number: 9, State: "open", Checks: "passing"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fleet mountFleet
+	if err := json.Unmarshal(data, &fleet); err != nil {
+		t.Fatal(err)
+	}
+	l := mountList{at: now, agents: []api.Agent{{Name: name, State: "running"}}}
+	l.took(fleet, fleet.Agents, now)
+	d.srv.mounts.mu.Lock()
+	d.srv.mounts.lists = map[string]*mountList{mountKey(id, "p"): &l}
+	d.srv.mounts.mu.Unlock()
+	got := d.srv.leadRemoteAgents(ctx, "p", leadPulls{}, now)
+	if len(got) != 1 || len(got[0].prs) != 1 || got[0].prs[0].short != "pull request #9 open, checks passing (as of 14h00m ago)" {
+		t.Errorf("agents = %+v, want its pull request as of 14 hours ago", got)
+	}
+}
+
 // A second question that joined the first one's read still gets its diff when
 // the first runs out of time waiting for a slot. Not parallel: it takes every
 // slot there is.

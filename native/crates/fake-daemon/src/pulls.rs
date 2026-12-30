@@ -469,7 +469,9 @@ impl Pulls {
     }
 
     /// list is GET /v1/projects/{p}/pulls (pulls.go's projectPullRequests).
+    /// With FAKE_PULLS=stale it is as last read, GitHub not answering since.
     pub fn list(&self, project: &str) -> ProjectPullRequests {
+        let stale = std::env::var("FAKE_PULLS").is_ok_and(|v| v == "stale");
         ProjectPullRequests {
             project: project.into(),
             github: REPO.into(),
@@ -484,7 +486,8 @@ impl Pulls {
             can_merge: true,
             can_merge_known: true,
             merge_methods: vec!["squash".into(), "merge".into(), "rebase".into()],
-            fetched_at: Some(self.ago(1)),
+            fetched_at: Some(self.ago(if stale { 14 * 60 } else { 1 })),
+            stale,
             ..Default::default()
         }
     }
@@ -546,6 +549,7 @@ impl Pulls {
                 })
                 .collect(),
             changed_files: (f.files)().len() as i64,
+            ..Default::default()
         })
     }
 
@@ -555,6 +559,7 @@ impl Pulls {
         Some(PullRequestFiles {
             files: Self::files(f).into_iter().map(|(p, _)| p).collect(),
             truncated: false,
+            ..Default::default()
         })
     }
 
@@ -567,6 +572,7 @@ impl Pulls {
             .map(|(p, patch)| PullFileDiff {
                 path: p.path,
                 patch,
+                ..Default::default()
             })
     }
 

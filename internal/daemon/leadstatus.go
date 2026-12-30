@@ -328,6 +328,7 @@ type leadPulls struct {
 	watches []state.PRWatch
 	prs     []api.PullRequest
 	at      time.Time // when prs were read; zero when never, or unknown
+	old     bool      // they may well have changed since (pullsEntry.old)
 }
 
 func (s *Server) leadPulls(ctx context.Context, project string) leadPulls {
@@ -347,6 +348,7 @@ func (s *Server) leadPulls(ctx context.Context, project string) leadPulls {
 	p.prs = e.prs
 	if !e.listErr.failed() || !e.listedAt.IsZero() {
 		p.at = e.readAt()
+		p.old = e.old(s.pulls.now())
 	}
 	return p
 }
@@ -366,6 +368,7 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 	type known struct {
 		pr  api.PullRequest
 		age string
+		old bool
 	}
 	var watched []known
 	for _, w := range p.watches {
@@ -379,12 +382,12 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 		if pr.State == "closed" && p.at.Before(w.UpdatedAt) {
 			pr.State = "open" // reopened; a merge can't be
 		}
-		age := p.age(now)
+		age, old := p.age(now), p.old || p.at.IsZero()
 		if pr.State == "open" {
-			open, age = true, chat.Ago(now, w.UpdatedAt)
+			open, age, old = true, chat.Ago(now, w.UpdatedAt), now.Sub(w.UpdatedAt) >= lastOld
 			pr.Checks, pr.Review, pr.Conflict = w.Checks, w.Review, w.Conflict
 		}
-		watched = append(watched, known{pr, age})
+		watched = append(watched, known{pr, age, old})
 	}
 	if len(watched) > 0 {
 		// The watch goes by number, and keeps a merged one until its next look.
@@ -398,7 +401,7 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 			return 1
 		})
 		for _, k := range watched {
-			lines = append(lines, prWords(k.pr, true, k.age))
+			lines = append(lines, prWords(k.pr, true, k.age, k.old))
 		}
 		return lines, open, prBase(&watched[0].pr)
 	}
@@ -410,7 +413,7 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 	}
 	switch {
 	case found != nil:
-		return []leadPR{prWords(*found, false, p.age(now))}, found.State == "open", prBase(found)
+		return []leadPR{prWords(*found, false, p.age(now), p.old || p.at.IsZero())}, found.State == "open", prBase(found)
 	case p.at.IsZero():
 		return []leadPR{{line: "Pull request: not known, GitHub's list couldn't be read or hasn't been yet"}}, false, nil
 	}
@@ -418,8 +421,9 @@ func (p leadPulls) of(a state.Agent, now time.Time) (lines []leadPR, open bool, 
 }
 
 // prWords is a pull request in a line. watched says its review and conflict
-// were read; the list it comes from otherwise has only its checks.
-func prWords(pr api.PullRequest, watched bool, age string) leadPR {
+// were read; the list it comes from otherwise has only its checks. old has its
+// short form say its age too, but for a merge, which stands.
+func prWords(pr api.PullRequest, watched bool, age string, old bool) leadPR {
 	out := fmt.Sprintf("Pull request #%d", pr.Number)
 	if pr.Title != "" {
 		out += fmt.Sprintf(" %q", headWords(pr.Title, 80))
@@ -436,6 +440,9 @@ func prWords(pr api.PullRequest, watched bool, age string) leadPR {
 		if !watched && !pr.Watched {
 			out += ", review and conflicts not known"
 		}
+	}
+	if old && pr.State != "merged" {
+		short += " (as of " + age + ")"
 	}
 	return leadPR{out + " (as of " + age + ")", short}
 }
@@ -489,7 +496,7 @@ func (s *Server) leadRemoteAgents(ctx context.Context, project string, prs leadP
 					la.diff = diffWords(f.Changes) + " (as that computer said " + chat.Ago(now, l.fleetAt) + ")"
 				}
 				if f.PR != nil {
-					la.prs, la.openPR = []leadPR{prWords(*f.PR, false, chat.Ago(now, l.fleetAt))}, f.PR.State == "open"
+					la.prs, la.openPR = []leadPR{prWords(*f.PR, false, chat.Ago(now, l.pullsAt), l.pullsStale || now.Sub(l.pullsAt) >= lastOld)}, f.PR.State == "open"
 				}
 			}
 			if la.prs == nil {

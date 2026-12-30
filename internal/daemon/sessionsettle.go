@@ -294,7 +294,9 @@ func (s *Server) prsOf(p state.Project, agents []state.Agent) (map[string]*api.P
 	if err != nil {
 		return nil, false
 	}
-	return entry.byAgent(heads), !entry.at.IsZero()
+	// A list GitHub wouldn't read again is the last one: a pull request opened
+	// since isn't on it, so it settles nothing.
+	return entry.byAgent(heads), !entry.at.IsZero() && !entry.listErr.failed()
 }
 
 // sessionOutputRoute answers GET /v1/projects/{project}/sessions/{session}/output.

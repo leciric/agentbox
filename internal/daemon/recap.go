@@ -249,7 +249,7 @@ func (s *Server) recapAgents(ctx context.Context, start, end time.Time, agents m
 			past = append(past, a)
 		}
 	}
-	past = s.refreshArchivedPRs(ctx, past)
+	s.refreshArchivedSoon(past)
 	byProject := map[string][]state.ArchivedAgent{}
 	for _, p := range past {
 		a := agentOf(p.Project, p.Name)

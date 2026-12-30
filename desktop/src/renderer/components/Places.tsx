@@ -13,6 +13,7 @@ import { openAgent } from './chat/AgentPermissionCard';
 import { ComputerIcon, OnlineDot, computerName, routeLine, routeTitle, statusLine, switcherLine, useComputers, useOpenComputer, useTarget } from './Computers';
 import { ConfirmDialog } from './ConfirmDialog';
 import { openHubSignIn, useConnect } from './ConnectSettings';
+import { LastRead } from './LastRead';
 import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
 import { usePlacesQuery } from './PlaceChips';
 import { usePools } from './Placement';
@@ -205,6 +206,7 @@ function hubState(place: HubPlace<T.Agent>, tr: Tr): string {
 export function PlaceList() {
   const t = useT();
   const places = usePlaces();
+  const { connectList } = useComputers();
   const profiles = useProfileCount();
   const connect = useConnect();
   const web = 'web' in window.agentbox;
@@ -228,6 +230,7 @@ export function PlaceList() {
     });
   return (
     <SettingRow label={t('places.listLabel')} description={t('places.listDescription')}>
+      <LastRead of={connectList} source="AgentBox Connect" className="mb-2" />
       <ul className="grid gap-2" data-computers>
         {places.map((place) =>
           place.kind === 'computer' ? (

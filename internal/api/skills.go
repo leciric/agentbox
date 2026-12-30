@@ -138,4 +138,8 @@ type OrgSkill struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 	// Content is its SKILL.md.
 	Content string `json:"content"`
+	// FetchedAt is when the organization last listed it, and Stale that it
+	// can't be asked now.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }

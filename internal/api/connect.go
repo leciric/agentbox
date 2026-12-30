@@ -164,6 +164,11 @@ func (c *Client) RemoveConnectDevice(ctx context.Context, key string) error {
 // app does (POST /v1/connect/machines/{id}/open).
 type ConnectMachines struct {
 	Machines []ConnectMachine `json:"machines"`
+	// FetchedAt is when the service last listed them, and Stale that it was a
+	// while ago or it can't be reached now; EventConnect says when a list
+	// read behind the answer has come.
+	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
 }
 
 // ConnectMachine is one of the account's other computers.

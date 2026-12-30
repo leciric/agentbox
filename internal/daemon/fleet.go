@@ -60,14 +60,14 @@ func (s *Server) fleet(w http.ResponseWriter, r *http.Request) error {
 	for i, st := range statuses {
 		agents[i] = st.Agent
 	}
-	repo, entry, heads, refreshing, err := s.projectPulls(p, agents)
+	repo, entry, heads, refreshing, err := s.projectPullsShown(p, agents, false)
 	var prs map[string]*api.PullRequest
 	if err == nil {
 		out.GitHub = repo.String()
 		out.GitHubError = s.githubErrorFrom(p, repo, entry.listErr)
 		out.PullsRefreshing = refreshing
 		if at := entry.readAt(); !at.IsZero() {
-			out.PullsFetchedAt = &at
+			out.PullsFetchedAt, out.PullsStale = &at, entry.old(s.pulls.now())
 		}
 		prs = entry.byAgent(heads)
 	} else {

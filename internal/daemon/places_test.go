@@ -382,6 +382,31 @@ func TestPlacesOnAConnectComputer(t *testing.T) {
 	}
 }
 
+// With Connect out of reach after a restart, the account's computers are still
+// the places a profile names, not gone ones, and nothing says they couldn't be
+// listed: the list says how old it is (listConnectMachines).
+func TestPlacesAfterARestartOffline(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m := startConnectPair(t)
+	set := api.UpdateProfilePlaces{Allowed: &[]string{"local", "machine:connect:mA"}}
+	if _, err := m.laptop.client.UpdateAccountProfile(ctx, 1, api.UpdateAccountProfileRequest{Places: &set}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.laptop.client.Places(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.fl.other = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }
+	m.laptop.restarted()
+	places, err := m.laptop.client.Places(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := placeOf(t, places, "machine:connect:mA"); p.Name != "Desk" || p.State != api.PlaceOffline || p.CanOpen || len(places.Errors) != 0 {
+		t.Errorf("Desk = %+v, errors %q", p, places.Errors)
+	}
+}
+
 // The card for a pool is a real one, in the chat whose turn asked, a project's
 // and the Home chat's alike: the tool call waits until the user answers it.
 func TestChatProfilesWaitOnACardInTheirChat(t *testing.T) {

@@ -103,6 +103,7 @@ test('mergeBlock says why a pull request can’t be merged from the review', () 
   assert.equal(mergeBlock({ ...pr, state: 'merged' }), 'merged');
   assert.equal(mergeBlock({ ...pr, state: 'closed' }), 'closed');
   assert.equal(mergeBlock(pr, { canMergeKnown: true, canMerge: false }), 'noPermission');
+  assert.equal(mergeBlock(pr, { canMergeKnown: true, canMerge: true, stale: true }), 'stale', 'what was last read is not merged by');
   assert.equal(mergeBlock(pr, { canMergeKnown: false, canMerge: false }), null, 'not known is not a no');
 });
 

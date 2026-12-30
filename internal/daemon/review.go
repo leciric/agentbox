@@ -347,7 +347,9 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			e.item.Verdict, e.item.ReviewedAt = api.ReviewReviewed, &at
 		}
 		if e.finished && e.item.Verdict == "" && !e.ended {
-			prRead := !unknown[a.Name] && (e.item.PR == nil || prs[a.Name] != nil)
+			// Checks GitHub hasn't confirmed for a while are unknown, not
+			// what they were (pullsEntry.old).
+			prRead := !unknown[a.Name] && (e.item.PR == nil || prs[a.Name] != nil && !entry.old(s.pulls.now()))
 			e.item.Risk = riskHere(e.item, ev, findings[a.Name], proof, onPool(a), prRead, s.prWatch.isFlaky(p.Name, e.item.PR))
 		}
 		if h, ok := headlines[a.Name]; ok {

@@ -254,12 +254,14 @@ pub async fn route(
                             label: "5-hour".into(),
                             utilization: 0.21,
                             resets_at: at(2 * 3600 + 58 * 60 + 30),
+                            ..Default::default()
                         },
                         ClaudeLimitWindow {
                             name: "seven_day".into(),
                             label: "Weekly".into(),
                             utilization: 0.46,
                             resets_at: at(3 * 86400),
+                            ..Default::default()
                         },
                     ],
                     ..Default::default()
@@ -274,12 +276,14 @@ pub async fn route(
                             label: "5-hour".into(),
                             utilization: 0.72,
                             resets_at: at(40 * 60),
+                            ..Default::default()
                         },
                         ClaudeLimitWindow {
                             name: "seven_day".into(),
                             label: "Weekly".into(),
                             utilization: 0.88,
                             resets_at: at(86400),
+                            ..Default::default()
                         },
                     ],
                     ..Default::default()

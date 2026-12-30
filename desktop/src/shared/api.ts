@@ -1777,6 +1777,11 @@ export interface PullsChange {
   github: string;
   fetchedAt: string;
   unchanged?: boolean;
+  number?: number;
+}
+
+export interface IssuesChange {
+  project: string;
 }
 
 export interface Self {
@@ -2706,6 +2711,8 @@ export interface OrgSkill {
   size: number;
   updatedAt: string;
   content: string;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface BrowserCookies {
@@ -3159,6 +3166,7 @@ export interface ProjectPullRequests {
   canMergeKnown?: boolean;
   mergeMethods?: string[];
   fetchedAt?: string;
+  stale?: boolean;
   refreshing?: boolean;
 }
 
@@ -3203,6 +3211,7 @@ export interface ProjectIssues {
   pickUpIssues: boolean;
   label: string;
   fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface MergePullRequestRequest {
@@ -3256,6 +3265,8 @@ export interface PullRequestDetail {
   body: string;
   checkRuns: PullCheck[];
   changedFiles: number;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface ForgeLink {
@@ -3281,6 +3292,8 @@ export interface PullCheck {
 export interface PullRequestFiles {
   files: PullFile[];
   truncated?: boolean;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface PullFile {
@@ -3295,6 +3308,8 @@ export interface PullFile {
 export interface PullFileDiff {
   path: string;
   patch: string;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface SelfForge {
@@ -3437,6 +3452,7 @@ export interface Fleet {
   githubAccount?: string;
   githubError?: GitHubError;
   pullsFetchedAt?: string;
+  pullsStale?: boolean;
   remote?: RemoteAgent[];
   away?: RemoteAgent[];
   pullsRefreshing?: boolean;
@@ -4407,6 +4423,8 @@ export interface ConnectRedeemRefusal {
 
 export interface ConnectMachines {
   machines: ConnectMachine[];
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface ConnectMachine {
@@ -4555,6 +4573,8 @@ export interface ProjectRemote {
   id: string;
   owner: string;
   access?: string;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 export interface ShareRunOn {
@@ -6515,6 +6535,7 @@ export const NotifyMedia = "media";
 export const NotifyFinished = "finished";
 export const NotifyFailed = "failed";
 export const EventPulls = "pulls";
+export const EventIssues = "issues";
 export const ForkUntrusted = "untrusted";
 export const ForkAllowed = "allowed";
 export const ForkAuthor = "author";
