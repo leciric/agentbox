@@ -11,7 +11,8 @@
 Esta política cobre o **AgentBox**: o **aplicativo AgentBox para celular** (iOS e Android), o
 aplicativo para computador, a ferramenta de linha de comando e o daemon, e os serviços on-line por
 trás deles: o **AgentBox Connect** (`connect.useagentbox.dev`), o servidor de atualizações do
-aplicativo para celular e o serviço de atualização, uso e relatórios em `useagentbox.dev`.
+aplicativo para celular, a lista de versões em `downloads.useagentbox.dev` e o serviço de
+atualização, uso e relatórios em `useagentbox.dev`.
 [What AgentBox sends](privacy.md) (em inglês) lista cada campo que o lado do computador nos envia.
 
 ## Quem somos
@@ -127,7 +128,9 @@ trabalho deles. Consulte essa pessoa ou organização.
 Eles rodam no seu computador e guardam ali seus projetos, chats, configurações e credenciais. Eles nos enviam:
 
 - **Verificação de atualizações**, ativada por padrão: um ID de instalação aleatório, a versão do
-  AgentBox, o sistema operacional e o tipo de processador.
+  AgentBox, o sistema operacional e o tipo de processador. Enquanto ela está ativada, o AgentBox
+  também lê a cada hora a nossa lista pública de versões em `downloads.useagentbox.dev`, sem
+  acrescentar nada sobre você ao pedido.
 - **Estatísticas de uso anônimas**, ativadas por padrão: o mesmo ID e os mesmos campos, com contagens
   dos recursos usados e eventos técnicos, como quanto um turno demorou, quantos tokens usou, quantos
   projetos e agentes existem, o estado da máquina virtual do AgentBox e erros sem nomes, caminhos
@@ -161,8 +164,9 @@ Não tomamos decisões automatizadas sobre você com esses dados.
 
 ## Quem recebe
 
-- **Cloudflare**: executa o Connect, seu banco de dados e seus túneis, e o servidor de atualizações do
-  aplicativo para celular. **[GAP 3: confirmar quem hospeda o serviço de atualização, uso e
+- **Cloudflare**: executa o Connect, seu banco de dados e seus túneis, o servidor de atualizações do
+  aplicativo para celular e o `downloads.useagentbox.dev`, ao qual o AgentBox e seus scripts de
+  instalação pedem a lista de versões. **[GAP 3: confirmar quem hospeda o serviço de atualização, uso e
   relatórios em `useagentbox.dev`, e qualquer outro fornecedor que possa ver esses dados]**
 - **Expo, Apple e Google**: notificações push, e Apple ou Google no ditado, como explicado acima.
 - **GitHub ou Google**: a entrada no Connect.

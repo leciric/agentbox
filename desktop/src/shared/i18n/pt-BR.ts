@@ -1842,7 +1842,7 @@ export const ptBR: Messages = {
   'settings.pagesStack.never': 'Nunca',
   'settings.usageStats.checkOff': 'Verificar atualizações está desligado',
   'settings.errorReports.description': 'Quando o app ou o daemon encontra um erro inesperado, ou trava, envia aos desenvolvedores do AgentBox um relatório dele.',
-  'settings.errorReports.details': 'O erro ou a falha, onde aconteceu, e a versão do app e do sistema, com tokens, e-mails e pastas pessoais removidos: sem logs e sem nada que você digitou. Um feito enquanto o daemon não responde espera até ele responder.',
+  'settings.errorReports.details': 'O erro ou a falha, onde aconteceu, e a versão do app e do sistema, com tokens, e-mails e pastas pessoais removidos. Se o daemon parou sem explicação, também o final do log dele. Um relatório feito enquanto o daemon não responde espera até ele responder.',
   'settings.entry.built-with-badge.label': 'Adicionar "Built with AgentBox" aos pull requests',
   'settings.entry.built-with-badge.keywords': 'built with agentbox selo badge rodapé pull request descrição atribuição crédito shields',
   'settings.builtWithBadge.description': 'Os agentes terminam a descrição dos pull requests com uma linha discreta "Built with AgentBox" e um selo que leva ao repositório do AgentBox.',

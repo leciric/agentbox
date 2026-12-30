@@ -9,8 +9,9 @@
 
 This policy covers **AgentBox**: the **AgentBox phone app** (iOS and Android), the desktop app, the
 command-line tool and daemon, and the online services behind them: **AgentBox Connect**
-(`connect.useagentbox.dev`), the phone app's update server, and the update, usage and report service
-at `useagentbox.dev`. [What AgentBox sends](privacy.md) lists every field the desktop side sends us.
+(`connect.useagentbox.dev`), the phone app's update server, the list of releases at
+`downloads.useagentbox.dev`, and the update, usage and report service at `useagentbox.dev`.
+[What AgentBox sends](privacy.md) lists every field the desktop side sends us.
 
 ## Who we are
 
@@ -78,7 +79,7 @@ and quiet hours. We don't receive that token.
 Your computer sends each notification to Expo, which passes it to **Apple** or **Google** for
 delivery. It holds a title and a short text, which can include the names of a project, agent or pull
 request, and a line of what an agent said, asked or wants to run. To stop this, turn notifications
-off in the phone's settings, or choose which kinds you get under **Settings** in the app.
+off in the phone's settings, or choose which kinds you get under **This phone** in the app.
 
 ### App updates
 
@@ -119,7 +120,8 @@ the data on it: accounts, computers, devices and, for agents placed on it, their
 These run on your computer and keep your projects, chats, settings and credentials there. They send us:
 
 - **Update check**, on by default: a random installation ID, the AgentBox version, the operating
-  system and the processor type.
+  system and the processor type. While it is on, AgentBox also reads our public list of releases at
+  `downloads.useagentbox.dev` every hour, adding nothing about you to the request.
 - **Anonymous usage stats**, on by default: that same ID and those fields, with counts of the
   features used and technical events, such as how long a turn took, how many tokens it used, how
   many projects and agents there are, the state of AgentBox's virtual machine, and errors with names,
@@ -153,7 +155,8 @@ We don't make automated decisions about you with this data.
 
 ## Who receives it
 
-- **Cloudflare**: runs Connect, its database and tunnels, and the phone app's update server.
+- **Cloudflare**: runs Connect, its database and tunnels, the phone app's update server, and
+  `downloads.useagentbox.dev`, which AgentBox and its install scripts ask for the list of releases.
   **[GAP 3: confirm who hosts the update, usage and report service at `useagentbox.dev`, and any
   other provider that can see this data]**
 - **Expo, Apple and Google**: push notifications, and Apple or Google for dictation, as above.
