@@ -5,11 +5,11 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { connectTo, knownServices, refresh, service as defaultService, signIn, signOut, useConnect, type MachineState } from '../../connection/connectSession.ts';
+import { connectTo, deleteAccount, knownServices, refresh, service as defaultService, signIn, signOut, useConnect, type MachineState } from '../../connection/connectSession.ts';
 import type { Machine } from '../../connection/connect.ts';
-import { openMachine, phoneName } from '../../connection/session.ts';
+import { leave, openMachine, phoneName } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
-import { ChevronRight, LogIn, LogOut, Monitor, RotateCw, Server } from '../../ui/lucide.tsx';
+import { ChevronRight, LogIn, LogOut, Monitor, RotateCw, Server, Trash2 } from '../../ui/lucide.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { useTextHold } from '../updates/hold.ts';
@@ -25,7 +25,7 @@ export function ConnectMachines({ current }: { current?: string } = {}) {
 // and reaches the computers signed in to it the same way.
 function SignIn() {
   const t = useT();
-  const { error: viewError } = useConnect();
+  const { error: viewError, deleted } = useConnect();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [hub, setHub] = useState('');
@@ -49,6 +49,7 @@ function SignIn() {
   return (
     <View style={styles.gap} testID="connect-sign-in">
       <Text style={styles.label}>{t('mobile.connect.title')}</Text>
+      {deleted && <Note>{t('connect.deleted')}</Note>}
       <Text style={styles.body}>{t('mobile.connect.body')}</Text>
       <Button label={t('mobile.connect.signIn')} icon={LogIn} busy={busy} onPress={() => void go()} />
       {hubs.map((h) => (
@@ -132,6 +133,51 @@ function Machines({ current }: { current?: string }) {
         );
       })}
       <Button kind="secondary" label={t('mobile.connect.signOut')} icon={LogOut} onPress={() => void signOut()} />
+      <DeleteAccount
+        account={account.account.email || account.account.name || account.account.id}
+        hub={account.service === defaultService ? undefined : hostOf(account.service)}
+        onDeleted={() => void (current && leave())}
+      />
+    </View>
+  );
+}
+
+// DeleteAccount deletes the whole account, not only this phone's sign-in: it
+// says what goes and what stays, then hands over to the service's page, which
+// has the person sign in anew and confirm. A hub's accounts are its admin's.
+function DeleteAccount({ account, hub, onDeleted }: { account: string; hub?: string; onDeleted: () => void }) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  if (hub) return <Text style={styles.small}>{t('connect.deleteOnHub', { host: hub })}</Text>;
+  if (!asking) return <Button kind="danger" label={t('connect.delete')} icon={Trash2} onPress={() => setAsking(true)} />;
+  const go = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const out = await deleteAccount();
+      if (out === 'deleted') onDeleted();
+      if (out === 'unsupported') setError(t('connect.deleteOld'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={styles.confirm} testID="connect-delete">
+      <Text style={styles.machineName}>{t('connect.deleteTitle')}</Text>
+      <Text style={styles.body}>{t('connect.deleteBody', { account })}</Text>
+      <Text style={styles.label}>{t('connect.deleteGone')}</Text>
+      <Text style={styles.body}>{t('connect.deleteGoneBody')}</Text>
+      <Text style={styles.label}>{t('connect.deleteStays')}</Text>
+      <Text style={styles.body}>{t('connect.deleteStaysBody')}</Text>
+      <Text style={styles.body}>{t('connect.deleteNext')}</Text>
+      {error && <Note tone="error">{error}</Note>}
+      <Button kind="danger" label={t('connect.deleteContinue')} icon={Trash2} busy={busy} onPress={() => void go()} />
+      <Button kind="secondary" label={t('common.cancel')} disabled={busy} onPress={() => setAsking(false)} />
     </View>
   );
 }
@@ -162,6 +208,7 @@ function MachineLine({ s }: { s: MachineState | undefined }) {
 
 const styles = StyleSheet.create({
   gap: { gap: 10 },
+  confirm: { gap: 10, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth },
   label: { color: colors.subtle, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 },
   body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
   small: { color: colors.subtle, fontSize: 12, lineHeight: 17 },

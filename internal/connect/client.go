@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -197,6 +198,25 @@ func Discover(ctx context.Context, hc *http.Client, raw string) string {
 		return svc
 	}
 	return raw
+}
+
+// DeletionPage is the page of the service where someone deletes the account
+// this machine is linked to, account; "" from a service without one, as an
+// older one or a hub.
+func (c *Client) DeletionPage(ctx context.Context, account string) (string, error) {
+	var wk struct {
+		Endpoint string `json:"account_deletion_endpoint"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/.well-known/agentbox-connect", false, nil, &wk); err != nil {
+		return "", err
+	}
+	if wk.Endpoint == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(wk.Endpoint, c.service()+"/") {
+		return "", fmt.Errorf("AgentBox Connect named a page of another site: %q", wk.Endpoint)
+	}
+	return wk.Endpoint + "?" + url.Values{"account": {account}}.Encode(), nil
 }
 
 func cmpOr(a, b string) string {

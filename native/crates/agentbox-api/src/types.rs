@@ -7359,6 +7359,15 @@ pub struct ConnectLinkRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ConnectDeletion {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unsupported: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UpdateConnectRequest {
     #[serde(rename = "requireApproval", skip_serializing_if = "Option::is_none")]
     pub require_approval: Option<bool>,

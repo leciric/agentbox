@@ -72,6 +72,27 @@ You need a Cloudflare login (`npx wrangler login`) on the AgentBox account
 To limit who may sign in, set `vars.ALLOWED_EMAILS` to a comma-separated list of addresses and
 `@domains`.
 
+## Deleting an account
+
+`GET /delete-account` is the public page that explains it. The app stores have its address, so it must
+not change. `POST /delete-account` deletes the account the browser is signed in to
+(`src/deletion.ts`). It needs a sign-in from the last 10 minutes, so an open session or a device's token
+isn't enough.
+
+- **Everything in the database goes in one transaction**, so a failure leaves the whole account, to try
+  again, or nothing. A new table that holds something of an account needs a line in
+  `deleteAccountRows`; `test/deletion.test.ts` looks for what is left in every table.
+- **Tunnels and DNS records** are removed after it. One that Cloudflare fails to remove stays in
+  `tunnel_teardowns`, with nothing of whose it was, and the hourly cron tries again.
+- **Computers and hubs** are sent `unlink`, with the reason `account_deleted`. One that is off is
+  answered `unlinked` (404) when it next asks.
+- **The apps** open the page with `account`, the account they are on, so that another one isn't deleted
+  by mistake. The phone app adds `redirect` (`agentbox://…` or a loopback address, as when signing in) and `state`, and the browser comes back
+  to it with `deleted=1&state=…`. They find the page in `account_deletion_endpoint` of
+  `/.well-known/agentbox-connect`; a service without it can't delete accounts.
+- **GitHub's and Google's grants aren't revoked**: that takes an access token, and the service drops
+  each one as soon as it has read who signed in. The page links to where people remove them.
+
 ## Running it locally
 
 `wrangler dev` runs the Worker against a local D1. GitHub and Google can't call back to it, and
@@ -229,6 +250,7 @@ A machine signature is `Authorization: AgentBox-Machine <JWS>`. The JWS has typ
 
 The service reaches a machine with `POST https://<hostname>/connect/relay`, whose body is a JWS
 with typ `agentbox-relay+jwt` signed with `SIGNING_KEY`. Its claims are `iss`, `aud` (the machine
-id), `sub` (the account), `op` (`mint`, `revoke` or `unlink`), `jti`, `iat`, `exp` and `device`.
+id), `sub` (the account), `op` (`mint`, `revoke` or `unlink`), `jti`, `iat`, `exp`, `device` and, for an `unlink` because
+the account was deleted, `reason` (`account_deleted`).
 The machine answers with a JWS with typ `agentbox-machine-reply+jwt`, signed with its own key, whose
 `in_reply_to` is the request's `jti`.

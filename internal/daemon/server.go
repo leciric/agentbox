@@ -2049,6 +2049,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/connect", s.getConnect)
 	h("PATCH /v1/connect", s.updateConnect)
 	h("DELETE /v1/connect", s.unlinkConnect)
+	h("GET /v1/connect/deletion", s.connectDeletion)
 	h("POST /v1/connect/link", s.linkConnect)
 	h("DELETE /v1/connect/link", s.cancelConnectLink)
 	h("POST /v1/connect/approve", s.approveConnect)

@@ -20,6 +20,8 @@ import {
   Client,
   ConnectError,
   defaultService,
+  deletionPage,
+  deletionURL,
   discoverService,
   exchangeCode,
   newDeviceKey,
@@ -28,6 +30,7 @@ import {
   parseRedirect,
   pkceChallenge,
   redeem,
+  saysDeleted,
   waiting,
   type Account,
   type DeviceKey,
@@ -64,6 +67,8 @@ export interface ConnectView {
   machines: Machine[] | undefined;
   states: Record<string, MachineState>;
   error?: string;
+  // The account was deleted, until the next sign-in.
+  deleted?: boolean;
 }
 
 const accountKey = 'agentbox.connect';
@@ -188,7 +193,7 @@ export async function signIn(deviceName: string, at?: string): Promise<boolean> 
   const account: ConnectAccount = { service: svc, token: tok.access_token, account: tok.account, device: tok.device };
   await storage.set(accountKey, JSON.stringify(account));
   await rememberService(svc);
-  emit({ account, machines: undefined, error: undefined });
+  emit({ account, machines: undefined, error: undefined, deleted: undefined });
   void refresh();
   return true;
 }
@@ -288,6 +293,36 @@ async function clearConnect(): Promise<void> {
   await dropConnect();
   await Promise.all([storage.remove(accountKey), storage.remove(sessionsKey)]);
   emit({ account: null, machines: undefined, states: {}, error: undefined });
+}
+
+// deleteAccount deletes the whole account, on the service's page in the in-app
+// browser, where the person signs in anew and confirms. Every computer on it
+// then ends this phone's session there itself. 'kept' is their closing the
+// page without deleting.
+export async function deleteAccount(): Promise<'deleted' | 'kept' | 'unsupported'> {
+  const c = client();
+  const account = view.account;
+  if (!c || !account) return 'kept';
+  const unreachable = (err: unknown) => (err instanceof ConnectError ? err : new Error(t('mobile.unreachable', { host: new URL(c.service).host })));
+  const page = await deletionPage(c.service).catch((err: unknown) => {
+    throw unreachable(err);
+  });
+  if (!page) return 'unsupported';
+  const state = base64url(Crypto.getRandomBytes(16));
+  const redirect = Linking.createURL('connect');
+  const result = await WebBrowser.openAuthSessionAsync(deletionURL(page, { account: account.account.id, redirect, state }), redirect);
+  let deleted = result.type === 'success' && saysDeleted(result.url, state);
+  if (!deleted) {
+    // Closed, perhaps after deleting: the service no longer knows this phone.
+    await c.me().catch((err: unknown) => {
+      deleted = err instanceof ConnectError && err.status === 401;
+      if (!deleted) throw unreachable(err);
+    });
+  }
+  if (!deleted) return 'kept';
+  await clearConnect();
+  emit({ deleted: true });
+  return 'deleted';
 }
 
 // signOut removes this phone from every computer and signs it out of the

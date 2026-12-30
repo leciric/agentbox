@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, KeyRound, LogIn, LogOut, Plus } from 'lucide-react';
+import { Globe, KeyRound, LogIn, LogOut, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -180,6 +180,7 @@ export function ConnectAccount() {
           ) : (
             <SettingNote tone={st.tunnel === 'failed' ? 'error' : 'muted'}>{st.tunnelError || t('connect.starting')}</SettingNote>
           )}
+          <DeleteAccount status={st} account={st.account} />
         </div>
       )}
       {pending && (
@@ -204,6 +205,52 @@ export function ConnectAccount() {
       )}
       {st?.error && <SettingNote tone="warning">{st.error}</SettingNote>}
     </SettingRow>
+  );
+}
+
+// DeleteAccount deletes the whole account, not only this computer's sign-in:
+// on the service's own page, which has the person sign in anew. The service
+// then unlinks this computer (connectRelay), and this goes with the account. A
+// hub's accounts are its admin's to delete.
+function DeleteAccount({ status, account }: { status: T.ConnectStatus; account: T.ConnectAccount }) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [opened, setOpened] = useState(false);
+  if (status.hub) return <SettingNote>{t('connect.deleteOnHub', { host: serviceLabel(status.service) })}</SettingNote>;
+  const open = async () => {
+    const page = await api.connectDeletion();
+    if (!page.url) throw new Error(page.unsupported === 'hub' ? t('connect.deleteOnHub', { host: serviceLabel(status.service) }) : t('connect.deleteOld'));
+    window.agentbox.openExternal(page.url);
+    setOpened(true);
+  };
+  return (
+    <div className="grid justify-items-start gap-2">
+      <Button size="sm" variant="danger" className="-ml-2" data-connect-delete onClick={() => setAsking(true)}>
+        <Trash2 className="size-3.5" /> {t('connect.delete')}
+      </Button>
+      {opened && <SettingNote>{t('connect.deleteFinish')}</SettingNote>}
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={t('connect.deleteTitle')}
+        description={t('connect.deleteBody', { account: account.email || account.name })}
+        confirmLabel={t('connect.deleteContinue')}
+        destructive
+        onConfirm={open}
+      >
+        <div className="grid gap-3 text-[13px] text-muted" data-connect-delete-what>
+          <div>
+            <p className="font-medium text-title">{t('connect.deleteGone')}</p>
+            <p>{t('connect.deleteGoneBody')}</p>
+          </div>
+          <div>
+            <p className="font-medium text-title">{t('connect.deleteStays')}</p>
+            <p>{t('connect.deleteStaysBody')}</p>
+          </div>
+          <p>{t('connect.deleteNext')}</p>
+        </div>
+      </ConfirmDialog>
+    </div>
   );
 }
 

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"agentbox/hubapi/connectproto"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
 	"agentbox/internal/state"
@@ -340,6 +341,62 @@ func TestConnectUnlinkedElsewhere(t *testing.T) {
 	st, _ := d.client.Connect(context.Background())
 	if st.Linked || !strings.Contains(st.Error, "unlinked") {
 		t.Fatalf("after the service forgot it: %+v", st)
+	}
+}
+
+// The account deleted on the service's page: the app opens that page, and the
+// service's unlink signs this machine out, its own data untouched.
+func TestConnectAccountDeleted(t *testing.T) {
+	t.Parallel()
+	d, f, origin, dir := linkedDaemon(t)
+	ctx := context.Background()
+	discovery := `{"issuer":"x"}`
+	f.mu.Lock()
+	f.other = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/agentbox-connect" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, discovery)
+	}
+	f.mu.Unlock()
+	// A service from before accounts could be deleted.
+	if got, err := d.client.ConnectDeletion(ctx); err != nil || got.URL != "" || got.Unsupported != api.ConnectDeletionOld {
+		t.Fatalf("an older service: %+v, %v", got, err)
+	}
+	set := func(s string) { f.mu.Lock(); discovery = s; f.mu.Unlock() }
+	set(`{"account_deletion_endpoint":"https://evil.example/delete-account"}`)
+	if got, err := d.client.ConnectDeletion(ctx); err == nil {
+		t.Fatalf("a page of another site: %+v", got)
+	}
+	set(`{"account_deletion_endpoint":"` + f.srv.URL + `/delete-account"}`)
+	if got, err := d.client.ConnectDeletion(ctx); err != nil || got.URL != f.srv.URL+"/delete-account?account=acct_1" {
+		t.Fatalf("the page: %+v, %v", got, err)
+	}
+	dev := connect.NewTestDevice()
+	if resp, body := redeem(t, origin, dev, mint(t, f, d, origin, dev).Credential); resp.StatusCode != 200 {
+		t.Fatalf("redeem: %s", body)
+	}
+	if _, _, err := d.srv.store.AddPhone(ctx, "QR phone"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	msg, err := connect.Sign(f.key, connect.TypRelay, connectproto.RelayRequest{Iss: f.srv.URL, Aud: "m1abcdefgh", Sub: "acct_1", Op: "unlink",
+		Reason: connectproto.ReasonAccountDeleted, JTI: connect.Random(12), Iat: now, Exp: now + 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := connectPost(t, origin, "/connect/relay", msg, nil); resp.StatusCode != 200 {
+		t.Fatalf("relay: %s", body)
+	}
+	waitFor(t, "this machine to be signed out", func() bool {
+		st, _ := d.client.Connect(ctx)
+		return !st.Linked && st.Tunnel == "off" && strings.Contains(st.Error, "account was deleted")
+	})
+	waitFor(t, "cloudflared to stop", func() bool { _, err := os.Stat(filepath.Join(dir, "stopped")); return err == nil })
+	phones, _ := d.srv.store.Phones(ctx)
+	if len(phones) != 1 || phones[0].Name != "QR phone" {
+		t.Fatalf("phones after it: %+v", phones)
 	}
 }
 
