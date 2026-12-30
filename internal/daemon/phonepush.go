@@ -450,7 +450,7 @@ func (s *Server) lanPushTest(w http.ResponseWriter, r *http.Request, p state.Pho
 func (s *Server) testPush(ctx context.Context, m push.Message) error {
 	sent, taken, err := s.postPushes(ctx, []push.Message{m})
 	if sent == 0 {
-		return cmp.Or(err, errors.New("Expo's push service didn't take it"))
+		return cmp.Or(err, errors.New("the push service, Expo's, didn't take it"))
 	}
 	every := cmp.Or(s.phonePush.testEvery, pushTestReceiptEvery)
 	for end := time.Now().Add(cmp.Or(s.phonePush.testFor, pushTestReceiptFor)); time.Now().Before(end); {
