@@ -6449,6 +6449,7 @@ export const ptBR: Messages = {
   'mobile.progress.todos': '{done} de {total} tarefas concluídas',
   'mobile.progress.summary': '{count, plural, one {# projeto em andamento} other {# projetos em andamento}}',
   'mobile.settings.unpairBody': 'O AgentBox esquece este celular: pareá-lo de novo pede um novo QR code.',
+  'mobile.settings.privacyPolicy': 'Política de privacidade',
   'mobile.scope.read': 'Ler projetos, conversas e pull requests',
   'mobile.scope.chat': 'Conversar',
   'mobile.scope.answer': 'Responder perguntas e pedidos de permissão, marcar trabalho como revisado e pedir mudanças',

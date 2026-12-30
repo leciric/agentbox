@@ -26,7 +26,48 @@
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
-        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeName",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+            "NSPrivacyCollectedDataTypeLinked": false,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          }
+        ],
         "NSPrivacyAccessedAPITypes": [
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
@@ -83,7 +124,7 @@
         "expo-camera",
         {
           "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
-          "microphonePermission": false,
+          "microphonePermission": "AgentBox listens while you tap the microphone, to type what you say into a message. Your phone's speech recognition turns it into text, on the phone when it can, and AgentBox doesn't keep the audio.",
           "recordAudioAndroid": false
         }
       ],
@@ -91,7 +132,7 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "AgentBox listens while you tap the microphone, to type what you say into a message. Audio is turned into text on your phone and is not kept.",
+          "microphonePermission": "AgentBox listens while you tap the microphone, to type what you say into a message. Your phone's speech recognition turns it into text, on the phone when it can, and AgentBox doesn't keep the audio.",
           "speechRecognitionPermission": "AgentBox uses speech recognition to turn what you say into the text of a message.",
           "androidSpeechServicePackages": [
             "com.google.android.googlequicksearchbox"

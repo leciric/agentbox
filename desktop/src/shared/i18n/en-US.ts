@@ -6452,6 +6452,7 @@ export const enUS = {
   'mobile.progress.todos': '{done} of {total} todos done',
   'mobile.progress.summary': '{count, plural, one {# project in progress} other {# projects in progress}}',
   'mobile.settings.unpairBody': 'AgentBox forgets this phone: pairing it again takes a new QR code.',
+  'mobile.settings.privacyPolicy': 'Privacy policy',
   'mobile.scope.read': 'Read projects, chats and pull requests',
   'mobile.scope.chat': 'Chat',
   'mobile.scope.answer': 'Answer questions and permission requests, mark work reviewed and ask for changes',

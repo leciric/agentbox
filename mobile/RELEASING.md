@@ -140,16 +140,43 @@ Play's floor. Raise `MIN` in `scripts/check-target-sdk.mjs` when Play does).
 
 ## Store forms
 
-- **App Privacy (Apple)** and **Data safety (Google)**: the app talks only to the user's own AgentBox
-  daemon (local network or their tunnel) and stores its pairing token on the device (Keychain / Keystore).
-  It has no analytics, ads or tracking and sends nothing to us. Answer "no data collected", "no tracking",
-  and for Data safety, data encrypted in transit: **no** for the local-network HTTP case, so describe it in
-  the notes (the tunnel is HTTPS). The app registers an Expo push token with the user's own daemon (not with us); declare it as device ID / notification token handling in both forms, not linked to identity. Re-answer both if crash reporting or analytics are added.
-  `ios.privacyManifests` in `app.json` matches this.
-- Camera is used only to scan the pairing QR code; local network is used to reach the daemon.
+- **Privacy policy URL**, for App Store Connect and Play Console (the app links to it too):
+  - English: <https://github.com/leciric/agentbox/blob/main/docs/privacy-policy.md>
+  - Brazilian Portuguese listing: <https://github.com/leciric/agentbox/blob/main/docs/privacy-policy.pt-BR.md>
+
+  **It is a draft until its gaps are filled.** Don't submit while this prints anything:
+  `grep -nE 'GAP|DRAFT|RASCUNHO' docs/privacy-policy*.md` (from the repository's root).
+- **Account deletion: missing, and both stores ask for it.** The app can create an AgentBox Connect account, so
+  Apple wants deletion started from inside the app (guideline 5.1.1(v)), and Google that and a web
+  link. `connect/` can't delete an account yet. Don't submit, nor answer Google's deletion questions
+  with yes, until it can.
+- **App Privacy (Apple).** Data is collected; none is used for tracking; every purpose is *App
+  Functionality*. `ios.privacyManifests` in `app.json` says the same: change both together.
+
+  | Type | Linked to the user | What it is |
+  | --- | --- | --- |
+  | Name, Email Address | Yes | The Connect account, from GitHub or Google |
+  | User ID | Yes | The Connect account's ID, and the ID and user name at GitHub or Google |
+  | Device ID | Yes | The phone as a device of the Connect account; the push token and installation ID Expo gets; the random ID (`EAS-Client-ID`) `expo-updates` sends our update server |
+  | Crash Data | No | The error text `expo-updates` sends our update server after a crash (`Expo-Fatal-Error`) |
+
+  Chats and photos go to the user's own computer, and we don't keep them, so they aren't "collected" in Apple's
+  sense. The same goes for dictation, which is the phone's own service.
+- **Data safety (Google).** Google counts whatever leaves the phone, so it takes more:
+  - Collected, required for a Connect account, for *App functionality* and *Account management*: name,
+    email address, user IDs.
+  - Collected, for *App functionality*: device or other IDs, crash logs.
+  - Collected, optional, processed ephemerally, for *App functionality*: photos, and other in-app
+    messages. They go to the user's computer, through a Cloudflare Tunnel on our account when it is
+    reached over Connect.
+  - Shared: no. Expo and Cloudflare are service providers.
+  - Encrypted in transit: **no**, since a computer on the local network is reached over plain HTTP.
+  - Tracking, ads and analytics: none.
+- Re-answer both, and the policy, when the app starts sending anything else.
+- Permissions: the camera scans the pairing QR code and takes photos for a chat; photos are those the
+  user picks; the microphone and speech recognition are for dictation, on the phone when it supports
+  that, else by Apple's or Google's service; the local network is for reaching the daemon.
 - Export compliance: `ITSAppUsesNonExemptEncryption` is false (HTTPS only).
-- **Privacy policy URL: we still need one.** Both stores require it before review; add it to App Store
-  Connect and Play Console, and decide where it is hosted.
 
 ## Deep links
 

@@ -42,6 +42,7 @@ export const Clock = hidden(L.Clock);
 export const Crown = hidden(L.Crown);
 export const Ellipsis = hidden(L.Ellipsis);
 export const Eye = hidden(L.Eye);
+export const ExternalLink = hidden(L.ExternalLink);
 export const FileDiff = hidden(L.FileDiff);
 export const GitMerge = hidden(L.GitMerge);
 export const GitPullRequest = hidden(L.GitPullRequest);

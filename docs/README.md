@@ -54,7 +54,9 @@ flowchart LR
   VM on Linux and how its agents share memory, moving an installation from before the VM, and macOS
   and Windows.
 - [What AgentBox sends](privacy.md) — the update check, anonymous usage stats and events, and
-  problem reports: every field, and how to turn each off.
+  error and problem reports: every field, and how to turn each off.
+- [Privacy policy](privacy-policy.md) ([português](privacy-policy.pt-BR.md)) — for the apps and
+  AgentBox Connect: what is collected, why, who receives it, and your rights.
 - [Architecture](architecture.md) — the daemon, the API over a unix socket, the CLI, the desktop
   thin client, and the `state.db` schema.
 - [An agent's lifecycle](agent-lifecycle.md) — `agentbox create` end to end: the Incus container,
