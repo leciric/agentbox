@@ -68,6 +68,7 @@ tree stays gone until the fake restarts.
 second) shape the fixtures. A message with "page" in it gets a tall ```html preview page streamed back
 (try `--rate 8` to watch it arrive). `--previews` ends every reply of the chats' history with a
 page of its own, a chat full of previews. Without `--upstream` it serves one project on its own.
+`FAKE_PULLS=stale` answers the pull requests as last read, GitHub out of reach: Merge is off.
 
 `--neighbours storefront:4,quill:3` adds more projects with a few agents each (no chats), for the
 Office's campus.
