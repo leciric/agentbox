@@ -61,6 +61,23 @@ func TestSendRefused(t *testing.T) {
 	}
 }
 
+func TestReceipts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/push/getReceipts" {
+			t.Errorf("asked %s", r.URL.Path)
+		}
+		_, _ = fmt.Fprint(w, `{"data":{"a":{"status":"ok"},"b":{"status":"error","details":{"error":"DeviceNotRegistered"}}}}`)
+	}))
+	defer srv.Close()
+	got, err := push.Client{URL: srv.URL + "/push/send"}.Receipts(context.Background(), []string{"a", "b", "c"})
+	if _, there := got["c"]; err != nil || len(got) != 2 || there || got["a"].Status != "ok" || got["b"].Status == "ok" {
+		t.Fatalf("Receipts = %+v, %v", got, err)
+	}
+	if b := got["b"]; !b.Gone() {
+		t.Errorf("b = %+v, want it gone", b)
+	}
+}
+
 func TestIsToken(t *testing.T) {
 	for s, want := range map[string]bool{
 		"ExponentPushToken[abc]": true, "ExpoPushToken[abc]": true,

@@ -4,37 +4,47 @@
     "appVersionSource": "remote"
   },
   "build": {
+    "base": {
+      "node": "26.15.1",
+      "env": { "AGENTBOX_MOBILE_DISTRIBUTION": "store" }
+    },
     "development": {
+      "extends": "base",
       "developmentClient": true,
       "distribution": "internal",
-      "channel": "development",
+      "environment": "development",
+      "channel": "preview",
+      "env": { "AGENTBOX_MOBILE_CHANNEL": "preview" },
       "ios": { "simulator": true },
       "android": { "buildType": "apk" }
     },
     "preview": {
+      "extends": "base",
       "distribution": "internal",
+      "environment": "preview",
       "channel": "preview",
+      "env": { "AGENTBOX_MOBILE_CHANNEL": "preview" },
       "autoIncrement": true,
       "android": { "buildType": "apk" }
     },
     "production": {
+      "extends": "base",
+      "distribution": "store",
+      "environment": "production",
       "channel": "production",
+      "env": { "AGENTBOX_MOBILE_CHANNEL": "production" },
       "autoIncrement": true,
       "android": { "buildType": "app-bundle" }
     }
   },
   "submit": {
-    "development": {
-      "ios": { "ascAppId": "REPLACE_WITH_APP_STORE_CONNECT_APP_ID" },
-      "android": { "track": "internal", "releaseStatus": "draft" }
-    },
-    "preview": {
-      "ios": { "ascAppId": "REPLACE_WITH_APP_STORE_CONNECT_APP_ID" },
-      "android": { "track": "internal", "releaseStatus": "draft" }
-    },
     "production": {
-      "ios": { "ascAppId": "REPLACE_WITH_APP_STORE_CONNECT_APP_ID" },
+      "ios": { "ascAppId": "6854181411", "appleTeamId": "58SS63K942" },
       "android": { "track": "production", "releaseStatus": "draft" }
+    },
+    "internal": {
+      "extends": "production",
+      "android": { "track": "internal", "releaseStatus": "draft" }
     }
   }
 }

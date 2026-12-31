@@ -19,8 +19,15 @@ export interface Policy {
   channel: string;
   // Later than every policy before it, which is how an old one is told apart.
   issuedAt: string;
-  // The oldest APK that may be used, and the one to download.
-  android?: { minVersionCode: number; apk: { url: string; versionCode: number; versionName: string; size: number } };
+  // The oldest sideloaded APK that may be used, and the one to download, for
+  // the app of that ID alone. Until December 2026 the app was another,
+  // dev.agentbox.mobile, over which no APK of this one installs. It reads its
+  // requirement in "android", which is therefore never written again.
+  sideload?: { packageName: string; minVersionCode: number; apk: { url: string; versionCode: number; versionName: string; size: number } };
+  // The oldest build from Google Play that may be used. Its version codes are
+  // EAS's, not the APK's, and its page in Play is the app's own to know. Apps
+  // from before it don't read it.
+  play?: { minVersionCode: number };
   // The oldest iOS build that may be used, and its page in the store.
   ios?: { minBuildNumber: number; storeUrl: string };
   // The oldest update over the air that may be used, by runtime version.
@@ -56,12 +63,13 @@ export function parsePolicy(body: string): Policy {
   need(p.version === 1, 'version');
   need(typeof p.channel === 'string' && p.channel !== '', 'channel');
   need(time(p.issuedAt), 'issuedAt');
-  if (p.android !== undefined) {
-    const a = p.android;
-    need(object(a) && count(a.minVersionCode) && object(a.apk) && https(a.apk.url) && count(a.apk.versionCode) && typeof a.apk.versionName === 'string' && count(a.apk.size), 'android');
+  if (p.sideload !== undefined) {
+    const a = p.sideload;
+    need(object(a) && typeof a.packageName === 'string' && count(a.minVersionCode) && object(a.apk) && https(a.apk.url) && count(a.apk.versionCode) && typeof a.apk.versionName === 'string' && count(a.apk.size), 'sideload');
     // An APK that doesn't meet its own minimum would ask for itself forever.
-    need((a as Policy['android'])!.apk.versionCode >= (a as Policy['android'])!.minVersionCode, 'android.apk');
+    need((a as Policy['sideload'])!.apk.versionCode >= (a as Policy['sideload'])!.minVersionCode, 'sideload.apk');
   }
+  if (p.play !== undefined) need(object(p.play) && count(p.play.minVersionCode), 'play');
   if (p.ios !== undefined) need(object(p.ios) && count(p.ios.minBuildNumber) && https(p.ios.storeUrl), 'ios');
   const maps = (v: unknown, each: (x: unknown) => boolean) =>
     v === undefined || (object(v) && Object.entries(v).every(([k, m]) => (k === 'android' || k === 'ios') && object(m) && Object.values(m).every(each)));

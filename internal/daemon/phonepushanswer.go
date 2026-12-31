@@ -94,16 +94,16 @@ func permissionAnswer(p api.ChatAgentPermission) *pushAnswer {
 	}
 }
 
-// messageTo is n's message for one phone: with its buttons when the phone
-// may answer it, and the phone's ID, which tells the app which of its
-// computers' pairings to answer with.
+// messageTo is n's message for one phone: with the phone's ID, which tells the
+// app which of its computers it is from, to open it there or answer with that
+// pairing, and with its buttons when the phone may answer it.
 func (n pushNote) messageTo(p state.PhonePush) push.Message {
 	m := n.message(p.Token)
+	m.Data["phone"] = p.Phone.ID
 	if n.answer == nil || !n.answer.allows(p.Phone) {
 		return m
 	}
 	m.CategoryID = n.answer.category
 	maps.Copy(m.Data, n.answer.data)
-	m.Data["phone"] = p.Phone.ID
 	return m
 }

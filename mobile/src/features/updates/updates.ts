@@ -15,13 +15,14 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
+import { UpdateRecovery } from '../../../modules/update-recovery/index.ts';
 import { finishForRestart } from '../../connection/boot.ts';
 import { flushKept } from '../../connection/client.ts';
 import { free } from './hold.ts';
 import { keep, kept } from './kept.ts';
 import { canRestart, disown, reloadScreen } from './leave.ts';
 import { readPolicy, type Policy } from './policy.ts';
-import { binaryRequired, due, forcedPatience, judge, letGo, mayForce, updateRequired, type Offer, type Running } from './rules.ts';
+import { binaryRequired, distributionOf, due, forcedPatience, judge, letGo, mayForce, updateRequired, type Offer, type Running } from './rules.ts';
 import type { Signed } from './signature.ts';
 
 export type Required = { kind: 'binary'; url: string; version?: string; size?: number; message?: Policy['message'] } | { kind: 'update'; message?: Policy['message'] };
@@ -57,8 +58,10 @@ export const updatesOn: boolean = canRestart && !!config;
 
 export const running: Running = {
   platform: Platform.OS === 'ios' ? 'ios' : 'android',
+  distribution: distributionOf(UpdateRecovery?.distribution),
   channel: config?.channel ?? '',
   runtime: Updates.runtimeVersion ?? '',
+  packageName: Application.applicationId ?? '',
   build: Number(Application.nativeBuildVersion) || 0,
   updateId: Updates.updateId ?? '',
   createdAt: (Updates.createdAt ?? new Date(0)).toISOString(),
@@ -180,6 +183,7 @@ let binary: Required | undefined;
 
 // requireBinary puts up "Update required" for a new APK, once that APK is
 // known to be there to download. It is false when it isn't: the user goes on.
+// A store's page isn't asked for: the store says what it has.
 async function requireBinary(policy: Policy | undefined): Promise<boolean> {
   const need = binaryRequired(policy, running);
   const now: Required | undefined = need && { kind: 'binary', ...need, message: policy?.message };
@@ -188,7 +192,7 @@ async function requireBinary(policy: Policy | undefined): Promise<boolean> {
     if (state.required?.kind === 'binary') set({ required: undefined });
     return true;
   }
-  if (running.platform === 'android') {
+  if (running.distribution === 'sideload') {
     try {
       const res = await ask(need!.url, { method: 'HEAD' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

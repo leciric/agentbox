@@ -11,6 +11,8 @@
 # Updates over the air (RELEASING.md): the APK takes them from the production channel,
 # signed with the key of updates.crt. For a test build, $AGENTBOX_MOBILE_CHANNEL=preview and
 # $AGENTBOX_MOBILE_UPDATES_CERT=<a throwaway certificate> (app.config.js reads both).
+# Push needs Firebase's google-services.json: $GOOGLE_SERVICES_JSON, default
+# ~/.config/agentbox-mobile/google-services.json. Without it the APK works, and gets no push.
 # $AGENTBOX_MOBILE_ABIS limits the processors built for (x86_64 is enough for an emulator).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +20,10 @@ cd "$(dirname "$0")/.."
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
 KEYSTORE="${AGENTBOX_MOBILE_KEYSTORE:-$HOME/.config/agentbox-mobile/mobile-release.jks}"
 PASSFILE="${KEYSTORE%.jks}.pass"
+firebase="${GOOGLE_SERVICES_JSON:-$HOME/.config/agentbox-mobile/google-services.json}"
+if [ -f "$firebase" ]; then export GOOGLE_SERVICES_JSON="$firebase"; else unset GOOGLE_SERVICES_JSON; echo "no $firebase: this APK gets no push notifications" >&2; fi
+# It is given out by hand, and updates itself from our server: never for Google Play.
+export AGENTBOX_MOBILE_DISTRIBUTION=sideload
 ABIS="${AGENTBOX_MOBILE_ABIS:-arm64-v8a,x86_64}"
 
 if [ ! -d "$ANDROID_HOME/licenses" ]; then

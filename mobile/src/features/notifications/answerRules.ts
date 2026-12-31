@@ -171,10 +171,10 @@ export function dataOf(data: unknown): Record<string, unknown> | undefined {
 }
 
 // afterAnswer is the data the notification that replaces an answered one
-// keeps: what a tap opens, without what answered it.
+// keeps: what a tap opens and the computer it is from, without what answered it.
 export function afterAnswer(data: Record<string, unknown> | undefined): Record<string, string> {
   // outcome marks it, so it shows even over its own chat (push.ts).
   const out: Record<string, string> = { outcome: '1' };
-  for (const k of ['kind', 'ref', 'pr']) if (typeof data?.[k] === 'string') out[k] = data[k] as string;
+  for (const k of ['kind', 'ref', 'pr', 'phone']) if (typeof data?.[k] === 'string') out[k] = data[k] as string;
   return out;
 }

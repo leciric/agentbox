@@ -22,20 +22,38 @@ import (
 type fakeExpo struct {
 	mu   sync.Mutex
 	sent []push.Message
+	// receipt is the answer for every receipt asked for; none by default.
+	receipt string
+	ids     int
 }
 
 func (f *fakeExpo) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/getReceipts") {
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		out := map[string]json.RawMessage{}
+		for _, id := range req.IDs {
+			if f.receipt != "" {
+				out[id] = json.RawMessage(f.receipt)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": out})
+		return
+	}
 	var msgs []push.Message
 	_ = json.NewDecoder(r.Body).Decode(&msgs)
-	f.mu.Lock()
 	f.sent = append(f.sent, msgs...)
-	f.mu.Unlock()
 	var data []string
 	for _, m := range msgs {
 		if strings.HasSuffix(m.To, "gone]") {
 			data = append(data, `{"status":"error","message":"gone","details":{"error":"DeviceNotRegistered"}}`)
 		} else {
-			data = append(data, `{"status":"ok","id":"t"}`)
+			f.ids++
+			data = append(data, fmt.Sprintf(`{"status":"ok","id":"t%d"}`, f.ids))
 		}
 	}
 	_, _ = fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(data, ","))
@@ -57,6 +75,7 @@ func TestPhonePush(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(expo.serve))
 	defer srv.Close()
 	d.srv.phonePush.client = push.Client{URL: srv.URL}
+	d.srv.phonePush.testEvery, d.srv.phonePush.testFor = time.Millisecond, 5*time.Millisecond
 	// 12:00 UTC: 09:00 in São Paulo.
 	d.srv.phonePush.now = func() time.Time { return time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC) }
 	d.srv.lan.mu.Lock()
@@ -199,6 +218,24 @@ func TestPhonePush(t *testing.T) {
 	if code, _ := app.do("PUT", "/lan/push", req, auth...); code != http.StatusOK {
 		t.Fatal("PUT again")
 	}
+	// The same phone paired again keeps what it chose, and is pushed to once.
+	pairing, err = d.client.PairLAN(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(api.LANPairRequest{Secret: secretOf(t, pairing), Name: "Pixel", Bearer: true})
+	var again api.LANSession
+	if code, out := app.do("POST", "/lan/pair", string(body)); code != http.StatusOK || json.Unmarshal([]byte(out), &again) != nil {
+		t.Fatalf("pairing again = %d %s", code, out)
+	}
+	all := `{"token":"ExponentPushToken[pixel]","kinds":["needs_you","pr_ready","ci_failed","finished"]}`
+	if code, out := app.do("PUT", "/lan/push", all, "Authorization", "Bearer "+again.Token); code != http.StatusOK || !strings.Contains(out, `"kinds":["needs_you","pr_ready"]`) {
+		t.Errorf("registering a phone paired twice = %d %s, want what it had chosen", code, out)
+	}
+	expo.take()
+	if n := d.srv.sendPushes(ctx, note); n != 1 || expo.take()[0].Data["phone"] != again.Phone.ID {
+		t.Errorf("sendPushes to a phone paired twice = %d, want one, from the last pairing", n)
+	}
 	off := false
 	if _, err := d.client.UpdateLAN(ctx, api.UpdateLANRequest{Enabled: &off}); err != nil {
 		t.Fatal(err)
@@ -299,5 +336,63 @@ func TestPushNotes(t *testing.T) {
 	s.pushChecksFailed("web", "agent-9", "", false, 7, "test (ubuntu)")
 	if m := wait(1)[0]; m.Data["kind"] != api.PushCIFailed || m.Data["ref"] != "web" || m.Body != "agent-9: test (ubuntu)" {
 		t.Errorf("checks failing on a gone agent's PR = %+v", m)
+	}
+}
+
+// Expo takes a push before Apple or Google does: what they refuse is in its
+// receipt, which a test waits for and any other push reads later.
+func TestPushReceipts(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	expo := &fakeExpo{}
+	srv := httptest.NewServer(http.HandlerFunc(expo.serve))
+	defer srv.Close()
+	s := d.srv
+	s.phonePush.client = push.Client{URL: srv.URL + "/send"}
+	s.phonePush.receiptAfter, s.phonePush.testEvery, s.phonePush.testFor = time.Millisecond, time.Millisecond, 20*time.Millisecond
+	p, _, err := s.store.AddPhone(ctx, "Pixel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := state.PhonePush{PhoneID: p.ID, Token: "ExponentPushToken[p]", Kinds: api.PushKinds, Phone: p}
+	if err := s.store.SetPhonePush(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	m := pushNote{kind: "test", title: "AgentBox"}.messageTo(row)
+	if m.Data["phone"] != p.ID {
+		t.Errorf("a push's data = %v, want the phone it is for", m.Data)
+	}
+	says := func(receipt string) error {
+		expo.mu.Lock()
+		expo.receipt = receipt
+		expo.mu.Unlock()
+		return s.testPush(ctx, m)
+	}
+	if err := says(""); err != nil {
+		t.Errorf("a test with no receipt yet = %v, want it sent", err)
+	}
+	if err := says(`{"status":"ok"}`); err != nil {
+		t.Errorf("a test that arrived = %v", err)
+	}
+	if err := says(`{"status":"error","message":"no FCM key","details":{"error":"InvalidCredentials"}}`); err == nil || !strings.Contains(err.Error(), "InvalidCredentials no FCM key") {
+		t.Errorf("a test with no credentials = %v", err)
+	}
+	if got, err := s.store.PhonePushOf(ctx, p.ID); err != nil || got.Token == "" {
+		t.Errorf("the token after that = %+v, %v; want it kept", got, err)
+	}
+	expo.mu.Lock()
+	expo.receipt = `{"status":"error","message":"gone","details":{"error":"DeviceNotRegistered"}}`
+	expo.mu.Unlock()
+	if n := s.deliverPushes(ctx, []push.Message{m}); n != 1 {
+		t.Errorf("deliverPushes = %d", n)
+	}
+	for deadline := time.Now().Add(patience); ; time.Sleep(5 * time.Millisecond) {
+		if got, err := s.store.PhonePushOf(ctx, p.ID); err == nil && got.Token == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a token whose receipt says it reaches nobody was kept")
+		}
 	}
 }

@@ -8,11 +8,13 @@ package push
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -21,8 +23,12 @@ import (
 // ExpoURL is Expo's send endpoint.
 const ExpoURL = "https://exp.host/--/api/v2/push/send"
 
-// maxBatch is the most messages Expo takes in one request.
-const maxBatch = 100
+// maxBatch is the most messages Expo takes in one request, and maxReceipts the
+// most receipts it is asked for.
+const (
+	maxBatch    = 100
+	maxReceipts = 1000
+)
 
 // Message is one notification to one phone.
 type Message struct {
@@ -49,7 +55,8 @@ type Message struct {
 	Tag        string `json:"tag,omitempty"`
 }
 
-// Ticket is Expo's answer for one message, in the order they were sent.
+// Ticket is Expo's answer for one message, in the order they were sent, and
+// later its receipt, which says what Apple's or Google's service answered.
 type Ticket struct {
 	Status  string `json:"status"` // "ok" or "error"
 	ID      string `json:"id,omitempty"`
@@ -89,18 +96,42 @@ func (c Client) Send(ctx context.Context, msgs []Message) ([]Ticket, error) {
 	return out, nil
 }
 
+// Receipts is what became of messages Expo took, by their tickets' IDs. One it
+// has no receipt for yet, or no longer, isn't there.
+func (c Client) Receipts(ctx context.Context, ids []string) (map[string]Ticket, error) {
+	out := map[string]Ticket{}
+	for len(ids) > 0 {
+		batch := ids[:min(len(ids), maxReceipts)]
+		ids = ids[len(batch):]
+		var got map[string]Ticket
+		if err := c.post(ctx, strings.TrimSuffix(cmp.Or(c.URL, ExpoURL), "/send")+"/getReceipts", map[string][]string{"ids": batch}, &got); err != nil {
+			return out, err
+		}
+		maps.Copy(out, got)
+	}
+	return out, nil
+}
+
 func (c Client) send(ctx context.Context, msgs []Message) ([]Ticket, error) {
-	body, err := json.Marshal(msgs)
-	if err != nil {
+	var tickets []Ticket
+	if err := c.post(ctx, cmp.Or(c.URL, ExpoURL), msgs, &tickets); err != nil {
 		return nil, err
 	}
-	url := c.URL
-	if url == "" {
-		url = ExpoURL
+	if len(tickets) != len(msgs) {
+		return nil, errors.New("expo push: an answer that doesn't match what was sent")
+	}
+	return tickets, nil
+}
+
+// post sends in to Expo and reads the answer's data into out.
+func (c Client) post(ctx context.Context, url string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -110,29 +141,32 @@ func (c Client) send(ctx context.Context, msgs []Message) ([]Ticket, error) {
 	}
 	res, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var parsed struct {
-		Data   []Ticket `json:"data"`
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	_ = json.Unmarshal(raw, &parsed)
-	if res.StatusCode != http.StatusOK || len(parsed.Errors) > 0 {
-		if len(parsed.Errors) > 0 {
-			return nil, fmt.Errorf("expo push: %s: %s", parsed.Errors[0].Code, parsed.Errors[0].Message)
-		}
-		return nil, fmt.Errorf("expo push: HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
+	bad := json.Unmarshal(raw, &parsed)
+	if len(parsed.Errors) > 0 {
+		return fmt.Errorf("expo push: %s: %s", parsed.Errors[0].Code, parsed.Errors[0].Message)
 	}
-	if len(parsed.Data) != len(msgs) {
-		return nil, errors.New("expo push: an answer that doesn't match what was sent")
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("expo push: HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	return parsed.Data, nil
+	if bad == nil {
+		bad = json.Unmarshal(parsed.Data, out)
+	}
+	if bad != nil {
+		return fmt.Errorf("expo push: an answer that can't be read: %w", bad)
+	}
+	return nil
 }

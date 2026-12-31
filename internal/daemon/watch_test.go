@@ -181,9 +181,18 @@ func TestEventStreamResumes(t *testing.T) {
 	}
 	// Up to date: it goes on with what comes next.
 	d.srv.events.publish(api.EventTodo, api.TodoChange{Project: "web"})
-	first := ""
-	if resumed, _ = resumeStream(t, srv.URL, at, func(_, typ string) bool { first = typ; return false }); !resumed || first != api.EventTodo {
-		t.Errorf("resumed %v, first %q", resumed, first)
+	// The daemon publishes its own as it starts (Connect, the profiles),
+	// whenever that is: only an old one coming again is wrong.
+	next := false
+	resumed, _ = resumeStream(t, srv.URL, at, func(_, typ string) bool {
+		if typ == api.EventSchedule {
+			t.Error("an event seen already came again")
+		}
+		next = typ == api.EventTodo
+		return !next
+	})
+	if !resumed || !next {
+		t.Errorf("resumed %v, with what came next %v", resumed, next)
 	}
 	// Of a daemon before this one, of none, or from the future.
 	boot, _, _ := strings.Cut(at, ".")

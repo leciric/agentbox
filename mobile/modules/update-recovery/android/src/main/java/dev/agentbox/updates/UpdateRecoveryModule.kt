@@ -1,6 +1,7 @@
 package dev.agentbox.updates
 
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -21,6 +22,13 @@ import java.util.UUID
 class UpdateRecoveryModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("UpdateRecovery")
+
+    // How this build was distributed, "store" or "sideload", which
+    // plugins/distribution.js wrote in its manifest.
+    Constant("distribution") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getString("dev.agentbox.distribution")
+    }
 
     AsyncFunction("markFailed") { id: String ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()

@@ -57,6 +57,7 @@
     "web": "expo start --web",
     "lint": "oxlint",
     "check:sdk": "node scripts/check-target-sdk.mjs",
+    "check:store": "node scripts/check-store.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\" \"scripts/**/*.test.mjs\"",
     "updates": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/updates.mjs",

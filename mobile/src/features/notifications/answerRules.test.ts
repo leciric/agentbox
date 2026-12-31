@@ -102,5 +102,5 @@ test('the data, wherever the delivery put it, and what the replacement keeps', (
   assert.deepEqual(dataOf({ dataString: JSON.stringify(question) }), { dataString: JSON.stringify(question), ...question });
   assert.deepEqual(dataOf(question), question);
   assert.equal(dataOf(null), undefined);
-  assert.deepEqual(afterAnswer({ ...permission, pr: '7' }), { outcome: '1', kind: 'needs_you', ref: 'my app/agent-3', pr: '7' });
+  assert.deepEqual(afterAnswer({ ...permission, pr: '7' }), { outcome: '1', kind: 'needs_you', ref: 'my app/agent-3', pr: '7', phone: 'ph1' });
 });

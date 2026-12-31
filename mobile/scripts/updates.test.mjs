@@ -28,6 +28,7 @@ const runtime = 'a'.repeat(40);
 let files; // what is in R2
 let log; // the writes, in order
 let lose; // a key whose upload is lost, as one cut off would be
+let inPlay; // whether the app is public in Google Play
 let checkoutNow;
 
 const bucket = {
@@ -45,6 +46,7 @@ globalThis.fetch = async (input, init = {}) => {
     if (req.headers.get('accept-encoding') !== 'identity') res.headers.delete('content-length');
     return res;
   }
+  if (url.host === 'play.google.com') return new Response('', { status: inPlay ? 200 : 404 });
   if (url.host === 'apps.apple.com') return new Response('', { status: url.pathname.includes('gone') ? 404 : 200 });
   assert.equal(url.host, 'api.test');
   assert.equal(req.headers.get('authorization'), 'Bearer token');
@@ -60,13 +62,14 @@ beforeEach(() => {
   files = new Map();
   log = [];
   lose = undefined;
+  inPlay = true;
   checkoutNow = {
     git: () => ({ commit: 'c'.repeat(40), dirty: false }),
     install() {},
     runtime: () => runtime,
     config: () => ({ name: 'AgentBox', scheme: 'agentbox' }),
     bundle: () => [{ ext: 'hbc', bytes: Buffer.from('bundle') }, { key: 'md5ofpicture', ext: 'png', bytes: Buffer.from('picture') }],
-    apk: () => ({ package: 'dev.agentbox.mobile', versionCode: 5, versionName: '1.0.0', signer: 'ks', runtime, updates: true, url: 'https://updates.test/manifest', channel: 'preview', certificate: pem }),
+    apk: () => ({ package: 'dev.useagentbox.mobile', distribution: 'sideload', versionCode: 5, versionName: '1.0.0', signer: 'ks', runtime, updates: true, url: 'https://updates.test/manifest', channel: 'preview', certificate: pem }),
   };
 });
 
@@ -80,7 +83,7 @@ async function run(line, over = {}) {
 }
 const refuses = (line, why, over) => assert.rejects(run(line, over), (err) => (assert.match(err.message, why), true));
 
-const phone = { platform: 'android', channel: 'preview', runtime, build: 5, updateId: 'embedded', createdAt: '2020-01-01T00:00:00.000Z', embedded: true };
+const phone = { platform: 'android', distribution: 'sideload', packageName: 'dev.useagentbox.mobile', channel: 'preview', runtime, build: 5, updateId: 'embedded', createdAt: '2020-01-01T00:00:00.000Z', embedded: true };
 // asks the server as the app does: what it is offered, and the policy.
 async function ask(running = phone) {
   const res = await fetch('https://updates.test/manifest', { headers: { 'expo-protocol-version': '1', 'expo-platform': running.platform, 'expo-runtime-version': running.runtime, 'expo-channel-name': running.channel, 'expo-current-update-id': running.updateId } });
@@ -146,7 +149,7 @@ test('a publish cut off on the way is never seen', async () => {
 test('--dry-run writes nothing, whatever the command', async () => {
   await run(`publish --channel preview -m first`);
   await run(`apk ${apkFile} --channel preview`);
-  checkoutNow.apk = () => ({ package: 'dev.agentbox.mobile', versionCode: 6, versionName: '1.0.1', signer: 'ks', runtime, updates: true, url: 'https://updates.test/manifest', channel: 'preview', certificate: pem });
+  checkoutNow.apk = () => ({ package: 'dev.useagentbox.mobile', distribution: 'sideload', versionCode: 6, versionName: '1.0.1', signer: 'ks', runtime, updates: true, url: 'https://updates.test/manifest', channel: 'preview', certificate: pem });
   log = [];
   for (const line of ['publish -m x --force', 'rollback', 'policy set --min-update', 'policy set --min-version-code 5', `apk ${apkFile}`]) {
     assert.match(await run(`${line} --channel preview --dry-run`), /Dry run/);
@@ -221,6 +224,31 @@ test('what is required must be there to get', async () => {
   assert.equal((await ask(old)).apk, undefined);
 });
 
+test('a Google Play build has a requirement of its own, once Play has the app', async () => {
+  inPlay = false;
+  await refuses('policy set --channel preview --min-play-version-code 41', /isn't public in Google Play/);
+  inPlay = true;
+  await run('policy set --channel preview --min-play-version-code 41');
+  const play = { ...phone, distribution: 'store', build: 40 };
+  assert.deepEqual((await ask(play)).apk, { url: 'https://play.google.com/store/apps/details?id=dev.useagentbox.mobile' });
+  assert.equal((await ask({ ...play, build: 41 })).apk, undefined);
+  assert.equal((await ask()).apk, undefined);
+  assert.match(await run('status --channel preview'), /Google Play build 41/);
+  await run('policy clear --channel preview');
+  assert.equal((await ask(play)).apk, undefined);
+});
+
+test('the app of the old ID is never sent to an APK that wouldn’t install over it', async () => {
+  await run(`apk ${apkFile} --channel preview`);
+  await run('policy set --channel preview --min-version-code 5');
+  const { policy } = await ask();
+  // All that dev.agentbox.mobile reads of a required APK is "android".
+  assert.equal(policy.android, undefined);
+  assert.equal(policy.sideload.packageName, 'dev.useagentbox.mobile');
+  checkoutNow.apk = ((was) => () => ({ ...was(), package: 'dev.agentbox.mobile', versionCode: 9 }))(checkoutNow.apk);
+  await refuses(`apk ${apkFile} --channel preview`, /is dev\.agentbox\.mobile/);
+});
+
 test('an APK phones couldn’t install or update is refused', async () => {
   const good = checkoutNow.apk();
   const cases = [
@@ -231,6 +259,7 @@ test('an APK phones couldn’t install or update is refused', async () => {
     [{ certificate: 'other' }, /another signing key/],
     [{ package: 'com.example' }, /com.example/],
   ];
+  cases.push([{ distribution: 'store' }, /store build/]);
   for (const [over, why] of cases) {
     checkoutNow.apk = () => ({ ...good, ...over });
     await refuses(`apk ${apkFile} --channel preview`, why);
@@ -309,6 +338,7 @@ test('a manifest the build edited has the fingerprint it had before', () => {
 test('expo-updates’ settings are read from aapt2’s tree', () => {
   const line = (name, value) => `      E: meta-data (line=1)\n        A: http://schemas.android.com/apk/res/android:name(0x01010003)="expo.modules.updates.${name}" (Raw: "expo.modules.updates.${name}")\n        A: http://schemas.android.com/apk/res/android:value(0x01010024)=${value}\n`;
   const text = (s) => `"${s}" (Raw: "${s}")`;
-  const tree = line('ENABLED', 'true') + line('EXPO_UPDATE_URL', text('https://u.test/manifest')) + line('CODE_SIGNING_CERTIFICATE', text('-----BEGIN\nabc\n-----END')) + line('UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY', text('{"expo-channel-name":"preview"}'));
-  assert.deepEqual(metadata(tree), { updates: true, url: 'https://u.test/manifest', runtimeSetting: '', channel: 'preview', certificate: '-----BEGIN\nabc\n-----END' });
+  const own = '        A: http://schemas.android.com/apk/res/android:name(0x01010003)="dev.agentbox.distribution" (Raw: "dev.agentbox.distribution")\n        A: http://schemas.android.com/apk/res/android:value(0x01010024)="store" (Raw: "store")\n';
+  const tree = own + line('ENABLED', 'true') + line('EXPO_UPDATE_URL', text('https://u.test/manifest')) + line('CODE_SIGNING_CERTIFICATE', text('-----BEGIN\nabc\n-----END')) + line('UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY', text('{"expo-channel-name":"preview"}'));
+  assert.deepEqual(metadata(tree), { distribution: 'store', updates: true, url: 'https://u.test/manifest', runtimeSetting: '', channel: 'preview', certificate: '-----BEGIN\nabc\n-----END' });
 });

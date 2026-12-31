@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign as rsa, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parsePolicy, readPolicy, type Policy } from './policy.ts';
-import { binaryRequired, checkEvery, due, judge, letGo, mayForce, updateRequired, type Running } from './rules.ts';
+import { binaryRequired, checkEvery, distributionOf, due, judge, letGo, mayForce, updateRequired, type Running } from './rules.ts';
 import { verified } from './signature.ts';
 
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -19,7 +19,8 @@ const runtime = 'f'.repeat(40);
 const at = (day: number) => `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`;
 const policy: Policy = { version: 1, channel: 'production', issuedAt: at(10) };
 const want = { publicKey: modulus(key), channel: 'production' };
-const running: Running = { platform: 'android', channel: 'production', runtime, build: 5, updateId: 'aaa', createdAt: at(10), embedded: false };
+const packageName = 'dev.useagentbox.mobile';
+const running: Running = { platform: 'android', distribution: 'sideload', packageName, channel: 'production', runtime, build: 5, updateId: 'aaa', createdAt: at(10), embedded: false };
 const apk = { url: 'https://updates.test/apk/x.apk', versionCode: 6, versionName: '1.1.0', size: 88_000_000 };
 
 test('a signature is the key holder’s, over exactly this text', () => {
@@ -65,12 +66,14 @@ test('a policy with anything wrong in it is refused whole', () => {
     'nope',
     { ...policy, version: 2 },
     { ...policy, issuedAt: 'soon' },
-    { ...policy, android: { minVersionCode: '6', apk } },
-    { ...policy, android: { minVersionCode: 6 } },
-    { ...policy, android: { minVersionCode: 6, apk: { ...apk, url: 'http://updates.test/x.apk' } } },
-    { ...policy, android: { minVersionCode: 6, apk: { ...apk, url: 'javascript:alert(1)' } } },
+    { ...policy, sideload: { packageName, minVersionCode: '6', apk } },
+    { ...policy, sideload: { packageName, minVersionCode: 6 } },
+    { ...policy, sideload: { packageName, minVersionCode: 6, apk: { ...apk, url: 'http://updates.test/x.apk' } } },
+    { ...policy, sideload: { packageName, minVersionCode: 6, apk: { ...apk, url: 'javascript:alert(1)' } } },
     // It would ask for an APK that asks for itself again.
-    { ...policy, android: { minVersionCode: 7, apk } },
+    { ...policy, sideload: { packageName, minVersionCode: 7, apk } },
+    { ...policy, sideload: { minVersionCode: 6, apk } },
+    { ...policy, play: {} },
     { ...policy, ios: { minBuildNumber: 3 } },
     { ...policy, minimumUpdates: { android: { [runtime]: { id: 'x' } } } },
     { ...policy, rollbacks: { web: {} } },
@@ -80,14 +83,36 @@ test('a policy with anything wrong in it is refused whole', () => {
 });
 
 test('a new APK is required below the minimum version code, and only there', () => {
-  const p = { ...policy, android: { minVersionCode: 6, apk } };
+  const p = { ...policy, sideload: { packageName, minVersionCode: 6, apk } };
   assert.deepEqual(binaryRequired(p, running), { url: apk.url, version: '1.1.0', size: apk.size });
   assert.equal(binaryRequired(p, { ...running, build: 6 }), undefined);
   assert.equal(binaryRequired(p, { ...running, build: 0 }), undefined);
   assert.equal(binaryRequired(p, { ...running, platform: 'ios' }), undefined);
   assert.equal(binaryRequired(policy, running), undefined);
   assert.equal(binaryRequired(undefined, running), undefined);
-  assert.deepEqual(binaryRequired({ ...policy, ios: { minBuildNumber: 6, storeUrl: 'https://apps.apple.com/app/x' } }, { ...running, platform: 'ios' }), { url: 'https://apps.apple.com/app/x' });
+  assert.deepEqual(binaryRequired({ ...policy, ios: { minBuildNumber: 6, storeUrl: 'https://apps.apple.com/app/x' } }, { ...running, platform: 'ios', distribution: 'store' }), { url: 'https://apps.apple.com/app/x' });
+});
+
+test('a build from Google Play is sent to Play, and never to an APK', () => {
+  const play = { ...running, distribution: 'store' as const };
+  const p = { ...policy, sideload: { packageName, minVersionCode: 6, apk }, ios: { minBuildNumber: 9, storeUrl: 'https://apps.apple.com/app/x' } };
+  assert.equal(binaryRequired(p, play), undefined);
+  const both = { ...p, play: { minVersionCode: 41 } };
+  assert.deepEqual(binaryRequired(both, { ...play, build: 40 }), { url: 'https://play.google.com/store/apps/details?id=dev.useagentbox.mobile' });
+  assert.equal(binaryRequired(both, { ...play, build: 41 }), undefined);
+  assert.equal(binaryRequired(both, { ...play, build: 0 }), undefined);
+  // Nor is the sideloaded one sent to Play, which couldn't install over it.
+  assert.equal(binaryRequired(both, running)?.url, apk.url);
+  // Only a build that says it was sideloaded is.
+  assert.equal(distributionOf('sideload'), 'sideload');
+  for (const said of ['store', '', null, undefined]) assert.equal(distributionOf(said), 'store');
+});
+
+test('an APK of another app is not required: it would not install over this one', () => {
+  const p = { ...policy, sideload: { packageName: 'dev.other', minVersionCode: 6, apk } };
+  assert.equal(binaryRequired(p, running), undefined);
+  // The app of the old ID reads "android" alone.
+  assert.equal(binaryRequired({ ...policy, android: { minVersionCode: 6, apk } } as Policy, running), undefined);
 });
 
 test('an update is required of its own platform and runtime version, until one as new runs', () => {

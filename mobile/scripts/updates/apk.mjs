@@ -41,11 +41,12 @@ export function inspectApk(file, env = process.env) {
   };
 }
 
-// metadata picks expo-updates' settings out of aapt2's tree of the manifest,
+// metadata picks expo-updates' settings, and how the build is distributed
+// (plugins/distribution.js), out of aapt2's tree of the manifest,
 // where each meta-data is a name line followed by a value line. The
 // certificate is a value of many lines.
 export function metadata(tree) {
-  const value = (name) => new RegExp(`:name\\(0x[0-9a-f]+\\)="expo\\.modules\\.updates\\.${name}"[^\\n]*\\n\\s*A: \\S*:value\\(0x[0-9a-f]+\\)=(?:"([\\s\\S]*?)" \\(Raw|(\\S+))`).exec(tree)?.slice(1).find((v) => v !== undefined) ?? '';
+  const value = (name, prefix = 'expo\\.modules\\.updates\\.') => new RegExp(`:name\\(0x[0-9a-f]+\\)="${prefix}${name}"[^\\n]*\\n\\s*A: \\S*:value\\(0x[0-9a-f]+\\)=(?:"([\\s\\S]*?)" \\(Raw|(\\S+))`).exec(tree)?.slice(1).find((v) => v !== undefined) ?? '';
   let headers = {};
   try {
     headers = JSON.parse(value('UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY').replaceAll('\\"', '"'));
@@ -53,6 +54,7 @@ export function metadata(tree) {
     // none
   }
   return {
+    distribution: value('distribution', 'dev\\.agentbox\\.'),
     updates: value('ENABLED') === 'true',
     url: value('EXPO_UPDATE_URL'),
     runtimeSetting: value('EXPO_RUNTIME_VERSION'),
