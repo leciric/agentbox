@@ -1,12 +1,16 @@
 # What AgentBox sends
 
-AgentBox checks for updates, can share anonymous usage stats, and sends a problem report only when
-you ask it to. This page says exactly what each one sends and how to turn it off.
+AgentBox checks for updates, shares anonymous usage stats and sends reports of its own errors, all
+until you turn them off, and sends a problem report only when you ask it to. This page says exactly
+what each one sends and how to turn it off. The [privacy policy](privacy-policy.md) covers the rest:
+the phone app, AgentBox Connect, who receives data and your rights.
 
 ## The update check
 
-Once a day, and as it starts, the AgentBox daemon asks `useagentbox.dev` whether a newer
-release is out. When one is, the app shows **Update available** in its sidebar and
+As it starts, and every hour after, the AgentBox daemon reads the public list of releases
+(`GET https://downloads.useagentbox.dev/releases.json`, with nothing added to it) to see whether a
+newer one is out. Once a UTC day it also asks `useagentbox.dev`, the request described below. When a
+newer release is out, the app shows **Update available** in its sidebar and
 `agentbox version` prints a link to the release. Clicking it opens your channel's latest release
 as the list of releases has it at that moment (the daemon reads it,
 `GET https://downloads.useagentbox.dev/releases.json`, with nothing added to it), so a
@@ -19,9 +23,9 @@ install and the portable `.exe` are checked against the release's `SHA256SUMS` (
 code signature), the AppImage against its `latest-linux.yml`. An update waits while jobs are
 running. A `.deb` or `.pacman` (only root can replace them), a Mac app still on its disk image or
 in a folder you can't write to, and an update that fails open the release page instead.
-The same request is how we count active installations.
+The daily request to `useagentbox.dev` is how we count active installations.
 
-**What is sent** is one HTTPS request with four query parameters, and nothing else:
+**What it sends** is one HTTPS request with four query parameters, and nothing else:
 
 ```
 GET https://useagentbox.dev/api/v1/latest?install=<uuid>&version=0.1.0&os=linux&arch=amd64
@@ -77,7 +81,7 @@ app last ran in, or `unknown`, so the stats can be read in local time:
   how AgentBox runs (`chv`, `lima`, `wsl` or `host`), the VM's memory in a range such as `16_32g`,
   the app's language, the update channel, whether nesting is on, and how many connectors, Claude
   accounts and GitHub accounts there are.
-- `agent.finished`, as an agent is destroyed or retired: its AI tool, how long it lived in a range
+- `agent.finished`, as an agent is destroyed or retired: which of the two, its AI tool, how long it lived in a range
   such as `30m_2h`, and whether it opened a pull request and had one merged.
 - `error`, by a fixed code such as `create_failed`, `image_build_failed`, `adapter_crashed` or
   `auth_failed`, with the AI tool involved, a class from a fixed list (`oom_killed`, `killed`,
@@ -88,8 +92,17 @@ app last ran in, or `unknown`, so the stats can be read in local time:
   projects, agents, branches, user and machine replaced by placeholders, such as
   `starting the machine: incus start [name]: exit status 1`. It never holds a prompt, a file's
   contents or anything you typed.
-- `setup`, the first time a new installation reaches each step (`setup_started`, `image_built`,
-  `first_project`, `first_agent`, `first_pr`), with how long after the setup began, in a range.
+- `health`, once a day and after the VM runs short of memory (at most one an hour for that): how
+  AgentBox runs, the VM's memory and uptime in ranges and how long it took to boot, how its memory
+  and swap are used in percent, how often and how long memory was short, how many agents were busy,
+  idle, paused or stopped for it, processes killed for memory, the daemon's own memory, open files on
+  the shared home, and how many lines of the daemon's log were errors of each class in a fixed list
+  (`logClasses` in [`internal/daemon/healthevent.go`](../internal/daemon/healthevent.go)): the counts
+  only, never the lines.
+- `setup`, the first time a new installation reaches each step (`setup_started`, `kvm_check`,
+  `vm_ready`, `image_ready`, `ai_signed_in`, `first_project`, `first_agent`, `first_pr`), or first
+  fails at it: whether it worked, how long it took and how long after the setup began, in seconds and
+  in a range, an error's class, where the base image came from, the AI tool, and how AgentBox runs.
 
 ```
 POST https://useagentbox.dev/api/v1/events
@@ -115,9 +128,7 @@ prereleases named `<next version>-nightly.<date>.<run>`, such as `0.11.0-nightly
 They are for trying what's coming, and are never marked as the latest release. To be offered them,
 pick **Nightly** under **Update channel** in **Settings → General**, or run
 `agentbox version --channel nightly`; a nightly build starts out on that channel, and shows
-**Nightly** in the app's sidebar. On the nightly channel the check also asks for the list of
-releases (`GET https://downloads.useagentbox.dev/releases.json`, a public file, with nothing
-added to it), since `useagentbox.dev` only answers with stable releases. Going back to
+**Nightly** in the app's sidebar. Both channels read the same public list of releases. Going back to
 **Stable** offers the latest stable release, even though its version is lower than the nightly's.
 
 **To turn the check off**, and the usage stats with it, switch off **Check for updates** in the app under **Settings → General**,
@@ -138,8 +149,14 @@ in full before anything is sent, and can leave any of them out (`agentbox report
 and sends nothing). It goes to `https://useagentbox.dev/api/v1/reports` with the same four fields
 as the update check, and is kept for 90 days.
 
-**Error reports** are the same, sent by the app itself when it hits an error it didn't expect: the
-error, where in the app it happened, and the app's version and OS, with no logs and nothing you
-typed. They are off until you turn them on: the first time an error happens, the app asks. Switch
-**Send error reports automatically** under **Settings → General** to change your answer. They are
-never sent while `DO_NOT_TRACK=1` is set, or from inside an agent's machine.
+**Error reports** go to the same place with the same four fields, by themselves, and are **on until
+you turn them off**: switch off **Send error reports automatically** under **Settings → General**.
+
+- When the app hits an error it didn't expect: the error and its stack trace, where in the app it
+  happened, and the app's version and OS, with no logs.
+- When the daemon crashes: the crash and its traceback, the daemon's version, and when it started and
+  crashed. If it was killed or went without a trace, also the end of its log from before it restarted
+  and the kernel's out-of-memory lines.
+
+Both are redacted as above, but unlike a problem report you don't see them first. They are never sent
+while `DO_NOT_TRACK=1` is set, or from inside an agent's machine.

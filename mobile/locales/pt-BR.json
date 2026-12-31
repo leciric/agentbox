@@ -2,6 +2,8 @@
   "ios": {
     "NSCameraUsageDescription": "O AgentBox usa a câmera para ler o QR code que o seu computador mostra para parear este celular, e para tirar fotos que você envia num chat.",
     "NSPhotoLibraryUsageDescription": "O AgentBox lê as fotos que você escolhe para enviar num chat.",
-    "NSLocalNetworkUsageDescription": "O AgentBox se conecta ao AgentBox do seu computador na rede local."
+    "NSLocalNetworkUsageDescription": "O AgentBox se conecta ao AgentBox do seu computador na rede local.",
+    "NSMicrophoneUsageDescription": "O AgentBox ouve depois que você toca no microfone, para escrever numa mensagem o que você diz. O reconhecimento de fala do celular transforma a fala em texto, no próprio aparelho quando possível, e o AgentBox não guarda o áudio.",
+    "NSSpeechRecognitionUsageDescription": "O AgentBox usa o reconhecimento de fala para transformar o que você diz no texto de uma mensagem."
   }
 }

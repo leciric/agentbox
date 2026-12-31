@@ -184,8 +184,10 @@ events such as a turn's length and tokens or an error's code and its redacted wo
 names, paths, code or prompts. **Settings → General** shows exactly what the next check would send,
 and turns the stats or the whole check off, as do `DO_NOT_TRACK=1` and `AGENTBOX_NO_UPDATE_CHECK=1`.
 An AgentBox running inside an agent's machine never checks for updates or sends usage stats or error reports.
-Problem reports and error reports are sent only when you say so. [docs/privacy.md](docs/privacy.md)
-lists every field.
+Error reports are sent automatically until you turn them off there; a problem report, only when you
+send one. [docs/privacy.md](docs/privacy.md) lists every field, and the
+[privacy policy](docs/privacy-policy.md) ([português](docs/privacy-policy.pt-BR.md)) covers the phone
+app and AgentBox Connect too.
 
 ## The command line
 

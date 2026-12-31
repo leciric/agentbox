@@ -16,6 +16,7 @@ import { pair } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Logo } from '../../ui/Logo.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
+import { PrivacyLink } from '../settings/PrivacyLink.tsx';
 import { ConnectMachines } from './ConnectMachines.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { useTextHold } from '../updates/hold.ts';
@@ -108,6 +109,7 @@ export function PairScreen() {
         </View>
         {error && <Note tone="error">{error}</Note>}
         {plain && isPlainHTTP(plain.origin) && <Text style={styles.small}>{t('web.pair.plainHTTP')}</Text>}
+        <PrivacyLink />
       </ScrollView>
     </View>
   );

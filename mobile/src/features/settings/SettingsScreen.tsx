@@ -13,6 +13,7 @@ import { useT } from '../../lib/i18n.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
 import { UpdateSettings } from '../updates/UpdateSettings.tsx';
+import { PrivacyLink } from './PrivacyLink.tsx';
 import { PushSettings } from './PushSettings.tsx';
 
 const scopes = ['read', 'chat', 'answer', 'todos', 'merge', 'agents'] as const;
@@ -47,6 +48,7 @@ export function SettingsScreen() {
         <PushSettings />
         <Text style={styles.label}>{t('mobile.updates.title')}</Text>
         <UpdateSettings />
+        <PrivacyLink />
         {session.connect && (
           <Button kind="secondary" label={t('mobile.computers.pair')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void leave()} />
         )}
