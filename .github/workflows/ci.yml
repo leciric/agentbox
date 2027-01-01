@@ -200,7 +200,7 @@ jobs:
 
       # Pinned to the version this repo's .golangci.yml was written and
       # checked clean against. It caches its own analysis.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.14.0
 
